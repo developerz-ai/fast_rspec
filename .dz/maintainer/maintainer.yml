@@ -96,7 +96,8 @@ release:
   channels: []
 
 escalate:
-  ask_before_acting: [breaking_change]
+  # Owner ruling 2026-12-05: no category asks a human; the platform's hardcoded asks (security, license, CLA) stay.
+  ask_before_acting: []
 
 # CUT 2026-11-28 (fleet dz cost standard, from the 30-day prod census across both accounts):
 # `security-release` (fleet-wide 170 firings -> 3 product merges + 17 REPORT.md-only PRs) and the
