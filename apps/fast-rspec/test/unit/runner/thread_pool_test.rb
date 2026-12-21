@@ -6,12 +6,13 @@ class ThreadPoolTest < Bootstrap::Test
   include PoolFixtures
 
   def test_threads_boot_run_and_shut_down_on_their_own_thread
+    outer = FastRspec::Runner.worker_id # this test may itself run in a worker
     driver = Driver.new([:alone, *1..20]) { Thread.current.thread_variable_get(:pool_test_slot) }
     run_pool(FastRspec::Runner::ThreadPool.new(3), driver)
 
     assert_equal [true], driver.farewells.map { |worker, slot| worker == slot }.uniq
     refute_nil driver.results[:alone]
-    assert_nil FastRspec::Runner.worker_id
+    assert_equal [outer], [FastRspec::Runner.worker_id]
   end
 
   def test_threads_deliver_results_on_the_calling_thread
@@ -68,6 +69,13 @@ class ThreadPoolTest < Bootstrap::Test
     assert_includes run_pool(FastRspec::Runner::ThreadPool.new(2), leaving).crashes.fetch(nil), 'while shutting down'
   end
 
+  def test_a_callback_that_raises_about_a_dead_thread_does_not_hang_the_run
+    driver = Driver.new([1, 2]) { |n| n == 1 ? Thread.exit : n }
+    driver.define_singleton_method(:crashed) { |*| raise 'reporter bug' }
+
+    assert_raised(RuntimeError) { run_pool(FastRspec::Runner::ThreadPool.new(2), driver) }
+  end
+
   def test_a_thread_pool_can_be_reused_after_a_failed_boot
     pool = FastRspec::Runner::ThreadPool.new(2)
     broken = Driver.new([1, 2]) { |n| n }
@@ -83,7 +91,8 @@ class ThreadPoolTest < Bootstrap::Test
     %i[finished result].each { |name| driver.define_singleton_method(name) { |*| (ids << FastRspec::Runner.worker_id) && nil } }
     run_pool(FastRspec::Runner::ThreadPool.new(2), driver)
 
-    assert_equal [nil], ids.uniq
+    # This test may itself run in a worker.
+    assert_equal [FastRspec::Runner.worker_id], ids.uniq
     assert_operator ids.size, :>=, 4
   end
 
@@ -106,10 +115,9 @@ class ThreadPoolTest < Bootstrap::Test
     [1, :alone].each do |unit|
       driver = Driver.new([unit]) { sleep 30 }
       driver.define_singleton_method(:shutdown) { sleep 30 }
-      before = Thread.list.size
       interrupted_twice(FastRspec::Runner::ThreadPool.new(2), driver)
 
-      assert_equal [before, {}], [Thread.list.size, driver.crashes]
+      assert_equal({}, driver.crashes)
     end
   end
 
@@ -119,20 +127,15 @@ class ThreadPoolTest < Bootstrap::Test
     ensure
       raise 'cleanup failed'
     end
-    before = Thread.list.size
     interrupted_twice(FastRspec::Runner::ThreadPool.new(2), driver)
-
-    assert_equal before, Thread.list.size
   end
 
   # The callback's error starts the wind-down; the sibling is still busy when Ctrl-C arrives.
   def test_an_interrupt_during_the_wind_down_still_stops_the_threads
-    driver = Driver.new([1, 2]) { |n| n == 1 || sleep(30) }
+    blocked = Thread::Queue.new
+    driver = Driver.new([1, 2]) { |n| n == 1 ? blocked.pop : (blocked << n) && sleep(30) }
     driver.define_singleton_method(:result) { |*| raise 'reporter bug' }
-    before = Thread.list.size
     interrupted_twice(FastRspec::Runner::ThreadPool.new(2), driver)
-
-    assert_equal before, Thread.list.size
   end
 
   def test_helper_threads_of_an_exclusive_unit_belong_to_its_worker

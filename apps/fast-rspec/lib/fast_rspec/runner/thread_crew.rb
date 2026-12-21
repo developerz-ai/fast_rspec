@@ -10,6 +10,9 @@ module FastRspec
     class ThreadCrew
       Slot = Struct.new(:id, :history, :inbox, :current, :thread)
 
+      # Each thread's last event is one of these.
+      FAREWELLS = %i[left died unbooted].freeze
+
       # How long a thread that was told to die gets for its `ensure` blocks.
       LAST_SECONDS = 2
 
@@ -25,6 +28,8 @@ module FastRspec
         @booting = Mutex.new
         @slots = []
         @interrupts = 0
+        @caller = Thread.current
+        @busy = false
         @stopped = false
       end
 
@@ -40,9 +45,14 @@ module FastRspec
       private
 
       # The first Ctrl-C lets the units in flight finish and be reported; the second does not wait.
+      # Not every Ruby delivers an exception raised in a signal handler at once, so the calling
+      # thread hears of it from its queue, except while it is busy with a unit of its own.
       def interrupt
         @interrupts += 1
-        raise Interrupt if aborted?
+        return unless @interrupts == 2
+
+        @events << [:abort]
+        @caller.raise(Interrupt) if @busy
       end
 
       def aborted? = @interrupts > 1
@@ -59,14 +69,15 @@ module FastRspec
 
       # Whoever is still here when the run ends early: let them finish, unless told twice to stop.
       def dismiss
-        threads = @slots.map(&:thread)
-        return put_down(threads) if aborted?
+        @slots.each { |slot| slot.inbox << nil } unless aborted?
+        until @slots.empty? || aborted?
+          event, slot = @events.pop
+          @slots.delete(slot).thread.join if FAREWELLS.include?(event)
+        end
+        return if @slots.empty?
 
-        @slots.each { |slot| slot.inbox << nil }
-        threads.each(&:join)
-      rescue Interrupt
-        put_down(threads)
-        raise
+        put_down(@slots.map(&:thread))
+        raise Interrupt
       end
 
       def put_down(threads)
@@ -86,8 +97,10 @@ module FastRspec
         @slots << slot
       end
 
-      def receive(event, slot, body = nil, seconds = nil)
+      def receive(event, slot = nil, body = nil, seconds = nil)
+        @slots.delete(slot) if FAREWELLS.include?(event)
         case event
+        when :abort then raise Interrupt
         when :ready then dispatch(slot)
         when :ran then complete(slot, body, seconds)
         when :unbooted then raise BootError, "worker #{slot.id} failed to start: #{body}"
@@ -108,7 +121,6 @@ module FastRspec
       end
 
       def retire(slot, outcome)
-        @slots.delete(slot)
         return @driver.finished(outcome, slot) unless outcome.is_a?(Failure)
 
         @driver.crashed(nil, "worker #{slot.id} failed while shutting down (#{outcome})", slot)
@@ -184,6 +196,7 @@ module FastRspec
       end
 
       def run_exclusive(indexes)
+        @busy = true
         slot = Slot.new(0, [])
         problem = as_worker(slot) { attempt { boot(slot) } }
         raise BootError, "worker 0 failed to start: #{problem}" if problem.is_a?(Failure)
@@ -193,7 +206,16 @@ module FastRspec
         ensure
           retire(slot, as_worker(slot) { attempt { shutdown(slot) } }) unless aborted?
         end
+      rescue Interrupt
+        interrupted = true
+        raise
+      ensure
+        @busy = false
+        await_interrupt if aborted? && !interrupted
       end
+
+      # One is on its way to this thread. It must not arrive once the run is over.
+      def await_interrupt = sleep(LAST_SECONDS)
 
       def run_here(slot, index)
         slot.current = index
@@ -205,10 +227,11 @@ module FastRspec
       # Nothing else runs then, so the whole process is: a server thread the unit starts belongs
       # to this worker too.
       def as_worker(slot)
+        outer = Runner.worker_id # a run inside a test of another run
         Runner.enter_worker(slot.id)
         yield
       ensure
-        Runner.enter_worker(nil)
+        Runner.enter_worker(outer)
       end
     end
   end

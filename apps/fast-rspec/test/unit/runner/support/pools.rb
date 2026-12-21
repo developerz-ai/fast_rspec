@@ -3,12 +3,13 @@
 require 'test_helper'
 require 'fileutils'
 require 'tempfile'
+require 'timeout'
 require 'tmpdir'
 
 # A scriptable driver and the ways the pool tests run it.
 module PoolFixtures
   class Driver
-    attr_reader :units, :results, :crashes, :farewells, :receivers
+    attr_reader :units, :results, :crashes, :farewells, :receivers, :threads
 
     def initialize(units, &work)
       @units = units
@@ -16,12 +17,18 @@ module PoolFixtures
       @results = {}
       @crashes = {}
       @farewells = []
+      @threads = Thread::Queue.new
     end
 
     def id(unit) = unit.to_s
     def weight(_unit) = 1
     def exclusive?(unit) = unit == :alone
-    def boot(id) = Thread.current.thread_variable_set(:pool_test_slot, id)
+
+    def boot(id)
+      @threads << Thread.current
+      Thread.current.thread_variable_set(:pool_test_slot, id)
+    end
+
     def call(unit) = @work.call(unit)
     def shutdown = [FastRspec::Runner.worker_id, Thread.current.thread_variable_get(:pool_test_slot)]
     def finished(payload, _worker) = @farewells << payload
@@ -49,14 +56,26 @@ module PoolFixtures
     list
   end
 
+  # Two, but only once a unit runs, maybe in another process: before the pool has its handler
+  # they would end the test run.
+  def signals_once_running(driver)
+    running, started_unit = IO.pipe
+    announce = Module.new { define_method(:call) { |unit| started_unit.syswrite('.') && super(unit) } }
+    driver.singleton_class.prepend(announce)
+    Thread.new do
+      running.readpartial(1)
+      2.times { sleep(0.4) && Process.kill('INT', Process.pid) }
+    end
+  end
+
   def interrupted_twice(pool, driver)
-    signals = Thread.new { 2.times { sleep(0.4) && Process.kill('INT', Process.pid) } }
-    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    signals = signals_once_running(driver)
 
-    assert_raised(Interrupt) { run_pool(pool, driver) }
+    assert_raised(Interrupt) { Timeout.timeout(10) { run_pool(pool, driver) } }
     signals.join
+    workers = Array.new(driver.threads.size) { driver.threads.pop } - [Thread.current]
 
-    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 10
+    assert_equal [], workers.select(&:alive?)
   end
 
   def assert_raised(error)
