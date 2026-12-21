@@ -20,7 +20,7 @@ class ConfigurationTest < Bootstrap::Test
   def test_batteries_can_be_disabled_from_the_environment
     config = configuration('FAST_RSPEC_DISABLE' => 'vcr, capybara')
 
-    assert_equal [true, true, false], (%i[vcr capybara faker].map { |name| config.disabled?(name) })
+    assert_equal([true, true, false], %i[vcr capybara faker].map { |name| config.disabled?(name) })
   end
 
   private
