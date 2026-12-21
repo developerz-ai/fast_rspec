@@ -23,10 +23,12 @@ module FastRspec
 
       def read_index = @io.read(HEADER)&.unpack1('N')
 
-      def send_message(message)
-        body = Marshal.dump(message)
-        write([body.bytesize].pack('N'), body)
-      end
+      def send_message(message) = send_encoded(encode(message))
+
+      # Apart from sending because it runs user code (`marshal_dump`), which may raise anything.
+      def encode(message) = Marshal.dump(message)
+
+      def send_encoded(body) = write([body.bytesize].pack('N'), body)
 
       # nil when the peer is gone, whether between frames or in the middle of one.
       def read_message
@@ -35,8 +37,7 @@ module FastRspec
 
         size = header.unpack1('N')
         body = @io.read(size)
-        # The peer is our own worker process, not an untrusted source.
-        Marshal.load(body) if body&.bytesize == size # rubocop:disable Security/MarshalLoad
+        decode(body) if body&.bytesize == size
       rescue Errno::ECONNRESET
         nil
       end
@@ -44,6 +45,14 @@ module FastRspec
       def close = @io.close
 
       private
+
+      # The peer is our own worker process, not an untrusted source. It may know classes the
+      # parent does not: a test can define one.
+      def decode(body)
+        Marshal.load(body) # rubocop:disable Security/MarshalLoad
+      rescue StandardError => e
+        [:lost, "result could not be read by the parent process: #{e.message}"]
+      end
 
       def write(*)
         @io.write(*)

@@ -93,7 +93,10 @@ module FastRspec
         dispatch(slot)
       end
 
+      # Without a unit it was the farewell that got lost; the worker's exit is reported next.
       def lose(slot, reason)
+        return unless slot.current
+
         @driver.crashed(@driver.units[slot.current], reason, slot)
         dispatch(slot)
       end

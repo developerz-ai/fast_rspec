@@ -1,0 +1,128 @@
+# frozen_string_literal: true
+
+require_relative 'support/pools'
+
+# What only separate processes can do: die, lose a result, or be started again.
+class ForkPoolTest < Bootstrap::Test
+  include PoolFixtures
+
+  class Undumpable
+    def marshal_dump = raise('cannot dump')
+  end
+
+  def test_crashed_unit_is_tried_twice_then_reported
+    skip unless FORK
+
+    with_attempts do |attempt|
+      driver = fork_run([1, 2, 3]) do |n|
+        next n unless n == 2
+
+        attempt.call
+        exit!(9)
+      end
+
+      assert_equal({ 1 => 1, 3 => 3 }, driver.results.sort.to_h)
+      assert_includes driver.crashes.fetch(2), 'exit 9'
+      assert_equal 2, attempt.call - 1
+    end
+  end
+
+  def test_crashed_unit_that_succeeds_on_retry_is_a_result
+    skip unless FORK
+
+    driver = run_with_one_crash
+
+    assert_equal [{ 1 => 1, 2 => 2 }, {}], [driver.results.sort.to_h, driver.crashes]
+  end
+
+  # The orphan inherits the worker's socket, so its death never shows as end-of-file, while the
+  # other worker keeps the parent busy.
+  def test_a_dead_worker_is_noticed_while_its_child_holds_the_socket
+    skip unless FORK
+
+    driver = Driver.new([2, *3..300]) do |n|
+      next sleep(0.01) unless n == 2
+
+      fork { sleep 20 }
+      exit!(3)
+    end
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    run_pool(FastRspec::Runner::ForkPool.new(2), driver)
+
+    assert_equal [2], driver.crashes.keys
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 10
+  end
+
+  def test_a_worker_that_dies_shutting_down_fails_the_run
+    skip unless FORK
+
+    driver = Driver.new([1, 2]) { |n| n }
+    def driver.shutdown = exit!(4)
+    run_pool(FastRspec::Runner::ForkPool.new(2), driver)
+
+    assert_includes driver.crashes.fetch(nil), 'while shutting down'
+  end
+
+  def test_a_second_interrupt_stops_at_once
+    skip unless FORK
+
+    interrupted_twice(FastRspec::Runner::ForkPool.new(2), Driver.new([1, 2]) { sleep 30 })
+  end
+
+  def test_each_fork_hook_runs_for_replacements_too
+    skip unless FORK
+
+    forks = 0
+    FastRspec::Runner::Hooks.on(:each_fork, :test) { forks += 1 }
+    run_with_one_crash
+    FastRspec::Runner::Hooks.off(:each_fork, :test)
+
+    assert_equal 3, forks
+  end
+
+  def test_unmarshalable_payload_is_reported_not_swallowed
+    skip unless FORK
+
+    driver = run_pool(FastRspec::Runner::ForkPool.new(2), Driver.new([1, 2]) { |n| n == 1 ? proc {} : n })
+
+    assert_includes driver.crashes.fetch(1), 'could not be sent'
+  end
+
+  # `marshal_dump` runs after the unit did, so its failure must not run the unit again.
+  def test_a_payload_that_fails_to_serialise_is_not_run_again
+    skip unless FORK
+
+    with_attempts do |attempt|
+      driver = fork_run([1, 2]) { |n| n == 2 ? attempt.call && Undumpable.new : n }
+
+      assert_includes driver.crashes.fetch(2), 'cannot dump'
+      assert_equal 1, attempt.call - 1
+    end
+  end
+
+  def test_a_payload_of_a_class_only_the_worker_knows_loses_that_unit_only
+    skip unless FORK
+
+    driver = fork_run([1, 2, 3]) { |n| n == 2 ? Object.const_set(:WorkerOnly, Struct.new(:a)).new(1) : n }
+
+    assert_includes driver.crashes.fetch(2), 'could not be read'
+    assert_equal [1, 3], driver.results.keys.sort
+  end
+
+  def test_workers_do_not_wait_for_keyboard_input
+    skip unless FORK
+
+    assert_equal [nil], fork_run([1, 2]) { $stdin.gets }.results.values.uniq
+  end
+
+  def test_workers_get_parallel_tests_env_numbers
+    skip unless FORK
+
+    driver = run_pool(FastRspec::Runner::ForkPool.new(2), Driver.new((1..40).to_a) do
+      sleep 0.002
+      ENV.fetch('TEST_ENV_NUMBER')
+    end)
+
+    assert_equal ['', '2'], driver.results.values.uniq.sort
+  end
+end

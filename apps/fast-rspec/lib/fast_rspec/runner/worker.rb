@@ -47,11 +47,13 @@ module FastRspec
         answer(payload, Process.clock_gettime(Process::CLOCK_MONOTONIC) - started)
       end
 
-      # Marshal refuses some payloads; the message is built before any byte is written.
+      # The unit has run: whatever goes wrong now loses its result, and must not run it again.
       def answer(payload, seconds)
-        @wire.send_message([:done, payload, seconds])
-      rescue TypeError => e
+        message = @wire.encode([:done, payload, seconds])
+      rescue Exception => e # rubocop:disable Lint/RescueException -- a payload's own marshal_dump
         @wire.send_message([:lost, "result could not be sent to the parent process: #{e.message}"])
+      else
+        @wire.send_encoded(message)
       end
 
       def shutdown

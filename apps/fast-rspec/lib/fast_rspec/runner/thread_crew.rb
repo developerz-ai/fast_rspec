@@ -9,6 +9,10 @@ module FastRspec
     # own doing.
     class ThreadCrew
       Slot = Struct.new(:id, :history, :inbox, :current, :thread)
+
+      # How long a thread that was told to die gets for its `ensure` blocks.
+      LAST_SECONDS = 2
+
       Failure = Struct.new(:error) do
         def to_s = error ? "#{error.class}: #{error.message}" : 'its thread was ended'
       end
@@ -56,14 +60,29 @@ module FastRspec
       # Whoever is still here when the run ends early: let them finish, unless told twice to stop.
       def dismiss
         threads = @slots.map(&:thread)
-        aborted? ? threads.each(&:kill) : @slots.each { |slot| slot.inbox << nil }
+        return put_down(threads) if aborted?
+
+        @slots.each { |slot| slot.inbox << nil }
         threads.each(&:join)
+      rescue Interrupt
+        put_down(threads)
+        raise
+      end
+
+      def put_down(threads)
+        threads.each(&:kill)
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + LAST_SECONDS
+        threads.each { |thread| thread.join([deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0].max) }
       end
 
       def start(id)
         slot = Slot.new(id, [], Thread::Queue.new)
-        slot.thread = Thread.new { work(slot) }
-        slot.thread.report_on_exception = false # failures travel as events
+        slot.thread = Thread.new do
+          work(slot)
+        rescue Exception # rubocop:disable Lint/RescueException
+          # Failures travel as events. What is left is an `ensure` that raised while the thread was
+          # being killed, which must not reach `join` and take the interrupt's place.
+        end
         @slots << slot
       end
 
@@ -183,11 +202,13 @@ module FastRspec
       end
 
       # The calling thread is a worker only while it does a worker's job, not in driver callbacks.
+      # Nothing else runs then, so the whole process is: a server thread the unit starts belongs
+      # to this worker too.
       def as_worker(slot)
-        Runner.enter_worker(slot.id, thread: true)
+        Runner.enter_worker(slot.id)
         yield
       ensure
-        Runner.enter_worker(nil, thread: true)
+        Runner.enter_worker(nil)
       end
     end
   end

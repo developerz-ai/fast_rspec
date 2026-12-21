@@ -1,0 +1,143 @@
+# frozen_string_literal: true
+
+require_relative 'support/pools'
+
+class ThreadPoolTest < Bootstrap::Test
+  include PoolFixtures
+
+  def test_threads_boot_run_and_shut_down_on_their_own_thread
+    driver = Driver.new([:alone, *1..20]) { Thread.current.thread_variable_get(:pool_test_slot) }
+    run_pool(FastRspec::Runner::ThreadPool.new(3), driver)
+
+    assert_equal [true], driver.farewells.map { |worker, slot| worker == slot }.uniq
+    refute_nil driver.results[:alone]
+    assert_nil FastRspec::Runner.worker_id
+  end
+
+  def test_threads_deliver_results_on_the_calling_thread
+    driver = run_pool(FastRspec::Runner::ThreadPool.new(3), Driver.new([:alone, *1..20]) { |n| n })
+
+    assert_equal [Thread.current], driver.receivers.uniq
+  end
+
+  def test_a_unit_that_ends_its_thread_is_reported_and_the_rest_still_run
+    driver = Driver.new((1..10).to_a) do |n|
+      { 3 => -> { Thread.exit }, 4 => -> { raise 'boom' } }.fetch(n, lambda {
+        n
+      }).call
+    end
+    run_pool(FastRspec::Runner::ThreadPool.new(2), driver)
+
+    assert_equal [3, 4], driver.crashes.keys.sort
+    assert_includes driver.crashes[4], 'boom'
+    assert_equal 8, driver.results.size
+  end
+
+  def test_exit_and_errors_in_a_unit_cost_that_unit_only
+    actions = { 2 => -> { exit }, 3 => -> { raise 'boom' } }
+    [false, true].each do |alone|
+      driver = Driver.new([1, 2, 3, 4]) { |n| actions.fetch(n, -> { n }).call }
+      driver.define_singleton_method(:exclusive?) { |_unit| alone }
+      run_pool(FastRspec::Runner::ThreadPool.new(2), driver)
+
+      assert_equal([[1, 4], [2, 3]], [driver.results, driver.crashes].map { |units| units.keys.sort })
+    end
+  end
+
+  def test_every_booted_thread_gets_its_exit_hook_even_when_the_run_blows_up
+    booted = Thread::Queue.new
+    left = Thread::Queue.new
+    FastRspec::Runner::Hooks.on(:worker_boot, :test) { |id| booted << id }
+    FastRspec::Runner::Hooks.on(:worker_exit, :test) { |id| left << id }
+    driver = Driver.new((1..9).to_a) { |n| n == 5 ? Thread.exit : n }
+    driver.define_singleton_method(:result) { |unit, *| raise 'reporter bug' if unit == 7 }
+
+    assert_raised(RuntimeError) { run_pool(FastRspec::Runner::ThreadPool.new(3), driver) }
+    assert_equal booted.size, left.size
+  ensure
+    %i[worker_boot worker_exit].each { |event| FastRspec::Runner::Hooks.off(event, :test) }
+  end
+
+  def test_a_thread_that_exits_while_booting_or_shutting_down_does_not_hang_the_run
+    booting = Driver.new([1, 2]) { |n| n }
+    booting.define_singleton_method(:boot) { |_id| Thread.exit }
+    leaving = Driver.new([1, 2]) { |n| n }
+    leaving.define_singleton_method(:shutdown) { Thread.exit }
+
+    assert_raised(FastRspec::Runner::BootError) { run_pool(FastRspec::Runner::ThreadPool.new(2), booting) }
+    assert_includes run_pool(FastRspec::Runner::ThreadPool.new(2), leaving).crashes.fetch(nil), 'while shutting down'
+  end
+
+  def test_a_thread_pool_can_be_reused_after_a_failed_boot
+    pool = FastRspec::Runner::ThreadPool.new(2)
+    broken = Driver.new([1, 2]) { |n| n }
+    broken.define_singleton_method(:boot) { |_id| raise 'no database' }
+
+    assert_raised(FastRspec::Runner::BootError) { run_pool(pool, broken) }
+    assert_equal 2, run_pool(pool, Driver.new([1, 2]) { |n| n }).results.size
+  end
+
+  def test_driver_callbacks_are_not_inside_a_worker
+    ids = []
+    driver = Driver.new([:alone, 1, 2]) { |n| n }
+    %i[finished result].each { |name| driver.define_singleton_method(name) { |*| (ids << FastRspec::Runner.worker_id) && nil } }
+    run_pool(FastRspec::Runner::ThreadPool.new(2), driver)
+
+    assert_equal [nil], ids.uniq
+    assert_operator ids.size, :>=, 4
+  end
+
+  def test_exclusive_units_run_alone_on_the_calling_thread
+    running = Thread::Queue.new
+    driver = Driver.new([:alone, *1..20]) do |unit|
+      running << unit
+      sleep 0.002
+      seen = running.size
+      running.pop
+      [seen, Thread.current == Thread.main] if unit == :alone
+    end
+    run_pool(FastRspec::Runner::ThreadPool.new(4), driver)
+
+    assert_equal [1, true], driver.results[:alone]
+  end
+
+  # Neither blocked units nor a blocking shutdown may keep the run, or a thread, alive.
+  def test_a_second_interrupt_stops_threads_at_once
+    [1, :alone].each do |unit|
+      driver = Driver.new([unit]) { sleep 30 }
+      driver.define_singleton_method(:shutdown) { sleep 30 }
+      before = Thread.list.size
+      interrupted_twice(FastRspec::Runner::ThreadPool.new(2), driver)
+
+      assert_equal [before, {}], [Thread.list.size, driver.crashes]
+    end
+  end
+
+  def test_an_interrupt_survives_threads_that_raise_while_being_killed
+    driver = Driver.new([1, 2]) do
+      sleep 30
+    ensure
+      raise 'cleanup failed'
+    end
+    before = Thread.list.size
+    interrupted_twice(FastRspec::Runner::ThreadPool.new(2), driver)
+
+    assert_equal before, Thread.list.size
+  end
+
+  # The callback's error starts the wind-down; the sibling is still busy when Ctrl-C arrives.
+  def test_an_interrupt_during_the_wind_down_still_stops_the_threads
+    driver = Driver.new([1, 2]) { |n| n == 1 || sleep(30) }
+    driver.define_singleton_method(:result) { |*| raise 'reporter bug' }
+    before = Thread.list.size
+    interrupted_twice(FastRspec::Runner::ThreadPool.new(2), driver)
+
+    assert_equal before, Thread.list.size
+  end
+
+  def test_helper_threads_of_an_exclusive_unit_belong_to_its_worker
+    driver = Driver.new([:alone]) { Thread.new { FastRspec::Runner.worker_id }.value }
+
+    assert_equal({ alone: 0 }, run_pool(FastRspec::Runner::ThreadPool.new(2), driver).results)
+  end
+end

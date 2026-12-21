@@ -13,7 +13,7 @@ module FastRspec
       end
 
       def run(driver, scheduler)
-        Hooks.run(:before_fork)
+        Hooks.run(:before_fork, size)
         # Compacts and promotes the loaded app so workers keep sharing its pages (Ruby 3.3+).
         Process.warmup if Process.respond_to?(:warmup)
         @parents = []
@@ -37,6 +37,7 @@ module FastRspec
 
       def child_main(id, driver, socket)
         trap('INT', 'IGNORE') # Ctrl-C reaches the whole group; the parent decides
+        $stdin.reopen(File::NULL) # several workers cannot share a prompt, and would wait forever
         @parents.each(&:close)
         Worker.new(id, driver, Wire.new(socket)).run
         [$stdout, $stderr].each(&:flush)
