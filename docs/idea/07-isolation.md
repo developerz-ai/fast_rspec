@@ -19,7 +19,7 @@ Template DB is rebuilt only when `db/schema.rb` / `structure.sql` / migrations d
 ## ⚠️ Thread pool reality (from [`../target/db-matchers-system-coverage.md`](../target/db-matchers-system-coverage.md), [`../target/rspec.md`](../target/rspec.md))
 - Rails `pin_connection!` pins ONE connection per pool; DatabaseCleaner's transaction `clean` rolls back every pinned connection → threads sharing a pool clobber each other. Ecto-style shared sandbox does **not** map 1:1. Need a connection handler + DB per thread, and Capybara server threads routed to their owner's DB.
 - rspec-mocks, `stub_const`, `allow_any_instance_of`, `$stdout` swaps, Sidekiq fake queues, Warden `login_as` are process-global → unsafe across threads.
-- Policy: thread pool only when the suite passes a safety probe; otherwise **spawn pool** (`FAST_RSPEC_POOL=spawn`: N preloaded processes via `Process.spawn`, works on JRuby/Truffle/Windows). Documented in [parity-divergences.md](parity-divergences.md) if it ever differs.
+- Policy (2026-12-21): threads are the pool on JRuby/TruffleRuby. Our own frontends keep mocks per thread; units a frontend marks `exclusive?` (they touch process-global state) run alone after the rest. Documented in [parity-divergences.md](parity-divergences.md) if it ever differs.
 
 ## Template DB gotchas
 - PG refuses `CREATE DATABASE … TEMPLATE` while anyone is connected to the template → parent disconnects first.

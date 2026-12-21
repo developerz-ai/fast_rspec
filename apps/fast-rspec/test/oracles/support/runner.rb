@@ -122,29 +122,18 @@ module Oracles
     end
 
     def await(pid, timeout)
-      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
-      loop do
-        _pid, status = Process.waitpid2(pid, Process::WNOHANG)
-        return status if status
+      waiter = Process.detach(pid)
+      return waiter.value if waiter.join(timeout)
 
-        if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
-          kill_group(pid)
-          return :timeout
-        end
-        sleep(0.2)
-      end
+      kill_group(pid)
+      waiter.join
+      :timeout
     end
 
     def kill_group(pid)
       Process.kill('KILL', -pid)
-    rescue Errno::ESRCH, Errno::ECHILD
-      nil
-    ensure
-      begin
-        Process.waitpid2(pid)
-      rescue Errno::ECHILD
-        nil
-      end
+    rescue Errno::ESRCH
+      nil # it finished between the deadline and the kill
     end
 
     # Captures a subprocess; returns [success?, combined stdout+stderr, stripped].

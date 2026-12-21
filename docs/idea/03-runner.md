@@ -13,16 +13,16 @@ All cores by default. Same playbook as Puma's `preload_app!` + `fork_worker`:
 |---|---|
 | Ractors | ❌ v1 — user code, ActiveRecord, globals and mutable constants aren't Ractor-shareable; 🔬 later for the pure engine (scheduler, result encoding) |
 | Threads (CRuby) | ❌ GVL serializes Ruby; fine only for IO-bound suites |
-| Spawn N processes (parallel_tests) | ❌ pays boot N times; kept only as `FAST_RSPEC_POOL=spawn` fallback |
-| Threads (JRuby/TruffleRuby) | ✅ no GVL — real parallelism; per-thread isolation ([07-isolation.md](07-isolation.md)) |
+| Spawn N processes (parallel_tests) | ❌ pays boot N times (decided 2026-12-21: dropped, engines without fork use threads) |
+| Threads (JRuby/TruffleRuby) | ✅ no GVL — real parallelism, one warm JIT for every worker; units touching process-global state run alone after the rest; per-thread isolation ([07-isolation.md](07-isolation.md)) |
 
 ## Flow
 1. **Discover** files (from args, `.rspec`, `test/**/*_test.rb`). No loading yet beyond the helper.
 2. **Preload** helper + app once in the parent (bootsnap honored).
-3. **Plan** units: files by default; split slow files into example/test-method units when one file > `total/N`.
-4. **Order** longest-first from the runtime log `tmp/fast_rspec/runtime.log` (unknown files: by size). Seeded shuffle within equal buckets when `--order rand`.
-5. **Fork/spawn** N workers; each pulls the next unit (work-stealing → no idle tail).
-6. **Stream** results back (one message per unit, compact binary/Marshal; C ext for encode/decode on CRuby).
+3. **Plan** units: the frontend's driver names them (top-level example group, test class) and splits an outsized one.
+4. **Order** longest-first from the runtime log `tmp/fast_rspec/runtime.log` (unknown units: by weight, scaled to the known ones; no `tmp/` in the project → no log). Equal costs keep the driver's seeded order.
+5. **Fork** N workers (threads without fork); each pulls the next unit (work-stealing → no idle tail).
+6. **Stream** results back (one length-prefixed Marshal message per unit).
 7. **Report** in the parent through upstream's reporter/formatters, de-interleaved.
 8. **Persist** runtime log, `--only-failures` status file, merged coverage.
 
@@ -30,8 +30,8 @@ All cores by default. Same playbook as Puma's `preload_app!` + `fork_worker`:
 | Knob | Default | Override |
 |---|---|---|
 | workers | `Etc.nprocessors` | `-n N`, `FAST_RSPEC_WORKERS` |
-| pool | fork (CRuby), thread (JRuby/Truffle) | `FAST_RSPEC_POOL=fork\|thread\|spawn` |
-| small suite | run serial when units < 2×N or est. < 1s (no fork tax) | `--parallel` forces |
+| pool | fork (CRuby), thread (JRuby/Truffle) | `FAST_RSPEC_POOL=fork\|thread` |
+| small suite | run serial when the runtime log says the whole suite takes < 0.5 s (no fork tax) | asking for a worker count (`-n`, `FAST_RSPEC_WORKERS`) forces |
 | fail fast | honored across workers (broadcast stop) | `--fail-fast` |
 
 ## Must-haves

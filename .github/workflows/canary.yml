@@ -1,6 +1,7 @@
 name: Canary
 
-# Monthly look ahead: Ruby head. Not part of CI OK, so an upstream break never blocks a PR.
+# Monthly look ahead: Ruby head, and the released Rubies a pull request skips.
+# Not part of CI OK, so an upstream break never blocks a PR.
 # The developerz.ai `improve` checkup (.dz/schedules/improve.md) reads the latest run and fixes it.
 # Add Rails edge + rspec/minitest main once the demo apps land (docs/idea/11-roadmap.md).
 on:
@@ -19,13 +20,17 @@ defaults:
     working-directory: apps/fast-rspec
 
 jobs:
-  ruby-head:
-    name: Ruby head
+  rubies:
+    name: Ruby ${{ matrix.ruby }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: [head, '3.3', '3.4']
     steps:
       - uses: actions/checkout@v7
       - uses: ruby/setup-ruby@v1
-        with: { ruby-version: head, bundler-cache: true }
+        with: { ruby-version: '${{ matrix.ruby }}', bundler-cache: true }
       - run: bundle exec rake compile test
       - run: bundle exec rake smoke

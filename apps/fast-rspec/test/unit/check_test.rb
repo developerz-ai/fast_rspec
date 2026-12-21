@@ -1,124 +1,112 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require 'fileutils'
 require 'open3'
 require 'tmpdir'
 
+# bin/check against stubbed tools: which stages run, and that no failure is lost.
 class CheckTest < Bootstrap::Test
-  SCRIPT = File.expand_path('../../../../bin/check', __dir__).freeze
-  DEFAULT_COMMANDS = [
-    'exec rubocop|',
-    'exec rake compile|',
-    'exec rake test|',
-    'exec rake test|1',
-    'exec rake smoke|'
-  ].freeze
-  FULL_COMMANDS = (DEFAULT_COMMANDS + ['exec rake test:oracles|', 'exec rake test:apps|']).freeze
-  PORTABLE_COMMANDS = ['exec rubocop|', 'exec rake test|', 'exec rake smoke|'].freeze
-  BUNDLE_STUB = <<~'SH'
-    #!/bin/sh
-    command="$*|${FAST_RSPEC_DISABLE_EXT-}"
-    printf '%s\n' "$command" >> "$CHECK_LOG"
-    [ "$command" != "$CHECK_FAIL" ]
-  SH
-  RUBY_STUB = <<~SH
-    #!/bin/sh
-    [ "$#" -eq 2 ] && [ "$1" = '-e' ] && [ "$2" = 'print RUBY_ENGINE' ] || exit 64
-    printf '%s' "$CHECK_ENGINE"
+  BIN = File.expand_path('../../../../bin', __dir__).freeze
+  LINT = ['exec rubocop --parallel|', 'public-tree'].freeze
+  FAST = [*LINT, 'exec rake test|'].freeze
+  CODE = [*FAST, 'exec rake compile|', 'exec rake test|1', 'exec rake smoke|'].freeze
+  PORTABLE = [*FAST, 'exec rake smoke|'].freeze
+  EXTRAS = ['exec rake test:oracles|', 'exec rake test:apps|'].freeze
+  STAGE_NAMES = { 'exec rubocop --parallel|' => 'lint', 'public-tree' => 'public-tree',
+                  'exec rake test|' => 'unit', 'exec rake test|1' => 'unit-pure-ruby',
+                  'exec rake compile|' => 'compile', 'exec rake smoke|' => 'smoke',
+                  'exec rake test:oracles|' => 'oracles', 'exec rake test:apps|' => 'apps' }.freeze
+
+  COMPILE_GUARD = <<~SH
+    if [ -n "$CHECK_SLOW_COMPILE" ]; then
+      case "$command" in
+        *compile*) sleep 0.5; touch "$TMPDIR/compiled" ;;
+        *'rake test'* | *smoke*) [ -e "$TMPDIR/compiled" ] || exit 3 ;;
+      esac
+    fi
   SH
 
-  def test_default_runs_all_cruby_gates_in_order
-    commands, output, status = run_check
-
-    assert_success(commands, output, status, DEFAULT_COMMANDS)
+  def test_code_change_runs_every_required_stage
+    assert_green CODE, run_check
   end
 
-  def test_non_cruby_skips_native_and_redundant_pure_ruby_stages
-    %w[jruby truffleruby].each do |engine|
-      commands, output, status = run_check(engine: engine)
+  def test_docs_only_change_runs_lint_alone
+    assert_green LINT, run_check(code: false)
+  end
 
-      assert_success(commands, output, status, PORTABLE_COMMANDS)
+  def test_fast_is_lint_and_unit_whatever_changed
+    assert_green FAST, run_check('fast', code: false)
+  end
+
+  def test_full_adds_oracles_and_apps_even_without_a_change
+    assert_green CODE + EXTRAS, run_check('full', code: false)
+  end
+
+  def test_other_engines_skip_the_native_stages
+    %w[jruby truffleruby].each { |engine| assert_green PORTABLE, run_check(engine: engine) }
+  end
+
+  # The compile stub is slow and leaves a marker when done; see `fixture`.
+  def test_compile_finishes_before_anything_that_loads_the_extension
+    commands, _output, status = run_check(slow_compile: true)
+
+    assert_equal [CODE.sort, 0], [commands.sort, status.exitstatus]
+  end
+
+  def test_each_failure_is_reported_and_the_other_stages_still_run
+    (CODE + EXTRAS).each do |command|
+      commands, output, status = run_check('full', failure: command)
+
+      assert_equal [(CODE + EXTRAS).sort, 1], [commands.sort, status.exitstatus]
+      assert_includes output, "✗ failed: #{STAGE_NAMES.fetch(command)}\n"
+      assert_includes output, "    output of #{command}"
     end
   end
 
-  def test_fast_is_only_lint_and_unit_on_every_engine
-    %w[ruby jruby truffleruby].each do |engine|
-      commands, output, status = run_check('fast', engine: engine)
+  def test_unknown_mode_is_a_usage_error
+    commands, _output, status = run_check('ful')
 
-      assert_success(commands, output, status, ['exec rubocop|', 'exec rake test|'])
-    end
-  end
-
-  def test_full_adds_oracles_and_apps_after_required_gates
-    commands, output, status = run_check('full')
-
-    assert_success(commands, output, status, FULL_COMMANDS)
-  end
-
-  def test_full_on_non_cruby_keeps_portable_gates_and_extras
-    %w[jruby truffleruby].each do |engine|
-      commands, output, status = run_check('full', engine: engine)
-      expected = PORTABLE_COMMANDS + ['exec rake test:oracles|', 'exec rake test:apps|']
-
-      assert_success(commands, output, status, expected)
-    end
-  end
-
-  def test_each_default_failure_is_reported_without_skipping_later_gates
-    DEFAULT_COMMANDS.each_with_index do |command, index|
-      assert_stage_failure(nil, command, index, DEFAULT_COMMANDS)
-    end
-  end
-
-  def test_each_full_failure_is_reported_without_skipping_later_gates
-    FULL_COMMANDS.each_with_index do |command, index|
-      assert_stage_failure('full', command, index, FULL_COMMANDS)
-    end
+    assert_equal [], commands
+    assert_equal 64, status.exitstatus
   end
 
   private
 
-  def assert_success(commands, output, status, expected)
-    assert_equal expected, commands
+  def assert_green(expected, result)
+    commands, output, status = result
+
+    assert_equal expected.sort, commands.sort
     assert_equal 0, status.exitstatus
     assert_includes output, '✓ all green'
   end
 
-  def assert_stage_failure(mode, command, index, expected)
-    commands, output, status = run_check(mode, failure: command)
-    stages = output.scan(/^==> (.+)$/).flatten
-
-    assert_equal expected, commands
-    assert_equal expected.size, stages.size
-    assert_equal 1, status.exitstatus
-    assert_includes output, "✗ failed: #{stages.fetch(index)}\n"
-  end
-
-  def run_check(mode = nil, engine: 'ruby', failure: '')
-    Dir.mktmpdir('check-test-') do |dir|
-      write_stub(dir, 'bundle', BUNDLE_STUB)
-      write_stub(dir, 'ruby', RUBY_STUB)
-      env = check_environment(dir, engine, failure)
-      output, status = Open3.capture2e(env, 'bash', SCRIPT, *[mode].compact,
-                                       chdir: dir, unsetenv_others: true)
-      [File.readlines(env.fetch('CHECK_LOG'), chomp: true), output, status]
+  def run_check(mode = nil, engine: 'ruby', failure: '', code: true, slow_compile: false)
+    Dir.mktmpdir('check-test-') do |root|
+      fixture(root)
+      log = File.join(root, 'commands.log')
+      env = { 'PATH' => "#{root}/stubs:/usr/bin:/bin", 'HOME' => root, 'TMPDIR' => root, 'CHECK_LOG' => log,
+              'CHECK_ENGINE' => engine, 'CHECK_FAIL' => failure, 'CHECK_CODE' => code.to_s,
+              'CHECK_SLOW_COMPILE' => slow_compile ? '1' : '' }
+      output, status = Open3.capture2e(env, 'bash', "#{root}/bin/check", *mode, chdir: root, unsetenv_others: true)
+      [File.exist?(log) ? File.readlines(log, chomp: true) : [], output, status]
     end
   end
 
-  def check_environment(dir, engine, failure)
-    {
-      'PATH' => "#{dir}:/usr/bin:/bin",
-      'TMPDIR' => dir,
-      'HOME' => dir,
-      'CHECK_LOG' => File.join(dir, 'commands.log'),
-      'CHECK_ENGINE' => engine,
-      'CHECK_FAIL' => failure
-    }
+  def fixture(root)
+    FileUtils.mkdir_p(%w[bin/support stubs apps/fast-rspec].map { |dir| File.join(root, dir) })
+    FileUtils.cp(File.join(BIN, 'check'), File.join(root, 'bin'))
+    FileUtils.cp(File.join(BIN, 'support/env.sh'), File.join(root, 'bin/support'))
+    logged = "echo \"$command\" >> \"$CHECK_LOG\"\necho \"output of $command\"\n[ \"$command\" != \"$CHECK_FAIL\" ]\n"
+    script(root, 'stubs/bundle', "command=\"$*|${FAST_RSPEC_DISABLE_EXT-}\"\n#{COMPILE_GUARD}#{logged}")
+    script(root, 'bin/check-public-tree', "command=public-tree\n#{logged}")
+    script(root, 'stubs/ruby', "printf '%s' \"$CHECK_ENGINE\"\n")
+    script(root, 'bin/changed', "if [ \"${1-}\" = --all ]; then echo code=true; else echo \"code=$CHECK_CODE\"; fi\n")
   end
 
-  def write_stub(dir, name, body)
-    path = File.join(dir, name)
-    File.write(path, body)
+  def script(root, name, body)
+    path = File.join(root, name)
+    File.write(path, "#!/bin/sh\n#{body}")
     File.chmod(0o700, path)
   end
 end

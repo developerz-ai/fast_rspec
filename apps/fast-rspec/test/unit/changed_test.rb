@@ -1,0 +1,103 @@
+# frozen_string_literal: true
+
+require 'test_helper'
+require 'fileutils'
+require 'json'
+require 'open3'
+require 'tmpdir'
+
+# bin/changed decides which checks a change skips, so a wrong answer here is a silent hole in CI.
+class ChangedTest < Bootstrap::Test
+  SCRIPT = File.expand_path('../../../../bin/changed', __dir__).freeze
+  LIB = 'apps/fast-rspec/lib'
+
+  def test_docs_only_change_touches_nothing
+    assert_equal areas(code: false), changed('README.md', 'docs/idea/03-runner.md', 'demo/ruby/README.md')
+  end
+
+  def test_battery_change_runs_its_own_oracle_and_the_demos
+    assert_equal areas(demo: true, oracles: %w[webmock]), changed("#{LIB}/fast_rspec/batteries/webmock/stub.rb")
+    assert_equal areas(demo: true, oracles: %w[factory_bot]), changed("#{LIB}/compat/factory_bot_rails.rb")
+  end
+
+  def test_unusual_file_names_still_count
+    assert_equal 'true', changed("#{LIB}/fast_rspec/caf\u00e9 \"x\".rb").fetch('code')
+  end
+
+  def test_shared_engine_change_runs_both_frontends
+    assert_equal areas(demo: true, oracles: %w[minitest rspec-core]), changed("#{LIB}/fast_rspec/runner/wire.rb")
+  end
+
+  def test_support_change_runs_every_rspec_oracle
+    assert_equal areas(demo: true, oracles: %w[rspec-core rspec-expectations rspec-mocks]),
+                 changed("#{LIB}/fast_rspec/rspec/support/differ.rb")
+  end
+
+  def test_unit_test_and_script_changes_skip_demos_and_oracles
+    assert_equal areas, changed('apps/fast-rspec/test/unit/version_test.rb', 'bin/check')
+  end
+
+  def test_extension_change
+    assert_equal areas(ext: true, demo: true), changed('apps/fast-rspec/ext/fast_rspec/fast_rspec.c')
+  end
+
+  def test_all_and_workflow_change_run_everything
+    every = JSON.parse(run_script('.', '--all').fetch('oracles'))
+
+    assert_equal 10, every.size
+    assert_equal areas(ext: true, demo: true, oracles: every), changed('.github/workflows/ci.yml')
+  end
+
+  def test_a_file_renamed_out_of_the_gem_still_counts
+    in_repository do |root|
+      write(root, "#{LIB}/old.rb", "content\n" * 20)
+      commit(root)
+      FileUtils.mkdir_p(File.join(root, 'attic'))
+      git(root, 'mv', "#{LIB}/old.rb", 'attic/old.txt')
+
+      assert_equal 'true', run_script(root, 'HEAD').fetch('code')
+    end
+  end
+
+  private
+
+  def areas(code: true, ext: false, demo: false, oracles: [])
+    { 'code' => code.to_s, 'ext' => ext.to_s, 'demo' => demo.to_s, 'oracles' => JSON.generate(oracles) }
+  end
+
+  def changed(*paths)
+    in_repository do |root|
+      paths.each { |path| write(root, path, "changed\n") }
+      run_script(root, 'HEAD')
+    end
+  end
+
+  def in_repository
+    Dir.mktmpdir('changed-test-') do |root|
+      git(root, 'init', '--quiet')
+      commit(root)
+      yield root
+    end
+  end
+
+  def write(root, path, content)
+    FileUtils.mkdir_p(File.dirname(File.join(root, path)))
+    File.write(File.join(root, path), content)
+  end
+
+  def commit(root)
+    git(root, 'add', '.')
+    git(root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '--quiet', '--allow-empty', '-m', 'base')
+  end
+
+  # The script works on the repository it sits in, so the fixture gets its own copy.
+  def run_script(root, *)
+    script = root == '.' ? SCRIPT : File.join(root, '.git', 'changed').tap { |copy| FileUtils.cp(SCRIPT, copy) }
+    output, status = Open3.capture2e('bash', script, *)
+
+    assert_predicate status, :success?, output
+    output.lines(chomp: true).to_h { |line| line.split('=', 2) }
+  end
+
+  def git(root, *) = system('git', '-C', root, *, exception: true)
+end

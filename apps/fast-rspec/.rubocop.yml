@@ -15,8 +15,24 @@ AllCops:
 Style/Documentation:
   Enabled: false
 
+# Frontends and batteries implement upstream's API, whose classes and dispatch methods are
+# wider than RuboCop's defaults; these limits still catch a method doing two jobs.
+Metrics/MethodLength: { Max: 20 }
+Metrics/ClassLength: { Max: 250 }
+Metrics/ModuleLength: { Max: 250 }
+Metrics/AbcSize: { Max: 25 }
+Metrics/CyclomaticComplexity: { Max: 10 }
+Metrics/PerceivedComplexity: { Max: 10 }
+Metrics/ParameterLists: { Max: 6 }
+
 Metrics/BlockLength:
-  Exclude: ['*.gemspec', 'Rakefile']
+  Exclude: ['*.gemspec', 'Rakefile', 'test/**/*']
+
+# Upstream's public names (`is_expected`, `have_been_made`, `must_be_nil`, …) are not ours to choose.
+Naming/PredicatePrefix:
+  Enabled: false
+Naming/PredicateMethod:
+  Enabled: false
 
 # The bootstrap harness is not Minitest; its assertion helpers are primitives.
 Minitest:

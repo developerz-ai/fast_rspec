@@ -9,6 +9,7 @@ module FastRspec
   autoload :Configuration, 'fast_rspec/configuration'
   autoload :Detect,        'fast_rspec/detect'
   autoload :Render,        'fast_rspec/render'
+  autoload :Runner,        'fast_rspec/runner'
 
   class << self
     def configuration

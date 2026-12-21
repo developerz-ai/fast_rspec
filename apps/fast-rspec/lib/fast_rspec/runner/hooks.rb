@@ -1,0 +1,30 @@
+# frozen_string_literal: true
+
+module FastRspec
+  module Runner
+    # Process lifecycle hooks. Isolation, batteries and wiring register here so the pools
+    # never learn what a database or a browser is.
+    #
+    #   before_fork   in the parent, once, before the first worker: prepare and warm things up;
+    #                 gets the number of workers
+    #   each_fork     in the parent, right before every fork, replacements for dead workers
+    #                 included: close sockets a child must not share
+    #   worker_boot   in the worker, before its first unit; gets the worker id
+    #   worker_exit   in the worker, after its last unit; gets the worker id
+    module Hooks
+      EVENTS = %i[before_fork each_fork worker_boot worker_exit].freeze
+      @hooks = EVENTS.to_h { |event| [event, {}] }
+
+      class << self
+        # `key` makes registration idempotent: the same key replaces its earlier hook.
+        def on(event, key, &block)
+          @hooks.fetch(event)[key] = block
+        end
+
+        def off(event, key) = @hooks.fetch(event).delete(key)
+
+        def run(event, *) = @hooks.fetch(event).each_value { |hook| hook.call(*) }
+      end
+    end
+  end
+end

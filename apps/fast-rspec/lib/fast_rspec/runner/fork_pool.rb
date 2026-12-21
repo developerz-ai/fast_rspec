@@ -1,0 +1,53 @@
+# frozen_string_literal: true
+
+require 'socket'
+
+module FastRspec
+  module Runner
+    # CRuby's pool: everything is loaded once in the parent and shared copy-on-write.
+    class ForkPool
+      attr_reader :size
+
+      def initialize(size)
+        @size = size
+      end
+
+      def run(driver, scheduler)
+        Hooks.run(:before_fork, size)
+        # Compacts and promotes the loaded app so workers keep sharing its pages (Ruby 3.3+).
+        Process.warmup if Process.respond_to?(:warmup)
+        @parents = []
+        Supervisor.new(size, driver, scheduler) { |id| start(id, driver) }.run
+      end
+
+      private
+
+      # A child that kept a sibling's socket would hide that sibling's death from the parent, so
+      # each child closes the parent ends that are open when it is forked.
+      def start(id, driver)
+        parent, child = UNIXSocket.pair
+        @parents.reject!(&:closed?)
+        @parents << parent
+        Hooks.run(:each_fork)
+        [$stdout, $stderr].each(&:flush)
+        pid = Process.fork { child_main(id, driver, child) }
+        child.close
+        [pid, Wire.new(parent)]
+      end
+
+      def child_main(id, driver, socket)
+        trap('INT', 'IGNORE') # Ctrl-C reaches the whole group; the parent decides
+        # Several workers cannot share a prompt and would wait forever. A file or pipe stays.
+        $stdin.reopen(File::NULL) if $stdin.tty?
+        @parents.each(&:close)
+        Worker.new(id, driver, Wire.new(socket)).run
+        [$stdout, $stderr].each(&:flush)
+      rescue Exception => e # rubocop:disable Lint/RescueException -- `exit!` below would lose it
+        warn e.full_message
+      ensure
+        # The parent's at_exit handlers (its reporter among them) are not ours to run.
+        exit!(e ? 1 : 0)
+      end
+    end
+  end
+end

@@ -129,25 +129,40 @@ fi
 mapfile -d '' files < <(git -C "$repo_root" ls-files -z)
 # A here-string, not a pipe: under pipefail an early \`grep -q\` match would SIGPIPE a long listing.
 grep -qxF "$self" <<< "$(printf '%s\n' "${files[@]}")" || { echo 'check-public-tree: the scan does not see this file, so its root is wrong' >&2; exit 1; }
-read=0
+read=$(git -C "$repo_root" grep -zlI -e '' | tr -dc '\0' | wc -c | tr -d ' ')
 failures=0
-for path in "${files[@]}"; do
-    full=$repo_root/$path
-    [[ -f $full ]] || continue
-    grep -qI . "$full" 2>/dev/null || continue
-    read=$((read + 1))
+report() { # report <path> <text> <suffix>
+    local rule
     while IFS= read -r rule; do
         [[ -z $rule ]] && continue
-        printf '%s: %s\n' "$path" "$rule" >&2
+        printf '%s: %s%s\n' "$1" "$rule" "$3" >&2
         failures=$((failures + 1))
-    done < <(violations "$(cat "$full")" "$words_file")
-    # The path is published too: a file named after a private word or repository is a finding.
-    while IFS= read -r rule; do
-        [[ -z $rule ]] && continue
-        printf '%s: %s (in the path)\n' "$path" "$rule" >&2
-        failures=$((failures + 1))
-    done < <(violations "$path" "$words_file")
+    done < <(violations "$2" "$words_file")
+}
+# One `git grep` picks the files that could break a rule (a superset of every rule's own pattern);
+# only those get the exact per-file check, which costs a dozen processes each.
+candidate_re="developerz|${setup_re}|(infrastructure|${p1}) ?#[0-9]|/(home|Users)/"
+candidates() {
+    git -C "$repo_root" grep -zlIiE -e "$candidate_re" || [[ $? -eq 1 ]]
+    [[ ! -s $words_file ]] || git -C "$repo_root" grep -zlIiF -f "$words_file" || [[ $? -eq 1 ]]
+}
+# NUL-separated: git quotes an unusual file name otherwise, and the quoted name opens nothing.
+candidate_list=$(mktemp "${TMPDIR:-/tmp}/public-tree.XXXXXXXX")
+trap 'rm -f -- "$words_file" "$candidate_list"' EXIT
+candidates > "$candidate_list"
+sort -zu -o "$candidate_list" "$candidate_list"
+mapfile -d '' suspects < "$candidate_list"
+for path in "${suspects[@]}"; do
+    # The shell's own error would print the path.
+    { text=$(tr -d '\0' < "$repo_root/$path"); } 2>/dev/null || { echo 'check-public-tree: a candidate file could not be read' >&2; exit 1; }
+    # A path that breaks a rule itself is reported below, by number.
+    [[ -z $(violations "$path" "$words_file") ]] && shown=$path || shown='a file whose path is withheld'
+    report "$shown" "$text" ''
 done
+# The path is published too: a file named after a private word or repository is a finding.
+if [[ -n $(violations "$(printf '%s\n' "${files[@]}")" "$words_file") ]]; then
+    for i in "${!files[@]}"; do report "tracked file number $((i + 1)) of git ls-files" "${files[$i]}" ' (in the path)'; done
+fi
 echo "check-public-tree: read $read of ${#files[@]} tracked files, $(wc -l < "$words_file" | tr -d ' ') private words" >&2
 [[ $read -ge $min_tracked ]] || { echo "check-public-tree: read only $read tracked files" >&2; exit 1; }
 [[ $failures -eq 0 ]] || { echo "check-public-tree: $failures finding(s); rule per file, value withheld" >&2; echo "  fix: remove the reference from each file named above, then: bash bin/check-public-tree" >&2; exit 1; }

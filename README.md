@@ -76,7 +76,7 @@ FastRspec.configure { |c| c.batteries.disable :vcr, :capybara }
 | CRuby | boots once, forks N workers (copy-on-write), work-stealing queue, C extension on hot paths | M1, M8 |
 | JRuby / TruffleRuby | a real parallel thread pool (no GVL), using the pure-Ruby implementation | M7 |
 
-`N` defaults to the number of cores. `FAST_RSPEC_WORKERS` and `FAST_RSPEC_POOL` (`fork` or `thread`) are read by the scaffold's configuration today, but there is no runner to act on them yet. Planned: `-n 1` for a serial run, per-worker database, Redis DB, tmp dir and ports, and a one-line reproduction command (seed and the worker's files) on failure.
+`N` defaults to the number of cores. `FAST_RSPEC_WORKERS` and `FAST_RSPEC_POOL` (`fork` or `thread`) already steer the parallel runner (`FastRspec::Runner`); the RSpec and Minitest frontends that hand it a suite are not shipped yet. Planned: `-n 1` for a serial run, per-worker database, Redis DB, tmp dir and ports, and a one-line reproduction command (seed and the worker's files) on failure.
 
 ## Contributing
 
@@ -102,11 +102,11 @@ The gem lives in `apps/fast-rspec/`; the repository root holds the shared toolin
 
 | Command | Stages |
 |---|---|
-| `./bin/check` | RuboCop lint, native compilation on CRuby, unit tests |
+| `./bin/check` | What your change can break, side by side: RuboCop lint and the public-tree guard; with code changes also native compilation on CRuby, unit tests and the package smoke test |
 | `./bin/check fast` | RuboCop lint and unit tests; skips compilation |
-| `./bin/check full` | Default stages, then upstream oracles and demo-app suites |
+| `./bin/check full` | Every stage whatever changed, then upstream oracles and demo-app suites |
 
-There is **no configured static typechecker**. The gate returns nonzero if a stage fails. Full mode is not currently a green acceptance gate: the oracle task deliberately aborts with `test:oracles: not implemented yet — see docs/idea/09-compat-oracles.md`. Demo apps have their own dependencies and dual-stack harness; they are not a root development server.
+There is **no configured static typechecker**. The gate returns nonzero if a stage fails. Demo apps have their own dependencies and dual-stack harness; they are not a root development server.
 
 For a build-plus-install smoke test, use:
 

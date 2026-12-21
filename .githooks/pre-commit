@@ -3,5 +3,5 @@
 # enough that nobody skips it. The tests are `bin/check`, before a PR, and CI.
 # ACTIVATE IT (once, per clone): git config core.hooksPath .githooks
 set -euo pipefail
-cd "$(dirname "$0")/../apps/fast-rspec"
-exec bundle exec rubocop
+. "$(dirname "$0")/../bin/support/env.sh"
+exec bundle exec rubocop --parallel

@@ -95,9 +95,10 @@ planned (`AGENTS.md` § Stack and status, `docs/idea/11-roadmap.md`).
 ## Gates that matter
 
 - `CI OK` in `.github/workflows/ci.yml` is the one required check; it fails unless `Lint /
-  RuboCop` (plus the public-tree guard), `Test / 3.2`, `Test / 3.4`, `Test / jruby`,
-  `Test / truffleruby`, `Package / build + smoke` and `Demo apps / upstream vs fast_rspec`
-  all succeed.
+  RuboCop` (plus the public-tree guard), `Test / 3.2`, `Test / 4.0`, `Test / jruby`,
+  `Test / truffleruby`, `Demo / ruby` and `Demo / rails`
+  all succeed. A test or demo job may be skipped only when `Changes` reports that area
+  untouched (`bin/changed`).
 - The demo job gates on upstream runs only; the fast_rspec stack is expected red until the
   roadmap milestones (comment in `ci.yml`).
 - Serial/parallel parity is proven only by both pasted `FAST_RSPEC_WORKERS=1` and
