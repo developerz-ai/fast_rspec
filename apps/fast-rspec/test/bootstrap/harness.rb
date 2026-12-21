@@ -20,6 +20,14 @@ module Bootstrap
     def assert(cond, msg = 'expected truthy') = cond || raise(Failure, msg)
     def assert_equal(exp, act) = assert(exp == act, "expected #{exp.inspect}, got #{act.inspect}")
     def assert_includes(col, obj) = assert(col.include?(obj), "expected #{col.inspect} to include #{obj.inspect}")
+    def assert_predicate(obj, meth, msg = nil) = assert(obj.public_send(meth), msg || "#{obj.inspect} is not #{meth}")
+
+    def assert_operator(left, oper, right, msg = nil)
+      assert(left.public_send(oper, right), msg || "#{left} #{oper} #{right}")
+    end
+
+    def assert_in_delta(exp, act, delta = 0.001) = assert((exp - act).abs <= delta, "expected #{exp}, got #{act}")
+    def skip(*) = throw(:skip)
     def refute_nil(obj) = assert(!obj.nil?, 'expected non-nil')
   end
 
@@ -36,7 +44,7 @@ module Bootstrap
   end
 
   def self.run_one(klass, meth)
-    klass.new.public_send(meth)
+    catch(:skip) { klass.new.public_send(meth) }
     print '.'
     nil
   rescue StandardError => e

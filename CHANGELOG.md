@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- Parallel runner (`FastRspec::Runner`): fork pool on CRuby, real threads on JRuby/TruffleRuby, longest-first scheduling from a runtime log, one retry for a crashed worker's unit, graceful Ctrl-C. The frontends that use it land next.
+- `FAST_RSPEC_DISABLE=vcr,capybara` turns batteries off from the environment.
+
+### Changed
+
+- `bin/changed` maps changed paths to checks for both CI and `bin/check`, which now runs its stages side by side.
+
 ## [0.1.0] - 2026-11-12
 
 - Project skeleton: gemspec, C ext + pure-Ruby twin stubs, docs/idea design set, docs/target compat specs, agent setup (.claude, .dz maintainer, CI OK gate, release-on-version-bump).

@@ -19,7 +19,7 @@ Canonical guide for AI coding agents working on this repository.
 
 ## Stack and status
 
-**Scaffold exists; the shared engine, replacement frontends, parallel runner and batteries remain planned.** Do not describe the intended replacement stack as already operational.
+**The parallel runner exists (`lib/fast_rspec/runner/`); the frontends that feed it and the batteries are landing milestone by milestone.** Do not describe the intended replacement stack as already operational.
 
 | Area | Current stack / intended contract |
 |---|---|
@@ -28,7 +28,7 @@ Canonical guide for AI coding agents working on this repository.
 | Existing scaffold | Configuration/autoload entrypoint, detection, conditional Railtie, native/pure rendering, bootstrap tests and CLI scaffold |
 | Planned frameworks | Clean RSpec + Minitest implementations on one engine, including `ActiveSupport::TestCase`; Rails 7.1+ |
 | Planned batteries | Rebuild WebMock, Faker, VCR, database_cleaner, SimpleCov, factory_bot; wire upstream shoulda, Capybara/Cuprite, Devise, Sidekiq/Wurk and ActiveJob |
-| Planned platforms | CRuby: preloaded fork pool; JRuby 10+ / TruffleRuby 24+: thread pool; Windows/no fork: threads or spawn (`FAST_RSPEC_POOL=spawn`) |
+| Planned platforms | CRuby: preloaded fork pool; JRuby 10+ / TruffleRuby 24+ and anything without fork: thread pool |
 
 Until a rebuilt battery passes its oracle, it may delegate to an installed upstream gem via the planned `FastRspec::Battery#fallback` API. These are design contracts, not implemented capabilities.
 
@@ -39,10 +39,10 @@ Keep this table aligned with `bin/check` and `apps/fast-rspec/Rakefile`. Unsuppo
 | Task | Command and actual behavior |
 |---|---|
 | Install (fresh clone) | `bin/setup`: build-essential if missing, `mise install` (Ruby from `apps/fast-rspec/.ruby-version`/`mise.toml`), `bundle install`, compile the extension. Then `git config core.hooksPath .githooks` for the rubocop pre-commit hook |
-| Default pre-PR gate | `bin/check`: lint + compile + unit + forced-PureRuby unit + package smoke (~30 s) on your active Ruby |
-| What CI runs | a PR touching code: lint, test on 3.2 and 4.0, package and the demo apps (`bin/check full` runs the demos locally); a docs-only PR: lint only; a push to `main`: everything, on 3.2, 3.4, 4.0, JRuby and TruffleRuby |
-| Fast gate (inner loop) | `bin/check fast`: lint + bootstrap unit tests; skips compilation (~18 s) |
-| Full gate | `bin/check full`: default stages + oracles + demo apps; the oracle stage runs the pinned upstream suites, where skips-with-reason don't gate |
+| Default pre-PR gate | `bin/check`: what your change can break, stages side by side: lint, public-tree guard; when code changed also compile, unit, forced-PureRuby unit and package smoke. A failed stage prints its output |
+| What CI runs | lint always; the unit suite on 3.2, 4.0, JRuby and TruffleRuby plus package smoke when code changed; the demo apps when code they run on changed. `bin/changed` is the one path map, read by CI and `bin/check`. Monthly canary: 3.3, 3.4 and Ruby head |
+| Fast gate (inner loop) | `bin/check fast`: lint + unit tests; skips compilation |
+| Full gate | `bin/check full`: every stage whatever changed, plus oracles and demo apps; the oracle stage runs the pinned upstream suites, where skips-with-reason don't gate |
 | Own suite | `bin/rake test`: plain-Ruby bootstrap harness over fixed `test/unit/**/*_test.rb` glob; not dogfooded Minitest or a parallel runner |
 | Single-file filtering | `TEST=...` is not supported by the current Rake task; it still runs the fixed glob |
 | Lint | `bundle exec rubocop` (in `apps/fast-rspec/`) |
@@ -68,7 +68,7 @@ This heading preserves the `#layout-planned` design-document link. The gem lives
 | Planned | `lib/compat/`, `exe/rspec` | Upstream require paths and CLI. The files already present there are inert placeholders, not an implemented upstream-compat layer: the `lib/compat/` stubs only `require 'fast_rspec'`, `exe/rspec` aborts “runner not implemented yet”, and neither is packaged into the gem. Do not shadow installed frameworks before replacements work |
 | Planned | `lib/fast_rspec/batteries/<name>/` | Upstream constants and `applies?`, `configured_by_user?`, idempotent `install!` |
 | Planned | `lib/fast_rspec/wiring/<name>.rb` | Auto-configuration for upstream integrations not rebuilt |
-| Planned | `lib/fast_rspec/runner/`, `scheduler.rb` | Preload, pool supervision, work stealing, runtime log, longest-first and file-to-example splitting |
+| Implemented | `lib/fast_rspec/runner.rb`, `lib/fast_rspec/runner/` | Driver contract, serial/fork/thread pools, crash retry, lifecycle hooks, runtime log, longest-first scheduling |
 | Planned | `lib/fast_rspec/isolation/`, `reporter/` | Worker DB/Redis/tmp/ports/ENV isolation; ordered output, JSON/JUnit, merged coverage |
 
 ## Conventions

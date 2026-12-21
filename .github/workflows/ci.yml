@@ -1,6 +1,7 @@
 name: CI
 
-# Branch protection only needs to require the final "CI OK" check.
+# Branch protection only needs to require the final "CI OK" check. Every job runs only when
+# bin/changed says the change can break it; bin/check reads the same map locally.
 on:
   push: { branches: [main] }
   pull_request:
@@ -15,6 +16,9 @@ concurrency:
 
 env:
   CI: '1'
+  # Test runs are short: start fast instead of compiling for peak speed.
+  JRUBY_OPTS: '--dev'
+  TRUFFLERUBYOPT: '--engine.Mode=latency'
   BUNDLE_GEMFILE: ${{ github.workspace }}/apps/fast-rspec/Gemfile
 
 defaults:
@@ -22,9 +26,6 @@ defaults:
     working-directory: apps/fast-rspec
 
 jobs:
-  # Which areas did this change touch? `code` is everything the test, package and demo jobs
-  # read; a docs-only PR skips them and `CI OK` counts the skip. Lint always runs: the
-  # public-tree guard reads every tracked file. A push to main runs everything.
   changes:
     name: Changes
     runs-on: ubuntu-latest
@@ -32,25 +33,17 @@ jobs:
     defaults:
       run:
         working-directory: .
-    permissions:
-      contents: read
-      pull-requests: read
-    # The PR files API lists at most 3,000 files, so a larger PR cannot be proven docs-only: it runs.
     outputs:
-      code: ${{ github.event_name != 'pull_request' || github.event.pull_request.changed_files >= 3000 || steps.filter.outputs.code == 'true' }}
+      code: ${{ steps.changed.outputs.code }}
+      demo: ${{ steps.changed.outputs.demo }}
+      oracles: ${{ steps.changed.outputs.oracles }}
     steps:
+      # Depth 2: a pull request is checked out as its merge commit and main only takes squashed
+      # commits, so the first parent is what the change is measured against in both cases.
       - uses: actions/checkout@v7
-      - uses: dorny/paths-filter@v4
-        id: filter
-        with:
-          filters: |
-            code:
-              - 'apps/**'
-              - 'demo/**'
-              - 'bin/**'
-              - 'Gemfile*'
-              - 'mise.toml'
-              - '.github/workflows/ci.yml'
+        with: { fetch-depth: 2 }
+      - id: changed
+        run: bin/changed HEAD^1 | tee -a "$GITHUB_OUTPUT"
 
   lint:
     name: Lint / RuboCop
@@ -79,55 +72,46 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # A PR runs the support floor (3.2, the gemspec minimum, catches a too-new API) and the
-        # pinned Ruby; main runs the whole matrix, JRuby and TruffleRuby included.
-        ruby: ${{ fromJSON(github.event_name == 'pull_request' && '["3.2", "4.0"]' || '["3.2", "3.4", "4.0", "jruby", "truffleruby"]') }}
+        # The support floor (the gemspec minimum catches a too-new API), the pinned Ruby, and the
+        # two engines nobody develops on. Canary covers the Rubies in between and head.
+        ruby: ['3.2', '4.0', jruby, truffleruby]
     steps:
       - uses: actions/checkout@v7
       - uses: ruby/setup-ruby@v1
-        with: { ruby-version: '${{ matrix.ruby }}', bundler-cache: true }
-      - if: ${{ !startsWith(matrix.ruby, 'jruby') && !startsWith(matrix.ruby, 'truffleruby') }}
+        with: { ruby-version: '${{ matrix.ruby }}', bundler-cache: true, working-directory: apps/fast-rspec }
+      - if: ${{ !contains(matrix.ruby, 'ruby') }}
         run: bundle exec rake compile
       - run: bundle exec rake test
       - name: PureRuby twin
-        if: ${{ !startsWith(matrix.ruby, 'jruby') && !startsWith(matrix.ruby, 'truffleruby') }}
+        if: ${{ !contains(matrix.ruby, 'ruby') }}
         run: FAST_RSPEC_DISABLE_EXT=1 bundle exec rake test
-
-  package:
-    name: Package / build + smoke
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ruby/setup-ruby@v1
-        with: { ruby-version: .ruby-version, bundler-cache: true, working-directory: apps/fast-rspec }
-      - run: bundle exec rake smoke
+      - name: Package / build + smoke
+        if: matrix.ruby == '4.0'
+        run: bundle exec rake smoke
 
   demo:
-    name: Demo apps / upstream vs fast_rspec
+    name: Demo / ${{ matrix.app }}
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.demo == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [ruby, rails]
     steps:
       - uses: actions/checkout@v7
       - uses: ruby/setup-ruby@v1
         with: { ruby-version: .ruby-version, bundler-cache: true, working-directory: apps/fast-rspec }
-      # bin/stacks exits non-zero only when an upstream run fails; the fast_rspec stack is
-      # expected red until roadmap M3–M4, so STRICT/DEMO_JS are deliberately not set here.
-      - name: demo/ruby (upstream gates; fast_rspec expected red)
-        working-directory: demo/ruby
-        run: bin/stacks
-      - name: demo/rails (upstream gates; fast_rspec expected red)
-        working-directory: demo/rails
-        run: bin/stacks
+      # Exits non-zero only when an upstream run fails; the fast_rspec stack is expected red
+      # until roadmap M3–M4, so STRICT is deliberately not set here.
+      - run: bin/stacks
+        working-directory: demo/${{ matrix.app }}
 
   ci-ok:
     name: CI OK
     if: always()
-    needs: [changes, lint, test, package, demo]
+    needs: [changes, lint, test, demo]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # No checkout step here, so the workflow-level working-directory would not exist for its shell.
@@ -135,16 +119,15 @@ jobs:
       run:
         working-directory: .
     steps:
-      # `skipped` passes only where `Changes` proved the diff touches no code; anything else
-      # (failure, cancelled, or a skip with code changed) fails.
+      # `skipped` passes only where `Changes` proved the diff cannot reach that job.
       - name: All required jobs passed
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-          CODE: ${{ needs.changes.outputs.code }}
+          ALWAYS: ${{ needs.changes.result }} ${{ needs.lint.result }}
+          TEST: ${{ needs.test.result }} ${{ needs.changes.outputs.code }}
+          DEMO: ${{ needs.demo.result }} ${{ needs.changes.outputs.demo }}
         run: |
-          echo "Results: $RESULTS (code changed: $CODE)"
-          for r in $RESULTS; do
-            [ "$r" = success ] && continue
-            [ "$r" = skipped ] && [ "$CODE" = false ] && continue
-            exit 1
+          echo "always: $ALWAYS | test: $TEST | demo: $DEMO"
+          [ "$ALWAYS" = 'success success' ]
+          for job in "$TEST" "$DEMO"; do
+            [ "$job" = 'success true' ] || [ "$job" = 'skipped false' ]
           done

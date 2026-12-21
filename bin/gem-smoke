@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install the built gem into a throwaway GEM_HOME and require it without Rails.
 set -euo pipefail
-cd "$(dirname "$0")/../apps/fast-rspec"
+. "$(dirname "$0")/support/env.sh"
 gem_file=$(ls -t pkg/fast_rspec-*.gem | head -1)
 home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT

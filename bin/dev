@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
 # one-command dev — owned by this repository's maintainers. One command; adjust as the repo grows.
 set -euo pipefail
-cd "$(dirname "$0")/../apps/fast-rspec"
+. "$(dirname "$0")/support/env.sh"
 bundle exec rake test
