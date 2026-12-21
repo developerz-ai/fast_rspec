@@ -37,7 +37,8 @@ module FastRspec
 
       def child_main(id, driver, socket)
         trap('INT', 'IGNORE') # Ctrl-C reaches the whole group; the parent decides
-        $stdin.reopen(File::NULL) # several workers cannot share a prompt, and would wait forever
+        # Several workers cannot share a prompt and would wait forever. A file or pipe stays.
+        $stdin.reopen(File::NULL) if $stdin.tty?
         @parents.each(&:close)
         Worker.new(id, driver, Wire.new(socket)).run
         [$stdout, $stderr].each(&:flush)

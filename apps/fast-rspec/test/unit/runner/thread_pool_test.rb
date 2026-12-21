@@ -138,6 +138,13 @@ class ThreadPoolTest < Bootstrap::Test
     interrupted_twice(FastRspec::Runner::ThreadPool.new(2), driver)
   end
 
+  def test_an_interrupt_reaches_a_blocked_callback
+    driver = Driver.new([1, 2]) { |n| n }
+    driver.define_singleton_method(:result) { |*| sleep 30 }
+
+    interrupted_twice(FastRspec::Runner::ThreadPool.new(2), driver)
+  end
+
   def test_helper_threads_of_an_exclusive_unit_belong_to_its_worker
     driver = Driver.new([:alone]) { Thread.new { FastRspec::Runner.worker_id }.value }
 

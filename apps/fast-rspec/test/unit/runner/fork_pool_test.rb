@@ -1,10 +1,16 @@
 # frozen_string_literal: true
 
+require 'pty' if Process.respond_to?(:fork)
 require_relative 'support/pools'
 
 # What only separate processes can do: die, lose a result, or be started again.
 class ForkPoolTest < Bootstrap::Test
   include PoolFixtures
+
+  class Unloadable
+    def marshal_dump = 1
+    def marshal_load(_) = require('no/such/file')
+  end
 
   class Undumpable
     def marshal_dump = raise('cannot dump')
@@ -36,21 +42,20 @@ class ForkPoolTest < Bootstrap::Test
   end
 
   # The orphan inherits the worker's socket, so its death never shows as end-of-file, while the
-  # other worker keeps the parent busy.
+  # other worker keeps the parent busy until the crash has been reported.
   def test_a_dead_worker_is_noticed_while_its_child_holds_the_socket
     skip unless FORK
 
-    driver = Driver.new([2, *3..300]) do |n|
+    driver = Driver.new([2, *3..5000]) do |n|
       next sleep(0.01) unless n == 2
 
       fork { sleep 20 }
       exit!(3)
     end
-    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    run_pool(FastRspec::Runner::ForkPool.new(2), driver)
+    driver.define_singleton_method(:result) { |*| crashes.any? ? :stop : nil }
+    Timeout.timeout(20) { run_pool(FastRspec::Runner::ForkPool.new(2), driver) }
 
     assert_equal [2], driver.crashes.keys
-    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 10
   end
 
   def test_a_worker_that_dies_shutting_down_fails_the_run
@@ -112,7 +117,28 @@ class ForkPoolTest < Bootstrap::Test
   def test_workers_do_not_wait_for_keyboard_input
     skip unless FORK
 
-    assert_equal [nil], fork_run([1, 2]) { $stdin.gets }.results.values.uniq
+    PTY.open do |_keyboard, terminal|
+      with_stdin(terminal) { assert_equal [nil], fork_run([1, 2]) { $stdin.gets }.results.values.uniq }
+    end
+  end
+
+  def test_workers_keep_redirected_input
+    skip unless FORK
+
+    reader, writer = IO.pipe
+    writer.puts 'fixture'
+    writer.close
+
+    with_stdin(reader) { assert_includes fork_run([1, 2]) { $stdin.gets }.results.values, "fixture\n" }
+  end
+
+  def test_a_payload_that_needs_a_missing_file_loses_that_unit_only
+    skip unless FORK
+
+    driver = fork_run([1, 2, 3]) { |n| n == 2 ? Unloadable.new : n }
+
+    assert_includes driver.crashes.fetch(2), 'could not be read'
+    assert_equal [1, 3], driver.results.keys.sort
   end
 
   def test_workers_get_parallel_tests_env_numbers
@@ -124,5 +150,15 @@ class ForkPoolTest < Bootstrap::Test
     end)
 
     assert_equal ['', '2'], driver.results.values.uniq.sort
+  end
+
+  private
+
+  def with_stdin(io)
+    original = $stdin.dup
+    $stdin.reopen(io)
+    yield
+  ensure
+    $stdin.reopen(original)
   end
 end

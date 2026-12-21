@@ -30,13 +30,14 @@ module FastRspec
         @interrupts = 0
         @caller = Thread.current
         @busy = false
+        @raising = Thread::Queue.new
         @stopped = false
       end
 
       def run(shared, exclusive)
         previous = trap('INT') { interrupt }
         run_shared(shared)
-        run_exclusive(exclusive) unless exclusive.empty? || stopped?
+        busy { run_exclusive(exclusive) } unless exclusive.empty? || stopped?
         raise Interrupt if @interrupts.positive?
       ensure
         trap('INT', previous || 'DEFAULT')
@@ -45,14 +46,35 @@ module FastRspec
       private
 
       # The first Ctrl-C lets the units in flight finish and be reported; the second does not wait.
-      # Not every Ruby delivers an exception raised in a signal handler at once, so the calling
-      # thread hears of it from its queue, except while it is busy with a unit of its own.
+      # Not every Ruby delivers an exception raised for another thread at once, or before the run
+      # is over. So the calling thread hears of it from its queue, unless it is busy elsewhere.
       def interrupt
         @interrupts += 1
         return unless @interrupts == 2
 
-        @events << [:abort]
-        @caller.raise(Interrupt) if @busy
+        raising = @busy
+        @events << [:abort] unless raising
+        @raising << raising
+        @caller.raise(Interrupt) if raising
+      end
+
+      # For whatever the calling thread does beyond waiting for events: units, driver callbacks.
+      def busy
+        @busy = true
+        collect_interrupt if aborted?
+        yield
+      rescue Interrupt
+        collected = true
+        raise
+      ensure
+        @busy = false
+        collect_interrupt if aborted? && !collected
+      end
+
+      # If one is on its way to this thread, it must not arrive once the run is over.
+      def collect_interrupt
+        sleep(LAST_SECONDS) if @raising.pop
+        raise Interrupt
       end
 
       def aborted? = @interrupts > 1
@@ -62,7 +84,10 @@ module FastRspec
       def run_shared(queue)
         @queue = queue
         [@size, queue.size].min.times { |id| start(id) }
-        receive(*@events.pop) until @slots.empty?
+        until @slots.empty?
+          event = @events.pop
+          busy { receive(*event) }
+        end
       ensure
         dismiss
       end
@@ -196,7 +221,6 @@ module FastRspec
       end
 
       def run_exclusive(indexes)
-        @busy = true
         slot = Slot.new(0, [])
         problem = as_worker(slot) { attempt { boot(slot) } }
         raise BootError, "worker 0 failed to start: #{problem}" if problem.is_a?(Failure)
@@ -206,16 +230,7 @@ module FastRspec
         ensure
           retire(slot, as_worker(slot) { attempt { shutdown(slot) } }) unless aborted?
         end
-      rescue Interrupt
-        interrupted = true
-        raise
-      ensure
-        @busy = false
-        await_interrupt if aborted? && !interrupted
       end
-
-      # One is on its way to this thread. It must not arrive once the run is over.
-      def await_interrupt = sleep(LAST_SECONDS)
 
       def run_here(slot, index)
         slot.current = index
