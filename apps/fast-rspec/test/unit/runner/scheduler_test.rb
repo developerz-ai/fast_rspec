@@ -63,10 +63,11 @@ class SchedulerTest < Bootstrap::Test
       File.binwrite(path, "1.5\t\xFF\n2.5\tb\n")
       code = 'p FastRspec::Runner::RuntimeLog.new(ARGV[0])["b"]'
       lib = File.expand_path('../../../lib', __dir__)
+      ruby = [RbConfig.ruby, '-E', 'UTF-8:US-ASCII', "-I#{lib}", '-rfast_rspec', '-e', code, path]
+      # Without `bundle exec`'s RUBYOPT: bundler itself cannot start under this encoding.
+      output = IO.popen({ 'RUBYOPT' => nil }, ruby, &:read)
 
-      assert_equal "2.5\n",
-                   IO.popen([RbConfig.ruby, '-E', 'UTF-8:US-ASCII', "-I#{lib}", '-rfast_rspec', '-e', code, path],
-                            &:read)
+      assert_equal "2.5\n", output
     end
   end
 
