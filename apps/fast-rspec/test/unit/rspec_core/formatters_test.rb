@@ -15,17 +15,27 @@ class RSpecCoreFormattersTest < Minitest::Test
     'filtered' => %w[-fd -e shares], 'dry_run' => %w[-fd --dry-run]
   }.freeze
 
+  # Recorded on CRuby 3.4+. Other Rubies print backtraces and hashes their own way, and so does
+  # upstream there.
+  RECORDED_HERE = RUBY_ENGINE == 'ruby' && RUBY_VERSION >= '3.4'
+  POOLS = { 'forked_workers' => 'fork', 'threads' => 'thread' }.freeze
+
   MODES.each do |name, args|
-    define_method(:"test_#{name}_is_printed_as_by_rspec") { assert_golden(name, run_mixed(*args)) }
+    define_method(:"test_#{name}_is_printed_as_by_rspec") do
+      skip 'the files were recorded on CRuby 3.4+' unless RECORDED_HERE
 
-    next unless Process.respond_to?(:fork)
-
-    define_method(:"test_#{name}_is_the_same_from_forked_workers") do
-      assert_golden(name, run_mixed(*args, env: { 'FAST_RSPEC_WORKERS' => '4', 'FAST_RSPEC_POOL' => 'fork' }))
+      assert_same_output(File.read(File.join(GOLDEN, "#{name}.txt")), run_mixed(*args), name)
     end
 
-    define_method(:"test_#{name}_is_the_same_from_threads") do
-      assert_golden(name, run_mixed(*args, env: { 'FAST_RSPEC_WORKERS' => '4', 'FAST_RSPEC_POOL' => 'thread' }))
+    # Whatever this Ruby prints serially, the workers print too.
+    POOLS.each do |label, pool|
+      next if pool == 'fork' && !Process.respond_to?(:fork)
+
+      define_method(:"test_#{name}_is_the_same_from_#{label}") do
+        parallel = run_mixed(*args, env: { 'FAST_RSPEC_WORKERS' => '4', 'FAST_RSPEC_POOL' => pool })
+
+        assert_same_output(run_mixed(*args).normalized, parallel, name)
+      end
     end
   end
 
@@ -37,22 +47,12 @@ class RSpecCoreFormattersTest < Minitest::Test
     end
   end
 
-  def assert_golden(name, result)
-    path = File.join(GOLDEN, "#{name}.txt")
-    expected = engine_neutral(File.read(path))
-    actual = engine_neutral(result.normalized)
+  def assert_same_output(expected, result, name)
+    actual = result.normalized
     theirs, ours = expected.lines.zip(actual.lines).find { |lines| lines.uniq.size > 1 }
 
     # The first difference says more than two whole documents.
-    assert_nil(theirs && "#{name} differs from rspec: expected #{theirs.inspect}, got #{ours.inspect}")
+    assert_nil(theirs && "#{name} differs: expected #{theirs.inspect}, got #{ours.inspect}")
     assert_equal expected.size, actual.size
-  end
-
-  # The files hold what upstream prints on CRuby. Other Rubies name the frames of a backtrace
-  # their own way ("block in <main>"), and upstream prints those just the same.
-  def engine_neutral(text)
-    return text if RUBY_ENGINE == 'ruby'
-
-    text.gsub(/(:in )(?:'|&#39;|\\?')(?:(?!'|&#39;|\\?").)*(?:'|&#39;)/, '\\1FRAME')
   end
 end

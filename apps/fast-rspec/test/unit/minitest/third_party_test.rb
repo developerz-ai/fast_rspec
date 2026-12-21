@@ -92,7 +92,7 @@ class MinitestThirdPartyTest < Minitest::Test
     run = MinitestRuns.suite(code)
 
     refute_includes run.out, 'fast_rspec/minitest'
-    assert_match(/suite.rb:5:in '(A#)?test_a'/, run.out) # JRuby leaves the class out
+    assert_match(/suite.rb:5:in [`'](A#)?test_a'/, run.out) # Ruby < 3.4 and JRuby leave the class out
   end
 
   def test_measuring_reporters_get_a_run_in_their_own_process

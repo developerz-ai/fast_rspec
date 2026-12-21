@@ -84,7 +84,8 @@ class RSpecCoreLifecycleTest < Minitest::Test
   end
 
   def test_method_missing_passes_keywords_on
-    assert_equal %w[[[1],{a:2}] [[{a:2}],{}]], log(<<~RUBY)
+    # Hash#inspect differs between Ruby versions.
+    assert_equal [[[1], { a: 2 }], [[{ a: 2 }], {}]].map { |got| got.inspect.delete(' ') }, log(<<~RUBY)
       mod = Module.new { def method_missing(name, *args, **opts) = name == :dynamic ? [args, opts] : super }
       RSpec.configure { |c| c.include mod }
       RSpec.describe 'g' do

@@ -63,7 +63,11 @@ class RSpecCoreCommandTest < Minitest::Test
     end
   end
 
+  # Bisect talks DRb, as upstream's does, and drb is no default gem since Ruby 3.4.
   def test_bisect_finds_the_examples_that_cause_a_failure
+    drb = system(ENVIRONMENT, RbConfig.ruby, '-e', "require 'drb'", err: File::NULL)
+    skip 'the drb gem is not installed' unless drb
+
     spec = <<~RUBY
       RSpec.describe('g') do
         20.times { |i| it("e\#{i}") { $seen = true if i == 3; raise 'x' if i == 17 && $seen } }

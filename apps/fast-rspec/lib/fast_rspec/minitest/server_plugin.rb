@@ -18,18 +18,21 @@ module Minitest
   class ServerReporter < AbstractReporter
     def initialize(pid)
       super()
-      @mt_server = DRbObject.new_with_uri(Server.path(pid))
+      @wire = FastRspec::Runner::Wire.new(UNIXSocket.new(Server.path(pid)))
     end
 
-    def start = @mt_server.start
+    def start = @wire.send_message([:start])
 
     def record(result)
       result.failures.map! { |failure| portable(failure) }
       file, = result.source_location
-      @mt_server.result(file, result.klass, result.name, result.failures, result.assertions, result.time)
+      @wire.send_message([:result, file, result.klass, result.name, result.failures, result.assertions, result.time])
     end
 
-    def report = @mt_server.report
+    def report
+      @wire.send_message([:report])
+      @wire.close
+    end
 
     private
 

@@ -50,7 +50,10 @@ class MinitestLibraryTest < Minitest::Test
     mock = Minitest::Mock.new.expect(:add, 3, [1, Integer]).expect(:add, 9, [4, 5], currency: 'EUR')
 
     assert_equal 3, mock.add(1, 2)
-    assert_equal 'Expected add(4, 5, currency: "EUR") => 9, got [add(1, Integer) => 3]', error { mock.verify }.message
+    # Upstream prints the keywords as Hash#inspect does, which Ruby 3.4 changed.
+    keywords = { currency: 'EUR' }.inspect[1..-2]
+
+    assert_equal "Expected add(4, 5, #{keywords}) => 9, got [add(1, Integer) => 3]", error { mock.verify }.message
     assert_equal 'mocked method :add called with unexpected arguments [4, 6]',
                  error { mock.add(4, 6, currency: 'EUR') }.message
     assert_equal 9, mock.add(4, 5, currency: 'EUR')
