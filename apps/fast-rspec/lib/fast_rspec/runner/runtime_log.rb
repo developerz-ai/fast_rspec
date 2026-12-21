@@ -37,7 +37,7 @@ module FastRspec
         lines = oldest_first.to_a.last(LIMIT).map { |id, s| format("%<s>.4f\t%<id>s\n", s: s, id: id) }
         File.write(temporary, lines.join)
         File.rename(temporary, @path)
-      rescue SystemCallError => e
+      rescue SystemCallError, EncodingError => e
         warn "fast_rspec: runtime log not saved: #{e.message}"
       end
 
@@ -48,7 +48,8 @@ module FastRspec
       def load
         return {} unless @path && File.file?(@path)
 
-        File.foreach(@path, chomp: true).filter_map { |line| line.match(LINE) }.to_h { |m| [m[2], m[1].to_f] }
+        rows = File.foreach(@path, chomp: true).filter_map { |line| line.valid_encoding? && line.match(LINE) }
+        rows.to_h { |row| [row[2], row[1].to_f] }
       rescue SystemCallError => e
         warn "fast_rspec: runtime log not read: #{e.message}"
         {}

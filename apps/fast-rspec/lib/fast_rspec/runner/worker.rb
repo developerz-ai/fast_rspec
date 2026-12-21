@@ -41,8 +41,17 @@ module FastRspec
       def serve(index)
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         payload = @driver.call(@driver.units[index])
-        @wire.send_message([:done, payload, Process.clock_gettime(Process::CLOCK_MONOTONIC) - started])
-      rescue TypeError => e # Marshal refused the payload
+        answer(payload, Process.clock_gettime(Process::CLOCK_MONOTONIC) - started)
+      rescue Errno::EPIPE
+        raise
+      rescue Exception => e # rubocop:disable Lint/RescueException -- reported by the parent
+        @wire.send_message([:lost, "#{e.class}: #{e.message}"])
+      end
+
+      # Marshal refuses some payloads; the message is built before any byte is written.
+      def answer(payload, seconds)
+        @wire.send_message([:done, payload, seconds])
+      rescue TypeError => e
         @wire.send_message([:lost, "result could not be sent to the parent process: #{e.message}"])
       end
 

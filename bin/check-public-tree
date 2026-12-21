@@ -147,9 +147,14 @@ candidates() {
     [[ ! -s $words_file ]] || git -C "$repo_root" grep -zlIiF -f "$words_file" || [[ $? -eq 1 ]]
 }
 # NUL-separated: git quotes an unusual file name otherwise, and the quoted name opens nothing.
-mapfile -d '' suspects < <(candidates | sort -zu)
+candidate_list=$(mktemp "${TMPDIR:-/tmp}/public-tree.XXXXXXXX")
+trap 'rm -f -- "$words_file" "$candidate_list"' EXIT
+candidates > "$candidate_list"
+sort -zu -o "$candidate_list" "$candidate_list"
+mapfile -d '' suspects < "$candidate_list"
 for path in "${suspects[@]}"; do
-    text=$(tr -d '\0' < "$repo_root/$path") || { echo 'check-public-tree: a candidate file could not be read' >&2; exit 1; }
+    # The shell's own error would print the path.
+    { text=$(tr -d '\0' < "$repo_root/$path"); } 2>/dev/null || { echo 'check-public-tree: a candidate file could not be read' >&2; exit 1; }
     # A path that breaks a rule itself is reported below, by number.
     [[ -z $(violations "$path" "$words_file") ]] && shown=$path || shown='a file whose path is withheld'
     report "$shown" "$text" ''

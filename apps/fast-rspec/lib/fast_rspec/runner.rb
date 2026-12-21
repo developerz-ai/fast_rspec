@@ -11,7 +11,9 @@ module FastRspec
   #   exclusive?(unit)               true when it touches process-global state; the thread pool
   #                                  then runs it alone, after everything else
   #   boot(worker_id)                in the worker, before its first unit
-  #   call(unit)                     in the worker; returns a Marshal-able payload
+  #   call(unit)                     in the worker; returns a Marshal-able payload. Raising reports
+  #                                  the unit as crashed. Runs again in a new process if its
+  #                                  worker process was killed
   #   shutdown                       in the worker, after its last unit; Marshal-able payload or nil
   #   result(unit, payload, worker)  in the parent; return :stop to dispatch nothing more
   #   crashed(unit, reason, worker)  in the parent; the unit has no payload and will not be retried.
@@ -26,6 +28,7 @@ module FastRspec
     autoload :Scheduler,  'fast_rspec/runner/scheduler'
     autoload :SerialPool, 'fast_rspec/runner/serial_pool'
     autoload :Supervisor, 'fast_rspec/runner/supervisor'
+    autoload :ThreadCrew, 'fast_rspec/runner/thread_crew'
     autoload :ThreadPool, 'fast_rspec/runner/thread_pool'
     autoload :Wire,       'fast_rspec/runner/wire'
     autoload :Worker,     'fast_rspec/runner/worker'

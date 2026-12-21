@@ -10,7 +10,7 @@ Canonical guide for AI coding agents working on this repository.
 - **User configuration wins:** detect the host stack, never double-configure, make installs idempotent, and give every battery an off switch.
 - **Plain Ruby stays plain:** load Rails integration only when `defined?(Rails::Railtie)`.
 - **Fork safety:** close DB/Redis/HTTP sockets before fork, reconnect in children, and never share sockets across forks.
-- **Determinism:** the same `--seed` gives the same dispatch order, the same order inside each unit and the same Faker values. Which worker takes a unit depends on timing (idle workers pull), so failures print a one-line command that replays the failing worker's exact sequence.
+- **Determinism:** the same `--seed` and runtime log give the same initial queue, the same order inside each unit and the same Faker values. Which worker takes a unit depends on timing (idle workers pull, a crashed unit is retried first), so failures print a one-line command that replays the failing worker's exact sequence.
 - **Native/pure parity:** C and Ruby twins must produce byte-identical output, tested against both. `FAST_RSPEC_DISABLE_EXT=1` forces Ruby. No C hot path without a benchmark.
 - **Real services:** use real Postgres, MySQL, SQLite and Redis in integration tests; never mock the database or Redis isolation layer.
 - **Measured claims:** no “faster than” or “Nx faster” claim in README/llms.txt without numbers in `docs/benchmarks.md`.

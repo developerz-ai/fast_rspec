@@ -1,7 +1,9 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require 'fileutils'
 require 'tempfile'
+require 'tmpdir'
 
 # Every pool must deliver the same results as a serial run; only the process pools can lose one.
 class PoolTest < Bootstrap::Test
@@ -56,12 +58,26 @@ class PoolTest < Bootstrap::Test
     end
   end
 
-  # Three workers can hold two units besides the one that stops the run; nothing new may start.
+  # The other workers hold their unit until the stop has been answered, so any further result
+  # would come from a unit dispatched after it.
   def test_stop_ends_dispatch
     pools.each do |pool|
-      driver = run_pool(pool, Driver.new((1..500).to_a) { |n| n == 1 ? :stop : sleep(0.05) })
+      Dir.mktmpdir do |dir|
+        stopped = File.join(dir, 'stopped')
+        driver = Driver.new((1..500).to_a) do |n|
+          next :stop if n == 1
 
-      assert_operator driver.results.size, :<=, pool.size, pool.class
+          sleep(0.005) until File.exist?(stopped)
+        end
+        driver.define_singleton_method(:result) do |*args|
+          super(*args).tap do |answer|
+            FileUtils.touch(stopped) if answer
+          end
+        end
+        run_pool(pool, driver)
+
+        assert_operator driver.results.size, :<=, pool.size, pool.class
+      end
     end
   end
 
@@ -91,6 +107,49 @@ class PoolTest < Bootstrap::Test
     assert_equal [3, 4], driver.crashes.keys.sort
     assert_includes driver.crashes[4], 'boom'
     assert_equal 8, driver.results.size
+  end
+
+  def test_exit_and_errors_in_a_unit_cost_that_unit_only
+    actions = { 2 => -> { exit }, 3 => -> { raise 'boom' } }
+    [false, true].each do |alone|
+      driver = Driver.new([1, 2, 3, 4]) { |n| actions.fetch(n, -> { n }).call }
+      driver.define_singleton_method(:exclusive?) { |_unit| alone }
+      run_pool(FastRspec::Runner::ThreadPool.new(2), driver)
+
+      assert_equal([[1, 4], [2, 3]], [driver.results, driver.crashes].map { |units| units.keys.sort })
+    end
+  end
+
+  def test_every_booted_thread_gets_its_exit_hook_even_when_the_run_blows_up
+    booted = Thread::Queue.new
+    left = Thread::Queue.new
+    FastRspec::Runner::Hooks.on(:worker_boot, :test) { |id| booted << id }
+    FastRspec::Runner::Hooks.on(:worker_exit, :test) { |id| left << id }
+    driver = Driver.new((1..9).to_a) { |n| n == 5 ? Thread.exit : n }
+    driver.define_singleton_method(:result) { |unit, *| raise 'reporter bug' if unit == 7 }
+
+    assert_raised(RuntimeError) { run_pool(FastRspec::Runner::ThreadPool.new(3), driver) }
+    assert_equal booted.size, left.size
+  ensure
+    %i[worker_boot worker_exit].each { |event| FastRspec::Runner::Hooks.off(event, :test) }
+  end
+
+  def test_a_thread_pool_can_be_reused_after_a_failed_boot
+    pool = FastRspec::Runner::ThreadPool.new(2)
+    broken = Driver.new([1, 2]) { |n| n }
+    broken.define_singleton_method(:boot) { |_id| raise 'no database' }
+
+    assert_raised(FastRspec::Runner::BootError) { run_pool(pool, broken) }
+    assert_equal 2, run_pool(pool, Driver.new([1, 2]) { |n| n }).results.size
+  end
+
+  def test_driver_callbacks_are_not_inside_a_worker
+    ids = []
+    driver = Driver.new([:alone, 1, 2]) { |n| n }
+    driver.define_singleton_method(:finished) { |*| ids << FastRspec::Runner.worker_id }
+    run_pool(FastRspec::Runner::ThreadPool.new(2), driver)
+
+    assert_equal [nil], ids.uniq
   end
 
   def test_exclusive_units_run_alone_on_the_calling_thread
@@ -132,12 +191,13 @@ class PoolTest < Bootstrap::Test
     assert_equal [{ 1 => 1, 2 => 2 }, {}], [driver.results.sort.to_h, driver.crashes]
   end
 
-  # The orphan inherits the worker's socket, so its death never shows as end-of-file.
+  # The orphan inherits the worker's socket, so its death never shows as end-of-file, while the
+  # other worker keeps the parent busy.
   def test_a_dead_worker_is_noticed_while_its_child_holds_the_socket
     skip unless FORK
 
-    driver = Driver.new([1, 2]) do |n|
-      next n if n == 1
+    driver = Driver.new([2, *3..300]) do |n|
+      next sleep(0.01) unless n == 2
 
       fork { sleep 20 }
       exit!(3)

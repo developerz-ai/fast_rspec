@@ -1,0 +1,178 @@
+# frozen_string_literal: true
+
+module FastRspec
+  module Runner
+    # One run of the thread pool. The calling thread hands out units and receives every result, so
+    # nothing starts after a stop. Each worker thread boots, runs and shuts down its own slot. A
+    # unit that raises is reported and its worker carries on; one that ends its thread costs that
+    # thread, which is replaced. Neither is retried: unlike a killed process, both are the unit's
+    # own doing.
+    class ThreadCrew
+      Slot = Struct.new(:id, :history, :inbox, :current, :thread)
+      Failure = Struct.new(:error) do
+        def to_s = error ? "#{error.class}: #{error.message}" : 'its thread was ended'
+      end
+
+      def initialize(size, driver, scheduler)
+        @size = size
+        @driver = driver
+        @scheduler = scheduler
+        @events = Thread::Queue.new
+        @booting = Mutex.new
+        @slots = []
+        @interrupts = 0
+        @stopped = false
+      end
+
+      def run(shared, exclusive)
+        previous = trap('INT') { interrupt }
+        run_shared(shared)
+        run_exclusive(exclusive) unless exclusive.empty? || stopped?
+        raise Interrupt if @interrupts.positive?
+      ensure
+        trap('INT', previous || 'DEFAULT')
+      end
+
+      private
+
+      # The first Ctrl-C lets the units in flight finish and be reported; the second does not wait.
+      def interrupt
+        @interrupts += 1
+        raise Interrupt if @interrupts > 1
+      end
+
+      def stopped? = @stopped || @interrupts.positive?
+
+      def run_shared(queue)
+        @queue = queue
+        [@size, queue.size].min.times { |id| start(id) }
+        receive(*@events.pop) until @slots.empty?
+      ensure
+        @slots.each { |slot| slot.inbox << nil }
+        @slots.each { |slot| slot.thread.join } unless @interrupts > 1
+      end
+
+      def start(id)
+        slot = Slot.new(id, [], Thread::Queue.new)
+        slot.thread = Thread.new { work(slot) }
+        @slots << slot
+      end
+
+      def receive(event, slot, body = nil, seconds = nil)
+        case event
+        when :ready then dispatch(slot)
+        when :ran then complete(slot, body, seconds)
+        when :unbooted then raise BootError, "worker #{slot.id} failed to start: #{body}"
+        when :left then retire(slot, body)
+        when :died then bury(slot, body)
+        end
+      end
+
+      def dispatch(slot)
+        slot.current = stopped? ? nil : @queue.shift
+        slot.history << @driver.units[slot.current] if slot.current
+        slot.inbox << slot.current
+      end
+
+      def complete(slot, outcome, seconds)
+        report(slot, outcome, seconds)
+        dispatch(slot)
+      end
+
+      def retire(slot, outcome)
+        @slots.delete(slot)
+        return @driver.finished(outcome, slot) unless outcome.is_a?(Failure)
+
+        @driver.crashed(nil, "worker #{slot.id} failed while shutting down (#{outcome})", slot)
+      end
+
+      def bury(slot, outcome)
+        @driver.crashed(@driver.units[slot.current], "worker #{slot.id} died (#{Failure.new})", slot)
+        retire(slot, outcome)
+        start(slot.id) unless stopped? || @queue.empty?
+      end
+
+      def report(slot, outcome, seconds)
+        unit = @driver.units[slot.current]
+        return @driver.crashed(unit, outcome.to_s, slot) if outcome.is_a?(Failure)
+
+        @scheduler.record(unit, seconds)
+        @stopped = true if @driver.result(unit, outcome, slot) == :stop
+      end
+
+      # The `ensure` also covers a unit that calls Thread.exit, which nothing can rescue.
+      def work(slot)
+        booted = served = false
+        Runner.enter_worker(slot.id, thread: true)
+        problem = attempt { boot(slot) }
+        return @events << [:unbooted, slot, problem] if problem.is_a?(Failure)
+
+        booted = true
+        @events << [:ready, slot]
+        serve(slot)
+        served = true
+      ensure
+        @events << [served ? :left : :died, slot, attempt { shutdown(slot) }] if booted
+      end
+
+      def serve(slot)
+        while (index = slot.inbox.pop)
+          @events << [:ran, slot, *measure(index)]
+        end
+      end
+
+      def measure(index)
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        outcome = attempt { @driver.call(@driver.units[index]) }
+        [outcome, Process.clock_gettime(Process::CLOCK_MONOTONIC) - started]
+      end
+
+      # SystemExit included: `exit` in a test must not end the process under everyone else.
+      def attempt
+        yield
+      rescue Exception => e # rubocop:disable Lint/RescueException -- handed to the calling thread
+        Failure.new(e)
+      end
+
+      # One at a time: booting connects databases and loads code.
+      def boot(slot)
+        @booting.synchronize do
+          Hooks.run(:worker_boot, slot.id)
+          @driver.boot(slot.id)
+        end
+      end
+
+      def shutdown(slot)
+        @driver.shutdown
+      ensure
+        Hooks.run(:worker_exit, slot.id)
+      end
+
+      def run_exclusive(indexes)
+        slot = Slot.new(0, [])
+        problem = as_worker(slot) { attempt { boot(slot) } }
+        raise BootError, "worker 0 failed to start: #{problem}" if problem.is_a?(Failure)
+
+        begin
+          indexes.each { |index| run_here(slot, index) unless stopped? }
+        ensure
+          retire(slot, as_worker(slot) { attempt { shutdown(slot) } })
+        end
+      end
+
+      def run_here(slot, index)
+        slot.current = index
+        slot.history << @driver.units[index]
+        report(slot, *as_worker(slot) { measure(index) })
+      end
+
+      # The calling thread is a worker only while it does a worker's job, not in driver callbacks.
+      def as_worker(slot)
+        Runner.enter_worker(slot.id, thread: true)
+        yield
+      ensure
+        Runner.enter_worker(nil, thread: true)
+      end
+    end
+  end
+end

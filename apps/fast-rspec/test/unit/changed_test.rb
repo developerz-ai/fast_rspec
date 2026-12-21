@@ -20,6 +20,10 @@ class ChangedTest < Bootstrap::Test
     assert_equal areas(demo: true, oracles: %w[factory_bot]), changed("#{LIB}/compat/factory_bot_rails.rb")
   end
 
+  def test_unusual_file_names_still_count
+    assert_equal 'true', changed("#{LIB}/fast_rspec/caf\u00e9 \"x\".rb").fetch('code')
+  end
+
   def test_shared_engine_change_runs_both_frontends
     assert_equal areas(demo: true, oracles: %w[minitest rspec-core]), changed("#{LIB}/fast_rspec/runner/wire.rb")
   end

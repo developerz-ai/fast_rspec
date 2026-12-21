@@ -13,15 +13,19 @@ cd "$(dirname "$0")/.."
 
 ALL_ORACLES="database_cleaner factory_bot faker minitest rspec-core rspec-expectations rspec-mocks simplecov vcr webmock"
 
+paths="$(mktemp)"
+trap 'rm -f "$paths"' EXIT
+# NUL-separated: git quotes an unusual name otherwise, and a quoted name matches no area.
 if [ "${1:-}" = --all ]; then
-  paths=".github/workflows/ci.yml"
+  printf '.github/workflows/ci.yml\0' >"$paths"
 else
   base="${1:-$(git merge-base HEAD origin/main)}"
-  paths="$(git diff --name-only --no-renames "$base" && git ls-files --others --exclude-standard)"
+  git diff -z --name-only --no-renames "$base" >"$paths"
+  git ls-files -z --others --exclude-standard >>"$paths"
 fi
 
 code=false ext=false demo=false oracles=""
-while IFS= read -r path; do
+while IFS= read -r -d '' path; do
   rel="${path#apps/fast-rspec/}"
   case "$path" in
     *.md | '') continue ;;
@@ -50,7 +54,7 @@ while IFS= read -r path; do
     test/oracles/*/*) name="${rel#test/oracles/}" oracles+=" ${name%%/*}" ;;
     lib/*) demo=true oracles+=" minitest rspec-core" ;; # shared engine: both frontends run on it
   esac
-done <<< "$paths"
+done <"$paths"
 
 json=""
 for name in $ALL_ORACLES; do

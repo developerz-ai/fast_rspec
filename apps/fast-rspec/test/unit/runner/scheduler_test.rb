@@ -39,7 +39,7 @@ class SchedulerTest < Bootstrap::Test
       log = FastRspec::Runner::RuntimeLog.new(path)
       log.record('spec/a_spec.rb[1]', 1.25)
       log.save
-      File.write(path, "garbage\n", mode: 'a')
+      File.binwrite(path, "garbage\n2.0\t\xFF\n", mode: 'a')
 
       assert_in_delta(1.25, FastRspec::Runner::RuntimeLog.new(path)['spec/a_spec.rb[1]'])
     end

@@ -1,11 +1,13 @@
 # frozen_string_literal: true
 
+require 'io/wait'
+
 module FastRspec
   module Runner
     # Parent side of the process pools. Idle workers are handed the next unit; a worker that
     # dies has its unit retried once in a fresh worker, then reported as crashed.
     class Supervisor
-      Slot = Struct.new(:id, :pid, :wire, :current, :history, :state)
+      Slot = Struct.new(:id, :pid, :wire, :current, :history, :state, :status)
 
       # How often to look for workers that died without their socket closing (a process the test
       # left behind can hold it open).
@@ -22,6 +24,7 @@ module FastRspec
         @slots = {}
         @interrupts = 0
         @stopped = false
+        @next_reap = clock + REAP_SECONDS
       end
 
       def run
@@ -32,7 +35,7 @@ module FastRspec
       ensure
         trap('INT', previous || 'DEFAULT')
         kill
-        @slots.each_value { |slot| Process.wait(slot.pid) }
+        @slots.each_value { |slot| slot.status || Process.wait(slot.pid) }
       end
 
       private
@@ -44,18 +47,20 @@ module FastRspec
 
       def listen
         ready, = IO.select(@slots.keys, nil, nil, REAP_SECONDS)
-        return reap unless ready
-
-        ready.each { |io| receive(@slots.fetch(io)) }
+        ready&.each { |io| receive(@slots.fetch(io)) }
+        reap if clock >= @next_reap
       end
 
-      # Only when every socket is quiet, so whatever a worker managed to send was read first.
+      # A dead worker is buried once everything it managed to send has been read.
       def reap
+        @next_reap = clock + REAP_SECONDS
         @slots.values.each do |slot| # rubocop:disable Style/HashEachMethods -- `bury` changes @slots
-          _, status = Process.wait2(slot.pid, Process::WNOHANG)
-          bury(slot, status) if status
+          slot.status ||= Process.wait2(slot.pid, Process::WNOHANG)&.last
+          bury(slot) if slot.status && !slot.wire.io.wait_readable(0)
         end
       end
+
+      def clock = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
       def receive(slot)
         type, body, seconds = slot.wire.read_message
@@ -72,7 +77,7 @@ module FastRspec
       end
 
       def dispatch(slot)
-        index = @queue.shift
+        index = @queue.shift unless stopped? || slot.status
         slot.current = index
         slot.state = index ? :working : :leaving
         slot.history << @driver.units[index] if index
@@ -84,7 +89,7 @@ module FastRspec
       def complete(slot, payload, seconds)
         unit = @driver.units[slot.current]
         @scheduler.record(unit, seconds)
-        stop if @driver.result(unit, payload, slot) == :stop
+        @stopped = true if @driver.result(unit, payload, slot) == :stop
         dispatch(slot)
       end
 
@@ -93,29 +98,27 @@ module FastRspec
         dispatch(slot)
       end
 
-      def stop
-        @stopped = true
-        @queue.clear
-      end
+      def stopped? = @stopped || @interrupts.positive?
 
-      def retire(slot, status = nil)
+      # Waits before forgetting the slot: a worker stuck on its way out can still be interrupted.
+      def retire(slot)
+        slot.status ||= Process.wait2(slot.pid).last
         @slots.delete(slot.wire.io)
         slot.wire.close
-        status || Process.wait2(slot.pid).last
       end
 
-      def bury(slot, status = nil)
-        status = retire(slot, status)
-        reason = "worker #{slot.id} died (#{status})"
+      def bury(slot)
+        retire(slot)
+        reason = "worker #{slot.id} died (#{slot.status})"
         return if @interrupts > 1
         raise BootError, "#{reason} while starting" if slot.state == :booting
 
         retry_unit(slot.current) || report_death(slot, reason)
-        start(slot.id) unless @queue.empty?
+        start(slot.id) unless stopped? || @queue.empty?
       end
 
       def retry_unit(index)
-        return if index.nil? || @stopped || @retried[index]
+        return if index.nil? || stopped? || @retried[index]
 
         @retried[index] = true
         @queue.unshift(index)
@@ -129,13 +132,14 @@ module FastRspec
       # First Ctrl-C finishes the units in flight and reports; the second stops at once.
       def interrupt
         @interrupts += 1
-        stop
         kill if @interrupts > 1
       end
 
       # Safe inside the trap: only signals. The loop, or `run` on its way out, does the reaping.
       def kill
         @slots.each_value do |slot|
+          next if slot.status
+
           Process.kill('KILL', slot.pid)
         rescue Errno::ESRCH
           next # already gone
