@@ -57,6 +57,19 @@ class SchedulerTest < Bootstrap::Test
     end
   end
 
+  def test_a_damaged_row_is_skipped_whatever_the_internal_encoding
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, 'runtime.log')
+      File.binwrite(path, "1.5\t\xFF\n2.5\tb\n")
+      code = 'p FastRspec::Runner::RuntimeLog.new(ARGV[0])["b"]'
+      lib = File.expand_path('../../../lib', __dir__)
+
+      assert_equal "2.5\n",
+                   IO.popen([RbConfig.ruby, '-E', 'UTF-8:US-ASCII', "-I#{lib}", '-rfast_rspec', '-e', code, path],
+                            &:read)
+    end
+  end
+
   def test_the_log_keeps_the_newest_entries
     limit = FastRspec::Runner::RuntimeLog::LIMIT
     Dir.mktmpdir do |dir|

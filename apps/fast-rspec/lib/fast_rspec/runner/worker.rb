@@ -17,7 +17,7 @@ module FastRspec
           serve(index)
         end
         @wire.send_message([:bye, shutdown])
-      rescue Errno::EPIPE
+      rescue Wire::Closed
         nil # the parent is gone; nobody is left to tell
       end
 
@@ -41,11 +41,10 @@ module FastRspec
       def serve(index)
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         payload = @driver.call(@driver.units[index])
-        answer(payload, Process.clock_gettime(Process::CLOCK_MONOTONIC) - started)
-      rescue Errno::EPIPE
-        raise
       rescue Exception => e # rubocop:disable Lint/RescueException -- reported by the parent
         @wire.send_message([:lost, "#{e.class}: #{e.message}"])
+      else
+        answer(payload, Process.clock_gettime(Process::CLOCK_MONOTONIC) - started)
       end
 
       # Marshal refuses some payloads; the message is built before any byte is written.

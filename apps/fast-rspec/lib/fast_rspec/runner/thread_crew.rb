@@ -38,8 +38,10 @@ module FastRspec
       # The first Ctrl-C lets the units in flight finish and be reported; the second does not wait.
       def interrupt
         @interrupts += 1
-        raise Interrupt if @interrupts > 1
+        raise Interrupt if aborted?
       end
+
+      def aborted? = @interrupts > 1
 
       def stopped? = @stopped || @interrupts.positive?
 
@@ -48,13 +50,20 @@ module FastRspec
         [@size, queue.size].min.times { |id| start(id) }
         receive(*@events.pop) until @slots.empty?
       ensure
-        @slots.each { |slot| slot.inbox << nil }
-        @slots.each { |slot| slot.thread.join } unless @interrupts > 1
+        dismiss
+      end
+
+      # Whoever is still here when the run ends early: let them finish, unless told twice to stop.
+      def dismiss
+        threads = @slots.map(&:thread)
+        aborted? ? threads.each(&:kill) : @slots.each { |slot| slot.inbox << nil }
+        threads.each(&:join)
       end
 
       def start(id)
         slot = Slot.new(id, [], Thread::Queue.new)
         slot.thread = Thread.new { work(slot) }
+        slot.thread.report_on_exception = false # failures travel as events
         @slots << slot
       end
 
@@ -100,19 +109,24 @@ module FastRspec
         @stopped = true if @driver.result(unit, outcome, slot) == :stop
       end
 
-      # The `ensure` also covers a unit that calls Thread.exit, which nothing can rescue.
+      # Always ends in one event, which is prepared before anything that could end the thread:
+      # nothing can rescue a Thread.exit, in a unit or in the driver's own boot and shutdown.
       def work(slot)
-        booted = served = false
+        farewell = [:unbooted, slot, Failure.new]
         Runner.enter_worker(slot.id, thread: true)
         problem = attempt { boot(slot) }
-        return @events << [:unbooted, slot, problem] if problem.is_a?(Failure)
+        return farewell[2] = problem if problem.is_a?(Failure)
 
-        booted = true
-        @events << [:ready, slot]
-        serve(slot)
-        served = true
+        farewell = [:died, slot, Failure.new]
+        begin
+          @events << [:ready, slot]
+          serve(slot)
+          farewell[0] = :left
+        ensure
+          farewell[2] = attempt { shutdown(slot) } unless aborted?
+        end
       ensure
-        @events << [served ? :left : :died, slot, attempt { shutdown(slot) }] if booted
+        @events << farewell
       end
 
       def serve(slot)
@@ -131,6 +145,8 @@ module FastRspec
       def attempt
         yield
       rescue Exception => e # rubocop:disable Lint/RescueException -- handed to the calling thread
+        raise if aborted?
+
         Failure.new(e)
       end
 
@@ -156,7 +172,7 @@ module FastRspec
         begin
           indexes.each { |index| run_here(slot, index) unless stopped? }
         ensure
-          retire(slot, as_worker(slot) { attempt { shutdown(slot) } })
+          retire(slot, as_worker(slot) { attempt { shutdown(slot) } }) unless aborted?
         end
       end
 

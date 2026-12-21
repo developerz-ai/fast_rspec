@@ -48,7 +48,10 @@ module FastRspec
       def load
         return {} unless @path && File.file?(@path)
 
-        rows = File.foreach(@path, chomp: true).filter_map { |line| line.valid_encoding? && line.match(LINE) }
+        # `:-` keeps Ruby from transcoding, which would raise on a damaged row before we can skip it.
+        rows = File.foreach(@path, chomp: true, encoding: 'UTF-8:-').filter_map do |line|
+          line.valid_encoding? && line.match(LINE)
+        end
         rows.to_h { |row| [row[2], row[1].to_f] }
       rescue SystemCallError => e
         warn "fast_rspec: runtime log not read: #{e.message}"

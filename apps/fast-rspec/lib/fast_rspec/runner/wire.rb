@@ -5,6 +5,9 @@ module FastRspec
     # Length-prefixed frames over a stream socket. The parent sends unit indexes (cheap,
     # fixed size); workers send Marshal-ed messages, one per unit.
     class Wire
+      # The other end is gone. Not an EPIPE, which a test can raise about a pipe of its own.
+      class Closed < Error; end
+
       STOP = 0xFFFFFFFF
       HEADER = 4
 
@@ -16,13 +19,13 @@ module FastRspec
         io.sync = true
       end
 
-      def send_index(index) = @io.write([index].pack('N'))
+      def send_index(index) = write([index].pack('N'))
 
       def read_index = @io.read(HEADER)&.unpack1('N')
 
       def send_message(message)
         body = Marshal.dump(message)
-        @io.write([body.bytesize].pack('N'), body)
+        write([body.bytesize].pack('N'), body)
       end
 
       # nil when the peer is gone, whether between frames or in the middle of one.
@@ -39,6 +42,14 @@ module FastRspec
       end
 
       def close = @io.close
+
+      private
+
+      def write(*)
+        @io.write(*)
+      rescue Errno::EPIPE
+        raise Closed
+      end
     end
   end
 end

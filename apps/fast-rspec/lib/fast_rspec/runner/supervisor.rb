@@ -82,7 +82,7 @@ module FastRspec
         slot.state = index ? :working : :leaving
         slot.history << @driver.units[index] if index
         slot.wire.send_index(index || Wire::STOP)
-      rescue Errno::EPIPE
+      rescue Wire::Closed
         nil # it died after its last answer; the closed socket is the next thing we read
       end
 

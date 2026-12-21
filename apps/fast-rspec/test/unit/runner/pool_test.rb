@@ -67,7 +67,8 @@ class PoolTest < Bootstrap::Test
         driver = Driver.new((1..500).to_a) do |n|
           next :stop if n == 1
 
-          sleep(0.005) until File.exist?(stopped)
+          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 20
+          sleep(0.005) until File.exist?(stopped) || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
         end
         driver.define_singleton_method(:result) do |*args|
           super(*args).tap do |answer|
@@ -134,6 +135,27 @@ class PoolTest < Bootstrap::Test
     %i[worker_boot worker_exit].each { |event| FastRspec::Runner::Hooks.off(event, :test) }
   end
 
+  def test_a_thread_that_exits_while_booting_or_shutting_down_does_not_hang_the_run
+    booting = Driver.new([1, 2]) { |n| n }
+    booting.define_singleton_method(:boot) { |_id| Thread.exit }
+    leaving = Driver.new([1, 2]) { |n| n }
+    leaving.define_singleton_method(:shutdown) { Thread.exit }
+
+    assert_raised(FastRspec::Runner::BootError) { run_pool(FastRspec::Runner::ThreadPool.new(2), booting) }
+    assert_includes run_pool(FastRspec::Runner::ThreadPool.new(2), leaving).crashes.fetch(nil), 'while shutting down'
+  end
+
+  def test_a_unit_raising_epipe_is_reported_once_not_retried
+    pools.drop(1).each do |pool|
+      with_attempts do |attempt|
+        driver = run_pool(pool, Driver.new([1, 2]) { |n| n == 2 ? attempt.call && raise(Errno::EPIPE) : n })
+
+        assert_includes driver.crashes.fetch(2), 'EPIPE'
+        assert_equal 1, attempt.call - 1
+      end
+    end
+  end
+
   def test_a_thread_pool_can_be_reused_after_a_failed_boot
     pool = FastRspec::Runner::ThreadPool.new(2)
     broken = Driver.new([1, 2]) { |n| n }
@@ -146,10 +168,11 @@ class PoolTest < Bootstrap::Test
   def test_driver_callbacks_are_not_inside_a_worker
     ids = []
     driver = Driver.new([:alone, 1, 2]) { |n| n }
-    driver.define_singleton_method(:finished) { |*| ids << FastRspec::Runner.worker_id }
+    %i[finished result].each { |name| driver.define_singleton_method(name) { |*| (ids << FastRspec::Runner.worker_id) && nil } }
     run_pool(FastRspec::Runner::ThreadPool.new(2), driver)
 
     assert_equal [nil], ids.uniq
+    assert_operator ids.size, :>=, 4
   end
 
   def test_exclusive_units_run_alone_on_the_calling_thread
@@ -222,11 +245,28 @@ class PoolTest < Bootstrap::Test
   def test_a_second_interrupt_stops_at_once
     skip unless FORK
 
-    driver = Driver.new([1, 2]) { sleep 30 }
-    Thread.new { 2.times { sleep(0.4) && Process.kill('INT', Process.pid) } }
+    interrupted_twice(FastRspec::Runner::ForkPool.new(2), Driver.new([1, 2]) { sleep 30 })
+  end
+
+  # Neither blocked units nor a blocking shutdown may keep the run, or a thread, alive.
+  def test_a_second_interrupt_stops_threads_at_once
+    [1, :alone].each do |unit|
+      driver = Driver.new([unit]) { sleep 30 }
+      driver.define_singleton_method(:shutdown) { sleep 30 }
+      before = Thread.list.size
+      interrupted_twice(FastRspec::Runner::ThreadPool.new(2), driver)
+
+      assert_equal before, Thread.list.size
+    end
+  end
+
+  def interrupted_twice(pool, driver)
+    signals = Thread.new { 2.times { sleep(0.4) && Process.kill('INT', Process.pid) } }
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
-    assert_raised(Interrupt) { run_pool(FastRspec::Runner::ForkPool.new(2), driver) }
+    assert_raised(Interrupt) { run_pool(pool, driver) }
+    signals.join
+
     assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 10
   end
 
