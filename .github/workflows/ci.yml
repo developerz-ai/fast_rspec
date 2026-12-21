@@ -138,7 +138,7 @@ jobs:
           key: oracle-${{ matrix.suite }}-${{ hashFiles(format('apps/fast-rspec/test/oracles/{0}/.sha', matrix.suite), format('apps/fast-rspec/test/oracles/{0}/Gemfile*', matrix.suite)) }}
       # Their specs drive the curb and patron clients, which build against libcurl.
       - if: matrix.suite == 'vcr' || matrix.suite == 'webmock'
-        run: sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev
       - run: bundle exec rake test:oracles ORACLE=${{ matrix.suite }}
 
   integration:
