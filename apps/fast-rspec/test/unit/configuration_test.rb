@@ -9,7 +9,7 @@ class ConfigurationTest < Bootstrap::Test
     config = configuration
 
     assert_equal Etc.nprocessors, config.workers
-    assert !config.workers_forced?
+    refute_predicate config, :workers_forced?
   end
 
   def test_an_explicit_worker_count_is_forced_from_either_side
