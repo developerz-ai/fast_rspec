@@ -1,0 +1,301 @@
+# frozen_string_literal: true
+
+require_relative 'helper'
+
+# rubocop:disable-next Metrics/ClassLength, Metrics/AbcSize, Metrics/MethodLength -- a test here is a scenario told from start to end
+class DatabasesIsolationTest < Minitest::Test
+  include IsolationHelper
+
+  def isolated_run(config, pool: :fork)
+    in_project do
+      config ? create_database(config) : connect_sqlite
+      define_users
+      User.create!(name: 'seed')
+      run_workers(pool: pool, work: lambda { |unit|
+        User.create!(name: "#{FastRspec::Runner.worker_id} #{unit}") && sleep(0.02)
+      }) do
+        [ActiveRecord::Base.connection_db_config.database, User.order(:id).pluck(:name).map do |n|
+          n[/\A(seed|\d)/]
+        end.uniq]
+      end
+    end
+  end
+
+  def connect_sqlite(database = 'app_test.sqlite3')
+    load_active_record
+    ActiveRecord::Base.configurations = { 'test' => { 'adapter' => 'sqlite3', 'database' => database } }
+    ActiveRecord::Base.establish_connection(:test)
+  end
+
+  def assert_isolated(name, results)
+    assert_equal((0...IsolationHelper::WORKERS).to_a, results.keys.sort)
+    results.each do |id, (database, authors)|
+      assert_equal("#{name}#{separator_for}#{id}", File.basename(database))
+      assert_equal([], authors - ['seed', id.to_s])
+      assert_includes(authors, 'seed')
+    end
+  end
+
+  def separator_for
+    require 'active_record/version'
+    separator
+  end
+
+  %i[fork thread].each do |pool|
+    define_method(:"test_postgresql_#{pool}") do
+      assert_isolated('frs_pg_test', isolated_run(postgres('frs_pg_test'), pool: pool))
+    end
+
+    define_method(:"test_mysql_#{pool}") do
+      assert_isolated('frs_my_test', isolated_run(mysql('frs_my_test'), pool: pool))
+    end
+
+    define_method(:"test_sqlite_#{pool}") do
+      assert_isolated('app_test.sqlite3', isolated_run(nil, pool: pool))
+    end
+
+    define_method(:"test_in_memory_sqlite_keeps_the_schema_#{pool}") do
+      results = in_project do
+        connect_sqlite(':memory:')
+        define_users
+        User.create!(name: 'seed')
+        run_workers(pool: pool, work: ->(_) { User.create! }) { User.where(name: 'seed').count }
+      end
+
+      assert_equal([1], results.values.uniq)
+    end
+  end
+
+  def test_sqlite_clones_are_deleted_and_the_template_is_untouched
+    files, count = in_project do
+      connect_sqlite
+      define_users
+      run_workers(work: ->(_) { User.create! })
+      [Dir['app_test*'].reject { |f| f.end_with?('-wal', '-shm') }, User.count]
+    end
+
+    assert_equal(['app_test.sqlite3'], files)
+    assert_equal(0, count)
+  end
+
+  %i[postgres mysql].each do |server|
+    define_method(:"test_#{server}_clones_are_reused_emptied_until_the_schema_changes") do
+      config = public_send(server, "frs_#{server}_reuse_test")
+      first, second, changed = in_project do
+        create_database(config)
+        define_users
+        work = ->(_) { User.create! }
+        report = -> { [clone_identity, User.count] }
+        first = run_workers(work: work, &report)
+        second = run_workers(work: ->(_) {}, &report)
+        ActiveRecord::Schema.define { add_column :users, :age, :integer }
+        changed = run_workers { User.connection.column_exists?(:users, :age) }
+        [first, second, changed]
+      end
+
+      assert_equal(first.transform_values(&:first), second.transform_values(&:first))
+      assert_equal([0], second.values.map(&:last).uniq)
+      assert_equal([true], changed.values.uniq)
+    end
+  end
+
+  # Changes only when the clone is made anew.
+  def clone_identity
+    if User.connection.adapter_name == 'PostgreSQL'
+      User.connection.select_value('SELECT oid FROM pg_database WHERE datname = current_database()')
+    else
+      User.connection.select_value('SELECT create_time FROM information_schema.tables ' \
+                                   "WHERE table_schema = database() AND table_name = 'ar_internal_metadata'").to_s
+    end
+  end
+
+  def test_mysql_clones_views_triggers_and_generated_columns
+    config = mysql('frs_objects_test')
+    results = in_project do
+      create_database(config)
+      define_users
+      connection = ActiveRecord::Base.connection
+      connection.execute('ALTER TABLE users ADD COLUMN shout VARCHAR(255) AS (UPPER(name)) STORED')
+      connection.execute('CREATE VIEW b_names AS SELECT name FROM users')
+      connection.execute('CREATE VIEW a_names AS SELECT name FROM b_names')
+      connection.execute('CREATE TRIGGER greet BEFORE INSERT ON users ' \
+                         'FOR EACH ROW SET NEW.name = CONCAT("hi ", NEW.name)')
+      connection.execute("INSERT INTO users (name) VALUES ('ann')")
+      run_workers do
+        User.connection.execute("INSERT INTO users (name) VALUES ('bob')")
+        User.connection.select_rows('SELECT a.name, shout FROM a_names a JOIN users USING (name) ORDER BY id')
+      end
+    end
+
+    assert_equal([[['hi ann', 'HI ANN'], ['hi bob', 'HI BOB']]], results.values.uniq)
+  end
+
+  def test_a_busy_postgresql_template_falls_back_to_the_schema_file
+    config = postgres('frs_busy_test')
+    results = in_project do
+      create_database(config)
+      FileUtils.mkdir_p('db')
+      File.write('db/schema.rb',
+                 'ActiveRecord::Schema.define(version: 1) { create_table(:users) { |t| t.string :name } }')
+      ActiveRecord::Tasks::DatabaseTasks.db_dir = 'db'
+      load './db/schema.rb'
+      Object.const_set(:User, Class.new(ActiveRecord::Base))
+      require 'pg'
+      other = PG.connect(host: config['host'], port: config['port'], user: config['username'],
+                         password: config['password'], dbname: config['database'])
+      results = run_workers(workers: 2, work: ->(_) { User.create! }) do
+        [ActiveRecord::Base.connection_db_config.database, User.exists?]
+      end
+      other.close
+      results
+    end
+
+    assert_equal([true], results.values.map(&:last).uniq)
+    assert_equal(2, results.values.map(&:first).uniq.size)
+  end
+
+  def test_names_from_database_yml_win
+    config = postgres('unused')
+    results, untouched = in_project do
+      create_database(config.merge('database' => 'frs_named_test'))
+      define_users
+      ActiveRecord::Base.connection.execute('CREATE DATABASE frs_named_test3 TEMPLATE template0')
+      FileUtils.mkdir_p('config')
+      yaml = { 'test' => config.merge('database' => 'NAME') }.to_yaml
+      File.write('config/database.yml', yaml.sub('NAME', "frs_named_test<%= ENV['TEST_ENV_NUMBER'] %>"))
+      results = run_workers(work: ->(_) { User.create! }) { ActiveRecord::Base.connection_db_config.database }
+      [results, run_workers { User.exists? }]
+    end
+
+    assert_equal({ 0 => 'frs_named_test', 1 => 'frs_named_test2', 2 => 'frs_named_test3' }, results)
+    assert_equal([true], untouched.values.uniq) # what the first run wrote is still there
+  end
+
+  def test_a_replica_follows_its_primary_and_a_foreign_database_is_left_alone
+    results = in_project do
+      load_active_record
+      sqlite = { 'adapter' => 'sqlite3', 'database' => 'main_test.sqlite3' }
+      ActiveRecord::Base.configurations = { 'test' => {
+        'primary' => sqlite, 'replica' => sqlite.merge('replica' => true),
+        'legacy' => { 'adapter' => 'sqlite3', 'database' => 'legacy.sqlite3', 'database_tasks' => false }
+      } }
+      ActiveRecord::Base.establish_connection(:primary)
+      define_users
+      run_workers do
+        ActiveRecord::Base.configurations.configs_for(env_name: 'test', include_hidden: true).to_h { |c| [c.name, c.database] }
+      end
+    end
+    results.each do |id, names|
+      expected = "main_test.sqlite3#{separator_for}#{id}"
+
+      assert_equal({ 'primary' => expected, 'replica' => expected, 'legacy' => 'legacy.sqlite3' }, names)
+    end
+  end
+
+  def test_threads_reach_the_databases_of_models_loaded_later
+    results = in_project do
+      connect_sqlite
+      define_users
+      ActiveRecord::Base.configurations = { 'test' => {
+        'primary' => { 'adapter' => 'sqlite3', 'database' => 'app_test.sqlite3' },
+        'other' => { 'adapter' => 'sqlite3', 'database' => 'other_test.sqlite3' }
+      } }
+      ActiveRecord::Base.establish_connection(:primary)
+      load_other = Mutex.new
+      work = lambda do |_|
+        load_other.synchronize do
+          next if defined?(OtherRecord)
+
+          Object.const_set(:OtherRecord, Class.new(ActiveRecord::Base) { self.abstract_class = true })
+          OtherRecord.establish_connection(:other)
+        end
+        sleep 0.02
+      end
+      run_workers(pool: :thread, work: work) do
+        File.basename(OtherRecord.connection.select_rows('PRAGMA database_list').first.last)
+      end
+    end
+
+    results.each { |id, file| assert_equal("other_test.sqlite3#{separator_for}#{id}", file) }
+  end
+
+  def test_the_user_can_switch_it_off
+    by_config, by_hook = in_project do
+      connect_sqlite
+      define_users
+      database = -> { ActiveRecord::Base.connection_db_config.database }
+      require 'active_support/testing/parallelization'
+      File.write('hook.rb', <<~RUBY)
+        ActiveSupport::Testing::Parallelization.after_fork_hook do |worker|
+          ActiveRecord::Base.establish_connection(adapter: 'sqlite3', database: "mine_\#{worker}")
+        end
+      RUBY
+      load './hook.rb'
+      by_hook = run_workers(&database)
+      ActiveSupport::Testing::Parallelization.after_fork_hooks.clear
+      FastRspec.configuration.disable(:databases)
+      [run_workers(&database), by_hook]
+    end
+
+    assert_equal(['app_test.sqlite3'], (by_config.values + by_hook.values).uniq)
+  end
+
+  def test_a_worker_that_replaces_a_crashed_one_gets_a_clean_database
+    counts = in_project do
+      connect_sqlite
+      define_users
+      work = lambda do |unit|
+        User.create!
+        next unless unit.zero? && !File.exist?('crashed')
+
+        FileUtils.touch('crashed')
+        exit!(1)
+      end
+      run_workers(workers: 2, work: work) { User.count }
+    end
+
+    assert_equal(8, counts.values.sum)
+  end
+
+  def test_each_worker_has_its_own_active_storage_root
+    roots = in_project do
+      require 'active_support'
+      Object.const_set(:ActiveStorage, Module.new)
+      service = Struct.new(:root).new('tmp/storage')
+      ActiveSupport.run_load_hooks(:active_storage_blob, Struct.new(:service).new(service))
+      run_workers { service.root }
+    end
+
+    assert_equal({ 0 => 'tmp/storage/w0', 1 => 'tmp/storage/w1', 2 => 'tmp/storage/w2' }, roots)
+  end
+
+  def test_rails_own_setup_does_not_add_a_second_suffix
+    results = in_project do
+      connect_sqlite
+      define_users
+      require 'active_record/test_databases'
+      run_workers do
+        ActiveRecord::TestDatabases.create_and_load_schema(FastRspec::Runner.worker_id, env_name: 'test')
+        ActiveRecord::Base.connection_db_config.database
+      end
+    end
+
+    results.each { |id, name| assert_equal("app_test.sqlite3#{separator_for}#{id}", name) }
+  end
+
+  def test_sequel
+    results = in_project do
+      require 'sequel'
+      file = Sequel.connect(adapter: 'sqlite', database: 'app_test.sqlite3')
+      memory = Sequel.sqlite
+      [file, memory].each { |db| db.create_table(:users) { primary_key :id } }
+      run_workers(work: ->(_) { [file, memory].each { |db| db[:users].insert } }) do
+        [File.basename(file.opts[:database]), file[:users].count, memory[:users].count]
+      end
+    end
+
+    assert_equal(12, results.values.sum { |row| row[1] })
+    assert_equal(12, results.values.sum { |row| row[2] })
+    assert_equal(3, results.values.map(&:first).uniq.size)
+  end
+end

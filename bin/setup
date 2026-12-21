@@ -9,13 +9,16 @@ if ! dpkg -s build-essential >/dev/null 2>&1; then
   sudo -n apt-get update && sudo -n apt-get install -y --no-install-recommends build-essential
 fi
 
-# Ruby comes from mise (mise.toml pins 4.0); a box without mise keeps the system Ruby.
-if command -v mise >/dev/null 2>&1; then
+# Ruby comes from mise (mise.toml pins 4.0), unless rbenv has one of the series already; a box
+# with neither keeps the system Ruby.
+if [ -z "${RBENV_VERSION:-}" ] && command -v mise >/dev/null 2>&1; then
   mise install
   mise_env="$(mise env --shell bash)"
   eval "$mise_env"
 fi
 
+# Remembered for a plain `bundle exec` too; see bin/support/env.sh.
+[ -z "${BUNDLE_PATH:-}" ] || bundle config set --local path "$BUNDLE_PATH"
 bundle install
 
 # CRuby gets the C fast path; JRuby/TruffleRuby use the pure-Ruby twin.

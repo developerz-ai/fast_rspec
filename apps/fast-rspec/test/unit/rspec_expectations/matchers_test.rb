@@ -1,0 +1,118 @@
+# frozen_string_literal: true
+
+require 'test_helper'
+require 'fast_rspec/rspec/expectations'
+
+# `should` on every object would show in other tests of this process.
+RSpec::Expectations.configuration.syntax = :expect
+
+class RSpecMatchersTest < Minitest::Test
+  # Mixed into the test itself, `expect` and the matchers would shadow the harness.
+  class Example
+    include RSpec::Matchers
+
+    def self.failure(&)
+      new.instance_exec(&)
+      nil
+    rescue RSpec::Expectations::ExpectationNotMetError => e
+      e.message
+    end
+  end
+
+  def test_eq
+    assert_passes { expect(1).to eq(1.0) }
+    assert_fails("\nexpected: 2\n     got: 1\n\n(compared using ==)\n") { expect(1).to eq(2) }
+    assert_fails("\nexpected: value != 1\n     got: 1\n\n(compared using ==)\n") { expect(1).not_to eq(1) }
+  end
+
+  def test_multiline_strings_are_diffed
+    message = Example.failure { expect("a\nb\n").to eq("a\nc\n") }
+
+    assert_includes message, "Diff:\n@@ -1,2 +1,2 @@\n a\n-c\n+b\n"
+  end
+
+  def test_custom_message
+    assert_fails('nope') { expect(1).to eq(2), 'nope' }
+    assert_fails('later') { expect(1).to eq(2), -> { 'later' } }
+  end
+
+  def test_predicates
+    assert_passes { expect([]).to be_empty }
+    assert_fails('expected `[1].empty?` to be truthy, got false') { expect([1]).to be_empty }
+    assert_passes { expect({ a: 1 }).to have_key(:a) }
+  end
+
+  def test_raised_errors
+    assert_passes { expect { raise ArgumentError, 'x' }.to raise_error(ArgumentError, 'x') }
+    assert_fails('expected ArgumentError but nothing was raised') { expect { nil }.to raise_error(ArgumentError) }
+  end
+
+  def test_blocks
+    list = []
+    assert_passes { expect { list << 1 }.to change(list, :size).by(1) }
+    assert_passes { expect { |probe| [1, 2].each(&probe) }.to yield_successive_args(1, 2) }
+    assert_passes { expect { $stdout.puts 'hi' }.to output("hi\n").to_stdout }
+  end
+
+  def test_composition
+    assert_passes { expect({ a: [1, 'two'] }).to match(a: [be_an(Integer), start_with('t')]) }
+    assert_passes { expect(5).to be > 3 and be_odd }
+    message = Example.failure { expect(5).to eq(6).or be_even }
+
+    assert_includes message, '...or:'
+  end
+
+  def test_aggregated_failures
+    message = Example.failure do
+      aggregate_failures('both') do
+        expect(1).to eq(2)
+        expect(1).to eq(3)
+      end
+    end
+
+    assert_includes message, 'Got 2 failures from failure aggregation block "both"'
+  end
+
+  def test_custom_matchers
+    Example.include(Module.new do
+      extend RSpec::Matchers::DSL
+
+      matcher(:be_twice) { |half| match { |actual| actual == half * 2 } }
+    end)
+    assert_passes { expect(4).to be_twice(2) }
+    assert_fails('expected 5 to be twice 2') { expect(5).to be_twice(2) }
+  end
+
+  def test_last_expectation_names_a_one_liner
+    assert_passes { expect(1).to eq(1) }
+    assert_equal 'is expected to eq 1', RSpec::Matchers.generated_description
+    Example.failure { expect { expect(1).to eq(1) }.not_to raise_error }
+
+    assert_equal 'is expected not to raise Exception', RSpec::Matchers.generated_description
+  ensure
+    RSpec::Matchers.clear_generated_description
+  end
+
+  def test_last_expectation_is_per_thread
+    assert_passes { expect(1).to eq(1) }
+    assert_nil Thread.new { RSpec::Matchers.generated_description }.value
+  ensure
+    RSpec::Matchers.clear_generated_description
+  end
+
+  def test_passing_equality_allocates_target_and_matcher_only
+    skip unless RUBY_ENGINE == 'ruby'
+    example = Example.new
+    check = -> { example.expect(1).to example.eq(1) }
+    check.call
+    before = GC.stat(:total_allocated_objects)
+    100.times { check.call }
+
+    assert_operator GC.stat(:total_allocated_objects) - before, :<, 210
+  end
+
+  private
+
+  def assert_passes(&) = assert_nil(Example.failure(&))
+  def assert_fails(message, &) = assert_equal(message, Example.failure(&))
+end

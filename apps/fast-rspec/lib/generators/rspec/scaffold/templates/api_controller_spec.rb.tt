@@ -1,0 +1,97 @@
+require 'rails_helper'
+
+# Exercises the controller `rails generate scaffold --api` wrote. Rails recommends request specs,
+# which go through routing and middleware as well.
+<% module_namespacing do -%>
+RSpec.describe <%= controller_class_name %>Controller, <%= type_metatag(:controller) %> do
+  # Fill these in as the model gains validations; until then most examples are skipped.
+  let(:valid_attributes) { skip("Add a hash of attributes valid for your model") }
+  let(:invalid_attributes) { skip("Add a hash of attributes invalid for your model") }
+  let(:new_attributes) { skip("Add a hash of attributes to change, valid for your model") }
+
+  # What the session needs to get past authentication and other filters.
+  let(:valid_session) { {} }
+
+<% unless options[:singleton] -%>
+  describe "GET #index" do
+    it "returns a success response" do
+      <%= class_name %>.create! valid_attributes
+      get :index, params: {}, session: valid_session
+      expect(response).to be_successful
+    end
+  end
+
+<% end -%>
+  describe "GET #show" do
+    it "returns a success response" do
+      <%= file_name %> = <%= class_name %>.create! valid_attributes
+      get :show, params: {id: <%= file_name %>.to_param}, session: valid_session
+      expect(response).to be_successful
+    end
+  end
+
+  describe "POST #create" do
+    context "with valid params" do
+      it "creates a new <%= class_name %>" do
+        expect {
+          post :create, params: {<%= singular_table_name %>: valid_attributes}, session: valid_session
+        }.to change(<%= class_name %>, :count).by(1)
+      end
+
+      it "renders a JSON response with the new <%= singular_table_name %>" do
+        post :create, params: {<%= singular_table_name %>: valid_attributes}, session: valid_session
+        expect(response).to have_http_status(:created)
+        expect(response.content_type).to include("application/json")
+        expect(response.location).to eq(<%= show_helper("#{class_name}.last") %>)
+      end
+    end
+
+    context "with invalid params" do
+      it "renders a JSON response with errors for the new <%= singular_table_name %>" do
+        post :create, params: {<%= singular_table_name %>: invalid_attributes}, session: valid_session
+        expect(response).to have_http_status(<%= unprocessable_status %>)
+        expect(response.content_type).to include("application/json")
+      end
+    end
+  end
+
+  describe "PUT #update" do
+    let!(:<%= file_name %>) { <%= class_name %>.create! valid_attributes }
+
+    def update_with(attributes)
+      put :update, params: {id: <%= file_name %>.to_param, <%= singular_table_name %>: attributes}, session: valid_session
+    end
+
+    context "with valid params" do
+      it "updates the requested <%= singular_table_name %>" do
+        update_with(new_attributes)
+        <%= file_name %>.reload
+        skip("Add assertions for updated state")
+      end
+
+      it "renders a JSON response with the <%= singular_table_name %>" do
+        update_with(new_attributes)
+        expect(response).to have_http_status(:ok)
+        expect(response.content_type).to include("application/json")
+      end
+    end
+
+    context "with invalid params" do
+      it "renders a JSON response with errors for the <%= singular_table_name %>" do
+        update_with(invalid_attributes)
+        expect(response).to have_http_status(<%= unprocessable_status %>)
+        expect(response.content_type).to include("application/json")
+      end
+    end
+  end
+
+  describe "DELETE #destroy" do
+    it "destroys the requested <%= singular_table_name %>" do
+      <%= file_name %> = <%= class_name %>.create! valid_attributes
+      expect {
+        delete :destroy, params: {id: <%= file_name %>.to_param}, session: valid_session
+      }.to change(<%= class_name %>, :count).by(-1)
+    end
+  end
+end
+<% end -%>

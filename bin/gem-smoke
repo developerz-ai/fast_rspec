@@ -1,16 +1,62 @@
 #!/usr/bin/env bash
-# Install the built gem into a throwaway GEM_HOME and require it without Rails.
+# Install the built gem alone into a throwaway GEM_HOME and use it as a project would: both
+# commands, `ruby test.rb`, each battery's require path, no Rails.
 set -euo pipefail
 . "$(dirname "$0")/support/env.sh"
 gem_file=$(ls -t pkg/fast_rspec-*.gem | head -1)
 home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
-unbundled() {
-  local variable
-  unset RUBYOPT
-  for variable in "${!BUNDLE_@}"; do unset "$variable"; done
-  "$@"
+# Nothing of the caller's bundle or gems: only Ruby's own default gems and the one installed here.
+clean() {
+  env -i PATH="${BUNDLER_ORIG_PATH:-$PATH}" HOME="$HOME" ${RBENV_VERSION:+RBENV_VERSION="$RBENV_VERSION"} \
+    GEM_HOME="$home/gems" GEM_PATH="$home/gems" BUNDLE_GEMFILE="$home/Gemfile" \
+    FAST_RSPEC_WORKERS=2 "$@"
 }
-gem_path="$home:$(unbundled gem env gempath)"
-GEM_HOME="$home" GEM_PATH="$gem_path" unbundled gem install --no-document "$gem_file" >/dev/null
-GEM_HOME="$home" GEM_PATH="$gem_path" unbundled ruby -e 'require "fast_rspec"; puts "smoke ok: fast_rspec #{FastRspec::VERSION} (#{FastRspec::Render::IMPL.engine})"'
+clean gem install --no-document --local "$PWD/$gem_file" >/dev/null
+printf "source 'https://rubygems.org'\ngem 'fast_rspec', require: false\n" >"$home/Gemfile"
+cd "$home"
+
+mkdir spec test
+cat >spec/smoke_spec.rb <<'RUBY'
+RSpec.describe 'the installed gem' do
+  it('matches') { expect([1, 2]).to contain_exactly(2, 1) }
+  it('mocks') { expect(instance_double(String, size: 3).size).to eq 3 }
+end
+RUBY
+cat >test/smoke_test.rb <<'RUBY'
+require 'minitest/autorun'
+require 'webmock/minitest'
+require 'vcr'
+require 'faker'
+require 'factory_bot'
+require 'database_cleaner/core'
+
+class SmokeTest < Minitest::Test
+  def test_faker = refute_empty(Faker::Name.name)
+
+  def test_webmock
+    stub_request(:get, 'http://x.test/').to_return(body: 'stubbed')
+    assert_equal 'stubbed', Net::HTTP.get(URI('http://x.test/'))
+  end
+
+  def test_everything_came_from_the_gem
+    loaded = $LOADED_FEATURES.grep(%r{/gems/(?:minitest|rspec-|webmock|vcr|faker|factory_bot|database_cleaner)})
+    assert_empty loaded
+  end
+end
+RUBY
+
+expect() {
+  local wanted="$1" output; shift
+  output=$("$@" 2>&1) && grep -qF "$wanted" <<<"$output" && return
+  printf 'smoke: `%s` did not report "%s":\n%s\n' "$*" "$wanted" "$output" >&2
+  exit 1
+}
+expect '2 examples, 0 failures' clean bundle exec rspec
+expect '3 runs' clean bundle exec minitest test/smoke_test.rb
+expect '3 runs' clean bundle exec ruby test/smoke_test.rb
+expect '2 examples, 0 failures' clean bundle exec fast_rspec
+clean bundle exec ruby -e '
+  require "fast_rspec"
+  abort "smoke: the C extension was built but does not load" if RUBY_ENGINE == "ruby" && !FastRspec::Render.native?
+  puts "smoke ok: fast_rspec #{FastRspec::VERSION} (#{FastRspec::Render::IMPL.engine})"'

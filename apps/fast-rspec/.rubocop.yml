@@ -34,6 +34,15 @@ Naming/PredicatePrefix:
 Naming/PredicateMethod:
   Enabled: false
 
-# The bootstrap harness is not Minitest; its assertion helpers are primitives.
-Minitest:
-  Exclude: ['test/bootstrap/**/*']
+# Upstream's require paths decide these file names (`database_cleaner-core`, `simplecov-html`, …).
+Naming/FileName:
+  Exclude: ['lib/compat/**/*']
+
+# `Klass === object` is how a matcher asks about an object that may lie about its class.
+Style/CaseEquality:
+  AllowOnConstant: true
+
+
+# Not a test of the suite: `rake test:canary` runs it and expects it to fail.
+Minitest/TestFileName:
+  Exclude: ['test/canary/*']

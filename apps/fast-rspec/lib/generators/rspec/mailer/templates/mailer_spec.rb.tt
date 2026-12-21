@@ -1,0 +1,25 @@
+require "rails_helper"
+
+<% module_namespacing do -%>
+RSpec.describe <%= mailer_class %>, <%= type_metatag(:mailer) %> do
+<% if actions.empty? -%>
+  pending "add some examples to (or delete) #{__FILE__}"
+<% end -%>
+<% actions.each_with_index do |action, index| -%>
+<%= "\n" if index.positive? -%>
+  describe "<%= action %>" do
+    let(:mail) { <%= mailer_class %>.<%= action %> }
+
+    it "renders the headers" do
+      expect(mail).to have_attributes(
+        subject: <%= action.humanize.inspect %>, to: ["to@example.org"], from: ["from@example.com"]
+      )
+    end
+
+    it "renders the body" do
+      expect(mail.body.encoded).to match("Hi")
+    end
+  end
+<% end -%>
+end
+<% end -%>

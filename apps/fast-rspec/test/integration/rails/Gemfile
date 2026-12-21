@@ -1,0 +1,19 @@
+# frozen_string_literal: true
+
+source 'https://rubygems.org'
+
+# The gems a Rails app brings along; they are the user's, never ours, so this bundle is separate
+# from the gem's own. RAILS_VERSION='~> 7.2.0' ./run tests another Rails.
+rails = ENV.fetch('RAILS_VERSION', '~> 8.1.0')
+gem 'capybara'
+gem 'cuprite'
+gem 'devise'
+gem 'json', '~> 2.0' unless rails.include?('8.1') # older Rails passes options that json 3 dropped
+gem 'minitest', '~> 5.0' if rails.include?('7.')
+gem 'puma'
+gem 'rails', rails
+gem 'shoulda'
+gem 'sidekiq'
+gem 'sqlite3', '~> 2.1'
+
+gem 'fast_rspec', path: '../../..'

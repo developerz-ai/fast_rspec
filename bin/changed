@@ -7,6 +7,7 @@
 #   code=true|false      the gem or its tooling: unit tests, package, other Rubies
 #   ext=true|false       the C extension or its pure-Ruby twin
 #   demo=true|false      the demo apps, or the code they run on
+#   integration=true|false  worker isolation or the Rails integration: real servers, sample apps
 #   oracles=["…"]        the upstream suites whose implementation changed, as a JSON list
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,21 +25,26 @@ else
   git ls-files -z --others --exclude-standard >>"$paths"
 fi
 
-code=false ext=false demo=false oracles=""
+code=false ext=false demo=false integration=false oracles=""
 while IFS= read -r -d '' path; do
   rel="${path#apps/fast-rspec/}"
   case "$path" in
     *.md | '') continue ;;
     demo/*) demo=true ;;
     apps/* | bin/* | Gemfile* | mise.toml) code=true ;;
-    .github/workflows/ci.yml) code=true ext=true demo=true oracles="$ALL_ORACLES" ;;
+    .github/workflows/ci.yml) code=true ext=true demo=true integration=true oracles="$ALL_ORACLES" ;;
   esac
   case "$rel" in
     ext/* | lib/fast_rspec/render* | Rakefile | *.gemspec) ext=true demo=true ;;
     exe/*) demo=true ;;
   esac
   case "$rel" in
-    lib/compat/rspec/rails* | lib/fast_rspec/rspec/rails* | lib/fast_rspec/rails/*) demo=true ;;
+    lib/fast_rspec/isolation* | lib/fast_rspec/rails/* | lib/fast_rspec/wiring/* | lib/fast_rspec/runner* | \
+      lib/fast_rspec/rspec/rails* | lib/fast_rspec/batteries/database_cleaner* | lib/compat/rspec/rails* | \
+      lib/compat/database_cleaner* | lib/generators/* | test/integration/*) integration=true ;;
+  esac
+  case "$rel" in
+    lib/compat/rspec/rails* | lib/fast_rspec/rspec/rails* | lib/fast_rspec/rails/* | lib/generators/*) demo=true ;;
     lib/fast_rspec/rspec/core* | lib/compat/rspec/core* | lib/compat/rspec.rb | exe/rspec)
       demo=true oracles+=" rspec-core" ;;
     lib/fast_rspec/rspec/support* | lib/compat/rspec/support*)
@@ -60,4 +66,4 @@ json=""
 for name in $ALL_ORACLES; do
   case " $oracles " in *" $name "*) json+="${json:+,}\"$name\"" ;; esac
 done
-printf 'code=%s\next=%s\ndemo=%s\noracles=[%s]\n' "$code" "$ext" "$demo" "$json"
+printf 'code=%s\next=%s\ndemo=%s\nintegration=%s\noracles=[%s]\n' "$code" "$ext" "$demo" "$integration" "$json"

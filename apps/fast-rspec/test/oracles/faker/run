@@ -1,42 +1,47 @@
 #!/usr/bin/env bash
-# Oracle suite runner for faker: runs the upstream suite against fast_rspec's
-# compat shims. The runner injects ORACLE_SRC, FAST_RSPEC_ROOT, ORACLE_NAME,
-# BUNDLE_GEMFILE (this oracle's overlay Gemfile) and RUBYOPT=-rcompat_shadow;
-# run scripts never touch RUBYOPT or the bundle themselves.
-# faker migrated this suite to test-unit/minitest before v3.8.0 (there is no
-# spec/ dir; the Rakefile default is [test, rubocop]), so `rake test` - not
-# rspec - is the suite invocation. The Rakefile requires rubocop and yard at
-# load even for that one task; the overlay bundles them.
-# Once the suite completes, the counts parsed from the runners' summary lines
-# are printed as `ORACLE RESULT pass=<n> fail=<n> skip=<n>`; exiting without
-# that line makes the runner classify the run as a skip whose reason is this
-# output.
+# Oracle suite runner for faker: runs the complete upstream suite against our
+# battery. The runner injects ORACLE_SRC, FAST_RSPEC_ROOT, ORACLE_NAME,
+# BUNDLE_GEMFILE (this oracle's overlay Gemfile) and RUBYOPT.
+#
+# test/test_helper.rb requires "../lib/faker" by absolute path, which no
+# load-path shim can redirect: run in place, the suite would test upstream
+# itself. So test/ is copied, untouched, into a tree whose lib/faker.rb is
+# ours. lib/locales stays upstream's: two tests read the YAML they compare
+# with. shim.rb fails the run if any upstream file was loaded.
+#
+# RUBYOPT drops the runner's shadow preamble: it would also put our minitest
+# and simplecov in the suite, whose failures would then count against faker.
+# Those have oracles of their own.
 set -euo pipefail
-cd "$ORACLE_SRC"
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/lib"
+cp -r "$ORACLE_SRC/test" "$ORACLE_SRC/tasks" "$work/"
+ln -s "$ORACLE_SRC/lib/locales" "$work/lib/locales"
+cp "$(dirname "$0")/shim.rb" "$work/lib/faker.rb"
+export RUBYOPT=
+cd "$work"
 
 # The suite output is streamed into a log file while it runs: a suite the
 # runner kills on timeout leaves its partial output behind, so the skip reason
 # can say where the suite hung.
+# The test task on its own: the Rakefile around it only adds rubocop, yard and gem packaging.
 suite_status=0
-log="$(mktemp)"
-trap 'rm -f "$log"' EXIT
-bundle exec rake test 2>&1 | tee "$log" || suite_status=$?
+log="$work/suite.log"
+bundle exec rake -f tasks/test.rake test 2>&1 | tee "$log" || suite_status=$?
 
 # The totals line decides the counts. One shared helper owns the parsing
-# (test/oracles/support/totals.rb) so the unit suite can pin it. Both runners
-# print a summary and both are real: the test cases inherit
-# Test::Unit::TestCase ("42 tests, 100 assertions, 0 failures, 0 errors, 0
-# skips"), while the also-autorun minitest runner adds a trailing line ("0
-# runs, ...") for the classes it does not own. Their totals are summed:
-# last-line-wins would read the idle minitest line as the suite's result
-# (faker's own suite does not echo totals-shaped literals; the single-runner
-# oracles keep last-line-wins for that guard).
-# The helper is plain Ruby, so RUBYOPT is cleared: it must not run inside the
-# shadowed bundle.
+# (test/oracles/support/totals.rb) so the unit suite can pin it. Every test
+# case inherits Test::Unit::TestCase, and test-unit has no "skips" but
+# "pendings" and "omissions": they are added up into the word the helper reads.
+totals="$work/totals.log"
+awk -F', ' '/^[0-9]+ tests, .* pendings, / {
+  printf "%s, %s, %s, %s, %d skips\n", $1, $2, $3, $4, $5 + $6
+}' "$log" > "$totals"
 totals_status=0
-RUBYOPT= ruby "$FAST_RSPEC_ROOT/test/oracles/support/totals.rb" \
-  --dialect runs --dialect tests --policy sum \
-  --oracle "${ORACLE_NAME:-?}" "$log" || totals_status=$?
+ruby "$FAST_RSPEC_ROOT/test/oracles/support/totals.rb" \
+  --dialect tests --oracle "${ORACLE_NAME:-?}" "$totals" || totals_status=$?
 
 # A parsed totals line must never hide a non-zero upstream exit: the runner
 # records the status this script returns as the run's upstream_exit, so

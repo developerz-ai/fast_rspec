@@ -1,0 +1,63 @@
+# frozen_string_literal: true
+
+require_relative 'support'
+
+module FactoryBotTests
+  class SequenceTest < Case
+    def test_uris_set_and_rewind
+      define do
+        sequence(:email) { |n| "global#{n}" }
+        factory :user, class: User, aliases: [:author] do
+          sequence(:email) { |n| "user#{n}" }
+        end
+      end
+
+      assert_equal %w[global1 user1], [FactoryBot.generate(:email), FactoryBot.generate(:user, :email)]
+      FactoryBot.set_sequence(:author, :email, 50)
+
+      assert_equal %w[user50 user51], [FactoryBot.build(:user).email, FactoryBot.generate('user/email')]
+      FactoryBot.rewind_sequence(:user, :email)
+
+      assert_equal %w[global2 user1], [FactoryBot.generate(:email), FactoryBot.build(:user).email]
+    end
+
+    def test_a_value_that_cannot_be_reached_leaves_the_sequence_alone
+      define { sequence(:letter, %w[a b c].to_enum) }
+      FactoryBot.generate(:letter)
+
+      assert_equal "Unable to find 'z' in the sequence.",
+                   raised(ArgumentError) { FactoryBot.set_sequence(:letter, 'z') }.message
+      assert_equal 'b', FactoryBot.generate(:letter)
+    end
+
+    def test_seeking_gives_up_after_the_timeout_and_restores_the_position
+      define { sequence(:code, 'a') }
+      FactoryBot.generate(:code)
+      FactoryBot.sequence_setting_timeout = 0.05
+
+      raised(ArgumentError) { FactoryBot.set_sequence(:code, 'zzzzzzzz') }
+
+      assert_equal 'b', FactoryBot.generate(:code)
+    ensure
+      FactoryBot.sequence_setting_timeout = 3
+    end
+
+    def test_threads_never_share_a_value
+      define do
+        factory :user, class: User do
+          sequence(:email) { |n| n }
+          trait(:admin) { role { 'admin' } }
+        end
+      end
+      users = in_threads { FactoryBot.build_stubbed(:user, :admin) }
+
+      assert_equal (1..4000).to_a, users.map(&:email).sort
+      assert_equal 4000, users.uniq(&:id).size
+      assert_equal ['admin'], users.map(&:role).uniq
+    end
+
+    private
+
+    def in_threads(&block) = Array.new(8) { Thread.new { Array.new(500, &block) } }.flat_map(&:value)
+  end
+end

@@ -2,7 +2,7 @@
 
 require 'test_helper'
 
-class ConfigurationTest < Bootstrap::Test
+class ConfigurationTest < Minitest::Test
   KEYS = %w[FAST_RSPEC_WORKERS FAST_RSPEC_POOL FAST_RSPEC_DISABLE].freeze
 
   def test_defaults_to_every_core_without_forcing_workers

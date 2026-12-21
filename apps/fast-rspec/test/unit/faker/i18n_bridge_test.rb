@@ -1,0 +1,78 @@
+# frozen_string_literal: true
+
+require 'open3'
+require 'rbconfig'
+
+# I18n is process-wide state, so each case gets a process of its own.
+class FakerI18nBridgeTest < Minitest::Test
+  LIB = File.expand_path('../../../lib', __dir__)
+
+  def test_translations_the_app_adds_win
+    assert_equal %w[Zed Ann], run_with_i18n(<<~RUBY)
+      require 'i18n'
+      require 'faker'
+      I18n.backend.store_translations(:en, faker: { name: { prefix: ['Ann'] } }) if I18n.t('faker.name.prefix')
+      File.write('en.yml', { 'en' => { 'faker' => { 'name' => { 'suffix' => ['Zed'] } } } }.to_yaml)
+      prefix = Faker::Name.prefix
+      I18n.load_path += [File.expand_path('en.yml')]
+      puts Faker::Name.suffix, prefix
+    RUBY
+  end
+
+  def test_i18n_loaded_after_faker_keeps_what_the_app_stored
+    assert_equal %w[Zed yummy true], run_with_i18n(<<~RUBY)
+      require 'faker'
+      Faker::Name.name
+      require 'i18n'
+      File.write('en.yml', { 'en' => { 'faker' => { 'name' => { 'suffix' => ['Zed'] } } } }.to_yaml)
+      I18n.load_path += [File.expand_path('en.yml')]
+      I18n.t('faker')
+      I18n.backend.store_translations(:en, faker: { chow: { taste: 'yummy' } })
+      class Faker::Foodie < Faker::Base; flexible :chow; end
+      puts Faker::Name.suffix, Faker::Foodie.taste, Faker::Name.name.is_a?(String)
+    RUBY
+  end
+
+  def test_the_i18n_locale_applies_unless_config_names_one
+    assert_equal ['+49', '+33'], run_with_i18n(<<~RUBY)
+      require 'i18n'
+      require 'faker'
+      I18n.locale = :de
+      puts Faker::PhoneNumber.country_code
+      Faker::Config.locale = :fr
+      puts Faker::PhoneNumber.country_code
+    RUBY
+  end
+
+  def test_a_template_may_name_a_class_outside_base
+    assert_equal ['stored'], run_with_i18n(<<~'RUBY')
+      require 'i18n'
+      require 'faker'
+      class Faker::PlainThing; end
+      I18n.backend.store_translations(:en, faker: { a: '#{PlainThing.word}', plain_thing: { word: 'stored' } })
+      puts Faker::Base.parse('a')
+    RUBY
+  end
+
+  def test_an_i18n_autoload_nothing_used_is_left_alone
+    assert_equal ['i18n_autoload_target'], run_with_i18n(<<~RUBY)
+      Object.autoload(:I18n, 'i18n_autoload_target')
+      require 'faker'
+      Faker::Name.name
+      puts Object.autoload?(:I18n)
+    RUBY
+  end
+
+  private
+
+  def run_with_i18n(code)
+    require 'tmpdir'
+    Dir.mktmpdir do |dir|
+      output, status = Open3.capture2e(RbConfig.ruby, "-I#{LIB}/compat", "-I#{LIB}", '-ryaml', '-e', code, chdir: dir)
+      skip if output.include?('cannot load such file -- i18n')
+
+      assert_predicate status, :success?, output
+      output.lines(chomp: true)
+    end
+  end
+end

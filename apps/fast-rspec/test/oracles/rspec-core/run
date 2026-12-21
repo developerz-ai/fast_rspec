@@ -7,16 +7,29 @@
 # printed as `ORACLE RESULT pass=<n> fail=<n> skip=<n>`; exiting without that
 # line makes the runner classify the run as a skip whose reason is this output.
 set -euo pipefail
-# rspec releases from its monorepo; the suite lives in its rspec-core/ dir.
-cd "$ORACLE_SRC/rspec-core"
+# rspec releases from its monorepo; the suite lives in its rspec-core/ dir. rspec puts
+# ./lib at the front of the load path, which from the checkout would be upstream's own
+# implementation, so the suite runs in a copy with an empty lib/.
+# Not mktemp: the suite takes a digit followed by an "s" for a duration and rewrites it, which
+# breaks its own assertions when such a pair happens to be in the random name.
+workspace="${TMPDIR:-/tmp}/rspec-core-oracle-$$"
+mkdir "$workspace"
+trap 'rm -rf "$workspace"' EXIT
+tar -C "$ORACLE_SRC" --exclude=./rspec-core/lib --exclude=./rspec-core/tmp -cf - ./rspec-core | tar -C "$workspace" -xf -
+mkdir "$workspace/rspec-core/lib"
+cd "$workspace/rspec-core"
+
+# At the end of the load path, behind lib/compat: rspec-support ships the helpers that the
+# specs use, and one spec requires whatever files it finds in rspec-core's lib/.
+export RUBYLIB="$ORACLE_SRC/rspec-support/lib:$ORACLE_SRC/rspec-core/lib"
 
 # The suite output is streamed into a log file while it runs: a suite the
 # runner kills on timeout leaves its partial output behind, so the skip reason
 # can say where the suite hung.
 suite_status=0
-log="$(mktemp)"
-trap 'rm -f "$log"' EXIT
-bundle exec rspec 2>&1 | tee "$log" || suite_status=$?
+log="$workspace/oracle.log"
+# One worker: the integration specs all use the directory tmp/aruba and delete it.
+FAST_RSPEC_WORKERS=1 bundle exec ruby "$FAST_RSPEC_ROOT/exe/rspec" 2>&1 | tee "$log" || suite_status=$?
 
 # The totals line decides the counts. One shared helper owns the parsing
 # (test/oracles/support/totals.rb) so the unit suite can pin it: rspec's

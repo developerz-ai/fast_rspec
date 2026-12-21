@@ -8,11 +8,16 @@ module FastRspec
     attr_accessor :pool
     attr_reader :workers
 
+    # The suite's seed, once a run knows it.
+    attr_accessor :seed
+
     def initialize
       requested = ENV.fetch('FAST_RSPEC_WORKERS', nil)
       @workers = Integer(requested || Etc.nprocessors)
       @workers_forced = !requested.nil?
       @pool = (ENV['FAST_RSPEC_POOL'] || default_pool).to_sym
+      # A CI matrix may set fork for every Ruby.
+      @pool = :thread if @pool == :fork && !Process.respond_to?(:fork)
       @disabled = ENV.fetch('FAST_RSPEC_DISABLE', '').split(',').map { |name| name.strip.to_sym }
     end
 

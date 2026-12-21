@@ -1,0 +1,146 @@
+# frozen_string_literal: true
+
+module WebMock
+  module Util
+    # Query strings to nested values and back, in the notations web frameworks use:
+    #
+    #   :subscript   a[b][]=1   { 'a' => { 'b' => ['1'] } }   the default
+    #   :dot         a.b=1      { 'a' => { 'b' => '1' } }
+    #   :flat        a[b]=1     { 'a[b]' => '1' }
+    #   :flat_array  a=1&a=2    [['a', '1'], ['a', '2']]
+    class QueryMapper
+      NOTATIONS = %i[flat dot subscript flat_array].freeze
+
+      class << self
+        def query_to_values(query, options = {})
+          return if query.nil?
+
+          notation = options[:notation] || :subscript
+          unless NOTATIONS.include?(notation)
+            raise ArgumentError, "Invalid notation. Must be one of: [#{NOTATIONS.map(&:inspect).join(', ')}]."
+          end
+
+          pairs = decode_pairs(query)
+          return pairs if notation == :flat_array
+
+          values = pairs.each_with_object({}) { |(key, value), result| send(:"add_#{notation}", result, key, value) }
+          values.transform_values { |value| value.is_a?(Hash) ? lists_from_indexes(value) : value }
+        end
+
+        def values_to_query(values, options = {})
+          return if values.nil?
+
+          pairs = values.is_a?(Array) ? values : sorted_pairs(values)
+          pairs.map { |key, value| to_query(Percent.encode(key), value, options) }.join('&')
+        end
+
+        def to_query(parent, value, options = {})
+          flat = options[:notation] == :flat_array
+          case value
+          when Hash
+            encoded = value.map { |key, nested| [Percent.encode(key), nested] }.sort_by(&:first)
+            join_nested(parent, encoded, flat, options)
+          when Array then join_nested(parent, value.each_with_index.map { |nested, i| [i, nested] }, flat, options)
+          when nil then parent
+          else "#{parent}=#{Percent.encode(value)}"
+          end
+        end
+
+        private
+
+        def join_nested(parent, pairs, flat, options)
+          pairs.map { |key, nested| to_query(flat ? parent : "#{parent}[#{key}]", nested, options) }.join('&')
+        end
+
+        def decode_pairs(query)
+          query.b.split('&').reject(&:empty?).map do |pair|
+            key, value = pair.split('=', 2)
+            [Percent.decode(key.to_s), value && Percent.decode(value.tr('+', ' '))]
+          end
+        end
+
+        def sorted_pairs(values)
+          raise TypeError, "Can't convert #{values.class} into Hash." unless values.respond_to?(:to_hash)
+
+          pairs = values.to_hash.flat_map do |key, value|
+            case value
+            when [] then [["#{key}[]"]]
+            when Array then value.map { |element| ["#{key}[]", element] }
+            when Hash then value.map { |nested, element| ["#{key}[#{nested}]", element] }
+            else [[key.to_s, value]]
+            end
+          end
+          sort_if_comparable(pairs)
+        end
+
+        def sort_if_comparable(pairs)
+          pairs.sort
+        rescue NoMethodError, ArgumentError
+          pairs
+        end
+
+        def add_flat(result, key, value)
+          raise ArgumentError, "Key was repeated: #{key.inspect}" if result[key]
+
+          result[key] = value
+        end
+
+        def add_dot(result, key, value)
+          *parents, last = key.split('.')
+          parents.inject(result) { |node, name| node[name] ||= {} }[last] = value
+        end
+
+        # "a[b][][c]" reads as a, then the list b, then c in that list's current element.
+        def add_subscript(result, key, value)
+          *parents, last = subscripts(key)
+          return result[key] = value unless last
+
+          node = parents.inject(result) { |current, (name, list)| descend(current, name, list) }
+          node.is_a?(Array) ? store_in_list(node, *last, value) : store_in_hash(node, *last, value)
+        end
+
+        # In bytes, as keys need not be valid UTF-8.
+        def subscripts(key)
+          key.b.split(/(?=\[[^\[\]]+)/n).map do |part|
+            [part.delete('[]').force_encoding(key.encoding), part.end_with?('[]')]
+          end
+        end
+
+        def descend(node, name, list)
+          if node.is_a?(Array)
+            holder = node.find { |element| element.is_a?(Hash) && element.key?(name) }
+            node << (holder = {}) unless holder
+          else
+            holder = node
+          end
+          nested = holder[name]
+          return nested if nested.is_a?(Hash) || nested.is_a?(Array)
+
+          holder[name] = list ? [] : {}
+        end
+
+        # A repeated name starts the list's next element, a new one belongs to the current element.
+        def store_in_list(node, name, list, value)
+          element = node.reverse_each.find { |candidate| candidate.is_a?(Hash) }
+          value = [value] if list
+          element.nil? || element.key?(name) ? node << { name => value } : element[name] = value
+        end
+
+        def store_in_hash(node, name, list, value)
+          return node[name] = value unless list
+
+          node[name] = [] unless node[name].is_a?(Array)
+          node[name] << value unless value.nil?
+        end
+
+        # "a[0]=x&a[1]=y" is a list written out with its indexes.
+        def lists_from_indexes(hash)
+          nested = hash.transform_values { |value| value.is_a?(Hash) ? lists_from_indexes(value) : value }
+          return nested if nested.empty? || !nested.each_key.all? { |key| key.b.match?(/\A\d+\z/) }
+
+          nested.sort.map(&:last)
+        end
+      end
+    end
+  end
+end

@@ -1,0 +1,15 @@
+# frozen_string_literal: true
+
+source 'https://rubygems.org'
+
+# The clients the isolation layer and the database_cleaner adapters talk through. They are the
+# user's gems, never ours, so this bundle is separate from the gem's own.
+# Rails names worker databases differently since 8.1; CI can run both: ACTIVERECORD_VERSION='~> 7.2.0'.
+gem 'activerecord', ENV.fetch('ACTIVERECORD_VERSION', '~> 8.1.0')
+gem 'pg'
+gem 'redis', '~> 5.4'
+gem 'sequel', '~> 5.80'
+gem 'sqlite3', '~> 2.1'
+gem 'trilogy'
+
+gem 'fast_rspec', path: '../../..'

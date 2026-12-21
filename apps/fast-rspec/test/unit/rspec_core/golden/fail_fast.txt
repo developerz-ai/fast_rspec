@@ -1,0 +1,56 @@
+suite message
+
+A
+printed by A
+  passes
+  fails (FAILED - 1)
+  is expected to eq 5
+  aggregates (FAILED - 2)
+
+Failures:
+
+  1) A fails
+     Failure/Error: it('fails', :tagged) { expect([1, 2]).to eq [1, 3] }
+
+       expected: [1, 3]
+            got: [1, 2]
+
+       (compared using ==)
+
+     see screenshot
+
+     # ./spec/mixed_spec.rb:12:in 'block (2 levels) in <top (required)>'
+
+  2) A aggregates
+     Got 2 failures and 1 other error:
+
+     2.1) Failure/Error: expect(1).to eq 2
+
+            expected: 2
+                 got: 1
+
+            (compared using ==)
+          # ./spec/mixed_spec.rb:15:in 'block (2 levels) in <top (required)>'
+
+     2.2) Failure/Error: expect(3).to eq 4
+
+            expected: 4
+                 got: 3
+
+            (compared using ==)
+          # ./spec/mixed_spec.rb:16:in 'block (2 levels) in <top (required)>'
+
+     2.3) Failure/Error: raise 'also'
+
+          RuntimeError:
+            also
+          # ./spec/mixed_spec.rb:17:in 'block (2 levels) in <top (required)>'
+
+Finished in T (files took T to load)
+4 examples, 2 failures
+
+Failed examples:
+
+rspec ./spec/mixed_spec.rb:12 # A fails
+rspec ./spec/mixed_spec.rb:14 # A aggregates
+

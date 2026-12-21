@@ -2,4 +2,4 @@
 # one-command dev — owned by this repository's maintainers. One command; adjust as the repo grows.
 set -euo pipefail
 . "$(dirname "$0")/support/env.sh"
-bundle exec rake test
+exec bundle exec rake test

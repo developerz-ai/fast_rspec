@@ -40,13 +40,28 @@ module FastRspec
         # Several workers cannot share a prompt and would wait forever. A file or pipe stays.
         $stdin.reopen(File::NULL) if $stdin.tty?
         @parents.each(&:close)
+        leave_parents_handlers_alone
         Worker.new(id, driver, Wire.new(socket)).run
-        [$stdout, $stderr].each(&:flush)
-      rescue Exception => e # rubocop:disable Lint/RescueException -- `exit!` below would lose it
-        warn e.full_message
-      ensure
-        # The parent's at_exit handlers (its reporter among them) are not ours to run.
-        exit!(e ? 1 : 0)
+      end
+
+      # Handlers run last in, first out: those that tests register come before this one, which
+      # ends the process before the parent's (its reporter among them) get their turn.
+      def leave_parents_handlers_alone
+        inherited = temporary_files
+        worker = Process.pid
+        at_exit do
+          next if Process.pid != worker # a process some test has forked
+
+          error = $! # rubocop:disable Style/SpecialGlobalVars -- the English name needs a require
+          warn error.full_message unless error.nil? || error.is_a?(SystemExit)
+          (temporary_files - inherited).each(&:close!) # `exit!` skips finalizers
+          [$stdout, $stderr].each(&:flush)
+          exit!(error.nil? || (error.is_a?(SystemExit) && error.success?))
+        end
+      end
+
+      def temporary_files
+        Object.autoload?(:Tempfile) || !defined?(::Tempfile) ? [] : ObjectSpace.each_object(::Tempfile).to_a
       end
     end
   end

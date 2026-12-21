@@ -1,0 +1,156 @@
+# frozen_string_literal: true
+
+require 'fast_rspec/isolation/databases/server_engine'
+
+module FastRspec
+  module Isolation
+    module Databases
+      # MySQL cannot copy a database, so its objects are replayed from SHOW CREATE and its rows
+      # copied from one database to the other on the server.
+      class Mysql < ServerEngine
+        MAX_NAME = 64
+        MIGRATION_TABLES = %w[schema_migrations ar_internal_metadata schema_info].freeze
+
+        SCHEMA_QUERIES = [
+          'SELECT table_name, column_name, ordinal_position, column_type, is_nullable, column_default, extra, ' \
+          'collation_name, generation_expression ' \
+          'FROM information_schema.columns WHERE table_schema = %<db>s ORDER BY 1, 3',
+          'SELECT table_name, index_name, seq_in_index, column_name, sub_part, non_unique, index_type ' \
+          'FROM information_schema.statistics WHERE table_schema = %<db>s ORDER BY 1, 2, 3',
+          'SELECT table_name, constraint_name, column_name, referenced_table_name, referenced_column_name ' \
+          'FROM information_schema.key_column_usage WHERE table_schema = %<db>s ORDER BY 1, 2, ordinal_position',
+          'SELECT constraint_name, update_rule, delete_rule ' \
+          'FROM information_schema.referential_constraints WHERE constraint_schema = %<db>s ORDER BY 1',
+          'SELECT table_name, view_definition FROM information_schema.views WHERE table_schema = %<db>s ORDER BY 1',
+          'SELECT trigger_name, event_object_table, action_timing, event_manipulation, action_statement ' \
+          'FROM information_schema.triggers WHERE trigger_schema = %<db>s ORDER BY 1',
+          'SELECT routine_name, routine_type, routine_definition ' \
+          'FROM information_schema.routines WHERE routine_schema = %<db>s ORDER BY 1, 2'
+        ].freeze
+
+        private
+
+        def reset(name)
+          return false unless @existing.include?(name)
+
+          within(name) do |session|
+            next false unless signature(session, name) == @signature
+
+            non_empty_tables(session).each { |table| session.execute("TRUNCATE TABLE #{session.quote_name(table)}") }
+            copy_rows(session)
+            true
+          end
+        end
+
+        def recreate(name)
+          @connector.session(nil) do |session|
+            target = session.quote_name(name)
+            charset, collation = session.rows(<<~SQL).first
+              SELECT default_character_set_name, default_collation_name
+              FROM information_schema.schemata WHERE schema_name = #{session.quote(@template)}
+            SQL
+            session.execute("DROP DATABASE IF EXISTS #{target}")
+            session.execute("CREATE DATABASE #{target} CHARACTER SET #{charset} COLLATE #{collation}")
+          end
+          within(name) { |session| replay(session, name) }
+        end
+
+        # Routines come first because views may call them, triggers last so that copying rows
+        # does not fire them.
+        def replay(session, name)
+          tables = tables(session, @template) + (MIGRATION_TABLES & all_tables(session, @template))
+          tables.each { |table| session.execute(ddl(session, 'TABLE', table, 1)) }
+          copy_rows(session, @seeded + (MIGRATION_TABLES & tables))
+          routines(session).each { |routine, type| create(session, type, routine, name) }
+          create_views(session, name)
+          triggers(session).each { |trigger| create(session, 'TRIGGER', trigger, name) }
+        end
+
+        # Tables may be created and emptied in any order without foreign key checks, and an id
+        # of 0 must be copied as it is.
+        def within(name)
+          @connector.session(name) do |session|
+            session.execute('SET SESSION foreign_key_checks = 0')
+            session.execute("SET SESSION sql_mode = 'NO_AUTO_VALUE_ON_ZERO'")
+            yield session
+          end
+        end
+
+        def ddl(session, type, name, column)
+          session.rows("SHOW CREATE #{type} #{template_ref(session, name)}").first[column]
+        end
+
+        # Unlike tables, these may spell out the database of everything they mention.
+        def create(session, type, object, name)
+          sql = ddl(session, type, object, type == 'VIEW' ? 1 : 2)
+          session.execute(sql.gsub("#{session.quote_name(@template)}.", "#{session.quote_name(name)}."))
+        end
+
+        def template_ref(session, name) = "#{session.quote_name(@template)}.#{session.quote_name(name)}"
+
+        # Views can depend on each other, and nothing tells in which order.
+        def create_views(session, name)
+          pending = names(session, 'SELECT table_name FROM information_schema.views WHERE table_schema = %<db>s')
+          until pending.empty?
+            failure = nil
+            failed = pending.reject do |view|
+              create(session, 'VIEW', view, name)
+              true
+            rescue StandardError => e
+              failure = e
+              false
+            end
+            raise failure if failed.size == pending.size
+
+            pending = failed
+          end
+        end
+
+        def triggers(session)
+          names(session, 'SELECT trigger_name FROM information_schema.triggers WHERE trigger_schema = %<db>s')
+        end
+
+        def routines(session)
+          session.rows(format(<<~SQL, db: session.quote(@template)))
+            SELECT routine_name, routine_type FROM information_schema.routines WHERE routine_schema = %<db>s
+          SQL
+        end
+
+        def names(session, query) = session.rows(format(query, db: session.quote(@template))).flatten
+
+        def copy_rows(session, tables = @seeded)
+          tables.each do |table|
+            columns = session.rows(<<~SQL).flatten.map { |column| session.quote_name(column) }.join(', ')
+              SELECT column_name FROM information_schema.columns
+              WHERE table_schema = #{session.quote(@template)} AND table_name = #{session.quote(table)}
+                AND COALESCE(generation_expression, '') = '' ORDER BY ordinal_position
+            SQL
+            target = session.quote_name(table)
+            session.execute("INSERT INTO #{target} (#{columns}) SELECT #{columns} FROM #{template_ref(session, table)}")
+          end
+        end
+
+        def database_names(session) = session.rows('SELECT schema_name FROM information_schema.schemata').flatten
+
+        # A view's definition names its database, which is the one thing meant to differ.
+        def schema_rows(session, database)
+          SCHEMA_QUERIES.map do |query|
+            session.rows(format(query, db: session.quote(database)))
+                   .map { |row| row.map { |value| value.to_s.gsub("`#{database}`.", '') } }
+          end
+        end
+
+        def tables(session, database = nil) = all_tables(session, database) - MIGRATION_TABLES
+
+        def all_tables(session, database = nil)
+          session.rows(<<~SQL).flatten
+            SELECT table_name FROM information_schema.tables
+            WHERE table_schema = #{database ? session.quote(database) : 'database()'} AND table_type = 'BASE TABLE'
+          SQL
+        end
+
+        def table_ref(session, table) = session.quote_name(table)
+      end
+    end
+  end
+end

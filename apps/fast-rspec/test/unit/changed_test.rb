@@ -7,7 +7,7 @@ require 'open3'
 require 'tmpdir'
 
 # bin/changed decides which checks a change skips, so a wrong answer here is a silent hole in CI.
-class ChangedTest < Bootstrap::Test
+class ChangedTest < Minitest::Test
   SCRIPT = File.expand_path('../../../../bin/changed', __dir__).freeze
   LIB = 'apps/fast-rspec/lib'
 
@@ -25,7 +25,15 @@ class ChangedTest < Bootstrap::Test
   end
 
   def test_shared_engine_change_runs_both_frontends
-    assert_equal areas(demo: true, oracles: %w[minitest rspec-core]), changed("#{LIB}/fast_rspec/runner/wire.rb")
+    assert_equal areas(demo: true, integration: true, oracles: %w[minitest rspec-core]),
+                 changed("#{LIB}/fast_rspec/runner/wire.rb")
+  end
+
+  def test_rails_and_database_changes_run_the_integration_suites
+    assert_equal areas(demo: true, integration: true), changed("#{LIB}/generators/rspec/model/model_generator.rb")
+    assert_equal areas(integration: true), changed('apps/fast-rspec/test/integration/rails/run')
+    assert_equal areas(demo: true, integration: true, oracles: %w[database_cleaner]),
+                 changed("#{LIB}/fast_rspec/batteries/database_cleaner/redis.rb")
   end
 
   def test_support_change_runs_every_rspec_oracle
@@ -45,7 +53,7 @@ class ChangedTest < Bootstrap::Test
     every = JSON.parse(run_script('.', '--all').fetch('oracles'))
 
     assert_equal 10, every.size
-    assert_equal areas(ext: true, demo: true, oracles: every), changed('.github/workflows/ci.yml')
+    assert_equal areas(ext: true, demo: true, integration: true, oracles: every), changed('.github/workflows/ci.yml')
   end
 
   def test_a_file_renamed_out_of_the_gem_still_counts
@@ -61,8 +69,9 @@ class ChangedTest < Bootstrap::Test
 
   private
 
-  def areas(code: true, ext: false, demo: false, oracles: [])
-    { 'code' => code.to_s, 'ext' => ext.to_s, 'demo' => demo.to_s, 'oracles' => JSON.generate(oracles) }
+  def areas(code: true, ext: false, demo: false, integration: false, oracles: [])
+    { 'code' => code.to_s, 'ext' => ext.to_s, 'demo' => demo.to_s, 'integration' => integration.to_s,
+      'oracles' => JSON.generate(oracles) }
   end
 
   def changed(*paths)

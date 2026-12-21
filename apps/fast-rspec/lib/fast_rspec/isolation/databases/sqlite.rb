@@ -1,0 +1,84 @@
+# frozen_string_literal: true
+
+require 'fileutils'
+
+module FastRspec
+  module Isolation
+    module Databases
+      # A database is a file, so a clone is a copy of it: cheap enough to make afresh for every
+      # run and to delete afterwards.
+      class SQLite
+        SIDE_FILES = ['', '-wal', '-shm', '-journal'].freeze
+
+        def self.memory?(database)
+          database.to_s.empty? || database.to_s.match?(/:memory:|mode=memory/)
+        end
+
+        # Relative names are resolved the way Active Record does.
+        def self.path(name)
+          root = defined?(::Rails.root) && ::Rails.root ? ::Rails.root.to_s : Dir.pwd
+          File.expand_path(name.to_s.delete_prefix('file:').sub(/\?.*\z/m, ''), root)
+        end
+
+        # An in-memory database has to stay open in the parent. The sqlite3 gem closes it in the
+        # child, which is what we want, but warns about it.
+        def self.expect_inherited_connections
+          ::SQLite3::ForkSafety.suppress_warnings! if defined?(::SQLite3::ForkSafety)
+        end
+
+        def initialize(connector, template)
+          @connector = connector
+          @template = template
+        end
+
+        # An in-memory database dies with its connection, so it is written to disk for the
+        # workers. A file only needs its write-ahead log folded in.
+        def prepare
+          if self.class.memory?(@template)
+            @source = @name = snapshot
+          else
+            @name = @template
+            @source = path(@template)
+            @connector.current { |session| session.rows('PRAGMA wal_checkpoint(TRUNCATE)') }
+          end
+        end
+
+        def provision(id)
+          name = Databases.clone_name(@name, id)
+          copy(path(name))
+          name
+        end
+
+        def ensure_named(name)
+          copy(path(name)) unless name == @template || File.exist?(path(name))
+        end
+
+        def release(name) = delete(path(name))
+
+        private
+
+        # The checkpoint does nothing while another process reads the file; its log then still
+        # holds the newest rows.
+        def copy(target)
+          delete(target)
+          FileUtils.cp(@source, target)
+          FileUtils.cp("#{@source}-wal", "#{target}-wal") if File.size?("#{@source}-wal")
+        end
+
+        def delete(file) = FileUtils.rm_f(SIDE_FILES.map { |suffix| "#{file}#{suffix}" })
+
+        def path(name) = self.class.path(name)
+
+        def snapshot
+          require 'tmpdir'
+          directory = Dir.mktmpdir('fast_rspec')
+          owner = Process.pid
+          at_exit { FileUtils.rm_rf(directory) if Process.pid == owner }
+          file = File.join(directory, 'memory_test.sqlite3')
+          @connector.current { |session| session.execute("VACUUM INTO #{session.quote(file)}") }
+          file
+        end
+      end
+    end
+  end
+end

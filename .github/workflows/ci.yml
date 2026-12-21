@@ -36,6 +36,7 @@ jobs:
     outputs:
       code: ${{ steps.changed.outputs.code }}
       demo: ${{ steps.changed.outputs.demo }}
+      integration: ${{ steps.changed.outputs.integration }}
       oracles: ${{ steps.changed.outputs.oracles }}
     steps:
       # Depth 2: a pull request is checked out as its merge commit and main only takes squashed
@@ -68,7 +69,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Most tests start Ruby processes, which take seconds each on the JVM and on GraalVM.
+    timeout-minutes: ${{ contains(matrix.ruby, 'ruby') && 30 || 10 }}
     strategy:
       fail-fast: false
       matrix:
@@ -103,21 +105,75 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ruby/setup-ruby@v1
         with: { ruby-version: .ruby-version, bundler-cache: true, working-directory: apps/fast-rspec }
-      # Exits non-zero only when an upstream run fails; the fast_rspec stack is expected red
-      # until roadmap M3–M4, so STRICT is deliberately not set here.
       # A runner's first Chrome start is slow enough to time out the one JavaScript spec; load it once.
       - if: matrix.app == 'rails'
         run: google-chrome --headless --no-sandbox --dump-dom about:blank > /dev/null
-      - run: bin/stacks
+      - run: STRICT=1 bin/stacks
         working-directory: demo/${{ matrix.app }}
       - if: failure()
-        run: tail -n 60 tmp/stacks/*-upstream.log
+        run: tail -n 60 tmp/stacks/*.log
         working-directory: demo/${{ matrix.app }}
+
+  # The upstream projects' own suites, only those whose implementation changed.
+  oracle:
+    name: Oracle / ${{ matrix.suite }}
+    needs: changes
+    if: needs.changes.outputs.oracles != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.changes.outputs.oracles) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ruby/setup-ruby@v1
+        with: { ruby-version: .ruby-version, bundler-cache: true, working-directory: apps/fast-rspec }
+      # Pinned checkouts and their bundles: a suite is downloaded again only when its pin moves.
+      - uses: actions/cache@v5
+        with:
+          path: |
+            apps/fast-rspec/tmp/oracles
+            tmp/bundle/lib
+          key: oracle-${{ matrix.suite }}-${{ hashFiles(format('apps/fast-rspec/test/oracles/{0}/.sha', matrix.suite), format('apps/fast-rspec/test/oracles/{0}/Gemfile*', matrix.suite)) }}
+      - run: bundle exec rake test:oracles ORACLE=${{ matrix.suite }}
+
+  integration:
+    name: Integration / ${{ matrix.suite }}
+    needs: changes
+    if: needs.changes.outputs.integration == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [databases, rails 8.1, rails 7.2]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ruby/setup-ruby@v1
+        with: { ruby-version: .ruby-version, bundler-cache: true, working-directory: apps/fast-rspec }
+      # Not `services:`, which would start them for the Rails suites as well.
+      - if: matrix.suite == 'databases'
+        run: |
+          docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres --tmpfs /var/lib/postgresql postgres:18 -c fsync=off
+          docker run -d -p 3306:3306 -e MYSQL_ROOT_PASSWORD=mysql --tmpfs /var/lib/mysql mysql:8.4
+          docker run -d -p 6379:6379 redis:8
+          for port in 5432 3306 6379; do timeout 90 bash -c "until nc -z 127.0.0.1 $port; do sleep 1; done"; done
+          timeout 90 bash -c 'until docker exec $(docker ps -qf ancestor=mysql:8.4) mysqladmin -h127.0.0.1 -uroot -pmysql ping; do sleep 1; done'
+          test/integration/isolation/run
+        env:
+          FAST_RSPEC_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432
+          FAST_RSPEC_TEST_MYSQL_URL: mysql://root:mysql@127.0.0.1:3306
+          FAST_RSPEC_TEST_REDIS_URL: redis://127.0.0.1:6379
+      - if: startsWith(matrix.suite, 'rails')
+        run: RAILS_VERSION="~> ${SUITE#rails }.0" test/integration/rails/run
+        env:
+          SUITE: ${{ matrix.suite }}
 
   ci-ok:
     name: CI OK
     if: always()
-    needs: [changes, lint, test, demo]
+    needs: [changes, lint, test, demo, oracle, integration]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # No checkout step here, so the workflow-level working-directory would not exist for its shell.
@@ -131,9 +187,11 @@ jobs:
           ALWAYS: ${{ needs.changes.result }} ${{ needs.lint.result }}
           TEST: ${{ needs.test.result }} ${{ needs.changes.outputs.code }}
           DEMO: ${{ needs.demo.result }} ${{ needs.changes.outputs.demo }}
+          ORACLE: ${{ needs.oracle.result }} ${{ needs.changes.outputs.oracles != '[]' }}
+          INTEGRATION: ${{ needs.integration.result }} ${{ needs.changes.outputs.integration }}
         run: |
-          echo "always: $ALWAYS | test: $TEST | demo: $DEMO"
+          echo "always: $ALWAYS | test: $TEST | demo: $DEMO | oracle: $ORACLE | integration: $INTEGRATION"
           [ "$ALWAYS" = 'success success' ]
-          for job in "$TEST" "$DEMO"; do
+          for job in "$TEST" "$DEMO" "$ORACLE" "$INTEGRATION"; do
             [ "$job" = 'success true' ] || [ "$job" = 'skipped false' ]
           done

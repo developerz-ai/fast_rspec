@@ -1,0 +1,15 @@
+printed by A
+./spec/mixed_spec.rb:12:fails
+./spec/mixed_spec.rb:14:aggregates
+./spec/mixed_spec.rb:8:shares 2
+./spec/mixed_spec.rb:21:is anonymous
+./spec/mixed_spec.rb:22:has a cause
+context B
+./spec/mixed_spec.rb:38:is fixed
+./spec/mixed_spec.rb:8:shares 3
+context B done
+./spec/mixed_spec.rb:48:is x
+./spec/mixed_spec.rb:49:is y
+./spec/mixed_spec.rb:58:example 1
+
+1 deprecation warning total

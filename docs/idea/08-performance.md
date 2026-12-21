@@ -11,7 +11,8 @@ Claim nothing without numbers in `docs/benchmarks.md`.
 | Serial for tiny runs | `rspec file:line` must stay as fast as stock (agents' inner loop) |
 | One message per unit | IPC cost independent of example count |
 | C ext on CRuby | result encode/decode, runtime log parse, output buffer — PureRuby twin elsewhere |
-| GC tuning in workers | `GC.compact` before fork; optional GC deferral between units |
+| GC before fork | `Process.warmup` compacts and promotes the loaded app so workers keep sharing its pages |
+| GC in workers: Ruby's defaults | Measured 2026-12-21 (Ruby 4.0.10, forked worker, ~600k-object parent heap, 200 units, median of 3, busy machine): deferring major GCs to unit boundaries changed CPU by < 2% (noise) and raised private memory from 46 to 158 MB; disabling GC inside units halved private memory (19 MB) at +3% CPU but lets one long unit grow without bound. Neither earns its complexity |
 
 Bench suites: `rake bench` (vs our past self, regression >5% flagged) · `rake bench:vs_stock` (vs `rspec`, `rails test`, parallel_tests, turbo_tests on demo apps). Report wall clock, CPU, peak RSS, per Ruby engine.
 
@@ -33,7 +34,7 @@ Targets (verified in `docs/benchmarks.md` before any claim): `require` < 20 ms, 
 
 ## 🧰 Trick catalog
 
-Every trick ships behind a benchmark. ✅ = default on · ⚙️ = opt-in · 🔬 = research.
+Every trick ships behind a benchmark. ✅ = default on · ⚙️ = opt-in · 🔜 = planned · 🔬 = research.
 
 ### Scheduling
 | Trick | Status | Note |
@@ -41,10 +42,10 @@ Every trick ships behind a benchmark. ✅ = default on · ⚙️ = opt-in · �
 | Work-stealing queue (pull, not push) | ✅ | workers ask for the next unit; no static groups |
 | Longest-processing-time first (LPT) | ✅ | from runtime log; unknown files estimated by size/example count |
 | Split hot files into example/method units | ✅ | when one file > total/N; keeps `before(:context)` groups together |
-| Batch tiny units | ✅ | send K fast files per message to cut IPC round-trips |
-| Prefetch 1 unit per worker | ✅ | hides queue latency |
+| Batch tiny units | 🔜 | send K fast files per message to cut IPC round-trips |
+| Prefetch 1 unit per worker | 🔜 | hides queue latency |
 | Tail stealing | ⚙️ | idle worker re-runs a straggler's remaining examples |
-| Run last-failed first | ✅ | `--only-failures` data → fast red signal |
+| Run last-failed first | 🔜 | `--only-failures` data → fast red signal |
 | Serial fallback for tiny runs | ✅ | no fork tax on `rspec file:line` |
 | Affinity: same worker for files sharing heavy `before(:context)` | 🔬 | |
 
@@ -71,9 +72,9 @@ Every trick ships behind a benchmark. ✅ = default on · ⚙️ = opt-in · �
 | Trick | Status | Note |
 |---|---|---|
 | Out-of-band GC between units | ⚙️ | `GC.disable` in unit, `GC.start` between |
-| YJIT on by default in workers (CRuby) | ✅ | `RubyVM::YJIT.enable` if available |
-| Buffered output, flushed per unit | ✅ | no interleaving, fewer writes |
-| Compact result encoding (C ext) | ✅ | PureRuby twin on JRuby/Truffle |
+| YJIT on by default in workers (CRuby) | 🔜 | `RubyVM::YJIT.enable` if available |
+| Buffered output, flushed per unit | 🔜 | no interleaving, fewer writes |
+| Compact result encoding (C ext) | 🔜 | PureRuby twin on JRuby/Truffle |
 | Slowest-tests report | ✅ | `--profile`, feeds the runtime log |
 
 ### Skipping work
@@ -81,7 +82,7 @@ Every trick ships behind a benchmark. ✅ = default on · ⚙️ = opt-in · �
 |---|---|---|
 | `--failed` / `--next-failure` | ✅ | upstream semantics |
 | `--stale` test impact analysis (coverage map → changed files) | 🔬 | ExUnit `--stale`, Crystalball |
-| `--partition i/n` for CI | ✅ | ExUnit-style, runtime-balanced |
+| `--partition i/n` for CI | 🔜 | ExUnit-style, runtime-balanced |
 
 ## 🧮 Data structures & algorithms
 

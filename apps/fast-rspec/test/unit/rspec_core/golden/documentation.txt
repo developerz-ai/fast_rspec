@@ -1,0 +1,216 @@
+suite message
+
+A
+printed by A
+  passes
+  fails (FAILED - 1)
+  is expected to eq 5
+  aggregates (FAILED - 2)
+  deprecates
+  shares 2 (FAILED - 3)
+  is anonymous (FAILED - 4)
+  has a cause (FAILED - 5)
+
+B
+context B
+  sees the ivar
+  is not written yet (PENDING: Not yet implemented)
+  is expected to fail (PENDING: No reason given)
+  is fixed (FAILED - 6)
+  skips (PENDING: because)
+  nested
+    behaves like shared
+      shares 1
+    behaves like shared
+      shares 3 (FAILED - 7)
+context B done
+
+Broken before
+  is x (FAILED - 8)
+  is y (FAILED - 9)
+
+Broken after
+  is z
+  
+An error occurred in an `after(:context)` hook.
+Failure/Error: after(:context) { raise 'after ctx' }
+
+RuntimeError:
+  after ctx
+# ./spec/mixed_spec.rb:53:in 'block (2 levels) in <top (required)>'
+
+Large
+  group 0
+    example 0
+    example 1
+    example 2
+  group 1
+    example 0
+    example 1
+    example 2
+  group 2
+    example 0
+    example 1
+    example 2
+  group 3
+    example 0
+    example 1
+    example 2
+  group 4
+    example 0
+    example 1 (FAILED - 10)
+    example 2
+  group 5
+    example 0
+    example 1
+    example 2
+  group 6
+    example 0
+    example 1
+    example 2
+  group 7
+    example 0
+    example 1
+    example 2
+
+Pending: (Failures listed here are expected and do not affect your suite's status)
+
+  1) B is not written yet
+     # Not yet implemented
+     # ./spec/mixed_spec.rb:36
+
+  2) B is expected to fail
+     # No reason given
+     Failure/Error: pending('is expected to fail') { expect(1).to eq 2 }
+
+       expected: 2
+            got: 1
+
+       (compared using ==)
+     # ./spec/mixed_spec.rb:37:in 'block (2 levels) in <top (required)>'
+
+  3) B skips
+     # because
+     # ./spec/mixed_spec.rb:39
+
+Failures:
+
+  1) A fails
+     Failure/Error: it('fails', :tagged) { expect([1, 2]).to eq [1, 3] }
+
+       expected: [1, 3]
+            got: [1, 2]
+
+       (compared using ==)
+
+     see screenshot
+
+     # ./spec/mixed_spec.rb:12:in 'block (2 levels) in <top (required)>'
+
+  2) A aggregates
+     Got 2 failures and 1 other error:
+
+     2.1) Failure/Error: expect(1).to eq 2
+
+            expected: 2
+                 got: 1
+
+            (compared using ==)
+          # ./spec/mixed_spec.rb:15:in 'block (2 levels) in <top (required)>'
+
+     2.2) Failure/Error: expect(3).to eq 4
+
+            expected: 4
+                 got: 3
+
+            (compared using ==)
+          # ./spec/mixed_spec.rb:16:in 'block (2 levels) in <top (required)>'
+
+     2.3) Failure/Error: raise 'also'
+
+          RuntimeError:
+            also
+          # ./spec/mixed_spec.rb:17:in 'block (2 levels) in <top (required)>'
+
+  3) A shares 2
+     Failure/Error: RSpec.shared_examples('shared') { |n| it("shares #{n}") { expect(n).to eq 1 } }
+
+       expected: 1
+            got: 2
+
+       (compared using ==)
+     Shared Example Group: "shared" called from ./spec/mixed_spec.rb:20
+     # ./spec/mixed_spec.rb:8:in 'block (2 levels) in <top (required)>'
+
+  4) A is anonymous
+     Failure/Error: it('is anonymous') { raise Class.new(StandardError), 'anon' }
+
+     (anonymous error class):
+       anon
+     # ./spec/mixed_spec.rb:21:in 'block (2 levels) in <top (required)>'
+
+  5) A has a cause
+     Failure/Error: raise ArgumentError, 'outer'
+
+     ArgumentError:
+       outer
+     # ./spec/mixed_spec.rb:25:in 'block (2 levels) in <top (required)>'
+     # ------------------
+     # --- Caused by: ---
+     # RuntimeError:
+     #   inner
+     #   ./spec/mixed_spec.rb:23:in 'block (2 levels) in <top (required)>'
+
+  6) B is fixed FIXED
+     Expected pending 'No reason given' to fail. No error was raised.
+     # ./spec/mixed_spec.rb:38
+
+  7) B nested behaves like shared shares 3
+     Failure/Error: RSpec.shared_examples('shared') { |n| it("shares #{n}") { expect(n).to eq 1 } }
+
+       expected: 1
+            got: 3
+
+       (compared using ==)
+     Shared Example Group: "shared" called from ./spec/mixed_spec.rb:42
+     # ./spec/mixed_spec.rb:8:in 'block (2 levels) in <top (required)>'
+
+  8) Broken before is x
+     Failure/Error: before(:context) { raise 'ctx' }
+
+     RuntimeError:
+       ctx
+     # ./spec/mixed_spec.rb:47:in 'block (2 levels) in <top (required)>'
+
+  9) Broken before is y
+     Failure/Error: before(:context) { raise 'ctx' }
+
+     RuntimeError:
+       ctx
+     # ./spec/mixed_spec.rb:47:in 'block (2 levels) in <top (required)>'
+
+  10) Large group 4 example 1
+      Failure/Error: 8.times { |i| describe("group #{i}") { 3.times { |j| it("example #{j}") { raise 'c' if i == 4 && j == 1 } } } }
+
+      RuntimeError:
+        c
+      # ./spec/mixed_spec.rb:58:in 'block (5 levels) in <top (required)>'
+
+1 deprecation warning total
+
+Finished in T (files took T to load)
+42 examples, 10 failures, 3 pending, 1 error occurred outside of examples
+
+Failed examples:
+
+rspec ./spec/mixed_spec.rb:12 # A fails
+rspec ./spec/mixed_spec.rb:14 # A aggregates
+rspec ./spec/mixed_spec.rb[1:6] # A shares 2
+rspec ./spec/mixed_spec.rb:21 # A is anonymous
+rspec ./spec/mixed_spec.rb:22 # A has a cause
+rspec ./spec/mixed_spec.rb:38 # B is fixed
+rspec ./spec/mixed_spec.rb[2:6:2:1] # B nested behaves like shared shares 3
+rspec ./spec/mixed_spec.rb:48 # Broken before is x
+rspec ./spec/mixed_spec.rb:49 # Broken before is y
+rspec ./spec/mixed_spec.rb[5:5:2] # Large group 4 example 1
+

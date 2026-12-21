@@ -1,0 +1,12 @@
+require 'rails_helper'
+
+<% module_namespacing do -%>
+# `helper` is a view that includes <%= class_name %>Helper:
+#
+#   it "joins two strings" do
+#     expect(helper.join_strings("this", "that")).to eq("this that")
+#   end
+RSpec.describe <%= class_name %>Helper, <%= type_metatag(:helper) %> do
+  pending "add some examples to (or delete) #{__FILE__}"
+end
+<% end -%>

@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# The inner loop: bin/test [files, or file:line] [-n NAME] [--seed N]
+# Paths are relative to apps/fast-rspec; without any, the whole unit suite runs.
+set -euo pipefail
+. "$(dirname "$0")/support/env.sh"
+paths=()
+for arg in "$@"; do [ -e "${arg%%:*}" ] && paths+=("$arg"); done
+if [ ${#paths[@]} -eq 0 ]; then
+  mapfile -t paths < <(find test/unit -name '*_test.rb')
+  set -- "$@" "${paths[@]}"
+fi
+exec bundle exec ruby exe/minitest "$@"

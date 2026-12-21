@@ -1,14 +1,12 @@
 # FastRspec
 
-**One gem line. Your whole test stack. Every core.** *(target contract, not shipped)*
+**One gem line. Your whole test stack. Every core.**
 
-Target: a drop-in replacement for RSpec **and** Minitest (including Rails' `ActiveSupport::TestCase`), rebuilt lean with the same API, running in parallel on all cores by default, with batteries included and auto-configured: factories, Faker, VCR, WebMock, database cleaning, shoulda, time helpers, Capybara and coverage. Aimed at Rails and plain Ruby, on CRuby, JRuby and TruffleRuby. No speed claim is made until numbers land in [`docs/benchmarks.md`](docs/benchmarks.md).
+A drop-in replacement for RSpec **and** Minitest (including Rails' `ActiveSupport::TestCase`), rebuilt lean with the same API. It runs in parallel by default and brings the usual companions along: factories, Faker, VCR, WebMock, database cleaning and coverage. For Rails and plain Ruby, on CRuby, JRuby and TruffleRuby, with zero runtime dependencies.
 
-> ## ⚠️ Status: design phase (2026-10)
->
-> **Everything from here through [Parallelism](#parallelism-target) is a target contract, not shipped behavior.** Only a gem scaffold exists: configuration, host detection, a conditional Railtie, native/pure rendering and a CLI stub. There is no engine, no RSpec or Minitest replacement, no parallel runner and no battery yet. Milestones (M1-M8) are defined in [`docs/idea/11-roadmap.md`](docs/idea/11-roadmap.md); the design lives in [`docs/idea/`](docs/idea/00-seed.md).
+> **Status: pre-1.0.** Everything below works and is checked against the upstream projects' own test suites; the numbers are in [`docs/compat.md`](docs/compat.md), known differences in [`docs/idea/parity-divergences.md`](docs/idea/parity-divergences.md). Try it on a branch and [report](https://github.com/developerz-ai/fast_rspec/issues) what behaves differently.
 
-## Install (target)
+## Install
 
 ```ruby
 # Gemfile
@@ -17,7 +15,7 @@ group :development, :test do
 end
 ```
 
-Then delete the gems it replaces (each only once its battery ships, see the Milestone column below):
+Then delete the gems it replaces. Do delete them: with `gem 'rspec'` or `gem 'minitest'` still in the Gemfile, upstream's may load first.
 
 ```diff
 - gem 'rspec'
@@ -28,55 +26,63 @@ Then delete the gems it replaces (each only once its battery ships, see the Mile
 - gem 'webmock'
 - gem 'database_cleaner-active_record'
 - gem 'simplecov'
-- gem 'minitest-reporters'
+- gem 'parallel_tests'
 + gem 'fast_rspec'
 ```
 
-## Run (target)
+## Run
 
 Your commands stay the same:
 
 ```bash
 bundle exec rspec          # all cores
-bin/rails test             # all cores; `parallelize` is handled for you
+bin/rails test             # all cores once the suite calls `parallelize`, as in every new Rails app
 bundle exec rake test      # plain Ruby + Minitest
-bundle exec fast_rspec     # auto-detects RSpec / Minitest / both
+bundle exec fast_rspec     # RSpec, Minitest or both, whichever the project has
 ```
 
-The goal is that you don't change any spec, test, `spec_helper.rb`, `rails_helper.rb`, `test_helper.rb` or `test/support/**` file. If you already configured something yourself, your configuration wins.
+No spec, test, `spec_helper.rb`, `rails_helper.rb`, `test_helper.rb` or support file has to change. What you configured yourself wins over every default below, and no default changes what a passing test does: nothing cleans your database, blocks requests or swaps a job queue unless the project asks for it.
 
-## What's included (target)
+## What's included
 
-✅ = FastRspec's own lean implementation of the upstream API (zero runtime dependencies is a design constraint). 🔌 = keep the upstream gem in your Gemfile; FastRspec will auto-configure it. None of these ship yet; the Milestone column says when each is planned (`docs/idea/11-roadmap.md`).
+✅ is our own implementation of the upstream API. 🔌 stays the upstream gem in your Gemfile, and is set up for you in Rails apps.
 
-| Battery | Same API as | Auto-configured | Milestone |
-|---|---|---|---|
-| 🧪 RSpec ✅ | rspec-core, -expectations, -mocks, -rails | `.rspec` honoured, type inference on Rails | M2-M3 |
-| 🧪 Minitest ✅ | minitest 5 + 6, `ActiveSupport::TestCase` | `parallelize` routed to our pool | M1, M3 |
-| 🏭 Factories ✅ | factory_bot (+ rails) | definitions found, `create`/`build` included | M6 (upstream wired until then) |
-| 🎲 Fake data ✅ | faker | deterministic per `--seed`, unique reset per test | M4 |
-| 📼 HTTP ✅ | vcr + webmock | cassettes in `spec/cassettes` or `test/cassettes`, real net blocked, localhost allowed | M4 |
-| 🧹 DB ✅ | transactional tests + database_cleaner | per-worker DB, cloned from a template | M3 |
-| 🔍 Matchers 🔌 | shoulda-matchers / -context | integrated with the framework in use | M5 |
-| ⏱️ Time 🔌 | ActiveSupport `TimeHelpers` | included everywhere | M4 |
-| 🌐 System 🔌 | capybara + cuprite | headless Chrome, unique port per worker | M5 |
-| 📊 Coverage ✅ | simplecov | merged across workers | M5 |
-| 🔐 Auth / jobs 🔌 | Devise, Sidekiq / Wurk, ActiveJob | test helpers, fake/inline modes, per-worker Redis DB | M4-M5 |
+| | Same API as | Set up for you |
+|---|---|---|
+| 🧪 RSpec ✅ | rspec-core, -expectations, -mocks, -rails 3.13 / 8 | `.rspec` honoured, workers |
+| 🧪 Minitest ✅ | minitest 5 and 6, `ActiveSupport::TestCase` | `parallelize` runs on our workers |
+| 🏭 Factories ✅ | factory_bot, factory_bot_rails 6 | definitions found when first needed, `create`/`build` included |
+| 🎲 Fake data ✅ | faker 3 | same values for the same seed |
+| 📼 HTTP ✅ | vcr 6, webmock 3 | a loaded but unconfigured VCR finds its cassettes and hooks into WebMock |
+| 🧹 Database ✅ | database_cleaner 2 | a database per worker (PostgreSQL, MySQL, SQLite) and a Redis database |
+| 📊 Coverage ✅ | simplecov 0.22 | results of all workers merged; `FAST_RSPEC_COVERAGE=1` measures without a line of code |
+| 🔍 Matchers 🔌 | shoulda-matchers, -context | integrated with the framework in use |
+| 🌐 Browser 🔌 | capybara, cuprite | headless Chrome, a server port per worker |
+| 🔐 Sign-in 🔌 | Devise | test helpers included |
 
-Target API for turning any of them off (the `FastRspec.configure` object exists in the scaffold; per-battery switches take effect as each battery lands):
+Turn single ones off with `FAST_RSPEC_DISABLE=vcr,capybara` or in a helper file:
 
 ```ruby
-FastRspec.configure { |c| c.batteries.disable :vcr, :capybara }
+FastRspec.configure { |c| c.disable :vcr, :capybara }
 ```
 
-## Parallelism (target)
+## Parallelism
 
-| Ruby | How it is planned to run | Milestone |
-|---|---|---|
-| CRuby | boots once, forks N workers (copy-on-write), work-stealing queue, C extension on hot paths | M1, M8 |
-| JRuby / TruffleRuby | a real parallel thread pool (no GVL), using the pure-Ruby implementation | M7 |
+| Ruby | How it runs |
+|---|---|
+| CRuby | the app loads once, then a process per core is forked from it and shares its memory |
+| JRuby, TruffleRuby | a thread per core; what changes the whole process (`stub_const`, `ENV`, `$stdout`) runs alone afterwards |
 
-`N` defaults to the number of cores. `FAST_RSPEC_WORKERS` and `FAST_RSPEC_POOL` (`fork` or `thread`) already steer the parallel runner (`FastRspec::Runner`); the RSpec and Minitest frontends that hand it a suite are not shipped yet. Planned: `-n 1` for a serial run, per-worker database, Redis DB, tmp dir and ports, and a one-line reproduction command (seed and the worker's files) on failure.
+Idle workers take the next file from one shared queue, longest first, measured in the previous run. Small runs stay in one process. The output reads as if the suite had run serially, and a failure comes with a command that repeats what its worker ran.
+
+| | |
+|---|---|
+| `FAST_RSPEC_WORKERS=4`, `fast_rspec -n 4` | number of workers; `1` is a plain serial run |
+| `FAST_RSPEC_POOL=thread` or `fork` | kind of workers |
+| `exclusive: true` (RSpec metadata) | never at the same time as other threads |
+| `FAST_RSPEC_DEBUG=1` | says what was found and set up |
+
+How it compares to the upstream gems, with the script that measures it: [`docs/benchmarks.md`](docs/benchmarks.md).
 
 ## Contributing
 
@@ -94,9 +100,9 @@ The gem lives in `apps/fast-rspec/`; the repository root holds the shared toolin
 - With `mise` installed, setup installs and selects the configured toolchain. Without `mise`, setup uses the Ruby already on `PATH`; provide a supported Ruby and Bundler yourself.
 - CRuby needs a C compiler, make and Ruby development headers for the native extension. Setup's build-tool provisioning uses Debian/Ubuntu's `dpkg` and `apt-get`; if `build-essential` is missing, it requires passwordless `sudo` and package-repository access. This is not a portable OS provisioning script.
 
-`./bin/setup` installs the bundle and compiles the native extension on CRuby. JRuby and TruffleRuby use the pure-Ruby path and skip that compilation step. Toolchain or dependency installation failures must be resolved before continuing.
+`./bin/setup` installs the bundle into `tmp/bundle` and compiles the native extension on CRuby. JRuby and TruffleRuby use the pure-Ruby path and skip that compilation step. Toolchain or dependency installation failures must be resolved before continuing.
 
-`./bin/dev` runs `bundle exec rake test`, this gem's own development test suite, and then exits. It does not start a server or persistent services. `./bin/stop` is an idempotent no-op; there is currently nothing at the root to stop.
+`./bin/test path/to/file_test.rb` runs single test files (also `file:line`, `-n NAME`), without arguments the whole unit suite. fast_rspec runs its own tests. `./bin/dev` does the same through `rake test`, which first checks that a failing test still fails. `./bin/stop` is an idempotent no-op; there is currently nothing at the root to stop.
 
 ### Checks and packaging
 
@@ -114,13 +120,13 @@ For a build-plus-install smoke test, use:
 ./bin/rake smoke
 ```
 
-That task builds the gem before invoking `./bin/gem-smoke`, which installs it into a temporary gem home and requires it without Rails. Direct `./bin/gem-smoke` needs an already-built `apps/fast-rspec/pkg/fast_rspec-*.gem`; it is not a standalone fresh-checkout gate.
+That task builds the gem before invoking `./bin/gem-smoke`, which installs it into a temporary gem home and runs an RSpec and a Minitest suite with nothing else in the Gemfile. Direct `./bin/gem-smoke` needs an already-built `apps/fast-rspec/pkg/fast_rspec-*.gem`; it is not a standalone fresh-checkout gate.
 
 ## Docs
 
 - [`docs/idea/`](docs/idea/00-seed.md): design and roadmap
 - [`AGENTS.md`](AGENTS.md): conventions for contributors and AI agents
-- [`llms.txt`](llms.txt): one-file reference for coding agents (target contract; status per milestone)
+- [`llms.txt`](llms.txt): one-file reference for coding agents
 
 ## License
 
