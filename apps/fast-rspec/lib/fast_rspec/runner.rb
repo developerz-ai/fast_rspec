@@ -14,7 +14,8 @@ module FastRspec
   #   call(unit)                     in the worker; returns a Marshal-able payload
   #   shutdown                       in the worker, after its last unit; Marshal-able payload or nil
   #   result(unit, payload, worker)  in the parent; return :stop to dispatch nothing more
-  #   crashed(unit, reason, worker)  in the parent; the unit has no payload and will not be retried
+  #   crashed(unit, reason, worker)  in the parent; the unit has no payload and will not be retried.
+  #                                  A nil unit means the worker died shutting down: fail the run
   #   finished(payload, worker)      in the parent; what `shutdown` returned
   module Runner
     class BootError < Error; end
@@ -44,7 +45,7 @@ module FastRspec
         log = RuntimeLog.default
         pool = pool_for(driver, config, log)
         pool.run(driver, Scheduler.new(driver, log))
-        log.save
+        log.save if driver.units.size > 1 # one unit has nothing to be scheduled against
       end
 
       # What `run` would use; frontends ask before loading to pick a reporter strategy.

@@ -29,6 +29,7 @@ module Bootstrap
     def assert_in_delta(exp, act, delta = 0.001) = assert((exp - act).abs <= delta, "expected #{exp}, got #{act}")
     def skip(*) = throw(:skip)
     def refute_predicate(obj, meth) = assert(!obj.public_send(meth), "#{obj.inspect} is #{meth}")
+    def assert_nil(obj) = assert(obj.nil?, "expected nil, got #{obj.inspect}")
     def refute_nil(obj) = assert(!obj.nil?, 'expected non-nil')
   end
 

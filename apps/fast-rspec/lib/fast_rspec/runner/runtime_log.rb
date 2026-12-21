@@ -7,6 +7,8 @@ module FastRspec
     # Seconds each unit took last time: `<seconds>\t<id>` lines. An optimisation only, so a
     # missing or damaged log costs scheduling quality and never a run.
     class RuntimeLog
+      # Renamed and deleted units would otherwise pile up for the life of the project.
+      LIMIT = 20_000
       LINE = /\A(\d+\.\d+)\t(.+)\z/
 
       # Kept under the project's own tmp/; a project without one does not get a directory from us.
@@ -17,23 +19,23 @@ module FastRspec
 
       def initialize(path)
         @path = path
-        @seconds = load
-        @changed = false
+        @fresh = {}
       end
 
-      def [](id) = @seconds[id]
+      def [](id) = @fresh[id] || logged[id]
 
       def record(id, seconds)
-        @changed = true
-        @seconds[id] = seconds
+        @fresh[id] = seconds
       end
 
       def save
-        return unless @path && @changed
+        return if @path.nil? || @fresh.empty?
 
         FileUtils.mkdir_p(File.dirname(@path))
         temporary = "#{@path}.#{Process.pid}"
-        File.write(temporary, @seconds.map { |id, seconds| format("%<s>.4f\t%<id>s\n", s: seconds, id: id) }.join)
+        oldest_first = logged.except(*@fresh.keys).merge(@fresh)
+        lines = oldest_first.to_a.last(LIMIT).map { |id, s| format("%<s>.4f\t%<id>s\n", s: s, id: id) }
+        File.write(temporary, lines.join)
         File.rename(temporary, @path)
       rescue SystemCallError => e
         warn "fast_rspec: runtime log not saved: #{e.message}"
@@ -41,10 +43,15 @@ module FastRspec
 
       private
 
+      def logged = @logged ||= load
+
       def load
         return {} unless @path && File.file?(@path)
 
         File.foreach(@path, chomp: true).filter_map { |line| line.match(LINE) }.to_h { |m| [m[2], m[1].to_f] }
+      rescue SystemCallError => e
+        warn "fast_rspec: runtime log not read: #{e.message}"
+        {}
       end
     end
   end

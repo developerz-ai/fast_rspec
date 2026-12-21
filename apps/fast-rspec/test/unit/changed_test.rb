@@ -44,6 +44,17 @@ class ChangedTest < Bootstrap::Test
     assert_equal areas(ext: true, demo: true, oracles: every), changed('.github/workflows/ci.yml')
   end
 
+  def test_a_file_renamed_out_of_the_gem_still_counts
+    in_repository do |root|
+      write(root, "#{LIB}/old.rb", "content\n" * 20)
+      commit(root)
+      FileUtils.mkdir_p(File.join(root, 'attic'))
+      git(root, 'mv', "#{LIB}/old.rb", 'attic/old.txt')
+
+      assert_equal 'true', run_script(root, 'HEAD').fetch('code')
+    end
+  end
+
   private
 
   def areas(code: true, ext: false, demo: false, oracles: [])
@@ -51,16 +62,28 @@ class ChangedTest < Bootstrap::Test
   end
 
   def changed(*paths)
-    Dir.mktmpdir('changed-test-') do |root|
-      git(root, 'init', '--quiet')
-      git(root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '--quiet', '--allow-empty', '-m',
-          'base')
-      paths.each do |path|
-        FileUtils.mkdir_p(File.dirname(File.join(root, path)))
-        File.write(File.join(root, path), "changed\n")
-      end
+    in_repository do |root|
+      paths.each { |path| write(root, path, "changed\n") }
       run_script(root, 'HEAD')
     end
+  end
+
+  def in_repository
+    Dir.mktmpdir('changed-test-') do |root|
+      git(root, 'init', '--quiet')
+      commit(root)
+      yield root
+    end
+  end
+
+  def write(root, path, content)
+    FileUtils.mkdir_p(File.dirname(File.join(root, path)))
+    File.write(File.join(root, path), content)
+  end
+
+  def commit(root)
+    git(root, 'add', '.')
+    git(root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '--quiet', '--allow-empty', '-m', 'base')
   end
 
   # The script works on the repository it sits in, so the fixture gets its own copy.

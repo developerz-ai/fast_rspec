@@ -76,7 +76,7 @@ FastRspec.configure { |c| c.batteries.disable :vcr, :capybara }
 | CRuby | boots once, forks N workers (copy-on-write), work-stealing queue, C extension on hot paths | M1, M8 |
 | JRuby / TruffleRuby | a real parallel thread pool (no GVL), using the pure-Ruby implementation | M7 |
 
-`N` defaults to the number of cores. `FAST_RSPEC_WORKERS` and `FAST_RSPEC_POOL` (`fork` or `thread`) are read by the scaffold's configuration today, but there is no runner to act on them yet. Planned: `-n 1` for a serial run, per-worker database, Redis DB, tmp dir and ports, and a one-line reproduction command (seed and the worker's files) on failure.
+`N` defaults to the number of cores. `FAST_RSPEC_WORKERS` and `FAST_RSPEC_POOL` (`fork` or `thread`) already steer the parallel runner (`FastRspec::Runner`); the RSpec and Minitest frontends that hand it a suite are not shipped yet. Planned: `-n 1` for a serial run, per-worker database, Redis DB, tmp dir and ports, and a one-line reproduction command (seed and the worker's files) on failure.
 
 ## Contributing
 

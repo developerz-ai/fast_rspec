@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require 'English'
 require 'socket'
 
 module FastRspec
@@ -17,31 +16,35 @@ module FastRspec
         Hooks.run(:before_fork)
         # Compacts and promotes the loaded app so workers keep sharing its pages (Ruby 3.3+).
         Process.warmup if Process.respond_to?(:warmup)
-        inherited = []
-        Supervisor.new(size, driver, scheduler) { |id| start(id, driver, inherited) }.run
+        @parents = []
+        Supervisor.new(size, driver, scheduler) { |id| start(id, driver) }.run
       end
 
       private
 
-      # `inherited` holds the parent ends open at fork time: a child that kept a sibling's
-      # socket would hide that sibling's death from the parent.
-      def start(id, driver, inherited)
+      # A child that kept a sibling's socket would hide that sibling's death from the parent, so
+      # each child closes the parent ends that are open when it is forked.
+      def start(id, driver)
         parent, child = UNIXSocket.pair
-        inherited << parent
+        @parents.reject!(&:closed?)
+        @parents << parent
+        Hooks.run(:each_fork)
         [$stdout, $stderr].each(&:flush)
-        pid = Process.fork { child_main(id, driver, child, inherited) }
+        pid = Process.fork { child_main(id, driver, child) }
         child.close
         [pid, Wire.new(parent)]
       end
 
-      def child_main(id, driver, socket, inherited)
+      def child_main(id, driver, socket)
         trap('INT', 'IGNORE') # Ctrl-C reaches the whole group; the parent decides
-        inherited.each { |io| io.close unless io.closed? }
+        @parents.each(&:close)
         Worker.new(id, driver, Wire.new(socket)).run
         [$stdout, $stderr].each(&:flush)
+      rescue Exception => e # rubocop:disable Lint/RescueException -- `exit!` below would lose it
+        warn e.full_message
       ensure
         # The parent's at_exit handlers (its reporter among them) are not ours to run.
-        exit!($ERROR_INFO ? 1 : 0)
+        exit!(e ? 1 : 0)
       end
     end
   end

@@ -18,6 +18,15 @@ class CheckTest < Bootstrap::Test
                   'exec rake compile|' => 'compile', 'exec rake smoke|' => 'smoke',
                   'exec rake test:oracles|' => 'oracles', 'exec rake test:apps|' => 'apps' }.freeze
 
+  COMPILE_GUARD = <<~SH
+    if [ -n "$CHECK_SLOW_COMPILE" ]; then
+      case "$command" in
+        *compile*) sleep 0.5; touch "$TMPDIR/compiled" ;;
+        *'rake test'* | *smoke*) [ -e "$TMPDIR/compiled" ] || exit 3 ;;
+      esac
+    fi
+  SH
+
   def test_code_change_runs_every_required_stage
     assert_green CODE, run_check
   end
@@ -38,11 +47,11 @@ class CheckTest < Bootstrap::Test
     %w[jruby truffleruby].each { |engine| assert_green PORTABLE, run_check(engine: engine) }
   end
 
-  def test_compile_finishes_before_the_suites_start
-    commands, = run_check
-    suites = commands.each_index.select { |i| commands[i].start_with?('exec rake test') }
+  # The compile stub is slow and leaves a marker when done; see `fixture`.
+  def test_compile_finishes_before_anything_that_loads_the_extension
+    commands, _output, status = run_check(slow_compile: true)
 
-    assert_operator suites.min, :>, commands.index('exec rake compile|')
+    assert_equal [CODE.sort, 0], [commands.sort, status.exitstatus]
   end
 
   def test_each_failure_is_reported_and_the_other_stages_still_run
@@ -72,12 +81,13 @@ class CheckTest < Bootstrap::Test
     assert_includes output, '✓ all green'
   end
 
-  def run_check(mode = nil, engine: 'ruby', failure: '', code: true)
+  def run_check(mode = nil, engine: 'ruby', failure: '', code: true, slow_compile: false)
     Dir.mktmpdir('check-test-') do |root|
       fixture(root)
       log = File.join(root, 'commands.log')
       env = { 'PATH' => "#{root}/stubs:/usr/bin:/bin", 'HOME' => root, 'TMPDIR' => root, 'CHECK_LOG' => log,
-              'CHECK_ENGINE' => engine, 'CHECK_FAIL' => failure, 'CHECK_CODE' => code.to_s }
+              'CHECK_ENGINE' => engine, 'CHECK_FAIL' => failure, 'CHECK_CODE' => code.to_s,
+              'CHECK_SLOW_COMPILE' => slow_compile ? '1' : '' }
       output, status = Open3.capture2e(env, 'bash', "#{root}/bin/check", *mode, chdir: root, unsetenv_others: true)
       [File.exist?(log) ? File.readlines(log, chomp: true) : [], output, status]
     end
@@ -88,7 +98,7 @@ class CheckTest < Bootstrap::Test
     FileUtils.cp(File.join(BIN, 'check'), File.join(root, 'bin'))
     FileUtils.cp(File.join(BIN, 'support/env.sh'), File.join(root, 'bin/support'))
     logged = "echo \"$command\" >> \"$CHECK_LOG\"\necho \"output of $command\"\n[ \"$command\" != \"$CHECK_FAIL\" ]\n"
-    script(root, 'stubs/bundle', "command=\"$*|${FAST_RSPEC_DISABLE_EXT-}\"\n#{logged}")
+    script(root, 'stubs/bundle', "command=\"$*|${FAST_RSPEC_DISABLE_EXT-}\"\n#{COMPILE_GUARD}#{logged}")
     script(root, 'bin/check-public-tree', "command=public-tree\n#{logged}")
     script(root, 'stubs/ruby', "printf '%s' \"$CHECK_ENGINE\"\n")
     script(root, 'bin/changed', "if [ \"${1-}\" = --all ]; then echo code=true; else echo \"code=$CHECK_CODE\"; fi\n")

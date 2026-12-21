@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # What does this change touch? The one map of paths to checks: CI and bin/check both read it.
 #   bin/changed [base]   areas changed since base (default: where this branch left origin/main,
-#                        uncommitted and untracked files included)
+#                        uncommitted and untracked files included; a rename counts at both ends)
 #   bin/changed --all    every area, as on a push to main
 # Prints `key=value` lines, ready for $GITHUB_OUTPUT:
 #   code=true|false      the gem or its tooling: unit tests, package, other Rubies
@@ -17,7 +17,7 @@ if [ "${1:-}" = --all ]; then
   paths=".github/workflows/ci.yml"
 else
   base="${1:-$(git merge-base HEAD origin/main)}"
-  paths="$(git diff --name-only "$base" && git ls-files --others --exclude-standard)"
+  paths="$(git diff --name-only --no-renames "$base" && git ls-files --others --exclude-standard)"
 fi
 
 code=false ext=false demo=false oracles=""

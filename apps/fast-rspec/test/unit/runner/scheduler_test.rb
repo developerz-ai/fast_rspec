@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require 'stringio'
 require 'tmpdir'
 
 class SchedulerTest < Bootstrap::Test
@@ -42,6 +43,40 @@ class SchedulerTest < Bootstrap::Test
 
       assert_in_delta(1.25, FastRspec::Runner::RuntimeLog.new(path)['spec/a_spec.rb[1]'])
     end
+  end
+
+  def test_an_unreadable_runtime_log_is_a_cache_miss
+    skip if Process.uid.zero?
+
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, 'runtime.log')
+      File.write(path, "1.0\ta\n")
+      File.chmod(0o000, path)
+
+      assert_nil(silently { FastRspec::Runner::RuntimeLog.new(path)['a'] })
+    end
+  end
+
+  def test_the_log_keeps_the_newest_entries
+    limit = FastRspec::Runner::RuntimeLog::LIMIT
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, 'runtime.log')
+      File.write(path, (1..limit).map { |n| "1.0\told#{n}\n" }.join)
+      log = FastRspec::Runner::RuntimeLog.new(path)
+      log.record('new', 2.0)
+      log.save
+
+      assert_equal limit, File.foreach(path).count
+      assert_equal "2.0000\tnew\n", File.foreach(path).to_a.last
+    end
+  end
+
+  def silently
+    stderr = $stderr
+    $stderr = StringIO.new
+    yield
+  ensure
+    $stderr = stderr
   end
 
   def test_no_tmp_directory_means_no_log_file

@@ -1,11 +1,12 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require 'tempfile'
 
 # Every pool must deliver the same results as a serial run; only the process pools can lose one.
 class PoolTest < Bootstrap::Test
   class Driver
-    attr_reader :units, :results, :crashes, :farewells
+    attr_reader :units, :results, :crashes, :farewells, :receivers
 
     def initialize(units, &work)
       @units = units
@@ -18,12 +19,13 @@ class PoolTest < Bootstrap::Test
     def id(unit) = unit.to_s
     def weight(_unit) = 1
     def exclusive?(unit) = unit == :alone
-    def boot(_id) = nil
+    def boot(id) = Thread.current.thread_variable_set(:pool_test_slot, id)
     def call(unit) = @work.call(unit)
-    def shutdown = FastRspec::Runner.worker_id
+    def shutdown = [FastRspec::Runner.worker_id, Thread.current.thread_variable_get(:pool_test_slot)]
     def finished(payload, _worker) = @farewells << payload
 
     def result(unit, payload, _worker)
+      (@receivers ||= []) << Thread.current
       @results[unit] = payload
       :stop if payload == :stop
     end
@@ -54,36 +56,129 @@ class PoolTest < Bootstrap::Test
     end
   end
 
+  # Three workers can hold two units besides the one that stops the run; nothing new may start.
   def test_stop_ends_dispatch
     pools.each do |pool|
-      driver = run_pool(pool, Driver.new((1..500).to_a) { |n| n == 1 ? :stop : sleep(0.001) })
+      driver = run_pool(pool, Driver.new((1..500).to_a) { |n| n == 1 ? :stop : sleep(0.05) })
 
-      assert_operator driver.results.size, :<, 100, "#{pool.class} ran #{driver.results.size} units after :stop"
+      assert_operator driver.results.size, :<=, pool.size, pool.class
     end
   end
 
-  def test_exclusive_units_run_alone_under_threads
+  def test_threads_boot_run_and_shut_down_on_their_own_thread
+    driver = Driver.new([:alone, *1..20]) { Thread.current.thread_variable_get(:pool_test_slot) }
+    run_pool(FastRspec::Runner::ThreadPool.new(3), driver)
+
+    assert_equal [true], driver.farewells.map { |worker, slot| worker == slot }.uniq
+    refute_nil driver.results[:alone]
+    assert_nil FastRspec::Runner.worker_id
+  end
+
+  def test_threads_deliver_results_on_the_calling_thread
+    driver = run_pool(FastRspec::Runner::ThreadPool.new(3), Driver.new([:alone, *1..20]) { |n| n })
+
+    assert_equal [Thread.current], driver.receivers.uniq
+  end
+
+  def test_a_unit_that_ends_its_thread_is_reported_and_the_rest_still_run
+    driver = Driver.new((1..10).to_a) do |n|
+      { 3 => -> { Thread.exit }, 4 => -> { raise 'boom' } }.fetch(n, lambda {
+        n
+      }).call
+    end
+    run_pool(FastRspec::Runner::ThreadPool.new(2), driver)
+
+    assert_equal [3, 4], driver.crashes.keys.sort
+    assert_includes driver.crashes[4], 'boom'
+    assert_equal 8, driver.results.size
+  end
+
+  def test_exclusive_units_run_alone_on_the_calling_thread
     running = Thread::Queue.new
     driver = Driver.new([:alone, *1..20]) do |unit|
       running << unit
       sleep 0.002
       seen = running.size
       running.pop
-      seen if unit == :alone
+      [seen, Thread.current == Thread.main] if unit == :alone
     end
     run_pool(FastRspec::Runner::ThreadPool.new(4), driver)
 
-    assert_equal 1, driver.results[:alone]
+    assert_equal [1, true], driver.results[:alone]
   end
 
-  def test_crashed_unit_is_retried_once_then_reported
+  def test_crashed_unit_is_tried_twice_then_reported
     skip unless FORK
 
-    driver = run_pool(FastRspec::Runner::ForkPool.new(2), Driver.new([1, 2, 3]) { |n| n == 2 ? exit!(9) : n })
+    with_attempts do |attempt|
+      driver = fork_run([1, 2, 3]) do |n|
+        next n unless n == 2
 
-    assert_equal({ 1 => 1, 3 => 3 }, driver.results.sort.to_h)
+        attempt.call
+        exit!(9)
+      end
+
+      assert_equal({ 1 => 1, 3 => 3 }, driver.results.sort.to_h)
+      assert_includes driver.crashes.fetch(2), 'exit 9'
+      assert_equal 2, attempt.call - 1
+    end
+  end
+
+  def test_crashed_unit_that_succeeds_on_retry_is_a_result
+    skip unless FORK
+
+    driver = run_with_one_crash
+
+    assert_equal [{ 1 => 1, 2 => 2 }, {}], [driver.results.sort.to_h, driver.crashes]
+  end
+
+  # The orphan inherits the worker's socket, so its death never shows as end-of-file.
+  def test_a_dead_worker_is_noticed_while_its_child_holds_the_socket
+    skip unless FORK
+
+    driver = Driver.new([1, 2]) do |n|
+      next n if n == 1
+
+      fork { sleep 20 }
+      exit!(3)
+    end
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    run_pool(FastRspec::Runner::ForkPool.new(2), driver)
+
     assert_equal [2], driver.crashes.keys
-    assert_includes driver.crashes[2], 'exit 9'
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 10
+  end
+
+  def test_a_worker_that_dies_shutting_down_fails_the_run
+    skip unless FORK
+
+    driver = Driver.new([1, 2]) { |n| n }
+    def driver.shutdown = exit!(4)
+    run_pool(FastRspec::Runner::ForkPool.new(2), driver)
+
+    assert_includes driver.crashes.fetch(nil), 'while shutting down'
+  end
+
+  def test_a_second_interrupt_stops_at_once
+    skip unless FORK
+
+    driver = Driver.new([1, 2]) { sleep 30 }
+    Thread.new { 2.times { sleep(0.4) && Process.kill('INT', Process.pid) } }
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+    assert_raised(Interrupt) { run_pool(FastRspec::Runner::ForkPool.new(2), driver) }
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 10
+  end
+
+  def test_each_fork_hook_runs_for_replacements_too
+    skip unless FORK
+
+    forks = 0
+    FastRspec::Runner::Hooks.on(:each_fork, :test) { forks += 1 }
+    run_with_one_crash
+    FastRspec::Runner::Hooks.off(:each_fork, :test)
+
+    assert_equal 3, forks
   end
 
   def test_unmarshalable_payload_is_reported_not_swallowed
@@ -95,14 +190,15 @@ class PoolTest < Bootstrap::Test
   end
 
   def test_boot_failure_raises_in_the_parent
-    skip unless FORK
+    broken = [-> { raise 'no database' }]
+    broken << -> { exit!(5) } if FORK
+    broken.each do |boot|
+      driver = Driver.new([1, 2]) { |n| n }
+      driver.define_singleton_method(:boot) { |_id| boot.call }
+      pool = FORK ? FastRspec::Runner::ForkPool.new(2) : FastRspec::Runner::ThreadPool.new(2)
 
-    driver = Driver.new([1, 2]) { |n| n }
-    def driver.boot(_id) = raise('no database')
-    run_pool(FastRspec::Runner::ForkPool.new(2), driver)
-    raise 'expected BootError'
-  rescue FastRspec::Runner::BootError => e
-    assert_includes e.message, 'no database'
+      assert_includes assert_raised(FastRspec::Runner::BootError) { run_pool(pool, driver) }.message, 'worker'
+    end
   end
 
   def test_workers_get_parallel_tests_env_numbers
@@ -114,5 +210,32 @@ class PoolTest < Bootstrap::Test
     end)
 
     assert_equal ['', '2'], driver.results.values.uniq.sort
+  end
+
+  private
+
+  def assert_raised(error)
+    yield
+    raise Bootstrap::Failure, "expected #{error}"
+  rescue error => e
+    e
+  end
+
+  def fork_run(units, &) = run_pool(FastRspec::Runner::ForkPool.new(2), Driver.new(units, &))
+
+  def run_with_one_crash
+    with_attempts do |attempt|
+      fork_run([1, 2]) do |n|
+        exit!(9) if n == 2 && attempt.call == 1
+        n
+      end
+    end
+  end
+
+  # Counts across processes: each call appends a byte and returns the new total.
+  def with_attempts
+    Tempfile.create('attempts') do |file|
+      yield -> { File.open(file.path, 'a') { |io| io.write('.') && io.flush && io.size } }
+    end
   end
 end
