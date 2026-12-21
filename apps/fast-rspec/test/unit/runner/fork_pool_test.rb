@@ -12,6 +12,10 @@ class ForkPoolTest < Bootstrap::Test
     def marshal_load(_) = require('no/such/file')
   end
 
+  class Exiting < Unloadable
+    def marshal_load(_) = exit
+  end
+
   class Undumpable
     def marshal_dump = raise('cannot dump')
   end
@@ -132,13 +136,15 @@ class ForkPoolTest < Bootstrap::Test
     with_stdin(reader) { assert_includes fork_run([1, 2]) { $stdin.gets }.results.values, "fixture\n" }
   end
 
-  def test_a_payload_that_needs_a_missing_file_loses_that_unit_only
+  def test_a_payload_that_cannot_be_loaded_loses_that_unit_only
     skip unless FORK
 
-    driver = fork_run([1, 2, 3]) { |n| n == 2 ? Unloadable.new : n }
+    [Unloadable, Exiting].each do |payload|
+      driver = fork_run([1, 2, 3]) { |n| n == 2 ? payload.new : n }
 
-    assert_includes driver.crashes.fetch(2), 'could not be read'
-    assert_equal [1, 3], driver.results.keys.sort
+      assert_includes driver.crashes.fetch(2), 'could not be read'
+      assert_equal [1, 3], driver.results.keys.sort
+    end
   end
 
   def test_workers_get_parallel_tests_env_numbers

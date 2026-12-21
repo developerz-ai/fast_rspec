@@ -101,25 +101,28 @@ module FastRspec
         end
         return if @slots.empty?
 
-        put_down(@slots.map(&:thread))
+        put_down
         raise Interrupt
       end
 
-      def put_down(threads)
-        threads.each(&:kill)
+      # A thread that has not come to life yet finds its inbox closed.
+      def put_down
+        @slots.each { |slot| slot.inbox.close }
+        threads = @slots.filter_map(&:thread).each(&:kill)
         deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + LAST_SECONDS
         threads.each { |thread| thread.join([deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0].max) }
       end
 
       def start(id)
         slot = Slot.new(id, [], Thread::Queue.new)
-        slot.thread = Thread.new do
+        @slots << slot # first, so that an interrupt from here on finds it
+        Thread.new do
+          slot.thread = Thread.current
           work(slot)
         rescue Exception # rubocop:disable Lint/RescueException
           # Failures travel as events. What is left is an `ensure` that raised while the thread was
           # being killed, which must not reach `join` and take the interrupt's place.
         end
-        @slots << slot
       end
 
       def receive(event, slot = nil, body = nil, seconds = nil)

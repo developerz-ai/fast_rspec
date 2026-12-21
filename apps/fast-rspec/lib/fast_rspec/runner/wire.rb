@@ -50,7 +50,7 @@ module FastRspec
       # parent does not: a test can define one.
       def decode(body)
         Marshal.load(body) # rubocop:disable Security/MarshalLoad
-      rescue StandardError, ScriptError => e # LoadError included
+      rescue StandardError, ScriptError, SystemExit => e # user code may do anything but interrupt us
         [:lost, "result could not be read by the parent process: #{e.message}"]
       end
 
