@@ -105,7 +105,13 @@ jobs:
         with: { ruby-version: .ruby-version, bundler-cache: true, working-directory: apps/fast-rspec }
       # Exits non-zero only when an upstream run fails; the fast_rspec stack is expected red
       # until roadmap M3–M4, so STRICT is deliberately not set here.
+      # A runner's first Chrome start is slow enough to time out the one JavaScript spec; load it once.
+      - if: matrix.app == 'rails'
+        run: google-chrome --headless --no-sandbox --dump-dom about:blank > /dev/null
       - run: bin/stacks
+        working-directory: demo/${{ matrix.app }}
+      - if: failure()
+        run: tail -n 60 tmp/stacks/*-upstream.log
         working-directory: demo/${{ matrix.app }}
 
   ci-ok:
