@@ -8,6 +8,9 @@
 - Batteries: webmock 6, vcr 6.4, faker 3.8, factory_bot 6.7 (+ rails), database_cleaner 2.1 and simplecov 1.3, loaded when first mentioned and configured only where the project has not. Suites written for webmock 3 and simplecov 0.22 run too; where the majors disagree, ours behaves like the newer one, so check `minimum_coverage` once.
 - Rails: `parallelize` on our workers; shoulda, Capybara and Devise set up.
 - Every worker has its own world: a database (PostgreSQL, MySQL, SQLite), Redis keys, Action Cable channels, caches (files, Redis, memcached), uploads, ports and a temporary directory. `DATABASE_URL` leads subprocesses to the worker's database. Two runs of one project at the same time do not meet. Only databases that fast_rspec has made and marked itself are ever dropped or emptied, and only Redis keys with its own prefix are deleted.
+  - A restored dump, a copied file, or a database that somebody remakes under the name of a clone is never taken for a clone.
+  - Works with PostgreSQL from 9.5 on, with append-only tables, with tables of another role, and with MySQL views of another user. A database that only `PGDATABASE` names is cloned as well.
+  - With worker threads, jobs on concurrent-ruby's pools use the database of the worker that queued them.
 - Parallel runner: forked workers on CRuby, threads on JRuby and TruffleRuby.
   - Workers keep the order of a serial run. Long classes and groups are split by the time they took before, under Rails' `parallelize` too, and what failed last time runs first.
   - Only as many workers as the suite is worth, within a container's CPU and memory limits. `parallelize(workers:)` is a maximum, and `FAST_RSPEC_WORKERS` goes before it.
