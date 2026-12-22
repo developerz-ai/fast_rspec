@@ -28,7 +28,7 @@ class EarlyEndTest < Minitest::Test
   RUBY
 
   def test_sigterm_runs_the_hooks_of_the_suite_in_every_worker
-    skip 'the JVM handles this signal itself' if RUBY_ENGINE == 'jruby'
+    skip 'this Ruby ends without running an `ensure` or `at_exit`' unless RUBY_ENGINE == 'ruby'
 
     POOLS.each do |pool|
       with_specs('a_spec.rb' => SUITE) do |dir|

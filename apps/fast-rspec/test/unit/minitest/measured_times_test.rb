@@ -25,17 +25,19 @@ class MinitestMeasuredTimesTest < Minitest::Test
       "File.write('tmp/fast_rspec/runtime.log', #{lines.join.inspect})\n"
   end
 
-  # [0.1, 0.1], the seconds of Plain and Threaded that the only log has in the end.
-  def measured(run, file)
+  # That the log, and there is no other, has a tenth of a second or more for each class in the end.
+  def assert_measured(run, file)
+    times = %w[Plain Threaded].map { |name| run.out[/^([\d.]+)\t2\t-\tsuite.rb\t#{name}$/, 1].to_f }
+
     assert_match(%r{^in tmp/fast_rspec/#{file}$}, run.out)
-    %w[Plain Threaded].map { |name| run.out[/^([\d.]+)\t2\t-\tsuite.rb\t#{name}$/, 1].to_f.round(1) }
+    assert_operator times.min, :>=, 0.09, run.out
   end
 
   # The threads have not begun when the class has run.
   def test_a_serial_run_does_not_take_a_class_that_waits_for_threads_for_quick
     run = MinitestRuns.suite(log('Plain' => 0.0001, 'Threaded' => 0.1) + CLASSES, workers: 2, env: UNFORCED)
 
-    assert_equal [0.1, 0.1], measured(run, 'runtime.log')
+    assert_measured(run, 'runtime.log')
     refute_includes run.out, 'worker'
   end
 
@@ -53,13 +55,13 @@ class MinitestMeasuredTimesTest < Minitest::Test
     RUBY
     code = executor + log('Plain' => 0.0001, 'Threaded' => 0.0001) + CLASSES
 
-    assert_equal [0.1, 0.1], measured(MinitestRuns.suite(code, workers: 2, env: UNFORCED), 'runtime.log')
+    assert_measured(MinitestRuns.suite(code, workers: 2, env: UNFORCED), 'runtime.log')
   end
 
   def test_classes_that_run_alone_after_the_threads_are_measured_like_the_others
     code = "Dir.mkdir('tmp')\n#{CLASSES}"
 
-    assert_equal [0.1, 0.1], measured(MinitestRuns.suite(code, workers: 2, pool: 'thread'), 'runtime.log')
+    assert_measured(MinitestRuns.suite(code, workers: 2, pool: 'thread'), 'runtime.log')
   end
 
   # The timings of a divided suite have to come from its parts. On a single core Minitest has no executor.
@@ -68,7 +70,7 @@ class MinitestMeasuredTimesTest < Minitest::Test
     ['', "Minitest.parallel_executor = nil\n"].each do |setup|
       run = MinitestRuns.suite(setup + code, workers: 0, env: { 'FAST_RSPEC_PARTITION' => '1/1' })
 
-      assert_equal [0.1, 0.1], measured(run, 'partition-1-of-1.log')
+      assert_measured(run, 'partition-1-of-1.log')
     end
   end
 

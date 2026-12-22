@@ -180,7 +180,9 @@ class ForkPoolTest < Minitest::Test
     log = FastRspec::Runner::RuntimeLog.new(nil)
     driver = Driver.new([1, 2]) { |n| n }
     driver.define_singleton_method(:boot) { |id| super(id) && sleep(0.2) }
-    FastRspec::Runner::ForkPool.new(2).run(driver, FastRspec::Runner::Scheduler.new(driver, log))
+    scheduler = FastRspec::Runner::Scheduler.new(driver, log)
+    FastRspec::Runner::ForkPool.new(2).run(driver, scheduler)
+    scheduler.save
 
     assert_includes 0.2..5.0, FastRspec::Runner::Scheduler.new(driver, log).setup
   end

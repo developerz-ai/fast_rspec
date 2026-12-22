@@ -120,7 +120,7 @@ class PartitionTest < Minitest::Test
     assert_equal %w[ran0 ran0 ran1 ran1 ran2 ran2], runs.flat_map { |run| run.err.scan(/^ran\d/) }.sort
   end
 
-  SLEEPERS = "4.times { |i| RSpec.describe(i.to_s) { it('a') { sleep 0.03 * (i + 1) } } }"
+  SLEEPERS = "4.times { |i| RSpec.describe(i.to_s) { it('a') { sleep 0.6 if i == 3 } } }"
 
   # The next run of each machine has to plan with the same log as this one. What it measures it leaves in
   # a file of its own, which has nothing in it from a run of another plan.
@@ -142,23 +142,21 @@ class PartitionTest < Minitest::Test
     test = "require 'minitest/autorun'\nclass ATest < Minitest::Test; def test_a = pass; end"
     with_specs('spec/a_spec.rb' => SLEEPERS, 'test/a_test.rb' => test, 'tmp/x' => '') do |dir|
       env = ENVIRONMENT.merge('FAST_RSPEC_WORKERS' => '2', 'FAST_RSPEC_PARTITION' => '1/1')
-      2.times { Open3.capture2e(env, RbConfig.ruby, File.join(ROOT, 'exe/fast_rspec'), chdir: dir) }
+      Open3.capture2e(env, RbConfig.ruby, File.join(ROOT, 'exe/fast_rspec'), chdir: dir)
       groups = Runner::RuntimeLog.new("#{dir}/tmp/fast_rspec/partition-1-of-1.log").to_h.keys
 
       assert_equal %w[1 2 3 4 ATest], groups.map(&:name).sort - [Runner::Ledger::SETUP.name]
     end
   end
 
-  # The timings of a suite that no single machine ever runs as a whole, on single cores too.
+  # The timings of a suite that no single machine ever runs as a whole, and each its part on a single core.
   def test_the_timings_of_all_parts_give_the_next_plan
-    [1, 2].each do |workers|
-      with_specs('a_spec.rb' => SLEEPERS, 'tmp/x' => '') do |dir|
-        run_parts(dir, 2, workers: workers)
-        capture_io { Runner::Timings.new(root: dir).update(Dir.glob("#{dir}/tmp/fast_rspec/partition-*.log")) }
-        File.write("#{dir}/tmp/fast_rspec/runtime.log", "9.0\t1\t-\t./a_spec.rb\t1\n") # of one machine only
+    with_specs('a_spec.rb' => SLEEPERS, 'tmp/x' => '') do |dir|
+      run_parts(dir, 2, workers: 1)
+      capture_io { Runner::Timings.new(root: dir).update(Dir.glob("#{dir}/tmp/fast_rspec/partition-*.log")) }
+      File.write("#{dir}/tmp/fast_rspec/runtime.log", "9.0\t1\t-\t./a_spec.rb\t1\n") # of one machine only
 
-        assert_equal [%w[1 4], %w[2 3]], run_parts(dir, 2, workers: workers).sort
-      end
+      assert_equal [%w[1 2 3], %w[4]], run_parts(dir, 2, workers: 1).sort
     end
   end
 

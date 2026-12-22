@@ -11,8 +11,9 @@ module FastRspec
       # Not possible in the name of a file, on one system or another.
       ESCAPES = { '%' => '%25', '/' => '%2F', ':' => '%3A', '\\' => '%5C' }.freeze
 
-      def initialize(root)
+      def initialize(root, env = ENV)
         @root = root
+        @env = env
       end
 
       # Nil if there is no place for it, or no use: a temporary project never comes back.
@@ -40,17 +41,17 @@ module FastRspec
       def directory = @directory ||= base && File.join(base, 'fast_rspec')
 
       def base
-        given = ENV.fetch('XDG_CACHE_HOME', '')
+        given = @env.fetch('XDG_CACHE_HOME', '')
         return given if File.absolute_path?(given)
 
-        home = ENV.fetch('HOME', '')
+        home = @env.fetch('HOME', '')
         return unless File.absolute_path?(home) && File.directory?(home)
 
         File.join(home, RbConfig::CONFIG['host_os'].include?('darwin') ? 'Library/Caches' : '.cache')
       end
 
       def temporary?
-        given = ENV.values_at('TMPDIR', 'TMP', 'TEMP').compact.first || '/tmp'
+        given = @env.values_at('TMPDIR', 'TMP', 'TEMP').compact.first || '/tmp'
         File.directory?(given) && @root.start_with?("#{File.realpath(given)}/")
       end
 

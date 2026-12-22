@@ -128,12 +128,12 @@ class ThreadPoolTest < Minitest::Test
   # So that a suite which takes less than that stays serial from then on.
   def test_the_log_learns_how_long_it_takes_to_get_ready_for_threads
     log = FastRspec::Runner::RuntimeLog.new(nil)
-    scheduler = -> { FastRspec::Runner::Scheduler.new(Driver.new([1, 2]) { |n| n }, log) }
-    FastRspec::Autoloads.stub(:settle!, -> { sleep 0.2 }) do
-      FastRspec::Runner::ThreadPool.new(2).run(Driver.new([1, 2]) { |n| n }, scheduler.call)
-    end
+    driver = Driver.new([1, 2]) { |n| n }
+    scheduler = FastRspec::Runner::Scheduler.new(driver, log)
+    FastRspec::Autoloads.stub(:settle!, -> { sleep 0.2 }) { FastRspec::Runner::ThreadPool.new(2).run(driver, scheduler) }
+    scheduler.save
 
-    assert_includes 0.2..5.0, scheduler.call.setup
+    assert_includes 0.2..5.0, FastRspec::Runner::Scheduler.new(driver, log).setup
   end
 
   # As with most Minitest suites: only a class that says `parallelize_me!` shares the process.

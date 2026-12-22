@@ -19,11 +19,13 @@
   - Very large suites: planning 50,000 test classes takes under a second.
   - Workers do not share `Net::HTTP` connections that were opened while the suite loaded. Any other such connection is mentioned when a worker uses it.
 - Redis: a run's keys survive `travel_to`, a wrong clock and a night in a debugger, and those of a killed worker are deleted at once. Where a server or user does not allow dividing the keys (Dragonfly, missing rights), the run says so once.
-- `--partition I/N` and `FAST_RSPEC_PARTITION` split a suite among CI machines.
+- `--partition I/N` and `FAST_RSPEC_PARTITION` split a suite among CI machines; `auto` takes the part from GitLab CI, CircleCI, Buildkite, Semaphore, Azure Pipelines, Bitbucket and Heroku CI. `docs/ci.md` has snippets, for GitHub Actions too.
+- `fast_rspec timings` writes `.fast_rspec_timings`. Commit it, and the machines get parts that take equally long. Suites that only ever run in parts make it from the logs of the parts.
 - `fast_rspec doctor` says what is left to do after adding the gem: lines to remove, a helper that needs `require 'fast_rspec'` first, differences of Minitest 6, CI that runs serially, lines that Datadog CI and the Ruby LSP need.
 - Where a Rakefile, `m`, a test file or upstream's `rspec` loads upstream's framework first, the process starts over with ours and the same command line. Where it cannot, it says what to change.
 - Methods that a project defines at the top level (`sign_in`, `travel_to`, `create`) win over helpers we include.
 - Small runs stay in one process, also in a large Rails app: what it takes to warm up a worker no longer counts as the time of its first test.
+- A new test file is expected to take as long as others in its directory, and projects without a `tmp/` keep their runtime log in the user's cache directory. So neither starts workers it does not need.
 - Small runs start fast: options are read without OptionParser, and `fast_rspec` runs a suite in its own process instead of starting a second Ruby.
 - Commands `fast_rspec`, `rspec` and `minitest`. `FAST_RSPEC_DISABLE`, `FAST_RSPEC_DEBUG`.
 

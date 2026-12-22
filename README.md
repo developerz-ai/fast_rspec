@@ -99,7 +99,7 @@ Test files that share a directory, a port or a service are green on upstream and
 | | |
 |---|---|
 | `FAST_RSPEC_WORKERS=4`, `fast_rspec -n 4` | exactly that many workers; `1` is a plain serial run |
-| `FAST_RSPEC_PARTITION=2/5`, `fast_rspec --partition 2/5` | the second of five parts, for a suite that five CI machines share. Balanced by time if all of them get the same `tmp/fast_rspec/runtime.log` from a full run, else by number of tests |
+| `FAST_RSPEC_PARTITION=2/5`, `fast_rspec --partition 2/5` | the second of five parts, for a suite that five CI machines share; `auto` on CI systems that number their jobs. `fast_rspec timings` makes the parts take equally long. To copy, for GitHub Actions and others: [`docs/ci.md`](docs/ci.md) |
 | `FAST_RSPEC_POOL=thread` or `fork` | kind of workers |
 | `FAST_RSPEC_CONFIRM=0` | the first failure counts |
 | `exclusive: true` (RSpec metadata) | runs alone, after everything else: for examples that share a file, a port or other state |
