@@ -137,8 +137,10 @@ class PartitionTest < Minitest::Test
   # `fail_if_no_examples` is about filters that match nothing, not about a machine without work.
   def test_rspec_runs_its_part_and_succeeds_without_one
     spec = <<~RUBY
+      require 'bundler'
       RSpec.configure { |c| c.fail_if_no_examples = true }
-      3.times { |i| RSpec.describe("g\#{i}") { it('a') { warn "ran\#{i} \#{ENV.key?('FAST_RSPEC_PARTITION')}" } } }
+      def left = [ENV, Bundler.unbundled_env].any? { |env| env.key?('FAST_RSPEC_PARTITION') }
+      3.times { |i| RSpec.describe("g\#{i}") { it('a') { warn "ran\#{i} \#{left}" } } }
     RUBY
     runs = (1..4).map { |n| run_spec(spec, env: { 'FAST_RSPEC_PARTITION' => "#{n}/4" }) }
 

@@ -52,7 +52,7 @@ databases() {
   docker info >/dev/null 2>&1 || { echo "bin/integration: databases need a running Docker — environment, not a verdict" >&2; exit 75; }
   containers=true
   local image pulls=() pull
-  for image in postgres:18 mysql:8.4 redis:8 memcached:1.6; do
+  for image in postgres:18 mysql:8.4 redis:8 redis:6.2-alpine memcached:1.6; do
     docker image inspect "$image" >/dev/null 2>&1 || { docker pull -q "$image" >/dev/null & pulls+=("$!"); }
   done
   for pull in ${pulls[@]+"${pulls[@]}"}; do wait "$pull"; done
@@ -61,15 +61,19 @@ databases() {
   # One each for the two runs on Redis, which flush theirs.
   server redis 6379 redis:8
   server redis-4 6379 redis:8
+  # For the tests with two servers that do not know the same commands.
+  server redis-old 6379 redis:6.2-alpine
   server memcached 11211 memcached:1.6
   ready postgres pg_isready -h 127.0.0.1
   ready mysql mysqladmin -h127.0.0.1 -uroot -pmysql ping
   ready redis redis-cli ping
   ready redis-4 redis-cli ping
+  ready redis-old redis-cli ping
 
   local env=(env "FAST_RSPEC_TEST_POSTGRES_URL=postgres://postgres:postgres@$(address postgres 5432)"
              "FAST_RSPEC_TEST_MYSQL_URL=mysql://root:mysql@$(address mysql 3306)"
              "FAST_RSPEC_TEST_REDIS_URL=redis://$(address redis 6379)"
+             "FAST_RSPEC_TEST_OLD_REDIS_URL=redis://$(address redis-old 6379)"
              "FAST_RSPEC_TEST_MEMCACHED_SERVER=$(address memcached 11211)")
   if [ $# -gt 0 ]; then
     stage databases "${env[@]}" test/integration/isolation/run "$@"

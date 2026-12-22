@@ -44,6 +44,7 @@ module FastRspec
           @prefix = prefix
           @link = link
           @scripts = Scripts.new(prefix)
+          @key_positions = KeyPositions.new(link)
           @databases = {}.freeze # with whether the prefix is entered there
           @renewed = clock
           @lock = Monitor.new
@@ -169,7 +170,7 @@ module FastRspec
         end
 
         def rename_keys(name, command)
-          KeyPositions.of(command, @link).each { |index| command[index] = "#{@prefix}#{command[index]}" }
+          @key_positions.of(command).each { |index| command[index] = "#{@prefix}#{command[index]}" }
           case name
           when 'SORT', 'SORT_RO' then rename_patterns(command)
           when 'MOVE' then enter_named(command[2])

@@ -27,7 +27,7 @@ module RSpec
       class << self
         # Returns whether everything passed, or nil if running in this process is better.
         def run(example_groups, configuration, reporter)
-          sequence = ENV.delete(SEQUENCE) # not meant for what examples may start
+          sequence = FastRspec::Runner.take_variable(SEQUENCE)
           return run_sequence(example_groups, sequence, configuration, reporter) if sequence
 
           @log = FastRspec::Runner::RuntimeLog.default

@@ -177,6 +177,26 @@ class RedisServerTest < Minitest::Test
     end
   end
 
+  # An app with a server for its cache and another one for documents. Where the keys of a command are
+  # is known to the server that has it: Redis has JSON since version 8.
+  def test_two_servers_of_which_one_lacks_a_command
+    old = server('FAST_RSPEC_TEST_OLD_REDIS_URL')
+    skip 'this server has no JSON either' if plainly('JSON.GET none').start_with?('-')
+    results, left = with_redis do |redis|
+      older = Redis.new(url: old)
+      results = run_workers do
+        error = assert_raises(Redis::CommandError) { command(older, 'JSON.SET', 'document', '$', '1') }
+        command(redis, 'JSON.SET', 'document', '$', Process.pid.to_s)
+        sleep 0.05 # while the others do the same
+        [error.message[/unknown command/], command(redis, 'JSON.GET', 'document') == Process.pid.to_s, redis.keys]
+      end
+      [results, contents]
+    end
+
+    assert_equal([['unknown command', true, ['document']]], results.values.uniq)
+    assert_equal({ 0 => ['mine'] }, left)
+  end
+
   # Search and time series, which Redis has since version 8.
   def test_indexes_are_said_to_be_shared
     said = with_redis do |redis|

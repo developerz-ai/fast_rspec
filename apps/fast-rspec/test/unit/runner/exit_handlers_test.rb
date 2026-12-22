@@ -107,7 +107,8 @@ class ExitHandlersTest < Minitest::Test
     end
   end
 
-  # There the handler that runs the tests was the first, so it comes last, and sets the status.
+  # There the handler that runs the tests was the first, so it comes last, and sets the status. JRuby goes by the
+  # error whatever comes after it, for upstream as well.
   def test_a_handler_that_fails_does_not_fail_a_minitest_run
     code = <<~RUBY
       class A < Minitest::Test; def test_a = at_exit { raise 'cleanup failed' }; end
@@ -116,7 +117,7 @@ class ExitHandlersTest < Minitest::Test
     [0, 2].each do |workers|
       run = MinitestRuns.suite(code, workers: workers)
 
-      assert_predicate run, :success?
+      assert_equal RUBY_ENGINE == 'jruby' ? 1 : 0, run.status.exitstatus
       assert_equal ['2 runs, 1 assertions, 0 failures, 0 errors, 0 skips', 1],
                    [run.totals, run.err.scan('cleanup failed').size]
     end

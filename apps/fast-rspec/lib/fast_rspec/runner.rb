@@ -94,6 +94,13 @@ module FastRspec
         WorkerGroup.enter.instance_variable_set(:@fast_rspec_worker_id, id)
       end
 
+      # Takes a variable that is meant for this run out of the environment, and nothing that the tests may start
+      # finds it: not with Bundler.with_unbundled_env either, which brings back the one that Bundler has kept.
+      def take_variable(name)
+        ::Bundler::ORIGINAL_ENV.delete(name) if defined?(::Bundler::ORIGINAL_ENV)
+        ENV.delete(name)
+      end
+
       # Tells the user something on the side. Projects make an exception of every warning, and `warn`
       # says nothing under -W0.
       def say(message, stream = $stderr) = stream.puts("fast_rspec: #{message}")

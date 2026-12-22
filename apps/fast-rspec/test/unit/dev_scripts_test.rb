@@ -234,13 +234,16 @@ end
 class LimitsTest < DevScriptFixtureTest
   SCOPE = /\Asystemd-run --user --scope .*OOMPolicy=continue --unit=fast_rspec-\d+ -p MemoryMax=\d+K .*-- \S+rake a b\z/
 
+  # Whoever has a lower one keeps it.
+  PRIORITY = [5, Process.getpriority(Process::PRIO_PROCESS, 0)].max
+
   def setup = (skip 'Linux only' unless File.exist?('/proc/meminfo'))
 
   def test_a_run_gets_a_scope_with_a_limit_and_a_low_priority
     with_systemd do
       status, (probe, scope, *commands) = run_script('rake', 'a', 'b')
 
-      assert_equal [0, ['set 5 300 bundle exec rake a b']], [status, commands]
+      assert_equal [0, ["set #{PRIORITY} 300 bundle exec rake a b"]], [status, commands]
       assert_match(/ true\z/, probe)
       assert_match SCOPE, scope
     end
@@ -250,7 +253,7 @@ class LimitsTest < DevScriptFixtureTest
     with_systemd do
       @environment['NO_SESSION'] = '1'
 
-      assert_equal 'set 5 300 bundle exec rake a b', run_script('rake', 'a', 'b').last.last
+      assert_equal "set #{PRIORITY} 300 bundle exec rake a b", run_script('rake', 'a', 'b').last.last
     end
   end
 

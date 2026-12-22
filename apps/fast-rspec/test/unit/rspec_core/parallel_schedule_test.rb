@@ -119,7 +119,10 @@ class RSpecCoreParallelScheduleTest < Minitest::Test
   def interrupted(dir, file, *, env:, signal: 'INT')
     out, err = %w[out err].map { |name| File.join(dir, name) }
     pid = Process.spawn(ENVIRONMENT.merge(env), RbConfig.ruby, EXECUTABLE, *, chdir: dir, out: out, err: err)
-    sleep 0.05 until File.exist?(File.join(dir, file))
+    early = nil
+    sleep 0.05 until File.exist?(File.join(dir, file)) || (early = Process.wait2(pid, Process::WNOHANG))
+    flunk "ended before it was interrupted: #{early.last}\n#{File.read(out)}\n#{File.read(err)}" if early
+
     Process.kill(signal, pid)
     status = Process.wait2(pid).last
     ended = status.signaled? ? Signal.signame(status.termsig) : status.exitstatus

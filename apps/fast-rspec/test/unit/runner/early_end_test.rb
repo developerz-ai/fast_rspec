@@ -136,7 +136,11 @@ class EarlyEndTest < Minitest::Test
   def terminated(dir, pool)
     env = ENVIRONMENT.merge('FAST_RSPEC_WORKERS' => '2', 'FAST_RSPEC_POOL' => pool)
     pid = Process.spawn(env, RbConfig.ruby, EXECUTABLE, 'a_spec.rb', chdir: dir, %i[out err] => File::NULL)
-    sleep 0.05 until File.exist?("#{dir}/up0") && File.exist?("#{dir}/up1")
+    early = nil
+    sleep 0.05 until (File.exist?("#{dir}/up0") && File.exist?("#{dir}/up1")) ||
+                     (early = Process.wait2(pid, Process::WNOHANG))
+    flunk "ended before it was terminated: #{early.last}" if early
+
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     Process.kill('TERM', pid)
     [Process.wait2(pid).last, Process.clock_gettime(Process::CLOCK_MONOTONIC) - started]

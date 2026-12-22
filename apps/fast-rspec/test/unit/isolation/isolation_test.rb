@@ -154,4 +154,17 @@ class IsolationTest < Minitest::Test
 
     assert_equal({ get: [1], mset: [1, 3], blpop: [1, 2], ping: [] }, found)
   end
+
+  # Two servers may have different commands, and one that lacks a command may load a module with it.
+  def test_redis_key_positions_are_those_of_the_server
+    known = []
+    link = ->(_command, _info, name) { known.include?(name) ? [[name.downcase, -4, [], 1, 1, 1]] : [nil] }
+    positions, others = Array.new(2) { Isolation::Redis::KeyPositions.new(link) }
+    command = %w[JSON.SET document $ 1]
+
+    assert_empty(positions.of(command))
+    known << 'JSON.SET'
+
+    assert_equal([[1], [1]], [others.of(command), positions.of(command)])
+  end
 end

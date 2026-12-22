@@ -32,6 +32,7 @@ class RailsIsolationTest < Minitest::Test
   # Rails.cache is a directory in an app that does not say otherwise.
   def test_file_caches
     with_helper("Rails.cache.write('early', 1)", <<~RUBY) do |outcome|
+      assert_equal 1, $early ||= Rails.cache.read('early')
       Rails.cache.write('page', name + self.class.name)
       sleep 0.3
       assert_equal name + self.class.name, Rails.cache.read('page')

@@ -13,8 +13,10 @@ module FastRspec
       SEPARATOR = '|'
       PLAIN = %r{\A[\w@%+=:,./-]+\z}
 
-      # The sequence this run was asked to repeat, and nothing that its tests may start.
-      def self.requested = ENV.delete(VARIABLE)&.split(SEPARATOR)&.map { |id| id.gsub('%7C', SEPARATOR) }
+      # The sequence this run was asked to repeat.
+      def self.requested
+        Runner.take_variable(VARIABLE)&.split(SEPARATOR)&.map { |id| id.gsub('%7C', SEPARATOR) }
+      end
 
       def initialize(sequence, workers:, options:)
         @sequence = sequence

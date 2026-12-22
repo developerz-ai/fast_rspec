@@ -22,6 +22,7 @@
   - `htop` and `ps` show what each worker runs. When memory runs out, the system ends a worker, whose tests run again, rather than the whole run or your editor.
   - Very large suites: planning 50,000 test classes takes under a second.
   - Workers do not share `Net::HTTP` connections that were opened while the suite loaded. Any other such connection is mentioned when a worker uses it.
+- Workers find what was in a `Rails.cache` on disk before they started, as a serial run does. What they change or delete there stays their own.
 - Redis: a run's keys survive `travel_to`, a wrong clock and a night in a debugger, and those of a killed worker are deleted at once. Where a server or user does not allow dividing the keys (Dragonfly, missing rights), the run says so once.
 - `--partition I/N` and `FAST_RSPEC_PARTITION` split a suite among CI machines; `auto` takes the part from GitLab CI, CircleCI, Buildkite, Semaphore, Azure Pipelines, Bitbucket and Heroku CI. `docs/ci.md` has snippets, for GitHub Actions too.
 - `fast_rspec timings` writes `.fast_rspec_timings`. Commit it, and the machines get parts that take equally long. Suites that only ever run in parts make it from the logs of the parts. A test class or top-level group that is too long for one machine is divided, if its tests do not depend on each other.

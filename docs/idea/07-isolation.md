@@ -8,7 +8,7 @@ Everything a worker can collide on is the worker's own, or is named here as shar
 | Redis | a key prefix per worker, in every database the app uses | the same |
 | Action Cable over Redis | a channel prefix per worker | shared |
 | Active Storage's Disk service | a directory per worker and run; files from before the fork are copied into it when they are asked for, and stay as they are | shared: keys are random |
-| `Rails.cache` and other stores on disk or memcached | a directory per worker, deleted afterwards; a key prefix on memcached, and another one instead of `clear` | shared |
+| `Rails.cache` and other stores on disk or memcached | a directory per worker, deleted afterwards; entries from before the fork are read where they are, until the worker deletes them; a key prefix on memcached, and another one instead of `clear` | shared |
 | Capybara | port + N, `app_host` and WebMock's `allow` along with it; `tmp/capybara/w<N>` | shared |
 | `DATABASE_URL` and the like, `PGDATABASE` | lead to the worker's own, for subprocesses and connections made by hand | unchanged: the environment is the process's |
 | Threads that a library keeps for everybody (Active Job's async adapter, `load_async`, futures) | started anew in each worker | what goes through concurrent-ruby is done in the name of the worker that gave it; any other pool belongs to the worker that started it |
@@ -19,6 +19,16 @@ Everything a worker can collide on is the worker's own, or is named here as shar
 | Directory of generator tests | shared by its path: whoever empties it (`prepare_destination`) has it until the end of the unit | those tests run one after another |
 
 **Whoever has done it already keeps it.** A `parallelize_setup` or `after_parallel_fork` block that connects to a database, sets up Redis or moves the storage or the cache is read from its source, and we stay out of that resource. A block that merely reconnects, flushes or clears is no set-up. Names that `database.yml` makes of `TEST_ENV_NUMBER` are used as they are.
+
+**What the suite writes while it loads**, in an initializer or a support file, before there are workers:
+
+| Written to | Seen by the workers |
+|---|---|
+| a cache on disk, Active Storage's Disk service | yes, and so is what an earlier run has left there, as in a serial run. What a worker changes or deletes is changed or deleted for that worker only |
+| Redis, a cache on Redis included | no: it has no prefix. Feature flags, say |
+| a cache on memcached | no, for the same reason; with threads, which share the store, yes |
+
+What workers do not see belongs in `before(:suite)` or `parallelize_setup`, which run in each of them.
 
 ## SQL databases
 A clone is made of every database that the test environment in `database.yml` names, of those that a model or Sequel is connected to by hand, and of Sequel's shards. Left out, and shared by all workers: one with `database_tasks: false`; and one on a server that a model is connected to by hand while the test environment has databases of its own, unless its name says that it is a test database. That is reference data or another application's: it may be big, and in use. The run says so once. So it does of a database that a model connects to by hand when a test first loads it: nobody knew of it when the clones were made. A connection without a database leads to one on PostgreSQL, by `PGDATABASE` or the user's name, and that is cloned.
@@ -70,7 +80,6 @@ The keys of a worker carry a prefix, `fast_rspec:<random>:`, on every server and
 - The keys of a worker that is killed, or ended by a test, are deleted by the parent, once the worker is dead and over a connection opened for that. **What stays when the parent is killed as well** is deleted by a run on a later day. Each prefix is in the sorted set `fast_rspec:namespaces` of each database it used, with the time of the server's clock, which a worker renews every ten minutes. So is the prefix of a process that a test forked, if the worker itself never talks to that server. It counts as abandoned when it was not renewed for a day and none of the server's connections (`CLIENT LIST`) bears its name. So neither `travel_to`, nor a wrong clock, nor a night in a debugger costs a living worker its keys, unless the server has also closed its connection.
 - Processes that a test forks have the prefix of their worker. **Other subprocesses do not**: a Sidekiq or AnyCable server that a test starts sees none of its keys. A suite that needs that gives each worker a database it knows to be free, and we stay out: `Minitest.after_parallel_fork { |n| ENV['REDIS_URL'] = "redis://localhost/#{n + 1}" }`, or the same in Rails' `parallelize_setup`.
 - **Two runs at once** do not meet, with one exception: a run in one process, such as that of a single file, has no prefix, being what it would be without us. Its `FLUSHDB` is a real one, and takes the keys of the other run's workers along. The other run notices, and says at its end that something has emptied the database. Give one of them another one: `REDIS_URL=redis://localhost/1`.
-- What the suite writes **while it loads** has no prefix, and workers do not see it: feature flags set in an initializer, say. Write it in `before(:suite)` or `parallelize_setup`.
 - Sentinels and replicas work.
 - **Shared by all workers**: a Redis Cluster (said once per run), where the name of a key decides which node has it; functions (`FCALL`), except for the keys they are given; and pub/sub channels other than Action Cable's, keyspace notifications included, which name keys with their prefix. Channels can be told apart with `FastRspec::Isolation.name('updates')` or `TEST_ENV_NUMBER`.
 

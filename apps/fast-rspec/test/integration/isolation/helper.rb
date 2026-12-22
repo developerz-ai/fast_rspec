@@ -11,6 +11,7 @@ require 'fast_rspec/isolation'
 #   FAST_RSPEC_TEST_MYSQL_URL     mysql://root:mysql@127.0.0.1:3306
 #   FAST_RSPEC_TEST_REDIS_URL     redis://127.0.0.1:6379, a server of the suite's own: it is
 #                                 flushed afterwards, and must be empty to begin with
+#   FAST_RSPEC_TEST_OLD_REDIS_URL another one, of a version before 8, that is left as it is
 # A user allowed to create databases is needed. Tests of an absent server are skipped.
 module IsolationHelper
   WORKERS = 3

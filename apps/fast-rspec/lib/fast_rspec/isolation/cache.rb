@@ -30,6 +30,91 @@ module FastRspec
         def namespace_key(...) = "#{@fast_rspec_prefix}:#{@fast_rspec_cleared}:#{super}"
       end
 
+      # What was in a directory before there were workers: written while the suite loaded, or by an
+      # earlier run. A serial run finds it, so a worker does, as long as it has not deleted it. It is
+      # read where it is, for the cache of a developer may be large. Shared by the stores of a
+      # directory, whichever way they name it, and asked with the paths in the worker's own.
+      class Early
+        # As the store names the directories that its entries are in.
+        DIRECTORIES = '[0-9A-F]' * 3
+
+        def initialize(original, own)
+          @original = original
+          @own = own
+          @deleted = {}
+          # Goes with everything else when a test clears the store or removes its directory. Stores
+          # look for entries in it, but not for directories.
+          @untouched = File.join(own, 'fast_rspec-early')
+          FileUtils.mkdir_p(@untouched) if directories.any?
+        end
+
+        # Where the entry is that a store looks for here, if there is one.
+        def find(path)
+          name = name(path)
+          return if @deleted.key?(name) || !File.directory?(@untouched)
+
+          early = File.join(@original, name)
+          early if File.file?(early)
+        end
+
+        # Whether there was one.
+        def delete(path)
+          return false unless find(path)
+
+          @deleted[name(path)] = true
+        end
+
+        def directories = Dir.glob(DIRECTORIES, base: @original).map { |name| File.join(@original, name) }
+
+        # Where a store with this directory would have its own.
+        def own_path(directory, early) = File.join(directory, early.delete_prefix(@original))
+
+        private
+
+        def name(path) = File.expand_path(path).delete_prefix(@own)
+      end
+
+      # A store on disk that has a directory of its own, and finds early entries as well.
+      module Directory
+        def self.isolate(store, own, early)
+          store.instance_exec do
+            @cache_path = own
+            @fast_rspec_early = early
+          end
+          store.extend(self)
+        end
+
+        private
+
+        def read_serialized_entry(path, **options)
+          super || @fast_rspec_early.find(path)&.then { |early| super(early, **options) }
+        end
+
+        def write_serialized_entry(path, payload, **options)
+          return false if options[:unless_exist] && @fast_rspec_early.find(path)
+
+          super
+        end
+
+        def delete_entry(path, **options)
+          early = @fast_rspec_early.delete(path)
+          super || early
+        end
+
+        # For `delete_matched` and `cleanup`. Calls itself for the directories in a directory.
+        def search_dir(directory)
+          super
+          return unless directory == cache_path
+
+          @fast_rspec_early.directories.each do |early|
+            super(early) do |entry|
+              path = @fast_rspec_early.own_path(directory, entry)
+              yield path if !File.exist?(path) && @fast_rspec_early.find(path)
+            end
+          end
+        end
+      end
+
       class << self
         def applies? = Isolation.enabled?(:cache) && kinds.any? && !configured_by_user?
 
@@ -42,7 +127,8 @@ module FastRspec
           @run = Isolation.token
           forking = FastRspec.configuration.pool == :fork
           @stores = forking ? kinds.flat_map { |kind| ObjectSpace.each_object(kind).to_a } : []
-          @directories = @stores.filter_map { |store| store.cache_path if store.respond_to?(:cache_path) }.uniq
+          @stores.reject! { |store| on_disk?(store) && unchangeable?(store.cache_path) }
+          @directories = @stores.filter_map { |store| File.expand_path(store.cache_path) if on_disk?(store) }.uniq
         end
 
         def boot(id)
@@ -50,10 +136,12 @@ module FastRspec
 
           lost(id) # the worker before it with this number may have been killed
           Isolation.after_exit_handlers { lost(id) }
+          early = @directories.to_h { |path| [path, Early.new(path, directory(path, id))] }
           @stores.each do |store|
-            next store.extend(Namespace) unless store.respond_to?(:cache_path)
+            next store.extend(Namespace) unless on_disk?(store)
 
-            store.instance_variable_set(:@cache_path, directory(store.cache_path, id))
+            path = store.cache_path
+            Directory.isolate(store, directory(path, id), early.fetch(File.expand_path(path)))
           end
         end
 
@@ -70,6 +158,11 @@ module FastRspec
 
           KINDS.reject { |name| ::ActiveSupport::Cache.autoload?(name) }.map { |name| ::ActiveSupport::Cache.const_get(name) }
         end
+
+        def on_disk?(store) = store.respond_to?(:cache_path)
+
+        # There is nothing in it to keep apart, and no making a directory in it.
+        def unchangeable?(path) = File.exist?(path) && !File.writable?(path)
 
         def directory(path, id) = File.join(path, "fast_rspec-#{@run}-w#{id}")
       end

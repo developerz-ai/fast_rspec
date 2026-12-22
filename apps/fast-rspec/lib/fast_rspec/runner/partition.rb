@@ -31,9 +31,9 @@ module FastRspec
         # The part that this run is, if any.
         attr_reader :taken
 
-        # What the environment asks for, or nil. Only this run is meant, and nothing its tests start.
+        # What the environment asks for, or nil.
         def take
-          value = ENV.delete(VARIABLE)
+          value = Runner.take_variable(VARIABLE)
           return if value.to_s.empty?
 
           name = resolve(value) { |problem| abort "fast_rspec: #{VARIABLE}: #{problem}" }
