@@ -94,6 +94,7 @@ module DatabaseCleaner
     end
 
     class PostgresqlTables < Tables
+      # See TableUsage::POSTGRESQL_TRUNCATION_PLAN: the last two are totals.
       PlannedTable = Struct.new(:name, :used, :bytes, :guarded)
       # Up to here DELETE is the quicker of the two, by a factor that grows with the number of
       # tables that reference the ones in use.
@@ -147,10 +148,9 @@ module DatabaseCleaner
       # setval outlives a rollback. And when a table outside the list references one of these, it
       # is for TRUNCATE to refuse, or to cascade to it.
       def deletable?(plan, tables)
-        return false if transaction_open?
+        return false if transaction_open? || plan.first.guarded
 
-        used = plan.select(&:used)
-        used.none?(&:guarded) && used.sum(&:bytes) < DELETE_BELOW && (plan.map(&:name) - tables).empty?
+        plan.first.bytes < DELETE_BELOW && (plan.map(&:name) - tables).empty?
       end
 
       # As a single statement, whose foreign keys are only checked once all of it is done.

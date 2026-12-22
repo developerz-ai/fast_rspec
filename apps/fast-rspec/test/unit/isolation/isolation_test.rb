@@ -7,6 +7,21 @@ class IsolationTest < Minitest::Test
   Isolation = FastRspec::Isolation
   SQLite = Isolation::Databases::SQLite
 
+  # A connector and its session in one, for a server that holds nothing.
+  MysqlSession = Struct.new(:lower_case_table_names) do
+    def executed = @executed ||= []
+    def session(_database) = yield(self)
+    def execute(sql) = executed << sql
+    def quote(value) = "'#{value}'"
+    def quote_name(name) = "`#{name}`"
+
+    def rows(sql)
+      return [[lower_case_table_names]] if sql.include?('@@lower_case_table_names')
+
+      sql.include?('default_character_set_name') ? [%w[utf8mb4 utf8mb4_bin]] : []
+    end
+  end
+
   def test_slots_leave_serial_runs_alone
     assert_equal([9887, 'files'], [Isolation.port(9887, nil), Isolation.name('files', nil)])
     assert_equal([9889, 'files_2'], [Isolation.port(9887, 2), Isolation.name('files', 2)])
@@ -45,6 +60,18 @@ class IsolationTest < Minitest::Test
     names = %w[a b].map { |letter| databases.clone_name("#{accents}#{letter}", 0) }
 
     assert_equal(names, names.map { |name| databases::Mysql.new(nil, name).send(:fitting, name) })
+  end
+
+  # On Windows and macOS `APP_TEST` is the template `app_test`: creating it anew would drop that.
+  def test_a_name_that_differs_from_the_templates_in_case_is_the_template_where_mysql_says_so
+    { '1' => [], '0' => ['DROP DATABASE IF EXISTS `APP_TEST`'] }.each do |setting, dropped|
+      session = MysqlSession.new(setting)
+      engine = Isolation::Databases::Mysql.new(session, 'app_test')
+      engine.prepare
+      engine.ensure_named('APP_TEST')
+
+      assert_equal(dropped, session.executed.grep(/DROP/))
+    end
   end
 
   def test_redis_replies_after_a_discarded_transaction_are_read_as_usual

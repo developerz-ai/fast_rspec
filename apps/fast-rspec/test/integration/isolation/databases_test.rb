@@ -125,11 +125,18 @@ class DatabasesIsolationTest < Minitest::Test
     results = in_project do
       create_database(config)
       define_users
+      # MariaDB and MySQL before 8.0.16 always enforce them.
+      next unless ActiveRecord::Base.connection.select_value(<<~SQL)
+        SELECT 1 FROM information_schema.columns WHERE table_schema = 'information_schema'
+          AND table_name = 'TABLE_CONSTRAINTS' AND column_name = 'ENFORCED'
+      SQL
+
       ActiveRecord::Base.connection.execute('ALTER TABLE users ADD CONSTRAINT short CHECK (CHAR_LENGTH(name) < 3)')
       run_workers
       ActiveRecord::Base.connection.execute('ALTER TABLE users ALTER CHECK short NOT ENFORCED')
       run_workers { User.create!(name: 'a long name').persisted? }
     end
+    skip 'this server cannot stop enforcing a CHECK' unless results
 
     assert_equal([true], results.values.uniq)
   end

@@ -66,6 +66,20 @@ module FactoryBotTests
       assert_equal 'b', Thread.new { FactoryBot.generate(:letter) }.value
     end
 
+    def test_a_fresh_enumerator_runs_once_and_in_the_thread_that_draws
+      runs = []
+      letters = Enumerator.new do |yielder|
+        %w[a b].each do |letter|
+          runs << Thread.current
+          yielder << letter
+        end
+      end
+      define { sequence(:letter, letters) }
+
+      assert_equal(%w[a b], Array.new(2) { FactoryBot.generate(:letter) })
+      assert_equal [Thread.current] * 2, runs
+    end
+
     def test_an_enumerator_advanced_beforehand_never_repeats_a_value
       letters = %w[a b c].each
       letters.next

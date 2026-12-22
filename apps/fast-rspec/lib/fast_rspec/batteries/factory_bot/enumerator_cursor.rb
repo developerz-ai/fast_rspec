@@ -6,6 +6,10 @@ module FactoryBot
   # replays it in its own up to where it stands. That needs the position from the first value:
   # an enumerator advanced before the sequence got it keeps upstream's behavior instead.
   class EnumeratorCursor
+    # Where JRuby and TruffleRuby keep a started enumerator's fiber.
+    RUNNING = %i[@__generator__ @generator].freeze
+    private_constant :RUNNING
+
     def initialize(enumerator)
       @enumerator = enumerator
       @position = nil
@@ -41,18 +45,19 @@ module FactoryBot
       yield
     end
 
-    # Only a thread of its own can start the enumerator without taking it from another; if one
-    # does, the first value is still ahead.
     def locate
-      @position = Thread.new do
-        @enumerator.peek
-        0
-      rescue StopIteration
-        0
-      rescue FiberError
-        nil
-      end.value
+      @position = 0 unless started?
       @located = true
+    end
+
+    # Asked without drawing a value, which would run the enumerator's own code once too often.
+    def started?
+      return true if RUNNING.any? { |name| @enumerator.instance_variable_get(name) }
+
+      @enumerator.dup
+      false
+    rescue TypeError # CRuby does not copy one that is running
+      true
     end
   end
 end

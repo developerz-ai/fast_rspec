@@ -485,6 +485,21 @@ class OraclesRunnerTest < OracleFixtureTest
     assert_includes row['reason'], 'auxiliary suite(s) failed: bundle exec ruby -Itest test/test_webmock.rb'
   end
 
+  def test_a_failed_auxiliary_suite_fails_a_run_without_totals
+    script = "#!/bin/sh\necho 'ORACLE AUXILIARY FAILED test/test_webmock.rb'\nexit 1\n"
+    status, row = run_with_floor('beta', script, 1, beside: PASS_SCRIPT)
+
+    assert_equal [1, 'blocked'], [status, row['verdict']]
+    assert_includes row['reason'], 'auxiliary suite(s) failed: test/test_webmock.rb'
+  end
+
+  def test_a_run_killed_after_its_totals_fails_at_the_floor
+    status, row = run_with_floor('beta', "#{FAIL_SCRIPT}kill -9 $$\n", 1, beside: PASS_SCRIPT)
+
+    assert_equal [1, 'fail'], [status, row['verdict']]
+    assert_includes row['reason'], '2 failure(s), signal 9; floor 1 held; the run was killed by signal 9'
+  end
+
   # Known failures are counted ones: a failed exit without any is something else.
   def test_a_failed_exit_without_counted_failures_fails_the_run_at_the_floor
     status, row = run_with_floor('beta', FAILED_WITH_TOTALS_SCRIPT, 3, beside: PASS_SCRIPT)

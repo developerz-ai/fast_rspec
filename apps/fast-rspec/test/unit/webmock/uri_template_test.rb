@@ -30,6 +30,8 @@ class WebMockURITemplateTest < Minitest::Test
       ['{?a,f*}', '?a=1&a=2'] => nil,
       ['{?f*,a}', '?a=2'] => { 'f' => nil, 'a' => '2' },
       ['{?f*,g*}', '?x=1&y=2'] => { 'f' => { 'x' => '1', 'y' => '2' }, 'g' => nil },
+      ['{?f*,g*}', '?g=a&g=b'] => { 'f' => { 'g' => 'b' }, 'g' => nil },
+      ['{?f*,g}', '?f=a&f=b&g=c'] => { 'f' => { 'f' => 'b' }, 'g' => 'c' },
       ['{;f*}', ';x=1;y'] => { 'f' => { 'x' => '1', 'y' => '' } }
     }.each do |(template, query), mapping|
       found = WebMock::Util::URITemplate.new("http://a.test/s#{template}").match("http://a.test/s#{query}")
@@ -42,5 +44,11 @@ class WebMockURITemplateTest < Minitest::Test
     template = WebMock::Util::URITemplate.new('http://a.test/s{?f*}')
 
     assert_equal({ 'f' => { 'color' => 'red' } }, template.extract(template.expand(f: { color: 'red' })))
+  end
+
+  def test_an_expansion_of_a_later_exploded_variable_matches
+    template = WebMock::Util::URITemplate.new('http://a.test/s{?f*,g*}')
+
+    refute_nil template.match(template.expand(g: %w[a b]))
   end
 end

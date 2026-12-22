@@ -242,6 +242,8 @@ module Oracles
   # there are no adapters to inspect (offline fixtures), so the probe is inert.
   module Compat
     REQUIRE_LINE = /\Arequire ['"]fast_rspec['"]\z/
+    # A newer major's suite sits beside the older one: minitest-6 tests lib/compat/minitest too.
+    MAJOR_SUFFIX = /-\d+\z/
 
     module_function
 
@@ -249,7 +251,7 @@ module Oracles
       dir = File.join(root, 'lib', 'compat')
       return nil unless File.directory?(dir)
 
-      path = File.join(dir, "#{name.tr('-', '/')}.rb")
+      path = File.join(dir, "#{name.sub(MAJOR_SUFFIX, '').tr('-', '/')}.rb")
       return "compat adapter #{relative(path, root)} is missing" unless File.file?(path)
       return nil if implementation?(path)
 
@@ -323,20 +325,26 @@ module Oracles
       script = File.join(oracle_dir, 'run')
       status = Shell.run(child_env(src, shadow: true), [script], chdir: @root, log: log, timeout: @timeout)
       counts = result_counts(log)
-      # Whatever else the run did: a leak is our defect.
+      # These fail the run however it ended: a leak is our defect, a failed auxiliary suite too.
       leak = leak_reason
-      return unavailable_row('timeout', "run timed out after #{@timeout}s (#{log})", gating: leak) if status == :timeout
-      return uncounted_row(log, status, leak) unless counts
+      gating = leak || (failed_auxiliaries(log) unless @compat_reason)
+      return uncounted_row(log, status, gating) unless counts && status != :timeout
 
-      gating = leak || (unexplained_failure(log, counts, status) unless @compat_reason)
+      gating ||= unexplained_exit(counts, status) unless @compat_reason
       @compat_reason ||= leak
       counted_row(counts, status, status.exitstatus, gating: gating)
     end
 
-    def uncounted_row(log, status, leak)
-      unavailable_row('run', "no ORACLE RESULT after exit #{status.exitstatus}: #{Shell.tail(log)}",
-                      upstream_exit: status.exitstatus, gating: leak)
+    def uncounted_row(log, status, gating)
+      if status == :timeout
+        return unavailable_row('timeout', "run timed out after #{@timeout}s (#{log})", gating: gating)
+      end
+
+      unavailable_row('run', "no ORACLE RESULT after #{ending(status)}: #{Shell.tail(log)}",
+                      upstream_exit: status.exitstatus, gating: gating)
     end
+
+    def ending(status) = status.signaled? ? "signal #{status.termsig}" : "exit #{status.exitstatus}"
 
     def counted_row(counts, status, upstream_exit, gating:)
       pass, fail, skip = counts
@@ -350,16 +358,23 @@ module Oracles
       clean = status.success? && fail.zero?
       return row(attrs.merge(verdict: PASS, reason: (floor_note(pass) if floor && pass != floor))) if clean
 
-      reason = fail.zero? ? "upstream exit #{upstream_exit}" : "#{fail} failure(s)"
-      reason += ", exit #{upstream_exit}" if !fail.zero? && !status.success?
-      reason = [reason, (floor_note(pass) if floor), gating].compact.join('; ')
-      row(attrs.merge(verdict: FAIL, reason: reason))
+      row(attrs.merge(verdict: FAIL, reason: failure_reason(pass, fail, status, gating)))
     end
 
-    # Counted failures below the floor are known ones; a failed exit beyond them is not.
-    def unexplained_failure(log, counts, status)
+    def failure_reason(pass, fail, status, gating)
+      what = [("#{fail} failure(s)" if fail.positive?), (ending(status) unless status.success?)].compact.join(', ')
+      [what, (floor_note(pass) if floor), gating].compact.join('; ')
+    end
+
+    def failed_auxiliaries(log)
       failed = File.readlines(log, chomp: true).filter_map { |line| line.strip[AUXILIARY_LINE, 1] }
-      return "auxiliary suite(s) failed: #{failed.join(', ')}" if failed.any?
+      "auxiliary suite(s) failed: #{failed.join(', ')}" if failed.any?
+    end
+
+    # Counted failures below the floor are known ones; a failed exit beyond them is not, and
+    # neither is a run that was killed, whose totals may not be its last word.
+    def unexplained_exit(counts, status)
+      return "the run was killed by signal #{status.termsig}" if status.signaled?
 
       'no counted failure explains the exit' if counts[1].zero? && !status.success?
     end
@@ -482,14 +497,18 @@ module Oracles
     # directory from that checkout.
     REMOTES = {
       'minitest' => 'minitest/minitest',
+      'minitest-6' => 'minitest/minitest',
       'rspec-core' => 'rspec/rspec',
       'rspec-expectations' => 'rspec/rspec',
       'rspec-mocks' => 'rspec/rspec',
+      'rspec-rails' => 'rspec/rspec-rails',
       'webmock' => 'bblimke/webmock',
+      'webmock-6' => 'bblimke/webmock',
       'vcr' => 'vcr/vcr',
       'faker' => 'faker-ruby/faker',
       'database_cleaner' => 'DatabaseCleaner/database_cleaner',
       'simplecov' => 'simplecov-ruby/simplecov',
+      'simplecov-1' => 'simplecov-ruby/simplecov',
       'factory_bot' => 'thoughtbot/factory_bot'
     }.freeze
     DEFAULT_TIMEOUT = 1800

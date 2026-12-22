@@ -38,19 +38,29 @@ class RSpecCoreReproductionTest < Minitest::Test
   end
 
   # What the worker ran, not what the command line selected: here not `setup`, which would
-  # make every `victim` pass. The file name needs quoting, and `%7C` in it must not come back
-  # as the separator of the sequence.
+  # make every `victim` pass. Four groups on three workers: at least one runs a second victim,
+  # which fails and names its worker's history. The file name needs quoting, and `%7C` in it
+  # must not come back as the separator of the sequence.
   def test_runs_what_the_worker_ran
-    spec = groups(%{it(%q(setup)) { $setup = true }; it(%q(victim)) { raise 'alone' unless $setup }})
+    spec = groups(<<~RUBY)
+      it('setup') { $setup = true }
+      it('victim') do
+        history = [*Thread.current.thread_variable_get(:history), i]
+        Thread.current.thread_variable_set(:history, history)
+        raise "after \#{history}" if history.size == 2 && !$setup
+      end
+    RUBY
     with_specs('cart prices%7C_spec.rb' => spec) do |dir|
       first = rspec(dir, 'cart prices%7C_spec.rb', '-e', 'victim', env: workers(POOLS.first))
       line = first.out[/alone: (.*)$/, 1]
+      history = first.out[/after (\[\d, \d\])/, 1]
 
-      refute_nil line, first.out
+      refute_nil line && history, first.out
       SHELLS.each do |shell|
         again = rerun(dir, line, shell)
 
-        assert_match(/^([1-9]\d*) examples?, \1 failures?$/, again.out, "#{shell}: #{again.out}#{again.err}")
+        assert_match(/^2 examples, 1 failure$/, again.out, "#{shell}: #{again.out}#{again.err}")
+        assert_equal history, again.out[/after (\[\d, \d\])/, 1]
       end
     end
   end

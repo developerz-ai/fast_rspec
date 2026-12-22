@@ -63,10 +63,10 @@ module FastRspec
           # something else (ZUNIONSTORE out 2 2 other) is told apart by asking about a stand-in.
           # Unknown positions would leave keys unprefixed, so any other failure is raised.
           def ask_server(command, client)
-            keys = keys_of(command, client)
-            candidates = (1...command.size).select { |position| keys.include?(command[position]) }
-            ambiguous = keys.tally.select { |key, count| candidates.count { |at| command[at] == key } > count }.keys
-            candidates.select { |at| !ambiguous.include?(command[at]) || key_at?(command, at, client) }
+            keys = keys_of(command, client).tally
+            candidates = (1...command.size).select { |position| keys.key?(command[position]) }
+            seen = candidates.map { |at| command[at] }.tally
+            candidates.select { |at| seen[command[at]] <= keys[command[at]] || key_at?(command, at, client) }
           end
 
           def keys_of(command, client)

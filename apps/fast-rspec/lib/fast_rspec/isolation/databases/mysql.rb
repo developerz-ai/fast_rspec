@@ -42,6 +42,9 @@ module FastRspec
 
         private
 
+        # The default on Windows and macOS, and a setting on Linux.
+        def folds_case?(session) = session.rows('SELECT @@lower_case_table_names').flatten.first.to_i.positive?
+
         def reset(name)
           return false unless @existing.include?(name)
 

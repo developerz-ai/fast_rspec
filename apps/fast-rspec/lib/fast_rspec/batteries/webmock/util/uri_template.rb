@@ -114,11 +114,13 @@ module WebMock
       end
 
       # Nil when the template could not have produced the text: a name it does not have, or one
-      # twice. The first exploded variable takes the pairs no other variable names, as a Hash.
+      # twice. The first exploded variable takes, as a Hash, every pair that no variable written
+      # without `*` names; the other exploded ones get nothing.
       def named_values(syntax, variables, text)
         pairs = text.split(syntax.joiner, -1).map { |pair| pair.split('=', 2) }
         collector = variables.find { |_, modifier| modifier == '*' }&.first
-        own, rest = pairs.partition { |name, _| name != collector && variables.assoc(name) }
+        single = variables.filter_map { |name, modifier| name unless modifier == '*' }
+        own, rest = pairs.partition { |name, _| single.include?(name) }
         return unless producible?(syntax, own, rest, collector)
 
         variables.to_h { |name, modifier| [name, named_value(name, modifier, own, rest, collector)] }

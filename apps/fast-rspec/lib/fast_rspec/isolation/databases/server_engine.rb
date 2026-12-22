@@ -17,10 +17,12 @@ module FastRspec
 
         def prepare
           @connector.session(@template) do |session|
+            @folds_case = folds_case?(session)
+            @template = stored(@template)
             @signature = signature(session, @template)
             @seeded = non_empty_tables(session)
             # Asked once here, it saves every worker a connection.
-            @existing = database_names(session)
+            @existing = database_names(session).map { |name| stored(name) }
           end
         end
 
@@ -31,6 +33,7 @@ module FastRspec
         end
 
         def ensure_named(name)
+          name = stored(name)
           return if name == @template
 
           recreate(name) unless current?(fitting(name))
@@ -40,6 +43,12 @@ module FastRspec
         def release(_name) = nil
 
         private
+
+        # Whether names that differ only in case are one database, which `DROP DATABASE` would then
+        # take for the template.
+        def folds_case?(_session) = false
+
+        def stored(name) = @folds_case ? name.downcase : name
 
         def current?(name)
           @existing.include?(name) && @connector.session(name) { |session| signature(session, name) == @signature }

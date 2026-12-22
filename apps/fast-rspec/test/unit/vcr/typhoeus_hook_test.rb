@@ -10,16 +10,25 @@ class VCRTyphoeusHookTest < Minitest::Test
   ORACLE_GEMS = File.expand_path("../../../../../tmp/bundle/oracle-vcr/lib/ruby/#{RbConfig::CONFIG['ruby_version']}",
                                  __dir__)
 
+  # `a.invalid` never resolves: only the cassette can answer.
   def test_replays_a_recompressed_response
     out = run_typhoeus(<<~RUBY)
-      response = VCR::Response.new(VCR::ResponseStatus.new(200, 'OK'), {}, 'hi', '1.1', 'vcr_decompressed' => 'gzip')
-      response.recompress
-      handler = VCR::LibraryHooks::Typhoeus::RequestHandler.allocate
-      handler.define_singleton_method(:stubbed_response) { response }
-      print handler.send(:stubbed_headers, '')[:headers]['Content-Encoding']
+      require 'tmpdir'
+      require 'yaml'
+      Dir.mktmpdir do |dir|
+        VCR.configure { |c| c.cassette_library_dir = dir }
+        request = VCR::Request.new(:get, 'http://a.invalid/page', nil, {})
+        response = VCR::Response.new(VCR::ResponseStatus.new(200, 'OK'), {}, 'hi', '1.1', 'vcr_decompressed' => 'gzip')
+        recorded = VCR::HTTPInteraction.new(request, response).to_hash
+        File.write(File.join(dir, 'page.yml'), { 'http_interactions' => [recorded] }.to_yaml)
+        VCR.use_cassette('page', record: :none, recompress_response: true) do
+          reply = Typhoeus.get('http://a.invalid/page')
+          print [reply.code, reply.headers['Content-Encoding'], Zlib.gunzip(reply.body)]
+        end
+      end
     RUBY
 
-    assert_equal 'gzip', out
+    assert_equal '[200, "gzip", "hi"]', out
   end
 
   private

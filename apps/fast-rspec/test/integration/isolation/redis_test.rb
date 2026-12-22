@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'securerandom'
 require_relative 'helper'
 
 # rubocop:disable-next Metrics/AbcSize, Minitest/MultipleAssertions -- a test here is a scenario told from start to end
@@ -81,16 +82,20 @@ class RedisIsolationTest < Minitest::Test
 
   # Keys the namespace cannot find would go out unprefixed, into the database threads share.
   def test_a_command_whose_keys_cannot_be_found_is_refused
+    user = "frs_limited_#{SecureRandom.hex(4)}"
+    password = SecureRandom.hex(16)
     refused = with_redis do |redis|
-      redis.call('ACL', 'SETUSER', 'frs_limited', 'on', 'nopass', '~*', '&*', '+@all', '-command|getkeys')
-      limited = Redis.new(username: 'frs_limited', password: 'unused')
+      # EVAL, KEYS and DEL are how a worker clears its namespace when it ends.
+      redis.call('ACL', 'SETUSER', user, 'on', ">#{password}", '~*', '+@connection', '+command', '-command|getkeys',
+                 '+zunionstore', '+eval', '+keys', '+del')
+      limited = Redis.new(username: user, password: password)
       run_workers(pool: :thread) do
         limited.zunionstore('out', %w[a b])
       rescue FastRspec::Isolation::Error => e
         e.message[/cannot tell/]
       end
     ensure
-      redis.call('ACL', 'DELUSER', 'frs_limited')
+      redis.call('ACL', 'DELUSER', user)
     end
 
     assert_equal(['cannot tell'], refused.values.uniq)
