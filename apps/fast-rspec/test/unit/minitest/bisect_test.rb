@@ -2,6 +2,7 @@
 
 require 'test_helper'
 require_relative 'support/runs'
+require 'minitest/server'
 
 # `minitest --bisect`: our own server and client, without the drb gem upstream needs.
 class MinitestBisectTest < Minitest::Test
@@ -24,5 +25,41 @@ class MinitestBisectTest < Minitest::Test
 
       assert_includes out, 'Culprit methods: ["OrderTest#test_07", "OrderTest#test_15"]'
     end
+  end
+
+  # A run's process can be gone before the server has read what it sent.
+  def test_a_sync_returns_once_what_runs_sent_is_heard
+    heard = with_server do |send|
+      send.call([:start])
+      Minitest::Server.sync
+    end
+
+    assert_equal [:start], heard
+  end
+
+  def test_the_server_takes_only_the_reporters_calls_from_its_owner_alone
+    heard = with_server do |send|
+      assert_equal 0, File.stat(Minitest::Server.path).mode & 0o077
+      send.call([:instance_eval, 'client.heard << :eval'], [:client=, nil], [:start])
+      Minitest::Server.sync
+    end
+
+    assert_equal [:start], heard
+  end
+
+  private
+
+  # Yields a lambda that sends calls over a connection of their own; returns what the client heard.
+  def with_server
+    client = Struct.new(:heard) { def minitest_start = sleep(0.2) && (heard << :start) }.new([])
+    Minitest::Server.run(client)
+    yield(lambda do |*calls|
+      wire = FastRspec::Runner::Wire.new(UNIXSocket.new(Minitest::Server.path))
+      calls.each { |call| wire.send_message(call) }
+      wire.close
+    end)
+    client.heard
+  ensure
+    Minitest::Server.stop
   end
 end

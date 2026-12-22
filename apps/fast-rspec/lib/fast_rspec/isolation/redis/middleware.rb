@@ -21,34 +21,47 @@ module FastRspec
           [::RedisClient::Config, ::RedisClient::SentinelConfig].each { |config| config.prepend(SelectDatabase) }
         end
 
+        # Commands that reach into another logical database, where isolation cannot follow.
+        ACROSS_DATABASES = %w[SWAPDB MOVE].freeze
+
         # Commands are rewritten in place because redis-client sends the array it was called
         # with, not the one a middleware yields.
         def call(command, _config)
           namespace = Redis.namespace
-          restore = namespace ? namespace.apply(command, client) : confine(command)
+          name = isolate(command, namespace)
           reply = yield(command)
-          restore ? namespace.strip(reply) : reply
+          namespace ? namespace.strip(name, reply) : reply
         end
 
         def call_pipelined(commands, _config)
           namespace = Redis.namespace
-          restore = commands.map { |command| namespace ? namespace.apply(command, client) : confine(command) }
+          names = commands.map { |command| isolate(command, namespace) }
           replies = yield(commands)
-          restore.any? ? namespace.strip(replies) : replies
+          namespace ? namespace.strip_all(names, replies) : replies
         end
 
         private
 
-        # Keeps commands from reaching beyond the worker's logical database. Never touches
-        # replies, hence false.
-        def confine(command)
-          return false unless Redis.database
+        def isolate(command, namespace)
+          return unless namespace || Redis.database
 
+          refuse_other_databases(command)
+          namespace ? namespace.apply(command, client) : confine(command)
+        end
+
+        def refuse_other_databases(command)
+          name = command.first.upcase
+          across = ACROSS_DATABASES.include?(name) ||
+                   (name == 'COPY' && command.drop(3).any? { |argument| argument.casecmp?('DB') })
+          raise Isolation::Error, "#{name} would reach beyond the worker's own Redis database" if across
+        end
+
+        # Keeps commands from reaching beyond the worker's logical database.
+        def confine(command)
           case command.first
           when /\Aflushall\z/i then command[0] = 'FLUSHDB'
           when /\Aselect\z/i then command[1] = Redis.database.to_s unless command.frozen?
           end
-          false
         end
       end
     end

@@ -20,6 +20,13 @@ class ChangedTest < Minitest::Test
     assert_equal areas(demo: true, oracles: %w[factory_bot]), changed("#{LIB}/compat/factory_bot_rails.rb")
   end
 
+  def test_every_entry_point_of_a_gem_runs_its_oracle
+    assert_equal areas(demo: true, integration: true, oracles: %w[database_cleaner]),
+                 changed("#{LIB}/compat/database_cleaner-active_record.rb")
+    assert_equal areas(demo: true, oracles: %w[simplecov]), changed("#{LIB}/compat/simplecov_json_formatter.rb")
+    assert_equal areas(demo: true, integration: true), changed("#{LIB}/compat/rspec-rails.rb")
+  end
+
   def test_unusual_file_names_still_count
     assert_equal 'true', changed("#{LIB}/fast_rspec/caf\u00e9 \"x\".rb").fetch('code')
   end

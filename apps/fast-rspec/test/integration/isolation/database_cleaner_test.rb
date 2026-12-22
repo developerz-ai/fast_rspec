@@ -105,6 +105,62 @@ class DatabaseCleanerIntegrationTest < Minitest::Test
     assert(refused, 'posts references users: leaving it out must fail as TRUNCATE does')
   end
 
+  # A DELETE's setval would outlive the rollback that brings the rows back.
+  def test_postgresql_truncation_rolls_back_with_its_transaction
+    result = with_cleaner(:postgres) do |connection|
+      User.create!
+      connection.transaction do
+        DatabaseCleaner.clean_with(:truncation)
+        raise ActiveRecord::Rollback
+      end
+      [User.count, User.create!.id]
+    end
+
+    assert_equal([1, 2], result)
+  end
+
+  # Row security hides rows from a DELETE, never from TRUNCATE.
+  def test_postgresql_truncates_tables_with_row_security
+    left = with_cleaner(:postgres) do |connection|
+      connection.execute(<<~SQL)
+        CREATE TABLE secrets (name text);
+        INSERT INTO secrets VALUES ('hidden');
+        ALTER TABLE secrets ENABLE ROW LEVEL SECURITY;
+        DROP ROLE IF EXISTS frs_cleaner_rls;
+        CREATE ROLE frs_cleaner_rls;
+        GRANT SELECT, DELETE, TRUNCATE ON secrets TO frs_cleaner_rls;
+        SET ROLE frs_cleaner_rls;
+      SQL
+      DatabaseCleaner.clean_with(:truncation, only: %w[secrets])
+      connection.execute('RESET ROLE')
+      left = connection.select_value('SELECT COUNT(*) FROM secrets')
+      connection.execute('DROP OWNED BY frs_cleaner_rls; DROP ROLE frs_cleaner_rls')
+      left
+    end
+
+    assert_equal(0, left)
+  end
+
+  # Only the partitions hold rows; naming the parent must still empty them.
+  def test_postgresql_cleans_a_partitioned_table_by_its_name
+    counts = with_cleaner(:postgres) do |connection|
+      connection.execute(<<~SQL)
+        CREATE TABLE events (at date NOT NULL) PARTITION BY RANGE (at);
+        CREATE TABLE events_2026 PARTITION OF events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+      SQL
+      add_event = -> { connection.execute("INSERT INTO events VALUES ('2026-06-01')") }
+      count = -> { connection.select_value('SELECT COUNT(*) FROM events') }
+      add_event.call
+      DatabaseCleaner.clean_with(:truncation, only: %w[events])
+      truncated = count.call
+      add_event.call
+      DatabaseCleaner.clean_with(:deletion, only: %w[events], pre_count: true)
+      [truncated, count.call]
+    end
+
+    assert_equal([0, 0], counts)
+  end
+
   def test_workers_that_are_threads_do_not_share_transactions
     results = in_project do
       load_active_record

@@ -28,22 +28,26 @@ module FastRspec
           def load_schema(_database) = false
         end
 
+        # In-memory databases share a name but not their contents.
         def self.key(database)
           options = database.opts
-          [database.adapter_scheme.to_s, *options.values_at(:host, :port, :socket), options[:database].to_s]
+          key = [database.adapter_scheme.to_s, *options.values_at(:host, :port, :socket), options[:database].to_s]
+          memory?(database) ? key << database.object_id : key
         end
+
+        def self.memory?(database) = database.database_type == :sqlite && SQLite.memory?(database.opts[:database])
 
         def prepare(clones)
           @clones = clones
           @databases = ::Sequel::DATABASES.select do |database|
             key = self.class.key(database)
-            clones.register(key, Connector.new(database), key.last)
+            clones.register(key, Connector.new(database), database.opts[:database].to_s)
             clones.known?(key)
           end
         end
 
         def disconnect
-          in_memory, others = ::Sequel::DATABASES.partition { |database| memory?(database) }
+          in_memory, others = ::Sequel::DATABASES.partition { |database| self.class.memory?(database) }
           others.each(&:disconnect)
           SQLite.expect_inherited_connections if in_memory.any?
         end
@@ -69,10 +73,6 @@ module FastRspec
         def release(_id)
           @databases.each(&:disconnect) unless Isolation.threads?
         end
-
-        private
-
-        def memory?(database) = database.database_type == :sqlite && SQLite.memory?(database.opts[:database])
       end
     end
   end

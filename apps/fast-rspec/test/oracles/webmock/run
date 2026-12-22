@@ -77,10 +77,12 @@ fi
 
 # Skipped when a part of the spec suite was asked for by hand.
 if (($# == 0)); then
+  # The pass floor counts only the spec suite above, so any failure here fails the oracle itself.
+  auxiliary() { "$@" || { suite_status=$?; echo "ORACLE AUXILIARY FAILED $*"; }; }
   real_http=spec/acceptance/net_http/real_net_http_spec.rb
-  bundle exec rspec -r "./$real_http" "$real_http" || suite_status=$?
-  bundle exec ruby -Itest test/test_webmock.rb || suite_status=$?
-  bundle exec ruby -Iminitest minitest/test_webmock.rb || suite_status=$?
-  bundle exec ruby -Iminitest minitest/webmock_spec.rb || suite_status=$?
+  auxiliary bundle exec rspec -r "./$real_http" "$real_http"
+  auxiliary bundle exec ruby -Itest test/test_webmock.rb
+  auxiliary bundle exec ruby -Iminitest minitest/test_webmock.rb
+  auxiliary bundle exec ruby -Iminitest minitest/webmock_spec.rb
 fi
 exit "$suite_status"

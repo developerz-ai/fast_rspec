@@ -51,7 +51,24 @@ class RspecRailsTest < Minitest::Test
 
         assert_output(rails('generate', generator, *arguments), %r{create\s+spec/#{path}\w*(?:\.\w+)*\.rb})
       end
-      assert_output(run_command('ruby', '-wc', *Dir.chdir(@app) { Dir['spec/**/*_spec.rb'] }), /Syntax OK/)
+      # `ruby -c` checks only its first file.
+      Dir.chdir(@app) { Dir['spec/**/*_spec.rb'] }.each do |path|
+        checked = run_command('ruby', '-wc', path)
+
+        assert_passes(checked)
+        assert_equal("Syntax OK\n", checked.output, path)
+      end
+    end
+  end
+
+  # Rails resolves a reference by the association's name; rspec-rails leaves it blank.
+  def test_model_fixture
+    in_rspec_app do
+      assert_passes(rails('generate', 'rspec:model', 'comment', 'body:string', 'post:references', '--fixture'))
+      fixture = "  body: MyString\n  post: \n"
+
+      assert_equal("# Read about fixtures at https://api.rubyonrails.org/classes/ActiveRecord/FixtureSet.html\n\n" \
+                   "one:\n#{fixture}\ntwo:\n#{fixture}", read('spec/fixtures/comments.yml'))
     end
   end
 
@@ -127,6 +144,64 @@ class RspecRailsTest < Minitest::Test
       assert_output(rails('notes'), %r{spec/models/post_spec\.rb:\n.*TODO.*write one})
       assert_output(rails('stats'), /Model specs/)
       assert_output(rails('runner', 'puts ActionMailer::Base.preview_paths'), %r{/spec/mailers/previews$})
+    end
+  end
+
+  CONTROLLER_SPEC = <<~RUBY
+    RSpec.describe PostsController, type: :controller do
+      paths = PostsController.view_paths.to_a
+
+      it 'renders an empty template and leaves the class its paths' do
+        get :index
+        expect(response).to have_http_status(:ok)
+        expect(response.body).not_to include('<h1>Posts</h1>')
+        expect(PostsController.view_paths.to_a).to eq(paths)
+      end
+
+      context 'with views' do
+        render_views
+
+        it 'renders the template' do
+          get :index
+          expect(response.body).to include('<h1>Posts</h1>')
+        end
+      end
+    end
+  RUBY
+
+  def test_controller_specs_leave_views_out
+    in_rspec_app('spec/controllers/posts_controller_spec.rb' => spec(CONTROLLER_SPEC)) do
+      outcome = rspec
+
+      assert_passes(outcome)
+      assert_output(outcome, /2 examples, 0 failures/)
+      threaded = rspec(env: { 'FAST_RSPEC_POOL' => 'thread', 'FAST_RSPEC_WORKERS' => '2' })
+
+      assert_output(threaded, /2 examples, 0 failures/)
+    end
+  end
+
+  TRAVEL = <<~RUBY
+    RSpec.describe 'Travel' do
+      def travel_back(destination) = destination
+
+      it 'travels' do
+        travel_to Time.utc(2000)
+        expect(travel_back(:home)).to eq(:home)
+      end
+
+      it 'is back' do
+        expect(Time.now.year).to be > 2000
+      end
+    end
+  RUBY
+
+  def test_time_helpers_undo_travel_past_a_helper_of_the_same_name
+    in_rspec_app('spec/lib/travel_spec.rb' => spec(TRAVEL)) do
+      outcome = rspec('--order', 'defined')
+
+      assert_passes(outcome)
+      assert_output(outcome, /2 examples, 0 failures/)
     end
   end
 

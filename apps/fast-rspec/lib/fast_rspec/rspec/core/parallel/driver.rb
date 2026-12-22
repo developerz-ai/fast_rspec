@@ -50,7 +50,7 @@ module RSpec
 
         def call(unit)
           recorder = @threads ? new_recorder : @recorder
-          seed_random_numbers(unit)
+          Parallel.seed_random_numbers(unit, @configuration.seed, @threads)
           started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
           events = recording(recorder) { recorder.record(unit) { run_unit(unit, recorder) } }
           seconds = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
@@ -137,14 +137,6 @@ module RSpec
           yield
         ensure
           Thread.current.thread_variable_set(:fast_rspec_reporter, nil)
-        end
-
-        # Forked workers would otherwise all draw the same numbers. Depends on the unit rather
-        # than on the worker, so that the seed reproduces them.
-        def seed_random_numbers(unit)
-          require 'zlib'
-          seed = @configuration.seed ^ Zlib.crc32(unit.id)
-          @threads ? FastRspec::Batteries.seed_thread(seed) : srand(seed)
         end
 
         # Capybara's sessions, and the server behind them, belong to the whole process.

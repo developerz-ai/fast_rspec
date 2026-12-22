@@ -15,7 +15,7 @@ module RSpec
 
       ruby2_keywords def initialize(*expected_args)
         @expected_args = expected_args
-        @matches_all = expected_args.one? && ANY_ARGS.equal?(expected_args.first)
+        @matches_all = expected_args.size == 1 && ANY_ARGS.equal?(expected_args.first)
         ensure_expected_args_valid!
       end
 
@@ -29,7 +29,7 @@ module RSpec
 
       # The expected list, with `any_args` widened to as many arguments as were given.
       def resolve_expected_args_based_on(actual_args)
-        return [] if expected_args.one? && NO_ARGS.equal?(expected_args.first)
+        return [] if expected_args.size == 1 && NO_ARGS.equal?(expected_args.first)
 
         index = expected_args.index { |arg| ANY_ARGS.equal?(arg) }
         return expected_args unless index

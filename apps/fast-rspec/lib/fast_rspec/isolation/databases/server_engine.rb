@@ -26,6 +26,8 @@ module FastRspec
 
         def provision(id)
           name = clone_name(id)
+          raise Error, "#{name} would be #{@template} itself" if name == @template
+
           recreate(name) unless reset(name)
           name
         end
@@ -44,9 +46,10 @@ module FastRspec
         end
 
         # Servers cut an overlong name short, which could turn a clone's name into the template's.
+        # PostgreSQL counts bytes, MySQL characters, of which there are never more.
         def clone_name(id)
           suffix = Databases.clone_name('', id)
-          "#{@template[0, self.class::MAX_NAME - suffix.size]}#{suffix}"
+          "#{@template.byteslice(0, self.class::MAX_NAME - suffix.bytesize).scrub('')}#{suffix}"
         end
 
         def signature(session, database)

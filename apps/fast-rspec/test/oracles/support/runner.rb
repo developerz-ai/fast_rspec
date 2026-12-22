@@ -24,9 +24,12 @@ module Oracles
   # `floor` is the pass count the suite reached before (test/oracles/<name>/.floor). A completed
   # run with failures still reads `fail`, but only falling below the floor gates: fewer passes
   # than before is a regression even when nothing failed, because examples went missing.
-  Row = Struct.new(:name, :pin, :pass, :fail, :skip, :pct, :verdict, :reason, :upstream_exit, :floor,
+  # `gating` names what fails the run whatever the counts: upstream's library loaded in place of
+  # ours, or a failed auxiliary suite, whose examples the floor does not count.
+  Row = Struct.new(:name, :pin, :pass, :fail, :skip, :pct, :verdict, :reason, :upstream_exit, :floor, :gating,
                    keyword_init: true) do
     def regression?
+      return true if gating
       return false unless COMPLETED_VERDICTS.include?(verdict)
 
       floor ? pass < floor : verdict == FAIL
@@ -277,6 +280,8 @@ module Oracles
   class Suite
     GEM_KEYS = %w[GEM_HOME GEM_PATH RUBYLIB].freeze
     RESULT_LINE = /\AORACLE RESULT pass=(\d+) fail=(\d+) skip=(\d+)\z/
+    # What a run script prints for each suite it runs beside the counted one that fails.
+    AUXILIARY_LINE = /\AORACLE AUXILIARY FAILED (.+)\z/
 
     def initialize(name:, pin:, root:, env:, io:)
       @name = name
@@ -324,15 +329,17 @@ module Oracles
                                upstream_exit: status.exitstatus)
       end
 
-      @compat_reason ||= leak_reason
-      counted_row(counts, status, status.exitstatus)
+      leak = leak_reason
+      placeholder = @compat_reason
+      @compat_reason ||= leak
+      counted_row(counts, status, status.exitstatus, gating: leak || (auxiliary_failures(log) unless placeholder))
     end
 
-    def counted_row(counts, status, upstream_exit)
+    def counted_row(counts, status, upstream_exit, gating:)
       pass, fail, skip = counts
       # A placeholder cannot supply compatibility proof even when the upstream
       # suite exits zero and totals parse as a clean pass.
-      attrs = { pass: pass, fail: fail, skip: skip, upstream_exit: upstream_exit }
+      attrs = { pass: pass, fail: fail, skip: skip, upstream_exit: upstream_exit, gating: gating }
       if @compat_reason
         reason = Compat.block_reason(@compat_reason, counts, upstream_exit)
         return row(attrs.merge(verdict: BLOCKED, reason: reason))
@@ -342,8 +349,13 @@ module Oracles
 
       reason = fail.zero? ? "upstream exit #{upstream_exit}" : "#{fail} failure(s)"
       reason += ", exit #{upstream_exit}" if !fail.zero? && !status.success?
-      reason += "; #{floor_note(pass)}" if floor
+      reason = [reason, (floor_note(pass) if floor), gating].compact.join('; ')
       row(attrs.merge(verdict: FAIL, reason: reason))
+    end
+
+    def auxiliary_failures(log)
+      failed = File.readlines(log, chomp: true).filter_map { |line| line.strip[AUXILIARY_LINE, 1] }
+      "auxiliary suite(s) failed: #{failed.join(', ')}" if failed.any?
     end
 
     def leaks_path = File.join(tmp_dir, "#{@name}.leaks")
@@ -430,8 +442,10 @@ module Oracles
       env['FAST_RSPEC_ROOT'] = @root
       env['ORACLE_NAME'] = @name
       env['BUNDLE_GEMFILE'] = File.join(oracle_dir, 'Gemfile')
-      # Not among the machine's gems, where our `rspec` command would shadow upstream's.
-      env['BUNDLE_PATH'] = File.expand_path('../../tmp/bundle/lib', @root)
+      # A bundle of its own: in the machine's gems, the dev bundle or another oracle's bundle, our
+      # `rspec` command would replace upstream's. The path keeps `/lib/ruby/` in it, which rspec's
+      # backtrace filter looks for.
+      env['BUNDLE_PATH'] = File.expand_path("../../tmp/bundle/oracles/#{@name}/lib", @root)
       env
     end
 

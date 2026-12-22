@@ -28,6 +28,19 @@ class WebMockWiringTest < Minitest::Test
     RUBY
   end
 
+  def test_a_worker_thread_lets_go_of_its_stubs_when_it_exits
+    assert_equal 'true', run_wiring(<<~RUBY)
+      require 'fast_rspec/batteries/webmock'
+      WIRING.install!
+      Thread.new do
+        FastRspec::Runner::Hooks.run(:worker_boot, 1)
+        WebMock.stub_request(:get, 'a.com')
+        FastRspec::Runner::Hooks.run(:worker_exit, 1)
+      end.join
+      print WebMock::Scope.instance_variable_get(:@isolated).empty?
+    RUBY
+  end
+
   private
 
   def run_wiring(code)

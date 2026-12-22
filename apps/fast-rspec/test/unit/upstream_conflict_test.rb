@@ -40,6 +40,19 @@ class UpstreamConflictTest < Minitest::Test
     end
   end
 
+  # Nor our load path, where a later `require 'rspec/core'` would find ours.
+  def test_plugins_leave_the_load_path_of_upstreams_minitest_alone
+    upstream = 'module Minitest; VERSION = "5.27.0"; class Runnable; end; end'
+    with_upstream('upstream.rb' => upstream) do |dir|
+      script = "before = $LOAD_PATH.dup\n" \
+               "Dir['#{ROOT}/lib/compat/minitest/*_plugin.rb'].each { |file| require file }\n" \
+               'p [$LOAD_PATH == before, defined?(FastRspec::Batteries)]'
+      out, = Open3.capture2e(RbConfig.ruby, "-I#{dir}", '-rupstream', '-e', script)
+
+      assert_equal "[true, nil]\n", out
+    end
+  end
+
   private
 
   def with_upstream(files)

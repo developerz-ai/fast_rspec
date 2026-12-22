@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'coverage'
 require 'test_helper'
 require 'fast_rspec/batteries/simplecov/wiring'
 require_relative 'support/project'
@@ -51,6 +52,18 @@ class SimpleCovWiringTest < Minitest::Test
       next if RUBY_ENGINE == 'truffleruby'
 
       assert_equal %w[lines branches], result.resultset.fetch('mine')['coverage'].values.first.keys
+    end
+  end
+
+  # Coverage already runs, so the helper's eval setting cannot take effect; it must not go unnoticed.
+  def test_eval_asked_for_too_late_warns
+    skip unless Coverage.supported?(:eval)
+
+    in_project do |run|
+      result = run.call("#{WIRE} SimpleCov.start { command_name 'mine'; enable_coverage_for_eval }")
+
+      assert_includes result.err, 'eval is not measured'
+      assert_equal 0, result.status.exitstatus
     end
   end
 end

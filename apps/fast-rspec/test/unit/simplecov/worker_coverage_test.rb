@@ -44,9 +44,19 @@ class SimpleCovWorkerCoverageTest < Minitest::Test
 
   def coverage(result) = result.resultset.transform_values { |suite| suite['coverage'] }
 
+  # Each run starts without a resultset, so one that stores nothing cannot pass on an earlier one's.
+  def in_fresh_project
+    in_project do |run, dir|
+      yield lambda { |script, env|
+        FileUtils.rm_f(File.join(dir, 'coverage/.resultset.json'))
+        run.call(script, env)
+      }
+    end
+  end
+
   # Every hit count, the printed summary, and the threshold, which is enforced once.
   def test_parallel_equals_serial
-    in_project do |run|
+    in_fresh_project do |run|
       serial = outcome(run.call(SUITE, 'POOL' => 'serial'))
 
       assert_equal 1, serial[:err].scan('below the expected minimum').size
@@ -60,7 +70,7 @@ class SimpleCovWorkerCoverageTest < Minitest::Test
                   .sub('run_units([', "late = proc { Calculator.new.sign(9) }\n" \
                                       "FastRspec::Runner::Hooks.on(:before_fork, :late, &late)\n" \
                                       "late.call unless ENV['POOL'] == 'fork'\nrun_units([")
-    in_project do |run|
+    in_fresh_project do |run|
       serial = outcome(run.call(script, 'POOL' => 'serial'))
 
       pools.each { |pool| assert_equal serial, outcome(run.call(script, 'POOL' => pool)) }
@@ -75,9 +85,10 @@ class SimpleCovWorkerCoverageTest < Minitest::Test
   # covered stays the same.
   def test_files_only_workers_load
     script = SUITE.sub("require 'calculator'\n", '').sub('{ |number| ', "{ |number| require 'calculator'; ")
-    in_project do |run|
+    in_fresh_project do |run|
       hit = lambda do |result|
-        coverage(result)['suite'].transform_values { |file| file['lines'].map { |hits| hits&.positive? } }
+        [result.status.exitstatus,
+         coverage(result)['suite'].transform_values { |file| file['lines'].map { |hits| hits&.positive? } }]
       end
       expected = hit.call(run.call(script, 'POOL' => 'serial'))
 

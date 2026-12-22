@@ -60,31 +60,36 @@ class RSpecMocksSpaceTest < Minitest::Test
     assert_equal [42] * 4, seen
   end
 
-  # Each worker verifies and resets only what its own examples mocked.
+  # Each worker verifies and resets only what its own examples mocked: the first to start may
+  # finish while the other is still inside its example.
   def test_pool_workers_do_not_share_a_space
-    started = Queue.new
-    go_on = Queue.new
-    busy = worker do
-      failure do
-        expect(double('busy')).to receive(:never_called)
-        started << true
-        go_on.pop
-      end
-    end
-    started.pop
-
-    assert_nil(worker { failure { Thread.new { double(ok: 1).ok }.join } }.value)
-    go_on << true
+    finish_busy = Queue.new
+    finish_idle = Queue.new
+    busy = held_worker(finish_busy) { expect(double('busy')).to receive(:never_called) }
+    idle = held_worker(finish_idle) { Thread.new { double(ok: 1).ok }.join }
+    finish_busy << true
 
     assert_includes busy.value, '(Double "busy").never_called'
+    finish_idle << true
+
+    assert_nil idle.value
   end
 
   private
 
-  def worker(&)
-    Thread.new do
-      Thread.current.thread_variable_set(:fast_rspec_worker_id, 1)
-      yield
+  # Runs an example as the thread pool does, in a thread group of its own, and keeps the
+  # example open until `finish` is pushed.
+  def held_worker(finish, &example)
+    started = Queue.new
+    thread = Thread.new do
+      ThreadGroup.new.add(Thread.current)
+      failure do
+        instance_exec(&example)
+        started << true
+        finish.pop
+      end
     end
+    started.pop
+    thread
   end
 end

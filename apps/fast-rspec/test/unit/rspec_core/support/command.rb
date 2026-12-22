@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'fileutils'
 require 'open3'
 require 'rbconfig'
 require 'tmpdir'
@@ -39,7 +40,7 @@ module RSpecCore
       Dir.mktmpdir('rspec_core') do |dir|
         files.each do |name, content|
           path = File.join(dir, name)
-          Dir.mkdir(File.dirname(path)) unless File.directory?(File.dirname(path))
+          FileUtils.mkdir_p(File.dirname(path))
           File.write(path, content)
         end
         yield dir

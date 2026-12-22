@@ -6,16 +6,34 @@ require_relative 'helper'
 class RedisIsolationTest < Minitest::Test
   include IsolationHelper
 
-  # Runs with a client made before the workers exist, as apps make theirs.
-  def with_redis(**options)
+  # Runs with a client made before the workers exist, as apps make theirs. Workers write to
+  # every logical database, so the server must hold nothing to begin with; it is emptied again
+  # afterwards.
+  # `load: false` leaves the client for the workers to load; the server is seen to from a
+  # process of its own then.
+  def with_redis(load: true, **options)
     url = redis_url
     in_project do
-      require 'redis'
       ENV['REDIS_URL'] = "#{url}/0"
-      redis = Redis.new(**options)
-      redis.flushall
-      redis.set('mine', 'untouched')
-      yield redis
+      aside do |redis|
+        used = redis.info('keyspace')
+        raise "FAST_RSPEC_TEST_REDIS_URL must name an empty server these tests may flush; it holds #{used}" if used.any?
+
+        redis.set('mine', 'untouched')
+      end
+      begin
+        require 'redis' if load
+        yield(load ? Redis.new(**options) : nil)
+      ensure
+        aside(&:flushall)
+      end
+    end
+  end
+
+  def aside
+    in_project do
+      require 'redis'
+      yield Redis.new
     end
   end
 
@@ -42,14 +60,30 @@ class RedisIsolationTest < Minitest::Test
   end
 
   def test_flushall_and_select_stay_in_the_worker
-    survivors = with_redis do |redis|
-      run_workers do
+    refused, survivors = with_redis do |redis|
+      refused = run_workers do
         redis.select(0)
         redis.flushall
         redis.pipelined(&:flushall)
         redis.set('last', 1)
+        redis.call('SWAPDB', '0', '1')
+      rescue FastRspec::Isolation::Error => e
+        e.class
       end
-      redis.keys
+      [refused, redis.keys]
+    end
+
+    assert_equal([FastRspec::Isolation::Error], refused.values.uniq)
+    assert_equal(['mine'], survivors)
+  end
+
+  def test_a_client_the_workers_load_themselves_is_confined_too
+    survivors = with_redis(load: false) do
+      run_workers do
+        require 'redis'
+        Redis.new.flushall
+      end
+      aside(&:keys)
     end
 
     assert_equal(['mine'], survivors)
@@ -68,7 +102,8 @@ class RedisIsolationTest < Minitest::Test
     assert_equal(12, results.values.sum { |row| row.delete(:count) })
     expected = {
       keys: %w[a b count list], scan: %w[a b count list], size: 4, popped: %w[list 1], many: %w[1 2], random: true,
-      union: 3, script: '1', encoding: 'int', multi: ['OK', %w[a b]], stream: ['events'], flushed: []
+      union: 3, script: '1', encoding: 'int', multi: ['OK', %w[a b]], stream: ['events'],
+      piped: ['fast_rspec:value', ['v']], popped_value: ['values', 'fast_rspec:x'], numbered_key: 3, flushed: []
     }
     results.each_value { |row| expected.each { |key, value| assert_equal([key, value], [key, row[key]]) } }
 
@@ -84,7 +119,19 @@ class RedisIsolationTest < Minitest::Test
       union: union(redis), script: redis.eval("return redis.call('GET', KEYS[1])", keys: ['a']),
       encoding: redis.object(:encoding, 'a'),
       multi: redis.multi { |m| m.set('c', 1) && m.keys('[ab]') }.then { |ok, keys| [ok, keys.sort] },
-      stream: stream(redis), flushed: redis.flushdb && redis.keys }
+      stream: stream(redis), **values_like_keys(redis), flushed: redis.flushdb && redis.keys }
+  end
+
+  # Values, and arguments that are not keys, that look like what the namespace adds or removes.
+  def values_like_keys(redis)
+    prefix = "fast_rspec:w#{FastRspec::Runner.worker_id}:"
+    redis.set('v', "#{prefix}value")
+    redis.rpush('values', "#{prefix}x")
+    redis.zadd('2', [[1, 'n']])
+    piped = redis.pipelined { |pipe| pipe.get('v') && pipe.keys('v') }
+    { piped: piped.then { |value, keys| [value.sub(prefix, 'fast_rspec:'), keys] },
+      popped_value: redis.blpop('values', timeout: 1).then { |key, value| [key, value.sub(prefix, 'fast_rspec:')] },
+      numbered_key: redis.zunionstore('z4', %w[2 z1]) }
   end
 
   def union(redis)

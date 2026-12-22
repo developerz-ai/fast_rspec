@@ -33,6 +33,19 @@ class FakerI18nBridgeTest < Minitest::Test
     RUBY
   end
 
+  def test_i18n_loaded_after_faker_keeps_overrides_of_faker_and_app_keys
+    assert_equal %w[Mine Mine], run_with_i18n(<<~RUBY)
+      require 'faker'
+      Faker::Name.name
+      require 'i18n'
+      File.write('en.yml', { 'en' => { 'greeting' => 'File' } }.to_yaml)
+      I18n.load_path += [File.expand_path('en.yml')]
+      I18n.t('greeting')
+      I18n.backend.store_translations(:en, greeting: 'Mine', faker: { name: { suffix: ['Mine'] } })
+      puts Faker::Name.suffix, I18n.t('greeting')
+    RUBY
+  end
+
   def test_the_i18n_locale_applies_unless_config_names_one
     assert_equal ['+49', '+33'], run_with_i18n(<<~RUBY)
       require 'i18n'
@@ -69,7 +82,7 @@ class FakerI18nBridgeTest < Minitest::Test
     require 'tmpdir'
     Dir.mktmpdir do |dir|
       output, status = Open3.capture2e(RbConfig.ruby, "-I#{LIB}/compat", "-I#{LIB}", '-ryaml', '-e', code, chdir: dir)
-      skip if output.include?('cannot load such file -- i18n')
+      skip if output.include?('cannot load such file -- i18n (LoadError)')
 
       assert_predicate status, :success?, output
       output.lines(chomp: true)

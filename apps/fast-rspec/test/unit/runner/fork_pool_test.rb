@@ -162,6 +162,24 @@ class ForkPoolTest < Minitest::Test
     end
   end
 
+  # The driver captures what units print; it no longer collects by the time the process exits.
+  def test_what_exit_handlers_print_reaches_the_workers_own_output
+    skip unless FORK
+
+    Tempfile.create('out') do |out|
+      pid = fork do
+        $stdout.reopen(out.path, 'a')
+        driver = Driver.new([1]) { at_exit { print 'at exit' } }
+        driver.define_singleton_method(:boot) { |id| super(id).tap { $stdout.reopen(File::NULL) } }
+        run_pool(FastRspec::Runner::ForkPool.new(1), driver)
+        exit!(0)
+      end
+      Process.wait(pid)
+
+      assert_equal 'at exit', File.read(out.path)
+    end
+  end
+
   def test_workers_get_parallel_tests_env_numbers
     skip unless FORK
 

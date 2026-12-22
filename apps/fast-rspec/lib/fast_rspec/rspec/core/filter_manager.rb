@@ -80,8 +80,8 @@ module RSpec
 
       # Used for defaults, which must not override what is already there on either side.
       def add_with_low_priority(updated)
-        additions = updated.reject { |key, value| opposite.fetch(key, nil) == value && !@rules.key?(key) }
-        @rules.replace(additions.merge(@rules))
+        merged = updated.merge(@rules)
+        @rules.replace(merged.reject { |key, value| opposite.rules.key?(key) && opposite[key] == value })
       end
 
       def use_only(updated)
@@ -119,11 +119,28 @@ module RSpec
       FILE_SCOPED = %i[locations ids].freeze
 
       def add(rules)
+        @file_selection = nil
         apply_standalone_filter(rules) || super
       end
 
       def add_with_low_priority(rules)
+        @file_selection = nil
         apply_standalone_filter(rules) || super
+      end
+
+      def use_only(rules)
+        @file_selection = nil
+        super
+      end
+
+      def clear
+        @file_selection = nil
+        super
+      end
+
+      def delete(key)
+        @file_selection = nil
+        super
       end
 
       def include_example?(example)
@@ -133,14 +150,10 @@ module RSpec
       def standalone? = standalone_filter?(@rules)
 
       # @private
-      # Looked up for every example, and possibly large: a bisect selects thousands of ids.
+      # Looked up for every group, and possibly large: a bisect selects thousands of ids. Built
+      # again only after the rules change.
       def file_selection
-        locations, ids = FILE_SCOPED.map { |key| @rules.fetch(key) { {} } }
-        signature = [locations, ids].hash
-        return @file_selection if @file_selection_signature == signature
-
-        @file_selection_signature = signature
-        @file_selection = FileSelection.new(locations, ids)
+        @file_selection ||= FileSelection.new(*FILE_SCOPED.map { |key| @rules.fetch(key) { {} } })
       end
 
       # @private

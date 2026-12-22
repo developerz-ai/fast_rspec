@@ -49,7 +49,7 @@ module FactoryBot
     # Returns the new instance and the attributes its constructor already used.
     def construct
       constructor = @blueprint.constructor
-      return @blueprint.build_class.new if constructor.equal?(Configuration::DEFAULT_CONSTRUCTOR)
+      return [@blueprint.build_class.new, nil] if constructor.equal?(Configuration::DEFAULT_CONSTRUCTOR)
 
       scope = Decorator::ConstructorScope.new(@evaluator, @blueprint.build_class, @assignment.names)
       [scope.instance_exec(&constructor), scope.__invoked_methods__]

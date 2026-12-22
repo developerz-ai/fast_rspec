@@ -35,7 +35,7 @@ module RSpec
       end
 
       # `array_including([1, 2])` means the same as `array_including(1, 2)`.
-      def self.list_from(args) = args.one? && Array === args.first ? args.first : args
+      def self.list_from(args) = args.size == 1 && Array === args.first ? args.first : args
 
       class SingletonMatcher
         private_class_method :new

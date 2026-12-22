@@ -20,6 +20,9 @@ module FastRspec
           Runner::Hooks.on(:worker_boot, KEY) do
             ::WebMock::Scope.isolate! if loaded? && Thread.current != Thread.main
           end
+          Runner::Hooks.on(:worker_exit, KEY) do
+            ::WebMock::Scope.release! if loaded? && Thread.current != Thread.main
+          end
         end
 
         def loaded? = Object.const_defined?(:WebMock) && !Object.autoload?(:WebMock)

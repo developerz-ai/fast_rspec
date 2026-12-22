@@ -94,7 +94,7 @@ module DatabaseCleaner
     end
 
     class PostgresqlTables < Tables
-      PlannedTable = Struct.new(:name, :used, :bytes, :triggers)
+      PlannedTable = Struct.new(:name, :used, :bytes, :guarded)
       # Up to here DELETE is the quicker of the two, by a factor that grows with the number of
       # tables that reference the ones in use.
       DELETE_BELOW = 1024 * 1024 # bytes
@@ -143,11 +143,14 @@ module DatabaseCleaner
 
       private
 
-      # A DELETE would fire triggers. And when a table outside the list references one of these,
-      # it is for TRUNCATE to refuse, or to cascade to it.
+      # A DELETE would fire triggers or skip rows hidden by row security, and resetting ids with
+      # setval outlives a rollback. And when a table outside the list references one of these, it
+      # is for TRUNCATE to refuse, or to cascade to it.
       def deletable?(plan, tables)
+        return false if transaction_open?
+
         used = plan.select(&:used)
-        used.none?(&:triggers) && used.sum(&:bytes) < DELETE_BELOW && (plan.map(&:name) - tables).empty?
+        used.none?(&:guarded) && used.sum(&:bytes) < DELETE_BELOW && (plan.map(&:name) - tables).empty?
       end
 
       # As a single statement, whose foreign keys are only checked once all of it is done.

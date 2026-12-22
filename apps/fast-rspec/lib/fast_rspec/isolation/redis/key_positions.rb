@@ -22,6 +22,8 @@ module FastRspec
           end
         end
 
+        PROBE = 'fast_rspec:probe'
+
         @specs = {}.freeze
         @lock = Mutex.new
 
@@ -57,17 +59,22 @@ module FastRspec
           end
 
           # Where keys are depends on the other arguments (ZUNIONSTORE, XREAD, SORT ... STORE).
-          # The server lists them in order of appearance.
+          # The server names them but not their positions: an argument that equals a key yet is
+          # something else (ZUNIONSTORE out 2 2 other) is told apart by asking about a stand-in.
           def ask_server(command, client)
-            keys = client.call_v(['COMMAND', 'GETKEYS', *command])
-            index = 0
-            keys.filter_map do |key|
-              found = ((index + 1)...command.size).find { |position| command[position] == key }
-              index = found if found
-              found
+            keys = keys_of(command, client)
+            candidates = (1...command.size).select { |position| keys.include?(command[position]) }
+            return candidates if candidates.size == keys.size
+
+            candidates.select do |position|
+              keys_of(command.dup.tap { |probe| probe[position] = PROBE }, client).include?(PROBE)
             end
+          end
+
+          def keys_of(command, client)
+            client.call_v(['COMMAND', 'GETKEYS', *command])
           rescue ::RedisClient::CommandError, *redis_gem_errors
-            [] # "The command has no key arguments"
+            [] # "The command has no key arguments", or a stand-in where a number belongs
           end
 
           # The redis gem re-raises redis-client's errors as its own.

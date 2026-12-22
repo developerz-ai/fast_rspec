@@ -102,14 +102,17 @@ module WebMock
 
       def load_available = CLIENTS.each_key { |lib| load(lib) if loaded_client?(lib) }
 
-      # Called whenever a file that defines a client has been required.
-      def client_required(feature)
-        lib = BY_FEATURE.fetch(feature)
+      def client_feature?(path) = BY_FEATURE.key?(path.to_s.delete_suffix('.rb'))
+
+      # Called whenever a file that defines a client has been required. A new adapter starts
+      # disabled, so it only needs switching when it is wanted on.
+      def client_required(path)
+        lib = BY_FEATURE.fetch(path.to_s.delete_suffix('.rb'))
         return if @installed&.key?(lib) || !loaded_client?(lib)
 
         @lock.synchronize do
           load(lib)
-          apply(lib, HttpLibAdapterRegistry.instance.http_lib_adapters[lib]) if @enabled
+          apply(lib, HttpLibAdapterRegistry.instance.http_lib_adapters[lib]) if wanted_on?(lib)
         end
       end
 
@@ -125,9 +128,11 @@ module WebMock
         require_relative "adapters/#{CLIENTS.fetch(lib).file}"
       end
 
+      def wanted_on?(lib) = @enabled ^ @except.include?(lib)
+
       # Through the opposite state first: switching twice must not nest one patch in another.
       def apply(lib, adapter)
-        if @enabled ^ @except.include?(lib)
+        if wanted_on?(lib)
           adapter.disable!
           adapter.enable!
         else
@@ -151,7 +156,7 @@ module Kernel # rubocop:disable Style/OneClassPerFile -- the hook belongs with w
 
   def require(path)
     loaded = webmock_original_require(path)
-    WebMock::HttpLibAdapters.client_required(path) if loaded && WebMock::HttpLibAdapters::BY_FEATURE.key?(path)
+    WebMock::HttpLibAdapters.client_required(path) if loaded && WebMock::HttpLibAdapters.client_feature?(path)
     loaded
   end
   private :require
@@ -162,7 +167,7 @@ module Kernel # rubocop:disable Style/OneClassPerFile -- the hook belongs with w
     # Bundler.require goes through here.
     def require(path)
       loaded = webmock_original_require(path)
-      WebMock::HttpLibAdapters.client_required(path) if loaded && WebMock::HttpLibAdapters::BY_FEATURE.key?(path)
+      WebMock::HttpLibAdapters.client_required(path) if loaded && WebMock::HttpLibAdapters.client_feature?(path)
       loaded
     end
   end

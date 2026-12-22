@@ -2,17 +2,18 @@
 
 module FactoryBotRails
   # Lets factories call `file_fixture`, answered by the running test. Tests on different
-  # threads each see their own; a thread a test started itself falls back to the latest one.
+  # threads each see their own, and so do the threads a test starts, which inherit fiber
+  # storage; a thread started before any test falls back to the latest one.
   module FileFixtureSupport
-    THREAD_KEY = :factory_bot_file_fixture_support
-    private_constant :THREAD_KEY
+    STORAGE_KEY = :factory_bot_file_fixture_support
+    private_constant :STORAGE_KEY
 
     # Class-level accessors, as `FactoryBot::SyntaxRunner.file_fixture_support`.
     module Accessors
-      def file_fixture_support = Thread.current.thread_variable_get(THREAD_KEY) || @file_fixture_support
+      def file_fixture_support = Fiber[STORAGE_KEY] || @file_fixture_support
 
       def file_fixture_support=(test)
-        Thread.current.thread_variable_set(THREAD_KEY, test)
+        Fiber[STORAGE_KEY] = test
         @file_fixture_support = test
       end
     end

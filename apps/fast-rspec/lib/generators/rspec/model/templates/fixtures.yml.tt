@@ -7,11 +7,13 @@
 # two:
 #   column: value
 <% else -%>
-<% %w[one two].each do |label| -%>
+<% %w[one two].each_with_index do |label, index| -%>
+<% if index.positive? -%>
+
+<% end -%>
 <%= label %>:
 <% attributes.each do |attribute| -%>
-  <%= attribute.column_name %>: <%= attribute.reference? ? label : attribute.default %>
+  <%= attribute.name %>: <%= attribute.default %>
 <% end -%>
-
 <% end -%>
 <% end -%>

@@ -81,7 +81,7 @@ class DatabasesIsolationTest < Minitest::Test
   %i[postgres mysql].each do |server|
     define_method(:"test_#{server}_clones_are_reused_emptied_until_the_schema_changes") do
       config = public_send(server, "frs_#{server}_reuse_test")
-      first, second, changed = in_project do
+      first, second, changed, refitted = in_project do
         create_database(config)
         define_users
         work = ->(_) { User.create! }
@@ -90,14 +90,25 @@ class DatabasesIsolationTest < Minitest::Test
         second = run_workers(work: ->(_) {}, &report)
         ActiveRecord::Schema.define { add_column :users, :age, :integer }
         changed = run_workers { User.connection.column_exists?(:users, :age) }
-        [first, second, changed]
+        ActiveRecord::Base.connection.execute(REFIT.fetch(server).first)
+        [first, second, changed, run_workers { User.connection.select_value(REFIT.fetch(server).last) }]
       end
 
       assert_equal(first.transform_values(&:first), second.transform_values(&:first))
       assert_equal([0], second.values.map(&:last).uniq)
       assert_equal([true], changed.values.uniq)
+      assert_equal([REFITTED.fetch(server)], refitted.values.map(&:to_s).uniq)
     end
   end
+
+  # Schema changes that leave the columns as they are, and what a clone made since shows.
+  REFIT = {
+    postgres: ['ALTER SEQUENCE users_id_seq INCREMENT BY 5',
+               "SELECT seqincrement FROM pg_sequence WHERE seqrelid = 'users_id_seq'::regclass"],
+    mysql: ['ALTER TABLE users ADD CONSTRAINT short CHECK (CHAR_LENGTH(name) < 100)',
+            'SELECT COUNT(*) FROM information_schema.check_constraints WHERE constraint_schema = database()']
+  }.freeze
+  REFITTED = { postgres: '5', mysql: '1' }.freeze
 
   # Changes only when the clone is made anew.
   def clone_identity
@@ -121,13 +132,16 @@ class DatabasesIsolationTest < Minitest::Test
       connection.execute('CREATE TRIGGER greet BEFORE INSERT ON users ' \
                          'FOR EACH ROW SET NEW.name = CONCAT("hi ", NEW.name)')
       connection.execute("INSERT INTO users (name) VALUES ('ann')")
-      run_workers do
-        User.connection.execute("INSERT INTO users (name) VALUES ('bob')")
-        User.connection.select_rows('SELECT a.name, shout FROM a_names a JOIN users USING (name) ORDER BY id')
+      # The second run finds the clones of the first: the trigger must not see the seed again.
+      Array.new(2) do
+        run_workers do
+          User.connection.execute("INSERT INTO users (name) VALUES ('bob')")
+          User.connection.select_rows('SELECT a.name, shout FROM a_names a JOIN users USING (name) ORDER BY id')
+        end
       end
     end
 
-    assert_equal([[['hi ann', 'HI ANN'], ['hi bob', 'HI BOB']]], results.values.uniq)
+    assert_equal([[['hi ann', 'HI ANN'], ['hi bob', 'HI BOB']]], results.flat_map(&:values).uniq)
   end
 
   def test_a_busy_postgresql_template_falls_back_to_the_schema_file
@@ -152,6 +166,47 @@ class DatabasesIsolationTest < Minitest::Test
 
     assert_equal([true], results.values.map(&:last).uniq)
     assert_equal(2, results.values.map(&:first).uniq.size)
+  end
+
+  def test_a_busy_postgresql_template_with_rows_is_not_replaced_by_its_schema_file
+    config = postgres('frs_busy_seeded_test')
+    error = in_project do
+      create_database(config)
+      FileUtils.mkdir_p('db')
+      File.write('db/schema.rb',
+                 'ActiveRecord::Schema.define(version: 1) { create_table(:users) { |t| t.string :name } }')
+      ActiveRecord::Tasks::DatabaseTasks.db_dir = 'db'
+      load './db/schema.rb'
+      ActiveRecord::Base.connection.execute("INSERT INTO users (name) VALUES ('reference')")
+      require 'pg'
+      other = PG.connect(host: config['host'], port: config['port'], user: config['username'],
+                         password: config['password'], dbname: config['database'])
+      begin
+        run_workers(workers: 2)
+        nil
+      rescue StandardError => e
+        e.message
+      ensure
+        other.close
+      end
+    end
+
+    assert_match(/another session is connected/, error)
+  end
+
+  def test_postgresql_names_with_dots
+    config = postgres('frs_dots_test')
+    counts = in_project do
+      create_database(config)
+      ActiveRecord::Base.connection.execute('CREATE SCHEMA "tenant.test"')
+      ActiveRecord::Base.connection.execute('CREATE TABLE "tenant.test"."user.s" (id SERIAL PRIMARY KEY)')
+      count = -> { ActiveRecord::Base.connection.select_value('SELECT COUNT(*) FROM "tenant.test"."user.s"') }
+      work = ->(_) { ActiveRecord::Base.connection.execute('INSERT INTO "tenant.test"."user.s" DEFAULT VALUES') }
+      [run_workers(work: work, &count), run_workers(&count)]
+    end
+
+    assert_equal(12, counts.first.values.sum)
+    assert_equal([0], counts.last.values.uniq) # emptied for reuse
   end
 
   def test_names_from_database_yml_win
@@ -190,6 +245,26 @@ class DatabasesIsolationTest < Minitest::Test
 
       assert_equal({ 'primary' => expected, 'replica' => expected, 'legacy' => 'legacy.sqlite3' }, names)
     end
+  end
+
+  def test_a_name_the_user_gave_the_primary_wins_over_its_replica
+    results = in_project do
+      load_active_record
+      require 'erb'
+      require 'yaml'
+      FileUtils.mkdir_p('config')
+      File.write('config/database.yml', <<~YAML)
+        test:
+          primary: { adapter: sqlite3, database: "main_test<%= ENV['TEST_ENV_NUMBER'] %>.sqlite3" }
+          replica: { adapter: sqlite3, database: main_test.sqlite3, replica: true }
+      YAML
+      ActiveRecord::Base.configurations = YAML.safe_load(ERB.new(File.read('config/database.yml')).result)
+      ActiveRecord::Base.establish_connection(:primary)
+      define_users
+      run_workers { ActiveRecord::Base.connection_db_config.database }
+    end
+
+    assert_equal({ 0 => 'main_test.sqlite3', 1 => 'main_test2.sqlite3', 2 => 'main_test3.sqlite3' }, results)
   end
 
   def test_threads_reach_the_databases_of_models_loaded_later
@@ -261,12 +336,16 @@ class DatabasesIsolationTest < Minitest::Test
     roots = in_project do
       require 'active_support'
       Object.const_set(:ActiveStorage, Module.new)
-      service = Struct.new(:root).new('tmp/storage')
-      ActiveSupport.run_load_hooks(:active_storage_blob, Struct.new(:service).new(service))
-      run_workers { service.root }
+      disk = Struct.new(:root)
+      service = disk.new('tmp/storage')
+      registry = { test: service, local: disk.new('tmp/local') } # fetched from, as Active Storage's registry is
+      ActiveSupport.run_load_hooks(:active_storage_blob, Struct.new(:service, :services).new(service, registry))
+      run_workers { [service.root, registry.fetch(:test).root, registry.fetch(:local).root] }
     end
 
-    assert_equal({ 0 => 'tmp/storage/w0', 1 => 'tmp/storage/w1', 2 => 'tmp/storage/w2' }, roots)
+    roots.each do |id, (default, again, named)|
+      assert_equal(["tmp/storage/w#{id}", "tmp/storage/w#{id}", "tmp/local/w#{id}"], [default, again, named])
+    end
   end
 
   def test_rails_own_setup_does_not_add_a_second_suffix
@@ -288,14 +367,15 @@ class DatabasesIsolationTest < Minitest::Test
       require 'sequel'
       file = Sequel.connect(adapter: 'sqlite', database: 'app_test.sqlite3')
       memory = Sequel.sqlite
+      other_memory = Sequel.sqlite
       [file, memory].each { |db| db.create_table(:users) { primary_key :id } }
-      run_workers(work: ->(_) { [file, memory].each { |db| db[:users].insert } }) do
-        [File.basename(file.opts[:database]), file[:users].count, memory[:users].count]
+      other_memory.create_table(:posts) { primary_key :id }
+      run_workers(work: ->(_) { [file, memory].each { |db| db[:users].insert } && other_memory[:posts].insert }) do
+        [File.basename(file.opts[:database]), file[:users].count, memory[:users].count, other_memory[:posts].count]
       end
     end
 
-    assert_equal(12, results.values.sum { |row| row[1] })
-    assert_equal(12, results.values.sum { |row| row[2] })
+    assert_equal([12, 12, 12], [1, 2, 3].map { |column| results.values.sum { |row| row[column] } })
     assert_equal(3, results.values.map(&:first).uniq.size)
   end
 end

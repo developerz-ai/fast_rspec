@@ -82,8 +82,18 @@ module RSpec
         end
       end
 
-      # Keeps paths a controller adds while it handles the request empty as well.
+      # The controller finds empty templates, as do the paths it adds while it handles the
+      # request. Its class keeps its paths: examples on other threads may share it.
       module EmptyTemplates
+        # Rails' own variable, which it keeps out of the assigns a view gets.
+        # rubocop:disable-next Naming/MemoizedInstanceVariableName
+        def lookup_context
+          @_lookup_context ||= ::ActionView::LookupContext.new(
+            self.class._view_paths.map { |resolver| ViewRendering.cached_empty_resolver(resolver) },
+            details_for_lookup, _prefixes
+          )
+        end
+
         def prepend_view_path(paths) = super(empty_resolvers(paths))
 
         def append_view_path(paths) = super(empty_resolvers(paths))
@@ -94,18 +104,15 @@ module RSpec
       end
 
       # Resolvers cache the templates they find; keeping the decorated ones keeps that cache.
-      RESOLVER_CACHE = Hash.new { |cache, resolver| cache[resolver] = EmptyTemplateResolver.build(resolver) }
+      RESOLVER_CACHE = {}.compare_by_identity
+      RESOLVER_LOCK = Mutex.new
+
+      def self.cached_empty_resolver(resolver)
+        RESOLVER_LOCK.synchronize { RESOLVER_CACHE[resolver] ||= EmptyTemplateResolver.build(resolver) }
+      end
 
       included do
-        before do
-          unless render_views?
-            @_original_path_set = controller.class.view_paths
-            controller.class.view_paths = @_original_path_set.map { |resolver| RESOLVER_CACHE[resolver] }
-            controller.extend(EmptyTemplates)
-          end
-        end
-
-        after { controller.class.view_paths = @_original_path_set if @_original_path_set }
+        before { controller.extend(EmptyTemplates) unless render_views? }
       end
     end
   end

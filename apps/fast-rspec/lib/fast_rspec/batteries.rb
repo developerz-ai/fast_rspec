@@ -28,12 +28,15 @@ module FastRspec
     # or `VCR` without requiring it. Not `autoload`: with that `defined?(VCR)` would hold for
     # suites that never use it, and a helper requiring 'webmock/rspec' first would find the
     # constant half loaded.
+    #
+    # A thread that finds another one loading the file waits, and its `require` returns false.
     module Lookup
       def const_missing(name)
         path = Batteries.require_path(name)
-        return super if path.nil? || !require(path)
+        return super unless path
 
-        Object.const_get(name)
+        require(path)
+        Object.const_defined?(name, false) ? Object.const_get(name, false) : super
       end
     end
 

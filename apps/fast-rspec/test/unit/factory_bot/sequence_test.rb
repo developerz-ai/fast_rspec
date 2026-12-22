@@ -56,6 +56,29 @@ module FactoryBotTests
       assert_equal ['admin'], users.map(&:role).uniq
     end
 
+    def test_threads_take_turns_with_an_enumerator
+      define { sequence(:letter, ('a'..).each) }
+      letters = Array.new(3) { Thread.new { Array.new(2) { FactoryBot.generate(:letter) } }.value }
+
+      assert_equal [%w[a b], %w[c d], %w[e f]], letters
+      FactoryBot.set_sequence(:letter, 'b')
+
+      assert_equal 'b', Thread.new { FactoryBot.generate(:letter) }.value
+    end
+
+    def test_a_sequence_added_while_indexing_is_found
+      sequences = FactoryBot::InlineSequences.new
+      late = FactoryBot::Sequence.new(:late)
+      early = FactoryBot::Sequence.new(:early)
+      early.uri_manager.define_singleton_method(:uri_list) do
+        sequences << late
+        super()
+      end
+      sequences << early
+
+      assert_equal([early, late], %i[early late].map { |uri| sequences.at(uri) })
+    end
+
     private
 
     def in_threads(&block) = Array.new(8) { Thread.new { Array.new(500, &block) } }.flat_map(&:value)

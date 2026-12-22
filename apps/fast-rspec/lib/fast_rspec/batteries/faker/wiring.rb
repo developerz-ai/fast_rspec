@@ -22,8 +22,9 @@ module FastRspec
         def install!(seed: FastRspec.configuration.seed || Random.seed)
           load_generators if applies? && FastRspec.configuration.pool == :thread
           locale = ::Faker::Config.own_locale if loaded?
+          random = Thread.main[:faker_config_random] if configured_by_user?
           Runner::Hooks.on(:before_fork, KEY) { preload }
-          Runner::Hooks.on(:worker_boot, KEY) { |id| boot_worker(seed + id, locale) if applies? }
+          Runner::Hooks.on(:worker_boot, KEY) { |id| boot_worker(seed + id, locale, random) if applies? }
         end
 
         # Not an autoload that nothing has touched yet.
@@ -45,18 +46,22 @@ module FastRspec
 
         # A forked worker has Ruby's default generator to itself. Seeding that, rather than giving
         # Faker its own, keeps `srand(42)` in a test in control of what Faker returns. Threads
-        # share the default one and start without the main thread's settings.
-        def boot_worker(seed, locale)
+        # share the default one and start without the main thread's settings; a generator the
+        # user set reaches each of them as a copy of its own.
+        def boot_worker(seed, locale, random)
           if Thread.current == Thread.main
-            srand(seed) unless configured_by_user?
+            srand(seed) unless random
             return
           end
 
-          ::Faker::Config.random = Random.new(seed)
+          ::Faker::Config.random = random ? copy(random) : Random.new(seed)
           ::Faker::Config.default_locale = locale if locale
         end
 
-        private_class_method :loaded?, :load_generators, :preload, :boot_worker
+        # TruffleRuby's Random#dup shares the original's state, so a Random starts over from its seed.
+        def copy(random) = random.is_a?(Random) ? Random.new(random.seed) : random.dup
+
+        private_class_method :loaded?, :load_generators, :preload, :boot_worker, :copy
       end
     end
   end

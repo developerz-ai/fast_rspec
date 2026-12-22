@@ -26,7 +26,13 @@ class RSpecCoreCommandTest < Minitest::Test
 
   def test_exit_status_without_a_run
     assert_equal 9, run_spec('raise "load"', '--error-exit-code', '9').status
-    assert_equal 1, run_spec(SPEC, '-e', 'nothing', '--fail-if-no-examples').status
+  end
+
+  # A configuration setting only: upstream has no command line flag for it.
+  def test_fail_if_no_examples
+    spec = "RSpec.configure { |c| c.fail_if_no_examples = true }\n#{SPEC}"
+
+    assert_equal [0, 1], [run_spec(spec).status, run_spec(spec, '-e', 'nothing').status]
   end
 
   def test_examples_by_line_id_tag_and_name
@@ -63,10 +69,11 @@ class RSpecCoreCommandTest < Minitest::Test
     end
   end
 
-  # Bisect talks DRb, as upstream's does, and drb is no default gem since Ruby 3.4.
+  # Without fork, bisect talks DRb, as upstream's does, and drb is no default gem since Ruby 3.4.
   def test_bisect_finds_the_examples_that_cause_a_failure
-    drb = system(ENVIRONMENT, RbConfig.ruby, '-e', "require 'drb'", err: File::NULL)
-    skip 'the drb gem is not installed' unless drb
+    unless Process.respond_to?(:fork) || system(ENVIRONMENT, RbConfig.ruby, '-e', "require 'drb'", err: File::NULL)
+      skip 'the drb gem is not installed'
+    end
 
     spec = <<~RUBY
       RSpec.describe('g') do

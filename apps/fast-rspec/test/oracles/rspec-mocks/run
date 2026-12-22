@@ -15,6 +15,8 @@ trap 'rm -rf "$workspace"' EXIT
 tar -C "$ORACLE_SRC" --exclude=./rspec-mocks/lib --exclude=./rspec-mocks/tmp \
   -cf - ./rspec-mocks | tar -C "$workspace" -xf -
 cd "$workspace/rspec-mocks"
+# partial_double_spec writes to tmp/ without creating it: a checkout has one, the copy above not.
+mkdir -p tmp
 
 # At the end of the load path, behind lib/compat: rspec-support ships the helpers that the
 # specs use, and one spec requires whatever files it finds in rspec-mocks's lib/.

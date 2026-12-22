@@ -37,6 +37,30 @@ class IsolationTest < Minitest::Test
     assert_equal(2, names.uniq.size)
   end
 
+  # PostgreSQL counts bytes: cut by characters, the name would lose its suffix and become the template's.
+  def test_an_overlong_name_is_cut_in_bytes_and_never_mid_character
+    template = "#{'é' * 31}x"
+    names = [0, 1].map { |id| Isolation::Databases::Postgresql.new(nil, template).send(:clone_name, id) }
+
+    assert_equal([true], names.map { |name| name.bytesize <= 63 && name.valid_encoding? }.uniq)
+    assert_equal(["#{'é' * 30}_0", "#{'é' * 30}_1"], names.map { |name| name.tr('-', '_') })
+  end
+
+  def test_a_sqlite_uri_keeps_its_query_after_the_worker_suffix
+    Dir.mktmpdir do |dir|
+      template = File.join(dir, 'app_test.sqlite3')
+      File.write(template, 'rows')
+      session = Object.new.tap { |stub| stub.define_singleton_method(:rows) { |_sql| [] } }
+      connector = Object.new.tap { |stub| stub.define_singleton_method(:current) { |&block| block.call(session) } }
+      engine = SQLite.new(connector, "file:#{template}?mode=rw")
+      engine.prepare
+      name = engine.provision(0)
+
+      assert_equal(["file:#{template}#{name[/[-_]0/]}?mode=rw", 'rows', 'rows'],
+                   [name, File.read(template), File.read(SQLite.path(name))])
+    end
+  end
+
   def test_redis_key_positions_follow_the_servers_description
     spec = Isolation::Redis::KeyPositions::Spec
 

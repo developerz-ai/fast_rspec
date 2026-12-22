@@ -46,6 +46,35 @@ class VCRConcurrencyTest < Minitest::Test
     end
   end
 
+  def test_a_thread_outliving_its_worker_still_sees_the_workers_cassettes
+    with_vcr do
+      started = Queue.new
+      go = Queue.new
+      Thread.new do
+        VCR.isolate_thread!
+        VCR.insert_cassette('worker')
+        started << Thread.new do
+          go.pop
+          VCR.current_cassette.name
+        end
+      end.join
+      child = started.pop
+      Thread.new { VCR.turned_on? }.join # another thread's first access forgets finished ones
+      go << true
+
+      assert_equal 'worker', child.value
+    end
+  end
+
+  def test_a_finished_worker_is_forgotten
+    contexts = VCR::Contexts.new
+    worker = Thread.new { contexts.isolate! }.tap(&:join)
+    Thread.new { contexts.current }.join
+
+    assert_empty contexts.instance_variable_get(:@roots)
+    refute_includes contexts.instance_variable_get(:@contexts).keys, worker
+  end
+
   def test_a_hook_working_on_one_worker_does_not_disable_the_others
     hooks = VCR::LibraryHooks.new
     disabled = hooks.exclusively_enabled(:faraday) do

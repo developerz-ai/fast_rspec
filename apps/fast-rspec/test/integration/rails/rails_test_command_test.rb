@@ -90,12 +90,27 @@ class RailsTestCommandTest < Minitest::Test
     end
   end
 
+  # Threads share one database, so these tests only read.
+  THREADED = <<~RUBY
+    require 'test_helper'
+
+    class ThreadedTest < ActiveSupport::TestCase
+      2.times do |index|
+        test "loads models \#{index}" do
+          assert_predicate Post.new(title: 'A'), :valid?
+        end
+      end
+    end
+  RUBY
+
   def test_threads
     in_parallel_app(hooks: HOOKS.sub('threshold: 5', 'threshold: 0, with: :threads')) do
-      outcome = rails('test', 'test/models/alpha_test.rb')
+      write('test/models/threaded_test.rb', THREADED)
+      outcome = rails('test', 'test/models/threaded_test.rb')
 
+      assert_passes(outcome)
       assert_output(outcome, /using 3 threads/)
-      refute_output(outcome, /NameError|NoMethodError/)
+      assert_output(outcome, /2 runs, \d+ assertions, 0 failures, 0 errors/)
     end
   end
 

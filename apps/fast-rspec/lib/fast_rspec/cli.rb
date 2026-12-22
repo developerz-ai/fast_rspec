@@ -23,6 +23,13 @@ module FastRspec
 
     WORKER_FLAGS = %w[-n --workers].freeze
 
+    # RSpec's and Minitest's options whose value is the next argument: that is no path, even
+    # when a file of that name exists.
+    VALUE_FLAGS = %w[-I -r --require -O --options --order --seed --failure-exit-code --error-exit-code
+                     --drb-port -f --format -o --out --deprecation-out --default-path -P --pattern
+                     --exclude-pattern -e --example -E --example-matches -t --tag
+                     -s -S --skip -n --name -i --include -x --exclude].freeze
+
     def initialize(argv, out: $stdout)
       @args = argv.dup
       @out = out
@@ -39,13 +46,14 @@ module FastRspec
       suites.size == 1 ? replace_process(suites.first) : run_all(suites)
     end
 
-    # [framework, arguments] pairs, RSpec first.
+    # [framework, arguments] pairs, RSpec first. Each gets the options and its own paths, in the
+    # order given.
     def suites_to_run
-      paths, options = @args.partition { |arg| File.exist?(arg.sub(LOCATION, '')) }
-      return default_suites.map { |name| [name, options] } if paths.empty?
-
-      specs, tests = paths.partition { |path| spec?(path) }
-      { rspec: specs, minitest: tests }.reject { |_, list| list.empty? }.map { |name, list| [name, options + list] }
+      owners = path_owners
+      named = %i[rspec minitest] & owners
+      (named.empty? ? default_suites : named).map do |name|
+        [name, @args.zip(owners).filter_map { |arg, owner| arg if owner.nil? || owner == name }]
+      end
     end
 
     private
@@ -72,6 +80,16 @@ module FastRspec
 
     def default_suites
       [(:rspec if Detect.rspec?), (:minitest if Detect.minitest?)].compact
+    end
+
+    # For each argument, the framework whose path it is; nil for options and their values.
+    def path_owners
+      @args.each_with_index.map do |arg, index|
+        next if index.positive? && VALUE_FLAGS.include?(@args[index - 1])
+        next unless File.exist?(arg.sub(LOCATION, ''))
+
+        spec?(arg) ? :rspec : :minitest
+      end
     end
 
     def spec?(path) = path.include?('_spec.rb') || path.split(File::SEPARATOR).include?('spec')

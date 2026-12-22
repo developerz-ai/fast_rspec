@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'shellwords'
 require 'test_helper'
 require_relative 'support/command'
 
@@ -126,7 +127,7 @@ class RSpecCoreParallelTest < Minitest::Test
     spec = groups('it(%q(a)) { raise %q(x) if i == 2 }')
 
     each_pool(spec) do |result|
-      assert_match(/\ARan in parallel\..* rspec --order defined \S*a_spec\.rb\[[\d,]*3\]\n/, result.out.lines.last,
+      assert_match(/\ARan in parallel\..* rspec --order defined:\d+ \S*a_spec\.rb\[[\d,]*3\]\n/, result.out.lines.last,
                    result.out)
     end
     each_pool(spec, '-fj') { |result| refute_includes result.out, 'Ran in parallel' }
@@ -195,7 +196,115 @@ class RSpecCoreParallelTest < Minitest::Test
     end
   end
 
+  def test_reproduction_command_repeats_the_random_values
+    spec = "require 'faker'\n" \
+           "#{groups('it(%q(a)) { v = [Faker::Number.number(digits: 9), rand(10**9)]; raise v.inspect if i == 2 }')}"
+    POOLS.each do |pool|
+      with_specs('a_spec.rb' => spec) do |dir|
+        first = rspec(dir, 'a_spec.rb', env: workers(pool))
+        again = rerun(dir, first.out[/alone: (.*)$/, 1])
+        values = ->(result) { result.out[/RuntimeError:\s+\[(\d+), (\d+)\]/, pool == 'fork' ? 0 : 1] }
+
+        refute_nil values.call(first), first.out
+        assert_equal values.call(first), values.call(again), again.out
+      end
+    end
+  end
+
+  # Not the order of a serial run: the worker's, which takes the longest units first.
+  def test_sequence_runs_its_units_in_its_own_order
+    spec = <<~RUBY
+      RSpec.describe('g') do
+        it('a') { puts 'g a' }
+        describe('n') { it('b') { puts 'n b' } }
+      end
+      RSpec.describe('h') { it('c') { puts 'h c' } }
+    RUBY
+    with_specs('a_spec.rb' => spec) do |dir|
+      sequence = './a_spec.rb[2]|./a_spec.rb[1:2]|./a_spec.rb[1] own'
+      result = rspec(dir, 'a_spec.rb', '-fd', env: workers('fork').merge('FAST_RSPEC_SEQUENCE' => sequence))
+
+      assert_equal ['h c', 'n b', 'g a'], result.out.scan(/^\w \w$/), result.out
+      assert_includes result.out, "\ng\n  n\nn b\n    b\ng a\n  a\n"
+    end
+  end
+
+  def test_custom_event_on_threads_keeps_its_values
+    spec = <<~RUBY
+      class Calls
+        RSpec::Core::Formatters.register self, :custom
+        def initialize(output) = @output = output
+        def custom(n) = @output << "called \#{n.value.call}\n"
+      end
+      #{groups('it(%q(a)) { RSpec.configuration.reporter.publish(:custom, value: -> { i }) }')}
+    RUBY
+    serial = run_spec(spec, '-f', 'Calls', '-r', './a_spec').out
+
+    assert_includes serial, 'called 3'
+    assert_equal serial, run_spec(spec, '-f', 'Calls', '-r', './a_spec', env: workers('thread')).out
+  end
+
+  # Within a unit, as in a serial run, nothing runs after the failure that meets the limit.
+  def test_fail_fast_stops_the_unit_of_the_failure
+    skip unless POOLS.include?('fork')
+
+    spec = groups(%{it(%q(a)) { raise 'x' if i == 1 }; it(%q(b)) { File.write("b\#{i}", '') }})
+    with_specs('a_spec.rb' => spec) do |dir|
+      result = rspec(dir, 'a_spec.rb', '--fail-fast', env: workers('fork'))
+
+      assert_includes result.out, '1 failure'
+      refute_path_exists File.join(dir, 'b1'), 'ran an example after the failure'
+      assert_path_exists File.join(dir, 'b0')
+    end
+  end
+
+  # The worker whose `before(:suite)` failed ran none of its examples.
+  def test_error_before_the_suite_in_any_worker_fails_the_run
+    skip unless POOLS.include?('fork')
+
+    spec = <<~RUBY
+      RSpec.configure do |c|
+        c.before(:suite) do
+          File.open('first', File::WRONLY | File::CREAT | File::EXCL).close
+        rescue Errno::EEXIST
+          sleep 0.5
+          raise 'early'
+        end
+      end
+      12.times { |i| RSpec.describe("g\#{i}") { it('a') { sleep 0.1 } } }
+    RUBY
+    result = run_spec(spec, env: workers('fork'))
+
+    assert_equal 1, result.status
+    assert_includes result.out, 'error occurred outside of examples'
+    assert_includes result.out, 'early'
+  end
+
+  def test_metadata_a_forked_example_deletes_is_gone
+    skip unless POOLS.include?('fork')
+
+    spec = <<~RUBY
+      class Keys
+        RSpec::Core::Formatters.register self, :example_finished
+        def initialize(output) = @output = output
+        def example_finished(n) = @output << "foo \#{n.example.metadata.key?(:foo)}\n"
+      end
+      #{groups('it(%q(a), foo: 1) { |example| example.metadata.delete(:foo) }')}
+    RUBY
+    serial = run_spec(spec, '-f', 'Keys', '-r', './a_spec').out
+
+    assert_includes serial, 'foo false'
+    assert_equal serial, run_spec(spec, '-f', 'Keys', '-r', './a_spec', env: workers('fork')).out
+  end
+
   private
+
+  # Runs a printed reproduction command.
+  def rerun(dir, command)
+    words = Shellwords.split(command)
+    env = words.take_while { |word| word.include?('=') }.to_h { |word| word.split('=', 2) }
+    rspec(dir, *words.drop(env.size + 1), env: env)
+  end
 
   def workers(pool) = { 'FAST_RSPEC_WORKERS' => '3', 'FAST_RSPEC_POOL' => pool }
 

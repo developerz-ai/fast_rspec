@@ -6,7 +6,7 @@ module RSpec
       # Subclasses say which slice of the actual value to look at.
       class StartOrEndWith < BaseMatcher
         def initialize(*expected)
-          super(expected.one? ? expected.first : expected)
+          super(expected.length == 1 ? expected.first : expected)
           @actual_does_not_have_ordered_elements = false
         end
 

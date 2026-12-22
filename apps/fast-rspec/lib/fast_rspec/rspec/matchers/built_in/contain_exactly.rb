@@ -40,6 +40,8 @@ module RSpec
           return false unless convertible?(actual)
 
           @actual = actual.respond_to?(:to_ary) ? actual.to_ary : actual.to_a
+          return false unless @actual
+
           expected.size == @actual.size && (all_paired?(*without_equal_elements) || all_paired?(expected, @actual))
         end
 

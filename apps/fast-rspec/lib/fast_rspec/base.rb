@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative 'version'
+require_relative 'upstream_minitest'
 
 # One gem line replaces the whole test stack. See AGENTS.md and docs/idea/.
 #
@@ -36,9 +37,6 @@ module FastRspec
     def debug
       warn "fast_rspec: #{yield}" if ENV['FAST_RSPEC_DEBUG'] == '1'
     end
-
-    # Our Minitest is told from upstream's by a method only it has.
-    def upstream_minitest? = defined?(::Minitest::Runnable) && !::Minitest.respond_to?(:legacy_api?)
 
     # Half of upstream's framework and half of ours would fail in ways nobody can make sense of.
     def refuse_upstream_runner!

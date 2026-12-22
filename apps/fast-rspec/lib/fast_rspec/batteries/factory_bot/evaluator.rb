@@ -24,9 +24,10 @@ module FactoryBot
       end
 
       # The block becomes a method of its own: calling it is several times cheaper than
-      # instance_exec. Lambdas and unusual arities keep their exact calling convention.
+      # instance_exec. Lambdas and unusual arities keep their exact calling convention. The
+      # space keeps its name apart from any attribute a factory can declare by calling it.
       def define_attribute(name, block)
-        compute = :"__compute_#{name}"
+        compute = :"__compute #{name}"
         arguments = compile(compute, block)
         define(name) do
           next @cached_attributes[name] if @cached_attributes.key?(name)

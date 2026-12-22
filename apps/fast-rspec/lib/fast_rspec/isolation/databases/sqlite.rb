@@ -43,8 +43,10 @@ module FastRspec
           end
         end
 
+        # A URI's query stays at the end, where it does not change which file is meant.
         def provision(id)
-          name = Databases.clone_name(@name, id)
+          file, query = @name.split('?', 2)
+          name = [Databases.clone_name(file, id), query].compact.join('?')
           copy(path(name))
           name
         end
@@ -60,6 +62,8 @@ module FastRspec
         # The checkpoint does nothing while another process reads the file; its log then still
         # holds the newest rows.
         def copy(target)
+          raise Error, "#{target} would be #{@source} itself" if target == @source
+
           delete(target)
           FileUtils.cp(@source, target)
           FileUtils.cp("#{@source}-wal", "#{target}-wal") if File.size?("#{@source}-wal")

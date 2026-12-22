@@ -42,6 +42,10 @@ class RSpecMatchersTest < Minitest::Test
     assert_passes { expect({ a: 1 }).to have_key(:a) }
   end
 
+  def test_a_falsy_expected_element_still_counts
+    assert_fails('expected [nil, :y] to start with nil and :x') { expect([nil, :y]).to start_with(nil, :x) }
+  end
+
   def test_raised_errors
     assert_passes { expect { raise ArgumentError, 'x' }.to raise_error(ArgumentError, 'x') }
     assert_fails('expected ArgumentError but nothing was raised') { expect { nil }.to raise_error(ArgumentError) }
@@ -54,12 +58,22 @@ class RSpecMatchersTest < Minitest::Test
     assert_passes { expect { $stdout.puts 'hi' }.to output("hi\n").to_stdout }
   end
 
+  def test_output_is_read_from_the_capture_even_when_the_block_swaps_the_stream
+    elsewhere = StringIO.new
+    assert_passes { expect { ($stdout << 'a') && ($stdout = elsewhere) }.to output('a').to_stdout }
+    assert_passes { expect { ($stderr << 'b') && ($stderr = elsewhere) }.to output('b').to_stderr }
+  end
+
   def test_composition
     assert_passes { expect({ a: [1, 'two'] }).to match(a: [be_an(Integer), start_with('t')]) }
-    assert_passes { expect(5).to be > 3 and be_odd }
+    assert_passes { expect(5).to((be > 3).and(be_odd)) }
     message = Example.failure { expect(5).to eq(6).or be_even }
 
     assert_includes message, '...or:'
+  end
+
+  def test_compound_checks_both_matchers
+    assert_includes Example.failure { expect(4).to((be > 3).and(be_odd)) }, 'expected `4.odd?` to be truthy'
   end
 
   def test_aggregated_failures

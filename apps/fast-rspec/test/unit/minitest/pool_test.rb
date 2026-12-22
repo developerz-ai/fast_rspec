@@ -79,6 +79,32 @@ class MinitestPoolTest < Minitest::Test
     refute_includes again.out, 'Reproduce'
   end
 
+  # The worker ran the class's tests one after the other, in its own thread.
+  def test_a_replay_runs_parallel_tests_inline
+    code = <<~RUBY
+      class Par < Minitest::Test
+        parallelize_me!
+        2.times { |n| define_method("test_\#{n}") { assert Thread.current.equal?(Thread.main) } }
+      end
+      class Other < Minitest::Test; 10.times { |n| define_method("test_\#{n}") { pass } }; end
+    RUBY
+    run = MinitestRuns.suite(code, workers: 2, env: { 'FAST_RSPEC_SEQUENCE' => 'Par' })
+
+    assert_passed run
+    assert_equal '2 runs, 2 assertions, 0 failures, 0 errors, 0 skips', run.totals
+  end
+
+  def test_an_error_after_a_class_has_run_fails_the_run
+    code = "#{PASSING}\nclass A; def self.run_suite(...) = super.tap { raise 'after all' }; end"
+    %w[fork thread].each do |pool|
+      run = MinitestRuns.suite(code, workers: 2, pool: pool)
+
+      assert_failed run
+      assert_equal '3 runs, 2 assertions, 0 failures, 1 errors, 0 skips', run.totals
+      assert_includes run.out, 'after all'
+    end
+  end
+
   def test_a_reporter_stops_the_run_with_interrupt
     code = <<~RUBY
       class FailFast < Minitest::AbstractReporter

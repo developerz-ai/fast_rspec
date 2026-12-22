@@ -21,6 +21,15 @@ class CLITest < Minitest::Test
     end
   end
 
+  def test_option_values_are_no_paths_and_keep_their_place
+    in_project('spec/a_spec.rb', 'spec/support/setup.rb', 'test/a_test.rb') do
+      assert_equal [[:rspec, ['spec/a_spec.rb', '--require', './spec/support/setup.rb']]],
+                   suites('spec/a_spec.rb', '--require', './spec/support/setup.rb')
+      assert_equal [[:rspec, ['--example', 'test', 'spec/a_spec.rb']]], suites('--example', 'test', 'spec/a_spec.rb')
+      assert_equal [[:rspec, ['-I', 'test']], [:minitest, ['-I', 'test']]], suites('-I', 'test')
+    end
+  end
+
   def test_worker_flag_forms_are_consumed_and_minitest_name_filter_is_not
     in_project('test/a_test.rb') do
       { ['-n', '3'] => '3', ['-n3'] => '3', ['--workers=4'] => '4', ['--workers', '5'] => '5' }.each do |args, count|

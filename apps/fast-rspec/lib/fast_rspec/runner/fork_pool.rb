@@ -41,7 +41,11 @@ module FastRspec
         $stdin.reopen(File::NULL) if $stdin.tty?
         @parents.each(&:close)
         leave_parents_handlers_alone
+        streams = [$stdout, $stderr].map(&:dup)
         Worker.new(id, driver, Wire.new(socket)).run
+        # A driver may have captured the output, which nobody collects after the last unit: what
+        # exit handlers print goes where it would have without one.
+        [$stdout, $stderr].zip(streams) { |stream, original| stream.reopen(original) }
       end
 
       # Handlers run last in, first out: those that tests register come before this one, which

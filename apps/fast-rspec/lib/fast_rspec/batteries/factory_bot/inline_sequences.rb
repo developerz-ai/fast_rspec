@@ -27,11 +27,13 @@ module FactoryBot
 
     private
 
+    # Sequences added meanwhile, from another thread, wait for the next lookup.
     def index_added
-      @sequences.drop(@indexed).each do |sequence|
+      added = @sequences.drop(@indexed)
+      added.each do |sequence|
         sequence.uri_manager.uri_list.each { |uri| @by_uri[uri] ||= sequence }
       end
-      @indexed = @sequences.size
+      @indexed += added.size
     end
   end
 end

@@ -216,7 +216,7 @@ module RSpec
       def diff_of(expected_args, actual_args)
         expected = expected_args.map { |arg| Support.rspec_description_for_object(arg) }
         # Two single strings are compared as text, line by line.
-        if [expected, actual_args].all? { |args| args.one? && String === args.first }
+        if [expected, actual_args].all? { |args| args.size == 1 && String === args.first }
           expected = expected.first
           actual_args = actual_args.first
         end

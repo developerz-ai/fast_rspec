@@ -35,6 +35,24 @@ module FactoryBotTests
       assert_equal ['main/a', 'other/a', 'main/a'], [*other, runner.new.file_fixture('a')]
     end
 
+    def test_a_thread_a_test_starts_answers_for_that_test
+      runner = Class.new { include FactoryBotRails::FileFixtureSupport }
+      test = Struct.new(:name) { def file_fixture(path) = "#{name}/#{path}" }
+      set = Thread::Queue.new
+      go = Thread::Queue.new
+      first = Thread.new do
+        runner.file_fixture_support = test.new('first')
+        set << true
+        go.pop
+        Thread.new { runner.new.file_fixture('a') }.value
+      end
+      set.pop
+      Thread.new { runner.file_fixture_support = test.new('second') }.join
+      go << true
+
+      assert_equal 'first/a', first.value
+    end
+
     def test_only_existing_definition_paths_are_watched
       Dir.mktmpdir do |dir|
         Dir.mkdir(File.join(dir, 'factories'))

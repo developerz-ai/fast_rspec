@@ -134,7 +134,7 @@ jobs:
         with:
           path: |
             apps/fast-rspec/tmp/oracles
-            tmp/bundle/lib
+            tmp/bundle/oracles
           key: oracle-${{ matrix.suite }}-${{ hashFiles(format('apps/fast-rspec/test/oracles/{0}/.sha', matrix.suite), format('apps/fast-rspec/test/oracles/{0}/Gemfile*', matrix.suite)) }}
       # Their specs drive the curb and patron clients, which build against libcurl.
       - if: matrix.suite == 'vcr' || matrix.suite == 'webmock'

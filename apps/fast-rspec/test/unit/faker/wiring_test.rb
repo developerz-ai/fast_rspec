@@ -39,6 +39,23 @@ class FakerWiringTest < Minitest::Test
     Faker::Config.random = nil
   end
 
+  def test_worker_threads_get_a_copy_of_the_generator_the_user_set
+    Faker::Config.random = Random.new(5)
+    expected = Random.new(5).then { |random| Array.new(3) { random.rand(1000) } }
+    installed do
+      draws = Array.new(2) do
+        Thread.new do
+          HOOKS.run(:worker_boot, 1)
+          Array.new(3) { Faker::Config.random.rand(1000) }
+        end.value
+      end
+
+      assert_equal [expected, expected], draws
+    end
+  ensure
+    Faker::Config.random = nil
+  end
+
   def test_worker_threads_get_a_generator_of_their_own_and_the_main_locale
     Faker::Config.locale = :de
     installed do

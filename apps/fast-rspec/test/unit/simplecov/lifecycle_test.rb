@@ -119,6 +119,15 @@ class SimpleCovLifecycleTest < Minitest::Test
     end
   end
 
+  def test_an_error_in_the_global_configuration_file_is_raised
+    in_project('home/.simplecov' => "SimpleCov.command_name 'home'\nraise ArgumentError, 'bad setting'") do |run, dir|
+      result = run.call("require 'simplecov'", 'HOME' => "#{dir}/home")
+
+      assert_includes result.err, 'bad setting (ArgumentError)'
+      refute_predicate result.status, :success?
+    end
+  end
+
   def test_tracked_files_and_nocov
     files = { 'lib/idle.rb' => "# why\n# :nocov:\nputs 1\n# :nocov:\n\nputs 2\n" }
     in_project(files) do |run|

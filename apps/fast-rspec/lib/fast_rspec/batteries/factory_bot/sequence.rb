@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative 'counter'
+require_relative 'enumerator_cursor'
 
 module FactoryBot
   # A generator of unique values. Taking a value is atomic, so workers sharing the process
@@ -34,7 +35,10 @@ module FactoryBot
       @name = name
       @aliases = options.fetch(:aliases, []).map(&:to_sym)
       @uri_manager = UriManager.new(names, paths: options[:uri_paths])
-      @value = start.respond_to?(:peek) ? start : Counter.new(start)
+      @value = if start.is_a?(Enumerator) then EnumeratorCursor.new(start)
+               elsif start.respond_to?(:peek) then start
+               else Counter.new(start)
+               end
       @block = block
       @lock = Mutex.new
     end

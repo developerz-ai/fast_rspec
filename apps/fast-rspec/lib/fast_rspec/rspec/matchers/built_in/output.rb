@@ -75,9 +75,9 @@ module RSpec
 
           def self.capture(block)
             original = $stdout
-            $stdout = StringIO.new
+            $stdout = captured = StringIO.new
             block.call
-            $stdout.string
+            captured.string
           ensure
             $stdout = original
           end
@@ -88,9 +88,9 @@ module RSpec
 
           def self.capture(block)
             original = $stderr
-            $stderr = StringIO.new
+            $stderr = captured = StringIO.new
             block.call
-            $stderr.string
+            captured.string
           ensure
             $stderr = original
           end

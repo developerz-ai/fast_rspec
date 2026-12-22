@@ -9,9 +9,15 @@ module FastRspec
 
         module_function
 
+        # Errors in the file are the user's to see, as upstream's are.
         def load_global
-          path = File.join(Dir.home, NAME)
+          home = self.home or return
+          path = File.join(home, NAME)
           load path if File.exist?(path)
+        end
+
+        def home
+          Dir.home
         rescue ArgumentError
           nil # this user has no home directory, hence no global configuration
         end

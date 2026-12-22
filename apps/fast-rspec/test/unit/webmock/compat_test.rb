@@ -57,6 +57,21 @@ class WebMockCompatTest < Minitest::Test
     assert_equal "false\nWebMock::HttpLibAdapters::PatronAdapter::WebMockPatronSession\nPatron::Session\n", out
   end
 
+  def test_a_client_loaded_late_keeps_its_exception_to_disable
+    out = ruby(<<~RUBY)
+      require 'webmock'
+      WebMock.disable!(except: [:patron])
+      Dir.mktmpdir do |dir|
+        File.write("\#{dir}/patron.rb", 'module Patron; class Session; def handle_request(r) = :real; end; end')
+        $LOAD_PATH.unshift(dir)
+        require 'patron.rb'
+        puts Patron::Session
+      end
+    RUBY
+
+    assert_equal "WebMock::HttpLibAdapters::PatronAdapter::WebMockPatronSession\n", out
+  end
+
   private
 
   def ruby(code)

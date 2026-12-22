@@ -16,7 +16,7 @@ class MinitestThirdPartyTest < Minitest::Test
     end
     class Announcer < Minitest::AbstractReporter
       def before_test(test) = puts("before \#{test.class}#\#{test.name} \#{Process.pid == PARENT}")
-      def after_test(test) = puts("after \#{test.name}")
+      def after_test(test) = puts("after \#{test.name} \#{test.assertions.positive?}")
       def record(result) = puts("record \#{result.name}")
     end
     PARENT = Process.pid
@@ -55,8 +55,8 @@ class MinitestThirdPartyTest < Minitest::Test
       run = MinitestRuns.suite(REPORTERS + CLASSES, '-q', workers: workers, pool: pool)
 
       assert_passed run
-      assert_equal 1, run.out.scan("before A#test_a true\nafter test_a\nrecord test_a").size
-      assert_equal 1, run.out.scan("before B#test_b true\nafter test_b\nrecord test_b").size
+      assert_equal 1, run.out.scan("before A#test_a true\nafter test_a true\nrecord test_a").size
+      assert_equal 1, run.out.scan("before B#test_b true\nafter test_b true\nrecord test_b").size
     end
   end
 

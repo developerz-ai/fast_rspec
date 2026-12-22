@@ -24,7 +24,7 @@ module RSpec
 
       def called_max_times? = false
 
-      def unadvise(_args) = nil
+      def unadvise = nil
 
       def verify_messages_received
         return if @received
@@ -151,8 +151,13 @@ module RSpec
           similar_messages << args
         end
 
-        def unadvise(args)
-          similar_messages.reject! { |similar| args.include?(similar) } if @similar_messages&.any?
+        # Takes the received arguments as a block: most calls have nothing to unadvise, and
+        # collecting them on every call would make a long run of calls quadratic.
+        def unadvise
+          return unless @similar_messages&.any?
+
+          received = yield
+          similar_messages.reject! { |similar| received.include?(similar) }
         end
 
         def generate_error

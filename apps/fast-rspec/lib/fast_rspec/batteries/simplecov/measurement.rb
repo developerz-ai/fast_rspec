@@ -9,11 +9,16 @@ module FastRspec
       # The only place that talks to Ruby's Coverage in the reporting process.
       module Measurement
         MODES = { line: :lines, branch: :branches, method: :methods }.freeze
+        EVAL_TOO_LATE = 'SimpleCov: FAST_RSPEC_COVERAGE started coverage before enable_coverage_for_eval ' \
+                        'was set, so eval is not measured. Set it in .simplecov to measure eval.'
 
         class << self
           def start(criteria, eval: false)
             WorkerCoverage.install
-            return if Coverage.running?
+            if Coverage.running?
+              warn EVAL_TOO_LATE if eval && @early
+              return
+            end
 
             modes = MODES.values_at(*criteria).select { |mode| Coverage.supported?(mode) }
             options = modes.to_h { |mode| [mode, true] }
@@ -23,8 +28,10 @@ module FastRspec
 
           # Measures before anyone configured SimpleCov. Every mode is on because the user's
           # `SimpleCov.start` may still ask for any. If it never comes, a default profile applies.
+          # Not eval: it would count code in heredocs that a run without it leaves irrelevant.
           def start_early
             @needs_profile = true
+            @early = true
             start(MODES.keys)
           end
 

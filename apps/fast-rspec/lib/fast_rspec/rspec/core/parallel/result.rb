@@ -13,17 +13,20 @@ module RSpec
         def self.take(example, metadata_before)
           result = example.execution_result
           new(FIELDS.map { |name| result.public_send(name) }, result.exception, result.pending_exception,
-              changes_in(example, metadata_before))
+              *changes_in(example, metadata_before))
         end
 
-        # Hooks and matchers add metadata, for instance the generated description.
+        # Hooks and matchers add metadata, for instance the generated description, and may
+        # delete keys. Returns the changed values and the deleted keys.
         def self.changes_in(example, before)
-          return {} unless example.metadata_built?
+          return [{}, []] unless example.metadata_built?
 
           before ||= example.rebuilt_metadata
-          example.metadata.reject do |key, value|
+          metadata = example.metadata
+          changed = metadata.reject do |key, value|
             COMPUTED_KEYS.include?(key) || (before.key?(key) && (before[key].equal?(value) || before[key] == value))
           end
+          [changed, before.keys.reject { |key| metadata.key?(key) || COMPUTED_KEYS.include?(key) }]
         end
 
         # Of an example that had nothing else to tell; the times are in nanoseconds.
@@ -34,21 +37,23 @@ module RSpec
           end
         end
 
-        def initialize(fields, exception, pending_exception, metadata)
+        def initialize(fields, exception, pending_exception, metadata, deleted_keys)
           @fields = fields
           @exception = exception
           @pending_exception = pending_exception
           @metadata = metadata
+          @deleted_keys = deleted_keys
         end
 
         def dump
           [@fields, Transfer.dump_exception(@exception), Transfer.dump_exception(@pending_exception),
-           @metadata.transform_values { |value| Transfer.value(value) }]
+           @metadata.transform_values { |value| Transfer.value(value) }, @deleted_keys]
         end
 
         def self.load(dumped)
-          fields, exception, pending_exception, metadata = dumped
-          new(fields, Transfer.load_exception(exception), Transfer.load_exception(pending_exception), metadata)
+          fields, exception, pending_exception, metadata, deleted_keys = dumped
+          new(fields, Transfer.load_exception(exception), Transfer.load_exception(pending_exception), metadata,
+              deleted_keys)
         end
 
         def give_to(example)
@@ -56,6 +61,8 @@ module RSpec
           FIELDS.zip(@fields) { |name, value| result.public_send(:"#{name}=", value) }
           result.exception = @exception
           result.pending_exception = @pending_exception
+          metadata = example.metadata unless @deleted_keys.empty?
+          @deleted_keys.each { |key| metadata.delete(key) }
           example.restore_result(result, @metadata)
         end
       end

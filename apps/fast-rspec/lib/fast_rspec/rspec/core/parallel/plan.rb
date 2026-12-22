@@ -3,9 +3,27 @@
 module RSpec
   module Core
     module Parallel
+      # Ends the id of a unit with only the group's own examples.
+      OWN = ' own'
+
       # What one worker runs at a time: a group with everything in it, or only its own examples.
       Unit = Struct.new(:group, :own_examples_only) do
-        def id = own_examples_only ? "#{group.id} own" : group.id
+        # The units with these ids among the groups.
+        def self.named(example_groups, ids)
+          groups = example_groups.flat_map(&:descendants).to_h { |group| [group.id, group] }
+          ids.map do |id|
+            own = id.end_with?(OWN)
+            group = groups[own ? id.delete_suffix(OWN) : id]
+            raise ArgumentError, "nothing here is called #{id}; run the command as it was printed" unless group
+
+            new(group, own)
+          end
+        end
+
+        def id = own_examples_only ? "#{group.id}#{OWN}" : group.id
+
+        # The groups that report their start around the unit, outermost first.
+        def enclosing_groups = (own_examples_only ? group.parent_groups : group.parent_groups.drop(1)).reverse
 
         def groups = own_examples_only ? [group] : group.descendants
 

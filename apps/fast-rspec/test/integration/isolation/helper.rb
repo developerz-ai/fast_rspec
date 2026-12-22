@@ -112,14 +112,18 @@ module IsolationHelper
     ENV['RAILS_ENV'] = 'test'
   end
 
-  # Starts from an empty server-side database and leaves Active Record connected to it.
+  # Starts from an empty server-side database and leaves Active Record connected to it. Drops
+  # what earlier runs left: the database and its clones, named as this suite names them, `frs_`
+  # first, and nothing else on the server.
   def create_database(config)
     load_active_record
     name = config.fetch('database')
+    raise ArgumentError, "#{name} is not a name of this suite's" unless name.match?(/\Afrs_\w+_test\z/)
+
     maintenance = config['adapter'] == 'postgresql' ? 'postgres' : nil
     ActiveRecord::Base.establish_connection(config.merge('database' => maintenance))
     connection = ActiveRecord::Base.connection
-    existing(connection).grep(/\A#{name}([-_\d]|\z)/).each do |database|
+    existing(connection).grep(/\A#{name}([-_]?\d+)?\z/).each do |database|
       connection.execute("DROP DATABASE #{connection.quote_column_name(database)}")
     end
     connection.execute("CREATE DATABASE #{connection.quote_column_name(name)}")

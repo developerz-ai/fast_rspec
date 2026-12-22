@@ -25,6 +25,12 @@ class RSpecLibrariesLoadingTest < Minitest::Test
     LIBRARIES.each { |name| assert_equal "ok\n", ruby("require 'rspec/#{name}'; puts 'ok'") }
   end
 
+  def test_the_object_formatter_works_on_its_own
+    formatted = ruby("require 'rspec/support/object_formatter'; puts RSpec::Support::ObjectFormatter.format(BasicObject.new)")
+
+    assert_match(/\A#<BasicObject:0x\h+>\n\z/, formatted)
+  end
+
   def test_expectations_stay_light_until_something_fails
     loaded = ruby(<<~RUBY)
       require 'rspec/expectations'

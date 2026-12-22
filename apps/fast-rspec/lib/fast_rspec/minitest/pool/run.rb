@@ -12,6 +12,11 @@ module FastRspec
   module MinitestPool
     # One whole `Minitest.run` on the worker pool.
     class Run
+      # See Minitest::Parallel::Test.
+      module Inline
+        def inline? = true
+      end
+
       def initialize(suites, reporter, options)
         @suites = suites
         @reporter = reporter
@@ -45,7 +50,10 @@ module FastRspec
 
       def run_here(suites) = suites.each { |suite| suite.run_suite(@reporter, @options) }
 
+      # As in the worker, `parallelize_me!` tests run inline: queued, they would run beside the
+      # units after them.
       def replay(units, sequence)
+        @reporter.extend(Inline)
         by_id = units.to_h { |unit| [unit.id, unit] }
         sequence.each do |id|
           unit = by_id[id] || raise(Error, "nothing here is called #{id}; run the command as it was printed")

@@ -10,6 +10,9 @@ module FastRspec
       class Mysql < ServerEngine
         MAX_NAME = 64
         MIGRATION_TABLES = %w[schema_migrations ar_internal_metadata schema_info].freeze
+        # MySQL 8.0.16 and MariaDB 10.2 enforce CHECK constraints; earlier servers lack the table.
+        CHECKS = 'SELECT constraint_name, check_clause ' \
+                 'FROM information_schema.check_constraints WHERE constraint_schema = %<db>s ORDER BY 1'
 
         SCHEMA_QUERIES = [
           'SELECT table_name, column_name, ordinal_position, column_type, is_nullable, column_default, extra, ' \
@@ -34,7 +37,7 @@ module FastRspec
           return false unless @existing.include?(name)
 
           within(name) do |session|
-            next false unless signature(session, name) == @signature
+            next false unless signature(session, name) == @signature && !insert_triggers?(session)
 
             non_empty_tables(session).each { |table| session.execute("TRUNCATE TABLE #{session.quote_name(table)}") }
             copy_rows(session)
@@ -53,6 +56,14 @@ module FastRspec
             session.execute("CREATE DATABASE #{target} CHARACTER SET #{charset} COLLATE #{collation}")
           end
           within(name) { |session| replay(session, name) }
+        end
+
+        # Copying seed rows into a clone whose triggers exist would run them a second time.
+        def insert_triggers?(session)
+          @seeded.intersect?(names(session, <<~SQL))
+            SELECT event_object_table FROM information_schema.triggers
+            WHERE trigger_schema = %<db>s AND event_manipulation = 'INSERT'
+          SQL
         end
 
         # Routines come first because views may call them, triggers last so that copying rows
@@ -134,10 +145,15 @@ module FastRspec
 
         # A view's definition names its database, which is the one thing meant to differ.
         def schema_rows(session, database)
-          SCHEMA_QUERIES.map do |query|
+          (SCHEMA_QUERIES + (checks?(session) ? [CHECKS] : [])).map do |query|
             session.rows(format(query, db: session.quote(database)))
                    .map { |row| row.map { |value| value.to_s.gsub("`#{database}`.", '') } }
           end
+        end
+
+        def checks?(session)
+          session.rows("SELECT 1 FROM information_schema.tables WHERE table_schema = 'information_schema' " \
+                       "AND table_name = 'CHECK_CONSTRAINTS'").any?
         end
 
         def tables(session, database = nil) = all_tables(session, database) - MIGRATION_TABLES

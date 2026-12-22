@@ -13,6 +13,7 @@ module FastRspec
       # Redis ships with 16 databases. Wrapping around would let two workers share one.
       DATABASES = 15
       URL = %r{\Arediss?://}
+      @lock = Mutex.new
 
       class << self
         def applies?
@@ -24,7 +25,7 @@ module FastRspec
         def prepare
           @database = nil
           @namespaces = {}.freeze
-          return unless client?
+          return unless client? || load_client
           # A cluster has no logical databases, and its client resolves keys to nodes by itself.
           return Isolation.debug('Redis Cluster is shared by all workers') if defined?(::RedisClient::Cluster)
 
@@ -43,7 +44,7 @@ module FastRspec
           namespace = @namespaces[id]
           return unless namespace
 
-          @namespaces = @namespaces.except(id).freeze
+          @lock.synchronize { @namespaces = @namespaces.except(id).freeze }
           namespace.clear
         end
 
@@ -57,8 +58,19 @@ module FastRspec
 
         def client? = defined?(::RedisClient) ? true : false
 
+        # A worker that loads the client itself, after the fork, would find no middleware to
+        # keep its FLUSHALL in its own database.
+        def load_client
+          return false if urls.empty?
+
+          require 'redis_client'
+          true
+        rescue LoadError
+          false
+        end
+
         def use_namespace(id)
-          @namespaces = @namespaces.merge(id => Namespace.new("fast_rspec:w#{id}:")).freeze
+          @lock.synchronize { @namespaces = @namespaces.merge(id => Namespace.new("fast_rspec:w#{id}:")).freeze }
         end
 
         def urls = ENV.select { |_name, value| value.match?(URL) }

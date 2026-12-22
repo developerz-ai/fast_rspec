@@ -110,6 +110,26 @@ module FactoryBotTests
       Object.send(:remove_method, :fast_rspec_late_extension)
     end
 
+    def test_an_attribute_may_take_the_name_of_another_ones_compiled_method
+      define do
+        factory :user, class: Struct.new(:name, :__compute_name) do
+          name { 'Alice' }
+          __compute_name { 'other' }
+        end
+      end
+
+      assert_equal %w[Alice other], FactoryBot.build(:user).to_a
+    end
+
+    def test_a_model_that_is_an_array_is_built_whole
+      model = Class.new(Array) { attr_accessor :name }
+      define { factory(:list, class: model) { name { 'list' } } }
+
+      list = FactoryBot.build(:list)
+
+      assert_equal [model, 'list', []], [list.class, list.name, list.to_a]
+    end
+
     def test_enum_traits_without_active_support
       define { factory(:user, class: User) { traits_for_enum :role, %w[admin guest] } }
 

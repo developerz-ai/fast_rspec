@@ -91,13 +91,20 @@ module FastRspec
         rescue Exception => e # rubocop:disable Lint/RescueException
           culprit = collector.running
           remaining = unit.names - collector.results.map(&:name) - [culprit]
-          (culprit ? [culprit] : remaining).each do |name|
-            collector.prerecord(unit.klass, name)
-            collector.record(failed_result(unit.klass, name, e))
-          end
+          blame(collector, unit.klass, culprit ? [culprit] : remaining, e)
           retry if culprit && remaining.any?
         end
         [collector.results, collector.unannounced]
+      end
+
+      # Once every test has reported, what raised is the class's own, minitest-hooks' after_all say.
+      def blame(collector, klass, names, error)
+        return collector.record(failed_result(klass, 'run_suite', error)) if names.empty?
+
+        names.each do |name|
+          collector.prerecord(klass, name)
+          collector.record(failed_result(klass, name, error))
+        end
       end
 
       # Without an instance: `new` may count on what a run of the class sets up first.
@@ -125,7 +132,7 @@ module FastRspec
         @reporter.synchronize do
           if announce
             @reporter.prerecord(klass, result.name)
-            @test_hooks&.call(klass, result.name) if klass.is_a?(Class)
+            @test_hooks&.call(klass, result) if klass.is_a?(Class)
           end
           @reporter.record(result)
         end

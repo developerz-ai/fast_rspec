@@ -145,7 +145,7 @@ module RSpec
           advise_almost_matching_expectation(method_double, message, args)
           stub.invoke(nil, *args, &block)
         elsif expectation
-          expectation.unadvise(received_messages.map { |_, received_args, _| received_args })
+          expectation.unadvise { received_messages.map { |_, received_args, _| received_args } }
           expectation.invoke(stub, *args, &block)
         else
           unmatched_message_received(method_double, message, args, block)

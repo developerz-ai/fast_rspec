@@ -8,9 +8,11 @@ require_relative '../minitest'
 module Minitest
   # Receives the results of a test run in another process, over a Unix socket. The client gets
   # `minitest_start` and `minitest_result` calls. Upstream speaks DRb here, which is no default gem
-  # since Ruby 3.4; both ends are ours, so a frame of Marshal does.
+  # since Ruby 3.4; both ends are ours, so a frame of Marshal does. The socket is its owner's
+  # alone, and only the reporter's calls are taken.
   class Server
     TOPDIR = "#{Dir.pwd}/".freeze
+    CALLS = %i[start result report].freeze
 
     attr_accessor :client
 
@@ -19,7 +21,7 @@ module Minitest
     def self.run(client)
       stop
       FileUtils.rm_f(path)
-      @socket = UNIXServer.new(path)
+      @socket = owners_only { UNIXServer.new(path) }
       @server = new(client)
       @thread = Thread.new(@socket, @server) { |socket, server| server.listen(socket) }
     end
@@ -37,6 +39,24 @@ module Minitest
       @socket = @thread = @server = nil
     end
 
+    # Returns once the runs that have connected so far are heard to the end: connections are
+    # taken in turn, and this one comes after theirs. A run's process may exit before then.
+    def self.sync
+      wire = FastRspec::Runner::Wire.new(UNIXSocket.new(path))
+      wire.send_message([:sync])
+      wire.read_message
+    ensure
+      wire&.close
+    end
+
+    def self.owners_only
+      mask = File.umask(0o077)
+      yield
+    ensure
+      File.umask(mask)
+    end
+    private_class_method :owners_only
+
     attr_writer :stopping
 
     def initialize(client)
@@ -48,10 +68,7 @@ module Minitest
     def listen(socket)
       until @stopping
         connection = socket.accept
-        wire = FastRspec::Runner::Wire.new(connection)
-        while (call = wire.read_message)
-          public_send(*call)
-        end
+        serve(FastRspec::Runner::Wire.new(connection))
         connection.close
       end
     end
@@ -63,5 +80,18 @@ module Minitest
     end
 
     def report; end
+
+    private
+
+    def serve(wire)
+      while (call = wire.read_message)
+        name, *args = call
+        if name == :sync
+          wire.send_message([:synced])
+        elsif CALLS.include?(name)
+          public_send(name, *args)
+        end
+      end
+    end
   end
 end

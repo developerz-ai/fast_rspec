@@ -51,7 +51,10 @@ module VCR
         end
 
         def stubbed_headers(status_line)
-          headers = (stubbed_response.headers || {}).transform_values { |values| values.one? ? values.first : values }
+          headers = (stubbed_response.headers || {}).transform_values do |values|
+            values = Array(values) # `recompress` restores Content-Encoding as a string, as upstream does
+            values.one? ? values.first : values
+          end
           { headers:, response_headers: status_line + headers.map { |name, value| "#{name}: #{value}" }.join("\r\n") }
         end
       end

@@ -58,15 +58,32 @@ module FastRspec
           end
 
           # I18n arrived after us, so the app's files are on the load path already: ours go in
-          # front of them. Loading over the live translations instead of resetting them keeps
-          # what the app put in with `store_translations`.
+          # front of them. A backend that has loaded already holds the app's files and what it put
+          # in with `store_translations`; ours only fill the gaps, as they would have loaded first.
           def attach_before_loaded_files
             attach do
               ::I18n.load_path.unshift(*files)
               ::I18n.config.clear_available_locales_set
               backend = ::I18n.backend
-              backend.load_translations unless backend.respond_to?(:initialized?) && !backend.initialized?
+              load_under_live(backend) unless backend.respond_to?(:initialized?) && !backend.initialized?
             end
+          end
+
+          def load_under_live(backend)
+            require 'json'
+            live = backend.respond_to?(:translations) ? backend.translations : {}
+            files.each do |file|
+              JSON.parse(File.read(file, encoding: Encoding::UTF_8), symbolize_names: true).each do |locale, data|
+                backend.store_translations(locale, under(data, (live[locale] if live.key?(locale))))
+              end
+            end
+          end
+
+          def under(ours, theirs)
+            return ours if theirs.nil?
+            return theirs unless ours.is_a?(Hash) && theirs.is_a?(Hash)
+
+            ours.merge(theirs) { |_key, mine, other| under(mine, other) }
           end
 
           def attach

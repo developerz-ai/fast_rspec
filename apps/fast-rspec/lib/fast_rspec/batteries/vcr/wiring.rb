@@ -31,11 +31,12 @@ module FastRspec
           return unless applies?
 
           isolate_worker_threads
-          return if configured_by_user?
-
+          # Without cassettes, hooking in would only refuse requests the suite makes today.
           directory = cassette_dir
+          return if directory.nil? || configured_by_user?
+
           ::VCR.configure do |config|
-            config.cassette_library_dir = directory if directory
+            config.cassette_library_dir = directory
             config.hook_into :webmock
             config.configure_rspec_metadata! if defined?(::RSpec::Core)
           end

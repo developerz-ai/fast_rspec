@@ -43,6 +43,13 @@ class RSpecContainExactlyTest < Minitest::Test
     MESSAGE
   end
 
+  def test_a_collection_that_declines_conversion_does_not_match
+    declining = Object.new
+    def declining.to_ary = nil
+
+    assert mismatch(contain_exactly(1), declining)
+  end
+
   # Trying every pairing would take practically forever.
   def test_large_ambiguous_collections
     numbers = (1..300).to_a

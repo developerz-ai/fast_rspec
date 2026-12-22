@@ -128,6 +128,16 @@ module WebMock
         validate!
       end
 
+      # As Addressable's: a copy's components are its own, so changing one in place leaves the
+      # original, and the copies remembered by normalize_uri, as they were.
+      def initialize_copy(source)
+        super
+        COMPONENTS.each do |name|
+          value = instance_variable_get(:"@#{name}")
+          instance_variable_set(:"@#{name}", value.dup) if value.is_a?(String)
+        end
+      end
+
       COMPONENTS.each do |name|
         define_method(:"#{name}=") do |value|
           assign(name, value)

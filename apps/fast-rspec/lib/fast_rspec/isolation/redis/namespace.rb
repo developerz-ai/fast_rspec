@@ -14,9 +14,11 @@ module FastRspec
         # Commands that work on the whole keyspace, in terms of the worker's part of it.
         KEYSPACE = { 'FLUSHDB' => CLEAR, 'FLUSHALL' => CLEAR, 'DBSIZE' => COUNT, 'RANDOMKEY' => ANY_KEY }.freeze
 
-        REPLIES_WITH_KEYS = %w[
-          KEYS SCAN RANDOMKEY BLPOP BRPOP BZPOPMIN BZPOPMAX LMPOP BLMPOP ZMPOP BZMPOP XREAD XREADGROUP
-        ].freeze
+        # Where a reply names keys: it is one, each of its elements is one, its first element
+        # is one, the second element of a SCAN reply lists them, or a stream reply is keyed by them.
+        KEY_REPLIES = {
+          'RANDOMKEY' => :key, 'KEYS' => :each, 'SCAN' => :scan, 'XREAD' => :streams, 'XREADGROUP' => :streams
+        }.merge(%w[BLPOP BRPOP BZPOPMIN BZPOPMAX LMPOP BLMPOP ZMPOP BZMPOP].to_h { |name| [name, :first] }).freeze
 
         def initialize(prefix)
           @prefix = prefix
@@ -24,11 +26,11 @@ module FastRspec
           @lock = Mutex.new
         end
 
-        # Rewrites the command in place; true when the reply will name keys. A command that is
+        # Rewrites the command in place; returns its name, which `strip` needs. A command that is
         # sent again after a reconnect arrives here twice, so what has a prefix is left alone.
         def apply(command, client)
           name = command.first.upcase
-          return false if KeyPositions::WITHOUT_KEYS.include?(name)
+          return name if KeyPositions::WITHOUT_KEYS.include?(name)
 
           remember(client)
           if (script = KEYSPACE[name]) then command.replace(['EVAL', script, '0', "#{@prefix}*"])
@@ -36,15 +38,32 @@ module FastRspec
           elsif name == 'SCAN' then scan(command)
           else KeyPositions.of(command, client).each { |index| command[index] = add(command[index]) }
           end
-          REPLIES_WITH_KEYS.include?(name)
+          name
         end
 
-        def strip(reply)
-          case reply
-          when String then reply.delete_prefix(@prefix)
-          when Array then reply.map { |element| strip(element) }
-          when Hash then reply.to_h { |key, value| [strip(key), strip(value)] }
+        # Takes the prefix off the keys a reply names, and off nothing else: values may well
+        # start with it too.
+        def strip(name, reply)
+          case [KEY_REPLIES[name], reply]
+          in [:key, String] then unprefix(reply)
+          in [:each, Array] then reply.map { |key| unprefix(key) }
+          in [:scan, [cursor, Array => keys]] then [cursor, keys.map { |key| unprefix(key) }]
+          in [:first, [String => key, *rest]] then [unprefix(key), *rest]
+          in [:streams, Hash | Array] then streams(reply)
           else reply
+          end
+        end
+
+        # A transaction's replies all come with its EXEC, in the order its commands were queued.
+        def strip_all(names, replies)
+          queued = nil
+          names.zip(replies).map do |name, reply|
+            case name
+            when 'MULTI' then queued = []
+            when 'EXEC' then reply = strip_queued(queued, reply).tap { queued = nil }
+            else queued ? queued << name : reply = strip(name, reply)
+            end
+            reply
           end
         end
 
@@ -60,6 +79,19 @@ module FastRspec
         private
 
         def add(key) = key.start_with?(@prefix) ? key : "#{@prefix}#{key}"
+
+        def unprefix(key) = key.delete_prefix(@prefix)
+
+        # RESP3 answers with a hash, RESP2 with pairs.
+        def streams(reply)
+          return reply.transform_keys { |key| unprefix(key) } if reply.is_a?(Hash)
+
+          reply.map { |key, entries| [unprefix(key), entries] }
+        end
+
+        def strip_queued(names, replies)
+          names && replies.is_a?(Array) ? replies.zip(names).map { |reply, name| strip(name, reply) } : replies
+        end
 
         def scan(command)
           match = command.index { |argument| argument.casecmp?('MATCH') }

@@ -186,10 +186,10 @@ module FastRspec
           false
         end
 
+        # A name the user gave any configuration of a database wins over a clone of ours.
         def database_names(id)
-          @configs.to_h do |config|
-            key = self.class.key(config)
-            [key, @names[config.name, id] || @clones.provision(key, id)]
+          @configs.group_by { |config| self.class.key(config) }.to_h do |key, configs|
+            [key, configs.filter_map { |config| @names[config.name, id] }.first || @clones.provision(key, id)]
           end
         end
 

@@ -8,16 +8,23 @@ module DatabaseCleaner
     UNION_LIMIT = 500
 
     # PostgreSQL: a table's file is empty from a TRUNCATE until the first insert, even one that is rolled
-    # back. Asking for its size is cheaper than a SELECT per table, which must all be planned.
+    # back. Asking for its size is cheaper than a SELECT per table, which must all be planned. A
+    # partitioned table has no file of its own: it is used when one of its partitions is.
     POSTGRESQL_USED = <<~SQL
-      SELECT oid FROM pg_class
-      WHERE relkind = 'r' AND pg_relation_size(oid) > 0 AND relnamespace::regnamespace::name = ANY (current_schemas(false))
-      UNION
-      SELECT refobjid FROM pg_sequence JOIN pg_depend ON objid = seqrelid AND classid = 'pg_class'::regclass
-      WHERE deptype IN ('a', 'i') AND pg_sequence_last_value(seqrelid) IS NOT NULL
+      WITH RECURSIVE used(oid) AS (
+        SELECT oid FROM pg_class
+        WHERE relkind = 'r' AND pg_relation_size(oid) > 0 AND relnamespace::regnamespace::name = ANY (current_schemas(false))
+        UNION
+        SELECT refobjid FROM pg_sequence JOIN pg_depend ON objid = seqrelid AND classid = 'pg_class'::regclass
+        WHERE deptype IN ('a', 'i') AND pg_sequence_last_value(seqrelid) IS NOT NULL
+        UNION
+        SELECT inhparent FROM pg_inherits JOIN used ON inhrelid = used.oid
+      )
+      SELECT oid FROM used
     SQL
     # The used tables among the given ones, plus every table that references them: TRUNCATE
-    # insists on having those named as well.
+    # insists on having those named as well. The last column tells whether a DELETE could leave
+    # rows behind or do more than empty the table: row security, or triggers of its own.
     POSTGRESQL_TRUNCATION_PLAN = <<~SQL.freeze
       WITH RECURSIVE direct AS (
         SELECT oid FROM (#{POSTGRESQL_USED}) used JOIN pg_class USING (oid) WHERE relname IN (%<names>s)
@@ -27,7 +34,7 @@ module DatabaseCleaner
         UNION SELECT conrelid FROM pg_constraint JOIN named ON confrelid = named.oid WHERE contype = 'f'
       )
       SELECT relname, oid IN (SELECT oid FROM direct), pg_relation_size(oid),
-             EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = pg_class.oid AND NOT tgisinternal)
+             relrowsecurity OR EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = pg_class.oid AND NOT tgisinternal)
       FROM pg_class JOIN named USING (oid)
     SQL
 

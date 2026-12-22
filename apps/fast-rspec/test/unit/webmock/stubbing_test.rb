@@ -108,4 +108,10 @@ class WebMockStubbingTest < Minitest::Test
     assert_equal 2, [uri, same].uniq.size
     assert_equal 'http://a.com:80/b?c=1', WebMock::Util::URI.normalize_uri('http://a.com/b?c=1').to_s
   end
+
+  def test_a_uri_changed_in_place_leaves_the_next_lookup_alone
+    WebMock::Util::URI.normalize_uri('http://a.com/in-place').path.replace('/other')
+
+    assert_equal '/in-place', WebMock::Util::URI.normalize_uri('http://a.com/in-place').path
+  end
 end

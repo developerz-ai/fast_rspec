@@ -23,6 +23,12 @@ module WebMock
         end
       end
 
+      # The worker is done: its state goes, and its threads see the process-wide set again.
+      def release!
+        group = Thread.current.group
+        @lock.synchronize { @isolated = @isolated.reject { |key, _| key.equal?(group) }.compare_by_identity }
+      end
+
       def fetch(klass)
         return if @isolated.empty?
 

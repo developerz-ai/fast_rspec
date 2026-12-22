@@ -5,7 +5,8 @@ module RSpec
     # Hides the lines of a backtrace that belong to the test framework, Ruby and launchers.
     class BacktraceFormatter
       LAUNCHERS = %w[/lib\d*/ruby/ bin/ exe/rspec exe/fast_rspec /lib/bundler/ /exe/bundle:].freeze
-      OWN_CODE = %r{/lib/(?:compat|fast_rspec)/}
+      # This gem's own files only: a project may have a lib/compat/ of its own.
+      OWN_CODE = %r{#{Regexp.escape(File.expand_path('../../..', __dir__))}/(?:compat|fast_rspec)/}
 
       attr_accessor :exclusion_patterns, :inclusion_patterns
       attr_writer :full_backtrace

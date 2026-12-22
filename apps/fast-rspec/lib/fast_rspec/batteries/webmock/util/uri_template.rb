@@ -43,12 +43,16 @@ module WebMock
       end
 
       def match(uri)
+        regexp, captures = compiled
         found = regexp.match(uri.to_s)
         return unless found
 
         mapping = variables.to_h { |name| [name, nil] }
-        @captures.zip(found.captures) do |(operator, list), text|
-          mapping.merge!(values_from(OPERATORS.fetch(operator), parse_variables(list), text)) if text
+        captures.zip(found.captures) do |(operator, list), text|
+          next unless text
+
+          values = values_from(OPERATORS.fetch(operator), parse_variables(list), text) or return nil
+          mapping.merge!(values)
         end
         Match.new(URI.parse(uri), self, mapping)
       end
@@ -75,21 +79,24 @@ module WebMock
         end
       end
 
-      def regexp
-        @regexp ||= begin
-          @captures = []
-          literals = pattern.split(EXPRESSION, -1)
+      # The regexp and the expression each of its groups captures, published together: threads
+      # may match a template for the first time at once.
+      def compiled
+        @compiled ||= begin
+          captures = []
           source = +''
-          literals.each_slice(3) do |literal, operator, list|
+          pattern.split(EXPRESSION, -1).each_slice(3) do |literal, operator, list|
             source << Regexp.escape(literal)
-            source << expression_source(operator, list) if operator
+            next unless operator
+
+            captures << [operator, list]
+            source << expression_source(operator)
           end
-          Regexp.new("\\A#{source}\\z")
+          [Regexp.new("\\A#{source}\\z"), captures].freeze
         end
       end
 
-      def expression_source(operator, list)
-        @captures << [operator, list]
+      def expression_source(operator)
         syntax = OPERATORS.fetch(operator)
         extra = "#{Regexp.escape(syntax.joiner)}=,"
         body = "((?:#{syntax.chars}|[#{extra}])*?)"
@@ -106,23 +113,35 @@ module WebMock
         end
       end
 
+      # Nil when the template could not have produced the text: a name it does not have, or one
+      # twice. An exploded variable takes whatever names come.
       def named_values(syntax, variables, text)
-        pairs = text.split(syntax.joiner).map { |pair| pair.split('=', 2) }
+        pairs = text.split(syntax.joiner, -1).map { |pair| pair.split('=', 2) }
+        return if variables.none? { |_, modifier| modifier == '*' } && !producible?(syntax, variables, pairs)
+
         variables.to_h do |name, modifier|
           values = pairs.filter_map { |key, value| Percent.decode(value.to_s) if key == name }
           [name, modifier == '*' ? values : values.first]
         end
       end
 
+      def producible?(syntax, variables, pairs)
+        names = pairs.map(&:first)
+        names.uniq.size == names.size &&
+          pairs.all? { |name, value| variables.assoc(name) && (value || syntax.lead == ';') }
+      end
+
       def expand_expression(syntax, variables, values)
         parts = variables.filter_map do |name, modifier|
           value = values[name]
-          expand_variable(syntax, name, modifier, value) unless value.nil? || value == []
+          expand_variable(syntax, name, modifier, value) unless value.nil? || value == [] || value == {}
         end
         parts.empty? ? '' : "#{syntax.lead}#{parts.join(syntax.joiner)}"
       end
 
       def expand_variable(syntax, name, modifier, value)
+        return expand_pairs(syntax, name, modifier, value) if value.is_a?(Hash)
+
         list = Array(value).map { |element| encode(syntax, element, modifier) }
         if modifier == '*'
           list = list.map { |element| "#{name}=#{element}" } if syntax.named
@@ -130,6 +149,15 @@ module WebMock
         end
 
         syntax.named ? "#{name}=#{list.join(',')}" : list.join(',')
+      end
+
+      # Exploded, each key is a name of its own; otherwise keys and values alternate in one list.
+      def expand_pairs(syntax, name, modifier, hash)
+        pairs = hash.map { |key, value| [encode(syntax, key, nil), encode(syntax, value, nil)] }
+        return pairs.map { |pair| pair.join('=') }.join(syntax.joiner) if modifier == '*'
+
+        list = pairs.flatten.join(',')
+        syntax.named ? "#{name}=#{list}" : list
       end
 
       def encode(syntax, value, modifier)

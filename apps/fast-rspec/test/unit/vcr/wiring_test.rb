@@ -25,6 +25,14 @@ class VCRWiringTest < Minitest::Test
     RUBY
   end
 
+  def test_without_cassettes_it_stays_out_of_the_way
+    assert_equal 'nil false', run_wiring(<<~RUBY)
+      require 'fast_rspec/batteries/vcr'
+      WIRING.install!
+      print VCR.configuration.cassette_library_dir.inspect, ' ', VCR::LibraryHooks.const_defined?(:WebMock, false)
+    RUBY
+  end
+
   def test_the_users_own_configuration_is_kept
     assert_equal 'true mine', run_wiring(<<~RUBY, 'spec/cassettes')
       require 'fast_rspec/batteries/vcr'

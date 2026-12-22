@@ -17,13 +17,17 @@ module RSpec
           @events = []
           @indexes = {}.compare_by_identity
           @metadata_before = nil
+          @failures = 0
         end
 
         def record(unit)
           @indexes = {}.compare_by_identity
+          @failures = 0
           [unit.examples, unit.groups].each { |list| list.each_with_index { |item, i| @indexes[item] = i } }
           yield self
         ensure
+          # The process goes on with other units, which may come before this one in serial order.
+          RSpec.world.wants_to_quit = false if fail_fast_limit_met?
           # Threads leave their results on the very examples that the parent is to report, which
           # with `--fail-fast` it may never do.
           unit.examples.each(&:forget_result) unless @transfer
@@ -64,7 +68,11 @@ module RSpec
         # The parent derives these from the result.
         def example_passed(example) = @listeners.tell(:example_passed, example)
         def example_pending(example) = @listeners.tell(:example_pending, example)
-        def example_failed(example) = @listeners.tell(:example_failed, example)
+
+        def example_failed(example)
+          @failures += 1
+          @listeners.tell(:example_failed, example)
+        end
 
         def message(message)
           add(:message, message)
@@ -73,7 +81,7 @@ module RSpec
 
         def publish(event, options = {})
           Reporter.check_custom_event(event)
-          add(:publish, event, options.transform_values { |value| Transfer.value(value) })
+          add(:publish, event, @transfer ? options.transform_values { |value| Transfer.value(value) } : options)
         end
 
         # With `raise_errors_for_deprecations!` the example has to see the error.
@@ -93,8 +101,15 @@ module RSpec
           add(*Recorder.error_event(description))
         end
 
-        # Failures are counted by the parent, in serial order.
-        def fail_fast_limit_met? = false
+        # The parent counts the failures of the whole run, in serial order. Those of this unit come
+        # before its later examples in any order, so they alone may stop it, as in a serial run.
+        # Not on threads: they share `RSpec.world`, whose flag would stop them all.
+        def fail_fast_limit_met?
+          limit = @configuration.fail_fast
+          return false unless @transfer && limit
+
+          @failures >= (limit == true ? 1 : limit)
+        end
 
         def register_listener(...) = @listeners.register(...)
 
@@ -108,7 +123,7 @@ module RSpec
 
         # Nearly every example: worth a form that costs little to send and to replay.
         def uneventful_pass?(example)
-          example.execution_result.status == :passed && Result.changes_in(example, @metadata_before).empty?
+          example.execution_result.status == :passed && Result.changes_in(example, @metadata_before).all?(&:empty?)
         end
 
         # Not if anything happened since the start: that has to be replayed in between.

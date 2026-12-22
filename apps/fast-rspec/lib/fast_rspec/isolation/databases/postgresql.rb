@@ -14,9 +14,10 @@ module FastRspec
         COPY_FILES_ABOVE = 100 * 1024 * 1024 # bytes; measured, see docs/benchmarks.md
 
         NOT_MIGRATIONS = "relname NOT IN ('schema_migrations', 'ar_internal_metadata', 'schema_info')"
-        # Without those an extension owns, whose rows are its own business.
+        # Without those an extension owns, whose rows are its own business. Names come quoted, as
+        # dots may be part of them.
         TABLES = <<~SQL.freeze
-          SELECT nspname || '.' || relname FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
+          SELECT quote_ident(nspname) || '.' || quote_ident(relname) FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
           WHERE relkind = 'r' AND nspname #{USER_SCHEMA}
             AND NOT EXISTS (
               SELECT 1 FROM pg_depend WHERE classid = 'pg_class'::regclass AND objid = pg_class.oid AND deptype = 'e'
@@ -48,7 +49,9 @@ module FastRspec
             FROM pg_proc JOIN pg_namespace ON pg_namespace.oid = pronamespace WHERE nspname #{USER_SCHEMA}
           SQL
           'SELECT enumtypid::regtype::text, enumlabel, enumsortorder FROM pg_enum',
-          'SELECT extname, extversion FROM pg_extension'
+          'SELECT extname, extversion FROM pg_extension',
+          'SELECT seqrelid::regclass::text, seqtypid, seqstart, seqincrement, seqmax, seqmin, seqcache, seqcycle ' \
+          'FROM pg_sequence'
         ].freeze
 
         private
@@ -98,9 +101,10 @@ module FastRspec
 
         def server_version(session) = session.rows('SHOW server_version_num').first.first.to_i
 
+        # A schema file holds none of the template's rows, so a template with rows cannot be replaced by it.
         def load_schema(name)
           Isolation.debug("#{@template} is in use by another session; loading the schema into #{name}")
-          return if @connector.load_schema(name)
+          return if @seeded.empty? && @connector.load_schema(name)
 
           raise Error, "cannot clone #{@template}: another session is connected to it. Close it (psql, a database " \
                        'browser, a server running in the test environment) or disable the isolation with ' \
@@ -121,7 +125,7 @@ module FastRspec
           session.execute("SET search_path = #{previous}") if previous && !previous.empty?
         end
 
-        # As schema.table; partitions count by themselves.
+        # As "schema"."table"; partitions count by themselves.
         def tables(session) = session.rows("#{TABLES} AND #{NOT_MIGRATIONS}").flatten
 
         # A table's file is empty from a TRUNCATE until the next insert. The tables that reference
@@ -137,12 +141,12 @@ module FastRspec
           SQL
         end
 
-        def table_ref(session, table) = table.split('.', 2).map { |part| session.quote_name(part) }.join('.')
+        def table_ref(_session, table) = table
 
         def truncate(session, tables)
           return if tables.empty?
 
-          session.execute("TRUNCATE #{tables.map { |table| table_ref(session, table) }.join(', ')} RESTART IDENTITY")
+          session.execute("TRUNCATE #{tables.join(', ')} RESTART IDENTITY")
         end
       end
     end

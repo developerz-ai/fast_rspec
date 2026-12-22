@@ -26,7 +26,10 @@ module VCR
     def current = @contexts[Fiber.current] || of(Thread.current)
 
     def of(thread)
-      @contexts[thread] || @lock.synchronize { @contexts[thread] ||= child_of(root_of(thread)) }
+      @contexts[thread] || @lock.synchronize do
+        forget_finished_threads
+        @contexts[thread] ||= child_of(@contexts[root_of(thread)])
+      end
     end
 
     # The calling thread, and every thread it starts from now on, stops seeing other tests'.
@@ -51,14 +54,15 @@ module VCR
 
     def root_of(thread) = @roots[thread.group] || MainThread
 
-    def child_of(root)
-      forget_finished_threads
-      context = @contexts[root]
-      Context.new(context.turned_off, context.ignore_cassettes, [], context)
-    end
+    def child_of(context) = Context.new(context.turned_off, context.ignore_cassettes, [], context)
 
+    # A finished root stays while threads it started still run: they read its cassettes.
     def forget_finished_threads
-      @contexts.delete_if { |key, _| key.is_a?(Thread) && key != MainThread && !key.alive? }
+      @roots.delete_if { |group, _| group.list.empty? }
+      roots = @roots.values
+      @contexts.delete_if do |key, _|
+        key.is_a?(Thread) && key != MainThread && !key.alive? && !roots.include?(key)
+      end
     end
   end
 end

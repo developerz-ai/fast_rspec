@@ -447,15 +447,27 @@ class OraclesRunnerTest < OracleFixtureTest
       end
   end
 
-  def test_a_suite_that_loads_upstreams_own_library_is_blocked
+  # Our defect, not the environment's: it fails the run even beside a suite that completed.
+  def test_a_suite_that_loads_upstreams_own_library_is_blocked_and_fails_the_run
     Dir.mktmpdir do |root|
+      build_oracle(root, 'beta', sha: local_pin(root, 'beta'), run: PASS_SCRIPT)
       script = "#{PASS_SCRIPT}\necho /src/lib/upstream.rb >> \"$ORACLE_LEAKS\"\n"
       build_oracle(root, 'alpha', sha: local_pin(root, 'alpha'), run: script)
       status, rows, = run_runner(root)
+      alpha = rows.find { |row| row['name'] == 'alpha' }
 
-      assert_equal [2, 'blocked'], [status, rows.first['verdict']]
-      assert_includes rows.first['reason'], 'upstream library file(s) instead of ours, first /src/lib/upstream.rb'
+      assert_equal [1, 'blocked'], [status, alpha['verdict']]
+      assert_includes alpha['reason'], 'upstream library file(s) instead of ours, first /src/lib/upstream.rb'
     end
+  end
+
+  # The floor counts the main suite's examples only.
+  def test_a_failed_auxiliary_suite_fails_the_run_above_the_floor
+    script = "#{FAIL_SCRIPT}echo 'ORACLE AUXILIARY FAILED minitest/test_webmock.rb'\n"
+    status, row = run_with_floor('beta', script, 1)
+
+    assert_equal [1, 'fail'], [status, row['verdict']]
+    assert_includes row['reason'], 'auxiliary suite(s) failed: minitest/test_webmock.rb'
   end
 
   def test_missing_examples_are_a_regression_even_when_nothing_failed
@@ -808,7 +820,7 @@ class OracleResultsTest < OracleFixtureTest
     assert_equal 'minitest', lines.fetch('ORACLE_NAME')
     assert_equal File.expand_path(root), lines.fetch('FAST_RSPEC_ROOT')
     assert_equal File.join(root, 'test', 'oracles', 'minitest', 'Gemfile'), lines.fetch('BUNDLE_GEMFILE')
-    assert_equal File.expand_path('../../tmp/bundle/lib', root), lines.fetch('BUNDLE_PATH')
+    assert_equal File.expand_path('../../tmp/bundle/oracles/minitest/lib', root), lines.fetch('BUNDLE_PATH')
     assert_equal '', lines.fetch('BUNDLER_SETUP')
   end
 
@@ -860,14 +872,14 @@ class OracleResultsTest < OracleFixtureTest
   end
 
   def assert_row_shape(row, root)
-    assert_equal %w[name pin pass fail skip pct verdict reason upstream_exit floor], row.keys
+    assert_equal %w[name pin pass fail skip pct verdict reason upstream_exit floor gating], row.keys
     assert_equal expected_row(root), row
   end
 
   def expected_row(root)
     { 'name' => 'alpha', 'pin' => File.join(root, 'src', 'alpha'),
       'pass' => 3, 'fail' => 0, 'skip' => 0, 'pct' => 100, 'verdict' => 'pass',
-      'reason' => nil, 'upstream_exit' => 0, 'floor' => nil }
+      'reason' => nil, 'upstream_exit' => 0, 'floor' => nil, 'gating' => nil }
   end
 end
 

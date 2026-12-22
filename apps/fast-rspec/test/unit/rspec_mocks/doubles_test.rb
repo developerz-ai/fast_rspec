@@ -41,6 +41,25 @@ class RSpecDoublesTest < Minitest::Test
     end
   end
 
+  def test_a_falsy_argument_after_a_wildcard_still_counts
+    assert_includes failure {
+      expect(subject = double).to receive(:go).with(any_args, nil)
+      subject.go(1, 2)
+    }, 'expected: (*(any args), nil)'
+    assert_passes do
+      allow(subject = double).to receive(:go).with(array_including([1], nil)).and_return(:ok)
+      raise 'wrong answer' unless subject.go([[1], nil]) == :ok
+    end
+  end
+
+  # Each call used to copy the whole call history: 20,000 calls took about 30 seconds.
+  # Quadratic work would take 16 times as long for 4 times the calls; a clock limit would depend on the machine.
+  def test_a_long_run_of_expected_calls_stays_linear
+    small, large = [2_500, 10_000].map { |calls| expected_calls_seconds(calls) }
+
+    assert_operator large / small, :<, 10
+  end
+
   def test_order
     assert_fails('#<Double (anonymous)> received :second out of order') do
       subject = double
@@ -95,5 +114,16 @@ class RSpecDoublesTest < Minitest::Test
     leaked = nil
     assert_passes { leaked = double('old', a: 1) }
     assert_includes failure { leaked.hi }, 'has leaked into another example'
+  end
+
+  private
+
+  def expected_calls_seconds(calls)
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    assert_passes do
+      expect(subject = double).to receive(:tick).exactly(calls).times
+      calls.times { subject.tick }
+    end
+    Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
   end
 end

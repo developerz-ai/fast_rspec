@@ -32,7 +32,7 @@ module CoverageProject
     end
   RUBY
 
-  # Yields the outcome of running `script` in a new project made of `files`.
+  # Yields a runner of scripts in a new project made of `files`, and the project's directory.
   def in_project(files = {})
     Dir.mktmpdir do |dir|
       dir = File.realpath(dir)
@@ -40,7 +40,7 @@ module CoverageProject
         FileUtils.mkdir_p(File.dirname(File.join(dir, path)))
         File.write(File.join(dir, path), content)
       end
-      yield ->(script, env = {}) { run_script(dir, script, env) }
+      yield ->(script, env = {}) { run_script(dir, script, env) }, dir
     end
   end
 

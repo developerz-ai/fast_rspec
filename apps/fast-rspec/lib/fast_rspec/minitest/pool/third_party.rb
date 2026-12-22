@@ -29,12 +29,17 @@ module FastRspec
 
         def restore = ::Minitest::Reporters.reporters = @reporters
 
-        def call(klass, name)
+        # The test stands in for the one that ran: it holds what its result says.
+        def call(klass, result)
           test = klass.allocate
-          test.name = name
-          %i[before_test after_test].each do |hook|
-            @reporters.each { |reporter| reporter.public_send(hook, test) }
-          end
+          test.name = result.name
+          test.assertions = 0
+          test.failures = []
+          @reporters.each { |reporter| reporter.before_test(test) }
+          test.assertions = result.assertions
+          test.failures = result.failures
+          test.time = result.time
+          @reporters.each { |reporter| reporter.after_test(test) }
         end
       end
 
