@@ -20,12 +20,14 @@ class TimingsTest < Minitest::Test
     end
   end
 
-  # Times by group, or [seconds, tests].
+  # Times by group, or [seconds, tests, times of the slow tests by name].
   def log(root, path, times)
     path = File.join(root, path)
     FileUtils.rm_f(path)
     log = Log.new(path, root: root)
-    times.each { |group, (seconds, tests)| log.replace(group, Log::Entry.new(seconds, tests || 10, true, { 'x' => 0.1 }, 3)) }
+    times.each do |group, (seconds, tests, slow)|
+      log.replace(group, Log::Entry.new(seconds, tests || 10, true, slow || {}, 3))
+    end
     log.save
     path
   end
@@ -46,7 +48,8 @@ class TimingsTest < Minitest::Test
       status, said, content = update(root)
 
       assert_equal [0, lines('a' => '0.0120', 'b' => '120.0000', 'c' => '0.0000')], [status, content]
-      assert_match(/3 .* 3 new or changed, 0 gone\nMore than 2 machines .* in b_spec\.rb, takes 120 of 120 s/, said)
+      assert_match(/3 .* 3 new or changed, 0 gone\nA single .* in b_spec\.rb, takes 120 of 120 s\./, said)
+      assert_includes said, 'more than 2 machines gain nothing'
     end
   end
 
@@ -86,6 +89,37 @@ class TimingsTest < Minitest::Test
       parts = [log(root, 'x.log', A => 1.0), log(root, 'y.log', C => 3.0, B => 2.0)]
 
       assert_equal lines('a' => '1.0000', 'b' => '2.0000', 'c' => '3.0000'), update(root, *parts).last
+    end
+  end
+
+  # Each part has some of the tests. The next plan has to know the whole class again.
+  def test_a_group_that_was_divided_is_put_together
+    in_project do |root|
+      parts = [[2.0, 4, { 'x' => 1.0 }], [3.0, 6, { 'y' => 0.9 }]].map.with_index do |piece, number|
+        log(root, "#{number}.log", A => piece)
+      end
+
+      assert_equal ["5.0000\t10\t-\ta_spec.rb\t1", "\t1.0000\tx", "\t0.9000\ty"], update(root, *parts).last
+    end
+  end
+
+  # They decide where a long group is cut. That is no matter for one with twenty times as much around it.
+  def test_slow_tests_are_named_only_below_the_longest_groups
+    in_project(A => [2.0, 10, { 'x' => 1.0, 'y' => 0.01 }], B => [60.0, 10, { 'z' => 30.0, 'usual' => 6.0 }]) do |root|
+      assert_equal ["2.0000\t10\t-\ta_spec.rb\t1", "60.0000\t10\t-\tb_spec.rb\t1", "\t30.0000\tz"], update(root).last
+    end
+  end
+
+  def test_slow_tests_change_only_if_the_group_would_be_cut_elsewhere
+    slow = [{ 'x' => 4.0, 'y' => 2.0 }, { 'x' => 3.3, 'y' => 2.3 }, { 'x' => 4.1, 'y' => 3.0 }]
+    in_project(A => [10.0, 10, slow[0]]) do |root|
+      contents = slow.map do |times|
+        log(root, 'tmp/fast_rspec/runtime.log', A => [10.0, 10, times])
+        update(root).last
+      end
+
+      assert_equal contents[0], contents[1]
+      assert_equal ["10.0000\t10\t-\ta_spec.rb\t1", "\t4.0000\tx", "\t3.0000\ty"], contents[2]
     end
   end
 

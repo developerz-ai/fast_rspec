@@ -52,7 +52,7 @@ module FastRspec
         # measures, in which nothing is to be left of an earlier plan.
         def default(root = Dir.pwd)
           part = Partition.taken
-          return new(in_tmp(root, part.log_name), root: root, base: shared(root), anew: part.files) if part
+          return new(in_tmp(root, part.log_name), root: root, base: shared(root), anew: part.files, part: part) if part
 
           local(root)
         end
@@ -81,14 +81,18 @@ module FastRspec
         end
       end
 
+      # The Partition whose log this is, if any.
+      attr_reader :part
+
       # Files are relative to `root`. `base` is another log, for groups that this one does not know. `anew` has
       # files of which nothing that is in there is to be read or kept.
-      def initialize(path, root: Dir.pwd, base: nil, anew: [], cache: nil)
+      def initialize(path, root: Dir.pwd, base: nil, anew: [], cache: nil, part: nil)
         @path = path
         @root = root
         @base = base
         @anew = anew
         @cache = cache
+        @part = part
         @fresh = {}
         @current_names = {}
       end
@@ -96,10 +100,13 @@ module FastRspec
       def name = @path ? File.basename(@path) : 'earlier runs'
 
       # Whether another run will find what this one records.
-      def kept? = !@path.nil? && @anew.empty?
+      def kept? = !@path.nil? && @part.nil?
 
       # The Entry of a group, or nil. A group is anything with a `file` and a `name`.
       def [](group) = own(group) || @base&.[](group)
+
+      # The same, but only if it is in this log itself.
+      def own(group) = @fresh.dig(group.file, group.name) || logged.dig(group.file, group.name)
 
       # Whether there is not a single measurement, of whatever group.
       def empty?
@@ -168,8 +175,6 @@ module FastRspec
           sum[1] += entry.tests
         end
       end
-
-      def own(group) = @fresh.dig(group.file, group.name) || logged.dig(group.file, group.name)
 
       def logged = @logged ||= load
 

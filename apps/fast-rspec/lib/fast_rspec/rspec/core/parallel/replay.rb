@@ -111,11 +111,13 @@ module RSpec
         private
 
         # Exactly the examples the units ran, so that filters such as `-e` need not be repeated:
-        # a unit's group where none of its examples was filtered out, otherwise each example.
+        # a unit's group where none of its examples was filtered out, otherwise each example. A unit that
+        # has some positions among a group's examples needs all of these: positions count from the first.
         def selection(units)
           ids = units.flat_map do |unit|
-            whole = unit.examples.size == unit.groups.sum { |group| group.examples.size }
-            whole ? [unit.group.id] : unit.examples.map(&:id)
+            examples = unit.groups.flat_map(&:filtered_examples)
+            whole = examples.size == unit.groups.sum { |group| group.examples.size }
+            whole ? [unit.group.id] : examples.map(&:id)
           end
           ids.uniq.group_by { |id| Example.parse_id(id).first }.map do |file, of_file|
             Shellwords.escape("#{file}[#{of_file.map { |id| Example.parse_id(id).last }.join(',')}]")

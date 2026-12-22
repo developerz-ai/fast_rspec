@@ -1,6 +1,6 @@
 # Splitting a suite among CI machines
 
-One machine already runs a suite on all of its cores. If that is not enough, several machines can share it: with `FAST_RSPEC_PARTITION=2/4` a machine runs the second of four parts. `rspec`, `fast_rspec`, `bin/rails test` and `rake test` all understand it, and `fast_rspec --partition 2/4` is the same. Every test class and every top-level group is in exactly one part, whatever the seed and the number of cores, and a part with a failure fails.
+One machine already runs a suite on all of its cores. If that is not enough, several machines can share it: with `FAST_RSPEC_PARTITION=2/4` a machine runs the second of four parts. `rspec`, `fast_rspec`, `bin/rails test` and `rake test` all understand it, and `fast_rspec --partition 2/4` is the same. Every test is in exactly one part, whatever the seed and the number of cores, and a part with a failure fails. Test classes and top-level groups stay whole unless one is [too long for a machine](#long-classes-and-groups).
 
 ## GitHub Actions
 
@@ -84,7 +84,7 @@ steps:
 
 ## Timings
 
-Without timings the parts have the same number of tests, and the slowest of four typically takes half as long again as it would have to. With them they take the same time. `fast_rspec timings` writes them to `.fast_rspec_timings`; commit that file.
+Without timings the parts have the same number of tests, and the slowest of four typically takes half as long again as it would have to. With them they take nearly the same time. `fast_rspec timings` writes them to `.fast_rspec_timings`; commit that file.
 
 ```bash
 bundle exec fast_rspec            # the whole suite, once, on any machine
@@ -106,7 +106,10 @@ gh run download RUN_ID --pattern 'timings-*' --dir tmp/timings
 bundle exec fast_rspec timings tmp/timings/*/*.log
 ```
 
+Give it the logs of one run, all of them: a class that several parts have divided is the sum of what they measured.
+
 - A suite that runs in one process, as Rails suites without `parallelize` do, keeps no log of a normal run. For that one, `fast_rspec --partition 1/1` measures all of it, and `fast_rspec timings tmp/fast_rspec/partition-1-of-1.log` does the rest.
+- **What it holds:** one line for each test class or top-level group, and the slow tests of the few longest, by which these are divided.
 - **When to do it again:** when a part says that it was much more work than planned. New files need nothing: until then they count as much as others in their directory.
 - **On which machine:** any. If it is twice as fast as the last one, nothing changes, as only proportions matter. A line changes when its class takes a quarter more or less of the suite's time than before, so there are few diffs and few merge conflicts.
 - A new checkout, on CI or on a laptop, plans its first run by this file, too.
@@ -150,4 +153,11 @@ The results name files by their full path, so the project has to be in the same 
 
 Every machine has to check out, install, boot the app and set up a database before its first test. If that takes 1 minute and the tests take 12 on one machine, two machines need 7 minutes, four need 4, and eight 2.5, but 20 machine minutes instead of 14. So go on while a part's tests take clearly longer than the start, and prefer machines with more cores, which pay for the start only once.
 
-No part can be shorter than the longest test class or top-level group in it. `fast_rspec timings` says from how many machines on that is the limit. Then divide that class.
+## Long classes and groups
+
+A test class or top-level group that alone would be more work than a machine's share is divided among machines, by the time that its tests take. That needs no setting, but only happens where the tests can do without each other, by the same rules as for the workers of one machine:
+
+- **Minitest:** classes with `parallelize_me!` or in a Rails suite that calls `parallelize`, and any with 50 tests or more. Not those with a fixed order or their own way to run, which under `rails test` means all in a suite without `parallelize`.
+- **RSpec:** nested groups, and with `--order random` single examples too. A group with `before(:context)` or `after(:context)` stays whole.
+
+What is set up once for the class is then set up on each of the machines. No part can be shorter than the longest class that has to stay whole, or the longest single test: `fast_rspec timings` names the class or group that takes the most.

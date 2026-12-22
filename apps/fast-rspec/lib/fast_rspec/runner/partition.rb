@@ -15,8 +15,17 @@ module FastRspec
       OUTDATED = 1.5
       NOTABLE = 30
 
-      # What the plan has to know of a test class or top-level group. `index` is its place in the run.
-      Item = Struct.new(:index, :group, :tests, :cost)
+      # A test class or top-level group that would be more work than all else a machine has to do is cut, if
+      # it can be, into pieces of no more than this part of a machine's share. The others stay whole: what is
+      # set up around a class is set up once for each piece.
+      PIECE = 0.5
+
+      # Such a name of a test is another one in every process.
+      ADDRESS = /0x\h{6}/
+
+      # What the plan has to know of a test class or top-level group, or a piece of one. `index` is its place
+      # in the run.
+      Item = Struct.new(:index, :group, :tests, :cost, :piece)
 
       class << self
         # The part that this run is, if any.
@@ -53,6 +62,8 @@ module FastRspec
         @number, @count = name.split('/').map(&:to_i)
       end
 
+      attr_reader :name
+
       # Those of the whole suite.
       attr_reader :files
 
@@ -62,14 +73,20 @@ module FastRspec
       # Of the file in which the run leaves what it has measured.
       def log_name = "partition-#{@number}-of-#{@count}.log"
 
-      # The items of this part. The block returns an item's Group and the names of its tests.
-      def select(items, log = RuntimeLog.shared, &)
-        all = plan(items, log, &)
-        @files = all.map { |item| item.group.file }.uniq
+      # Whether what this part has of some class or group is not all of it.
+      def divided? = @mine.any?(&:piece)
+
+      # The items of this part, each with the names of its tests that belong to it, or nil if it is not
+      # divided. The block returns an item's Group and the names of its tests. `chunks` is asked for those of a
+      # long one, in an order that is the same everywhere, by what has to stay together.
+      def select(items, log = RuntimeLog.shared, chunks: ->(_item) {}, &)
+        whole = plan(items, log, &)
+        @files = whole.map { |item| item.group.file }.uniq
+        all = cut_long(whole) { |item| chunks.call(items[item.index]) }
         parts = divide(all)
         @mine = parts[@number - 1]
         Runner.say "partition #{@name}: #{share(all)} (plan #{digest(parts)}, the same for every partition)"
-        items.values_at(*@mine.map(&:index).sort)
+        @mine.group_by(&:index).sort.map { |index, mine| [items[index], (mine.flat_map(&:tests) if mine.first.piece)] }
       end
 
       # Says so if this part has turned out much more work than the timings had it. By how much this
@@ -78,7 +95,9 @@ module FastRspec
         @measured = true
         return unless @timings
 
-        pairs = @mine.filter_map { |item| [item.cost, log[item.group].seconds] if log[item.group] }
+        pairs = @mine.group_by(&:group).filter_map do |group, items|
+          [items.sum(&:cost), log.own(group).seconds] if log.own(group)
+        end
         planned = pairs.sum(&:first) * Timings.pace(pairs)
         taken = pairs.sum(&:last)
         return if taken < planned * OUTDATED || taken < planned + NOTABLE
@@ -94,10 +113,23 @@ module FastRspec
       def plan(items, log)
         all = items.each_with_index.map { |item, index| Item.new(index, *yield(item)) }
                    .sort_by { |item| item.group.to_a }
-        estimates = Estimates.new(log)
-        @timings = log.name if all.any? { |item| estimates.known?(item.group) }
+        @estimates = Estimates.new(log)
+        @timings = log.name if all.any? { |item| @estimates.known?(item.group) }
         # A Minitest class that runs itself in its own way may have no tests we know of.
-        all.each { |item| item.cost = estimates.seconds(item.group, [item.tests.size, 1].max) { item.tests.sort } }
+        all.each { |item| item.cost = @estimates.seconds(item.group, [item.tests.size, 1].max) { item.tests.sort } }
+      end
+
+      def cut_long(all)
+        fair = all.sum(&:cost) / @count
+        all.flat_map { |item| item.cost > fair ? cut(item, yield(item), fair) : [item] }
+      end
+
+      def cut(item, chunks, fair)
+        return [item] if chunks.nil? || chunks.size < 2 || item.tests.grep(ADDRESS).any?
+
+        @estimates.pieces(item.group, chunks, fair * PIECE).map do |tests|
+          Item.new(item.index, item.group, tests, @estimates.seconds(item.group, tests.size) { tests }, true)
+        end
       end
 
       # Longest first, each to the part that has the least so far.
@@ -124,7 +156,7 @@ module FastRspec
 
       def digest(parts)
         require 'zlib'
-        Zlib.crc32(parts.map { |part| part.map { |item| item.group.to_a } }.inspect).to_s(16)
+        Zlib.crc32(parts.map { |part| part.map { |item| [*item.group, *(item.tests if item.piece)] } }.inspect).to_s(16)
       end
     end
   end

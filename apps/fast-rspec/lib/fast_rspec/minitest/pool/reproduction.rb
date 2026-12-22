@@ -26,6 +26,9 @@ module FastRspec
         # A machine with a single core would not start the pool, which reads the sequence.
         environment = { 'FAST_RSPEC_WORKERS' => @workers.to_s, 'SEED' => @options[:seed].to_s,
                         VARIABLE => @sequence.map { |id| id.gsub(SEPARATOR, '%7C') }.join(SEPARATOR) }
+        # The positions in a name are those among the tests that the class has here.
+        partition = Runner::Partition.taken
+        environment[Runner::Partition::VARIABLE] = partition.name if partition&.divided?
         "Reproduce: #{environment.map { |name, value| "#{name}=#{quote(value)}" }.join(' ')} #{command}"
       end
 

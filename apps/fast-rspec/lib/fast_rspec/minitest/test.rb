@@ -48,11 +48,16 @@ module Minitest
 
       # Declares the tests of this class and its subclasses thread-safe.
       def parallelize_me!
+        @__independent = true
         return unless Minitest.parallel_executor
 
         include Parallel::Test
         extend Parallel::Test::ClassMethods
       end
+
+      # Whether `parallelize_me!` was called for it, also on a single core, where that has no effect. Machines
+      # that divide a suite may not come to different answers.
+      def __independent? = @__independent || (equal?(Test) ? false : superclass.__independent?)
 
       # The class itself runs nothing; its subclasses do.
       def abstract_test_case!(klass = self)

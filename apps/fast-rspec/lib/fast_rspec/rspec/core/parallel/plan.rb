@@ -80,7 +80,7 @@ module RSpec
         end
 
         def divide?(group)
-          return false if group.hooks.context_hooks? || !outsized?(group, group.descendant_filtered_examples)
+          return false if Pieces.inseparable?(group) || !outsized?(group, group.descendant_filtered_examples)
 
           group.children.any? || divide_own?(group)
         end
@@ -95,8 +95,7 @@ module RSpec
         end
 
         def divide_own?(group)
-          group.filtered_examples.size > 1 && group.ordering_strategy.is_a?(Ordering::Random) &&
-            outsized?(group, group.filtered_examples)
+          group.filtered_examples.size > 1 && Pieces.any_order?(group) && outsized?(group, group.filtered_examples)
         end
 
         # A little more than its share is still a fair one, and may be a rounding error.

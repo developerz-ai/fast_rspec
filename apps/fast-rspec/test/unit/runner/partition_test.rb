@@ -22,7 +22,9 @@ class PartitionTest < Minitest::Test
   def parts(count, groups = GROUPS, log = self.log)
     parts = nil
     capture_io do
-      parts = (1..count).map { |number| Runner::Partition.new("#{number}/#{count}").select(groups, log, &TESTS) }
+      parts = (1..count).map do |number|
+        Runner::Partition.new("#{number}/#{count}").select(groups, log, &TESTS).map(&:first)
+      end
     end
     parts
   end
@@ -44,6 +46,45 @@ class PartitionTest < Minitest::Test
 
     assert_operator tests.max - tests.min, :<=, 3
     assert_includes parts(2, GROUPS, log(times)), [slow]
+  end
+
+  # Any suite: groups of any size in any order, of which some can be cut into chunks, which have to stay as
+  # they are, and of some of which it is known how long they or their tests take.
+  def test_every_test_runs_once_and_what_belongs_together_stays_so_whatever_the_suite
+    random = Random.new(7)
+    cut = 0
+    200.times do
+      suite = made_up_suite(random)
+      parts = divide(suite, made_up_log(suite, random), random.rand(1..9), random)
+      seen = parts.flat_map { |part| part.flat_map { |group, tests| tests || suite[group].flatten } }
+
+      assert_equal suite.values.flatten.sort, seen.sort
+      suite.each { |group, chunks| cut += 1 if stays_together?(group, chunks, parts) }
+    end
+
+    assert_operator cut, :>, 100
+  end
+
+  # Only what is more work than all else that a machine has to do. The names are Rails', of one object each.
+  def test_only_a_long_group_is_cut_and_only_if_its_tests_have_the_same_names_everywhere
+    times = GROUPS.to_h { |group| [group, 1.0] }
+    names = ->(group) { [group, (10..29).map { |n| "test_#{n}#{' of #<A:0x000071d4>' if group == GROUPS[1]}" }] }
+    chunks = ->(group) { names.call(group).last.zip }
+    cut = [GROUPS[0], GROUPS[1]].map do |long|
+      select('1/3', log(times.merge(long => 20.0)), chunks, &names).to_h.compact.keys
+    end
+
+    assert_equal [[GROUPS[0]], []], cut
+  end
+
+  # A slow test that nobody knew of would make its piece the longest part.
+  def test_a_group_is_cut_by_the_time_that_its_tests_take
+    log = log(GROUPS[0] => 10.0)
+    log[GROUPS[0]].slow.update('4' => 6.0)
+    chunks = ->(group) { TESTS.call(group).last.zip }
+    parts = (1..2).map { |number| select("#{number}/2", log, chunks, groups: [GROUPS[0]], &TESTS).first.last }
+
+    assert_equal [%w[1 2 3], %w[4]], parts.sort
   end
 
   # The same numbers, added up in another order, can differ in the last digit. With many groups that take
@@ -172,6 +213,57 @@ class PartitionTest < Minitest::Test
       File.readlines("#{dir}/tmp/fast_rspec/partition-#{number}-of-#{count}.log", chomp: true)
           .grep(/^\d.*a_spec/).map { |line| line.split("\t").last }.sort
     end
+  end
+
+  def select(name, log, chunks, groups: GROUPS, &)
+    parts = nil
+    capture_io { parts = Runner::Partition.new(name).select(groups, log, chunks: chunks, &) }
+    parts
+  end
+
+  # Lists of tests that stay together by group. Each name is unique, so that none can stand in for another.
+  def made_up_suite(random)
+    (1..random.rand(1..12)).to_h do |n|
+      tests = (1..random.rand(1..40)).map { |test| "#{n}.#{test}" }
+      [Runner::Group.new("spec/#{n % 3}_spec.rb", n.to_s), tests.slice_when { |_one, _next| random.rand < 0.7 }.to_a]
+    end
+  end
+
+  # Nothing at all, or something about most of the groups, in ones that come out differently added up in
+  # another order.
+  def made_up_log(suite, random)
+    Runner::RuntimeLog.new(nil).tap do |log|
+      next if random.rand < 0.2
+
+      suite.each do |group, chunks|
+        tests = chunks.flatten
+        slow = tests.sample(random.rand(0..3), random: random).to_h { |name| [name, random.rand(1..9) / 10.0] }
+        seconds = slow.values.sum + (tests.size * random.rand(1..3) / 30.0)
+        log.record(group, Runner::RuntimeLog::Entry.new(seconds, tests.size, false, slow)) if random.rand < 0.8
+      end
+    end
+  end
+
+  # As each machine does by itself, with the groups and tests in an order of its own. Groups with a single chunk
+  # and every fifth of the others cannot be cut.
+  def divide(suite, log, count, random)
+    (1..count).map do |number|
+      groups = suite.keys.shuffle(random: random)
+      chunks = ->(group) { suite[group] unless (group.name.to_i % 5).zero? }
+      select("#{number}/#{count}", log, chunks, groups: groups) do |group|
+        [group, suite[group].flatten.shuffle(random: random)]
+      end
+    end
+  end
+
+  # Returns whether the group was cut at all.
+  def stays_together?(group, chunks, parts)
+    pieces = parts.filter_map { |part| part.to_h[group] }
+    return false if pieces.empty?
+
+    refute_equal 0, group.name.to_i % 5
+    chunks.each { |chunk| assert_equal 1, pieces.count { |tests| tests.intersect?(chunk) }, chunk.inspect }
+    true
   end
 
   # What each group and its tests, in random order, would take, by one of three machines.

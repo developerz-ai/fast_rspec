@@ -46,7 +46,21 @@ module FastRspec
           next if names.empty? && !MinitestPool.runs_itself?(suite)
 
           id = ids.fetch(suite) { suite.to_s }
-          Unit.new(id, Runner::Group.new(file_of(suite, names), id), suite, names, false, true)
+          # What the class is filed under does not depend on which of its tests this machine has.
+          Unit.new(id, Runner::Group.new(file_of(suite, suite.__filter(@options)), id), suite, names, false, true)
+        end
+      end
+
+      # For one of several machines, one for each class of which it runs anything. From then on the class has
+      # only those tests, whoever runs it.
+      def units_of(partition, suites)
+        chunks = ->(unit) { unit.names.sort.zip if divisible?(unit) && never_ordered?(unit.klass) }
+        partition.select(whole_units(suites), chunks: chunks) { |unit| [unit.group, unit.names] }.map do |unit, names|
+          next unit unless names
+
+          unit.names &= names
+          unit.klass.__part = names
+          unit
         end
       end
 
@@ -97,14 +111,24 @@ module FastRspec
                  range.first.zero?)
       end
 
-      # Tests that depend on each other, or on something set up around the class, stay together.
+      # `parallelize_me!` takes back the fixed order of a superclass, but not on a single core. All machines that
+      # divide the suite have to come to the same answer.
+      def never_ordered?(suite)
+        suite.ancestors.grep(Class).take_while { |klass| klass <= ::Minitest::Runnable }.all? { |klass| any_order?(klass) }
+      end
+
+      def any_order?(suite) = %i[random parallel].include?(suite.run_order)
+
+      # Tests that depend on each other, or on something set up around the class, stay together. Not by
+      # anything that depends on the number of cores, for the same reason.
       def divisible?(unit)
         suite = unit.klass
         size = unit.names.size
         return false if size < 2 || MinitestPool.whole_classes || MinitestPool.runs_itself?(suite)
-        return false unless %i[random parallel].include?(suite.run_order)
+        return false unless any_order?(suite)
 
-        size >= MANY || suite <= ::Minitest::Parallel::Test || MinitestPool.split_classes
+        size >= MANY || MinitestPool.split_classes || suite <= ::Minitest::Parallel::Test ||
+          (suite <= ::Minitest::Test && suite.__independent?)
       end
 
       # Names key the runtime log and the reproduction command, so they must be unique and the

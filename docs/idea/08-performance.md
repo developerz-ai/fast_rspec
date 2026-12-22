@@ -85,7 +85,7 @@ Every trick ships behind a benchmark. ✅ = default on · ⚙️ = opt-in · �
 |---|---|---|
 | `--failed` / `--next-failure` | ✅ | upstream semantics |
 | `--stale` test impact analysis (coverage map → changed files) | 🔬 | ExUnit `--stale`, Crystalball |
-| `--partition i/n` for CI | ✅ | balanced by timings in the repository; `auto` takes the numbers of the CI system; see [03-runner.md](03-runner.md#partitions) |
+| `--partition i/n` for CI | ✅ | balanced by timings in the repository, long groups divided; `auto` takes the numbers of the CI system; see [03-runner.md](03-runner.md#partitions) |
 
 ## 🧮 Data structures & algorithms
 

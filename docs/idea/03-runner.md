@@ -115,30 +115,34 @@ JRuby and TruffleRuby have no fork, so all workers share one process. What that 
 is expected to take as long as others in its directory do, by test, or else in the nearest directory above of which anything is known: a system test says nothing about a model. So the everyday case, a new spec file run alone, needs no workers if its neighbours would need none (Rails demo, 15 new examples: 5.5 s of CPU instead of 9.6, measured 2026-12-22). Only where nothing at all is known does a run start workers to find out. What is a guess stays one for the workers' pace and for the watchman, who go by measured times only. The directories are added up when a run has a new group, once, not in others.
 
 ## Timings in the repository
-`.fast_rspec_timings` in the project's directory, made by `fast_rspec timings` from the log of a full run or from those of all parts: the runtime log's format without what concerns one machine only (marks, slow tests, the start of workers). A run goes by its own log and asks this file about what that does not know. So a fresh CI container schedules as well as a machine that has run the suite before.
+`.fast_rspec_timings` in the project's directory, made by `fast_rspec timings` from the log of a full run or from those of all parts: the runtime log's format without what concerns one machine only (marks, the start of workers), and with slow tests only below groups that take more than a twentieth of the suite, those that take half as long again as their group's average or more. The pieces of a group that ran on several machines are added up. A run goes by its own log and asks this file about what that does not know. So a fresh CI container schedules as well as a machine that has run the suite before.
 
-- **It changes only if a plan would.** Times are rounded to two digits. A line is replaced if its group takes a quarter more or less, by test, than it says, so new tests of the same kind change nothing.
+- **It changes only if a plan would.** Times are rounded to two digits. A line is replaced if its group takes a quarter more or less, by test, than it says, so new tests of the same kind change nothing. Slow tests change if one is off by a quarter and by 5% of its group's time: less would hardly move the place where the group is cut.
 - **Only proportions count.** New times are divided by the pace, the median over all groups of how much longer they take than the file says. So it does not matter on whose machine it is made, and a few groups that have become slow do not shift the others.
 - Files that were not measured keep their lines as long as they exist.
 
 ## Partitions
-`fast_rspec --partition 2/5` runs the second of five parts, for CI machines that share a suite; `FAST_RSPEC_PARTITION=2/5` does the same for `rspec`, `rails test` and `rake test`. How to set that up: [docs/ci.md](../ci.md). Test classes and top-level groups stay whole; each is in exactly one part, which runs in serial order. Longest first, each goes to the part that has the least: by the timings in the repository, or else by the number of tests. Seed and core count do not matter; groups and tests are sorted before anything is added up, since the sum of the same floats can depend on their order.
+`fast_rspec --partition 2/5` runs the second of five parts, for CI machines that share a suite; `FAST_RSPEC_PARTITION=2/5` does the same for `rspec`, `rails test` and `rake test`. How to set that up: [docs/ci.md](../ci.md). Each test is in exactly one part, which runs in serial order. Longest first, each class or top-level group goes to the part that has the least: by the timings in the repository, or else by the number of tests. Seed and core count do not matter; groups and tests are sorted before anything is added up, since the sum of the same floats can depend on their order.
 
 - **Every machine has to go by the same data.** The timings are in the commit, so they are the same everywhere. What a machine has measured itself, or has in its cache directory, is left out of the plan. Without the file a `tmp/fast_rspec/runtime.log` counts, for who hands one to all machines; if they differ, some tests run twice and others not at all.
 - **A part leaves what it has measured** in `tmp/fast_rspec/partition-2-of-5.log`, for `fast_rspec timings`, also with a single worker and in Rails suites that do not call `parallelize`. Nothing of an earlier plan is left in there; the two suites of a project share the file.
+- **A group longer than a machine's share is cut** into pieces of half a share at most, if it can be: by the rules for workers (`Planner#divisible?`, `Pieces`). All others stay whole, or what is set up around a class would be set up again for nothing. The cut goes by sorted test names in Minitest, by the order of definition in RSpec, never by the seed's order as slices for workers do. Nor by the number of cores: `parallelize_me!` and Rails' `parallelize` have no effect on a single core, but what they say about the tests counts there as well, whatever number of workers they give: `Etc.nprocessors` may be 1 on one machine only. One way to go wrong remains: names that differ from process to process, so a class with an object's address in one stays whole.
+- A divided class or group has no other tests on that machine than its own (`filter_runnable_methods`, `filtered_examples`), as if a filter had left them out. So everything after the plan works as ever: serial runs, workers, which may cut the piece again, Rails, second runs. The command that repeats a failure in Minitest names the part, as slices are positions among the tests that this machine has.
 - **`auto`** takes the part from the variables of CI systems that number parallel jobs (`ParallelJob`). Only if asked: a project may divide its suite by them in some other way. Without a number it is an error, never a run of everything on each machine.
 - At the start a run says its share of tests and time, and a checksum of the plan, which has to be the same everywhere. At the end it speaks up only if its groups took half as long again as planned, and 30 s more, with the machine's own pace taken into account.
 - A part may be empty (more parts than groups). That is a success, exit code 0, whatever `fail_if_no_examples` says.
 
-Slowest part over the ideal share, simulated on the runtime logs of eleven real suites (300 to 14,700 tests, most of them Rails apps), mean (2026-12-22). In brackets only suites in which no single group is longer than a machine's share, which no plan can help:
+Slowest part over the ideal share, simulated on the runtime logs of eleven real suites (300 to 14,700 tests, most of them Rails apps), mean (2026-12-22). What can be cut was judged by the test helpers and by the text of the files:
 
-| Machines | By number of tests | Tests weighted by kind | Timings off by up to 25%, a fifth of the files unknown | Timings | Least possible |
+| Machines | By number of tests | Timings off by up to 25%, a fifth of the files unknown | Timings, all groups whole | **Timings** | Least possible |
 |---|---|---|---|---|---|
-| 2 | 1.30 | 1.25 | 1.17 | 1.02 | 1.02 |
-| 4 | 1.72 (1.52) | 1.74 (1.49) | 1.49 (1.23) | 1.31 (1.02) | 1.31 (1.02) |
-| 8 | 2.99 | 2.73 | 2.41 | 2.25 | 2.25 |
+| 2 | 1.29 | 1.14 | 1.02 | 1.01 | 1.00 |
+| 4 | 1.72 | 1.39 | 1.32 | 1.10 | 1.06 |
+| 8 | 2.99 | 1.98 | 2.25 | 1.39 | 1.29 |
 
-Weights by kind of directory (a browser test as 20 others, a request or controller test as 2) are not worth having: other weights did no better, nor did dealing out each kind or directory evenly. Groups of one kind differ more from each other than the kinds do, and in some suites the browser tests are the quick ones.
+- Three pieces more per suite do that at 8 machines. The limit is then a single test that takes longer than a machine's share. Smaller pieces, or cutting from half a share on, came to the same within 0.02.
+- Without the slow tests in the file it would be 1.61: cut by the average, a piece can turn out as the longest part. They take ten lines in a file, on average. With all that the log knows it is 1.35 and 22 lines.
+- **Weights by kind of directory** (a browser test as 20 others, a request or controller test as 2) are not worth having without timings: 1.25, 1.74 and 2.73. Other weights did no better, nor did dealing out each kind or directory evenly. Groups of one kind differ more from each other than the kinds do, and in some suites the browser tests are the quick ones.
 
 ## Must-haves
 - One-line repro on failure: a command with `FAST_RSPEC_SEQUENCE`, the units that the failing worker had run, in their order. For a confirmed failure that is the unit alone.

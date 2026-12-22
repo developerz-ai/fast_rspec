@@ -59,6 +59,7 @@ class RailsIsolationTest < Minitest::Test
       assert_equal 'seed', service.download('early')
     RUBY
       assert_passes(outcome)
+      assert_empty(Dir["#{@app}/tmp/storage/fast_rspec*"])
     end
   end
 

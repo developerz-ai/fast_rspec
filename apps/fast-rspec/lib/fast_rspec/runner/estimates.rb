@@ -25,11 +25,21 @@ module FastRspec
 
       # Cuts a list of tests, in their order, where a part would take longer than `limit`. Returns
       # ranges of positions. A test that alone takes longer is a part by itself.
-      def cut(group, names, limit)
+      def cut(group, names, limit) = ranges(names.map(&costs(group)), limit)
+
+      # The same for a list of lists, each of tests that stay together. Returns lists of tests.
+      def pieces(group, chunks, limit)
+        cost = costs(group)
+        ranges(chunks.map { |names| names.sum(&cost) }, limit).map { |range| chunks[range].flatten(1) }
+      end
+
+      private
+
+      def ranges(costs, limit)
         first = 0
         sum = 0.0
         ranges = []
-        names.map(&costs(group)).each_with_index do |cost, index|
+        costs.each_with_index do |cost, index|
           if index > first && sum + cost > limit
             ranges << (first..(index - 1))
             first = index
@@ -37,10 +47,8 @@ module FastRspec
           end
           sum += cost
         end
-        ranges << (first..(names.size - 1))
+        ranges << (first..(costs.size - 1))
       end
-
-      private
 
       # What a test of a new group is expected to take: as long as the others in its directory do, or else
       # in the nearest one above of which something is known. A system test says nothing about a model.

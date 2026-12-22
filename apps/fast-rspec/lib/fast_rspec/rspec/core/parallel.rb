@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'fast_rspec/base'
+require_relative 'parallel/pieces'
 require_relative 'parallel/plan'
 require_relative 'parallel/driver'
 

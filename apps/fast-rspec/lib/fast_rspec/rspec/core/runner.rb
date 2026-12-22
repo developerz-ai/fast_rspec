@@ -175,9 +175,10 @@ module RSpec
 
         require 'fast_rspec/rspec/core/parallel'
         with_examples = example_groups.reject { |group| group.descendant_filtered_examples.empty? }
-        @partition.select(with_examples) do |group|
+        parts = @partition.select(with_examples, chunks: Parallel::Pieces.method(:of)) do |group|
           [Parallel.log_group(group), group.descendant_filtered_examples.map(&:id)]
         end
+        parts.each { |group, ids| Parallel::Pieces.keep(group, ids) if ids }.map(&:first)
       end
 
       def run_groups(example_groups, reporter)

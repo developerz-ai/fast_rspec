@@ -101,8 +101,8 @@ module Minitest
     def partitioned(suites, reporter, options)
       require_relative 'pool/planner'
       require_relative 'pool/part_times'
-      units = FastRspec::MinitestPool::Planner.new(options).whole_units(suites)
-      units = @partition.select(units) { |unit| [unit.group, unit.names] }
+      parallel_executor.get_ready(options) if parallel_executor.respond_to?(:get_ready)
+      units = FastRspec::MinitestPool::Planner.new(options).units_of(@partition, suites)
       reporter << FastRspec::MinitestPool::PartTimes.new(@partition, units, options)
       units.map(&:klass)
     end

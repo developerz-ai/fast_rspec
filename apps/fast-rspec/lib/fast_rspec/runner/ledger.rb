@@ -79,7 +79,7 @@ module FastRspec
         end
         drop_missing unless @filtered
         @log.save
-        Partition.taken&.review(@log) unless @filtered
+        @log.part&.review(@log) unless @filtered
       end
 
       private
@@ -108,8 +108,11 @@ module FastRspec
         [left - 1, 0].max
       end
 
-      # A part of a group says nothing about the time of the whole, but a failure in it is one.
+      # A part of a group says nothing about the time of the whole, but a failure in it is one: for the next run
+      # of this machine. The log of a part of the suite is for its times only.
       def enter_failure(group, entry)
+        return if @log.part
+
         known = @log[group]&.dup || (entry if entry.tests.positive?)
         return unless known && (entry.failed || @clashed[group])
 

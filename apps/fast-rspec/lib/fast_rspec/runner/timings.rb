@@ -8,13 +8,23 @@ module FastRspec
     class Timings
       GUIDE = 'https://github.com/developerz-ai/fast_rspec/blob/main/docs/ci.md'
 
-      HEADER = "# Made by `fast_rspec timings`: seconds, tests, -, file, test class or top-level group\n"
+      HEADER = '# Made by `fast_rspec timings`: seconds, tests, -, file, test class or top-level group; below the ' \
+               "longest their slow tests\n"
 
       # What is off by no more than this part, or by so many seconds, stays as it is.
       CLOSE = 0.25
       TRIFLE = 0.01
 
-      # Nobody thinks of more machines than this, or of several for so many seconds of work.
+      # A test is named if it takes so many times as long as the average of its group. What is said of the group
+      # goes for the others.
+      SLOW = 1.5
+
+      # A slow test that is off by less than this part of its group's time changes nothing about where to cut
+      # the group.
+      MATTERS = 0.05
+
+      # Nobody thinks of more machines than this, or of several for so many seconds of work. So the slow tests
+      # are of interest only for groups that take a larger part of the suite.
       MACHINES = 20
       SHORT = 60
 
@@ -62,7 +72,14 @@ module FastRspec
       def measured(files)
         logs = files.map { |file| RuntimeLog.new(file, root: @root) }
         logs << RuntimeLog.local(@root) if files.empty?
-        logs.map(&:to_h).reduce(:merge).except(Ledger::SETUP).select { |group, _| exist?(group) }
+        logs.map(&:to_h).reduce { |all, log| all.merge(log) { |_, one, other| sum(one, other) } }
+            .except(Ledger::SETUP).select { |group, _| exist?(group) }
+      end
+
+      # Of a group that was divided.
+      def sum(one, other)
+        RuntimeLog::Entry.new(one.seconds + other.seconds, one.tests + other.tests, false,
+                              one.slow.merge(other.slow) { |_, *seconds| seconds.sum })
       end
 
       def exist?(group) = File.exist?(File.absolute_path(group.file, @root))
@@ -71,20 +88,44 @@ module FastRspec
       def merge(known, measured)
         files = measured.keys.to_set(&:file)
         others = known.reject { |group, _| files.include?(group.file) || !exist?(group) }
+        pace = pace(known, measured)
+        long = measured.each_value.sum(&:seconds) / MACHINES
+        others.merge(measured.to_h do |group, entry|
+          [group, refresh(known[group], scaled(entry, pace, entry.seconds > long))]
+        end)
+      end
+
+      def pace(known, measured)
         both = measured.select { |group, _| known.key?(group) }
-        pace = Timings.pace(both.map { |group, entry| [expected(known[group], entry), entry.seconds] })
-        others.merge(measured.to_h { |group, entry| [group, refresh(known[group], entry, entry.seconds / pace)] })
+        Timings.pace(both.map { |group, entry| [expected(known[group], entry), entry.seconds] })
       end
 
       # What as many tests took then.
       def expected(known, entry) = known.average * entry.tests
 
-      def refresh(known, entry, seconds)
-        if known
-          before = expected(known, entry)
-          return known if (before - seconds).abs <= [before * CLOSE, TRIFLE].max
+      # What the entry would be on the machine that the known ones are from.
+      def scaled(entry, pace, long)
+        notable = [entry.seconds * Ledger::NOTABLE, entry.average * SLOW].max
+        slow = long ? entry.slow.select { |_, time| time > notable } : {}
+        RuntimeLog::Entry.new(entry.seconds / pace, entry.tests, false, slow.transform_values { |time| time / pace })
+      end
+
+      def refresh(known, now)
+        return known if known && close?(expected(known, now), now.seconds, TRIFLE) && slow_as_before?(known, now)
+
+        slow = now.slow.to_h do |test, time|
+          before = known&.slow&.[](test)
+          [test, before && close?(before, time, 0) ? before : rounded(time)]
         end
-        RuntimeLog::Entry.new(rounded(seconds), entry.tests, false, {})
+        RuntimeLog::Entry.new(rounded(now.seconds), now.tests, false, slow)
+      end
+
+      def close?(before, now, trifle) = (before - now).abs <= [before * CLOSE, trifle].max
+
+      def slow_as_before?(known, now)
+        now.slow.empty? || (known.slow.keys | now.slow.keys).all? do |test|
+          close?(known.slow.fetch(test, known.usual), now.slow.fetch(test, now.usual), now.seconds * MATTERS)
+        end
       end
 
       # To two digits.
@@ -109,8 +150,8 @@ module FastRspec
         group, longest = timings.max_by { |_, entry| entry.seconds }
         return if total < SHORT || (machines = (total / longest.seconds).ceil) > MACHINES
 
-        "More than #{machines} machines would gain nothing: a single class or top-level group, in #{group.file}, " \
-          "takes #{longest.seconds.round} of #{total.round} s"
+        "A single class or top-level group, in #{group.file}, takes #{longest.seconds.round} of #{total.round} s. If " \
+          "its tests have to stay together, more than #{machines} machines gain nothing"
       end
 
       # A log can come from a run of a few files. These may also have no tests, or none that run by default.

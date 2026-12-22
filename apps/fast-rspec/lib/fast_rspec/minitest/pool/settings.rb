@@ -8,7 +8,8 @@ module FastRspec
       attr_accessor :whole_classes, :fail_fast, :on_crash
 
       # Set for Rails' `parallelize`, which deals out the tests of every class one by one: a class may
-      # be split however small it is.
+      # be split however small it is. Set by `workers: 1`, too, which `Etc.nprocessors` may have been: machines
+      # that divide a suite have to come to the same answer, or tests are lost.
       attr_accessor :split_classes
 
       # Modules whose way to run a class is Minitest's, whatever it looks like.
