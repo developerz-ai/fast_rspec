@@ -155,6 +155,10 @@ class RedisServerTest < Minitest::Test
   { scripts: '-@scripting', scan: '-scan', command: '-command', getkeys: '-command|getkeys',
     keys: %w[resetkeys ~x* ~mine] }.each do |name, rights|
     define_method(:"test_a_user_with_too_few_rights_#{name}") do
+      # Since Redis 7, as is ACL DRYRUN.
+      older = name == :getkeys && plainly('ACL DRYRUN default PING').start_with?('-')
+      skip 'this server has no rights for a single subcommand' if older
+
       results, said, left = with_redis do |redis|
         results, said = listen do
           with_user(redis, *rights) do

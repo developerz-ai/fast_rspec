@@ -471,8 +471,18 @@ class DatabasesIsolationTest < Minitest::Test
     assert_equal([true, ['0']], [crashed, strays])
   end
 
-  def test_each_worker_has_its_own_active_storage_root
-    roots = in_project do
+  # Two runs at once may both clear their files between tests.
+  def test_each_worker_of_each_run_has_its_own_active_storage_root
+    services = Array.new(2) { storage_roots_of_workers }.flat_map(&:values)
+
+    services.each { |default, again, _named| assert_equal(default, again) }
+    services.flat_map { |default, _again, named| [default, named] }.tap do |roots|
+      assert_equal(roots, roots.grep(%r{\Atmp/(?:storage|local)/fast_rspec-\h+-w\d\z}).uniq)
+    end
+  end
+
+  def storage_roots_of_workers
+    in_project do
       require 'active_support'
       Object.const_set(:ActiveStorage, Module.new)
       disk = Struct.new(:root)
@@ -480,10 +490,6 @@ class DatabasesIsolationTest < Minitest::Test
       registry = { test: service, local: disk.new('tmp/local') } # fetched from, as Active Storage's registry is
       ActiveSupport.run_load_hooks(:active_storage_blob, Struct.new(:service, :services).new(service, registry))
       run_workers { [service.root, registry.fetch(:test).root, registry.fetch(:local).root] }
-    end
-
-    roots.each do |id, (default, again, named)|
-      assert_equal(["tmp/storage/w#{id}", "tmp/storage/w#{id}", "tmp/local/w#{id}"], [default, again, named])
     end
   end
 

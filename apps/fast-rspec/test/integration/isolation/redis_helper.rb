@@ -83,7 +83,10 @@ module RedisHelper
   # Sends a command over a connection that no client library has to do with, and returns the reply.
   def plainly(line)
     uri = URI.parse(redis_url)
-    TCPSocket.open(uri.host, uri.port) { |socket| socket.puts(line) && socket.gets.chomp }
+    TCPSocket.open(uri.host, uri.port) do |socket|
+      socket.puts(line)
+      socket.gets.chomp
+    end
   end
 
   # Blocks until as many lines have come out of the pipe as were asked for.

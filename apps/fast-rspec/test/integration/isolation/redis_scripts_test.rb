@@ -19,13 +19,23 @@ class RedisScriptsTest < Minitest::Test
         redis.call('RPUSH', 'list', 'b', 'a')
         redis.call('OBJECT', 'ENCODING', 'list')
         redis.call('XADD', 'events', '1-1', 'n', 1)
-        return {tostring(before), redis.call('BLPOP', 'list', 0), redis.pcall('GET', 'b'), redis.call('ZCARD', 'z2'),
+        return {tostring(before), redis.call('LPOP', 'list'), redis.pcall('GET', 'b'), redis.call('ZCARD', 'z2'),
                 redis.call('XREAD', 'STREAMS', 'events', '0')[1][1]}
       LUA
       [*reply, redis.keys.sort, redis.get('job:1'), redis.get('a')]
     end
 
-    assert_equal(['false', %w[list b], 'a', 1, 'events', %w[a b events job:1 list z1 z2], 'value', '2'], seen)
+    assert_equal(['false', 'b', 'a', 1, 'events', %w[a b events job:1 list z1 z2], 'value', '2'], seen)
+  end
+
+  # Its reply names the key.
+  def test_a_command_that_blocks_elsewhere
+    asked = "EVAL \"return redis.call('BLPOP', 'none', 0)\" 0"
+    skip 'scripts on this server may not call it' if plainly(asked).start_with?('-')
+
+    seen = in_workers { |redis| redis.eval("redis.call('RPUSH', 'list', 'b') return redis.call('BLPOP', 'list', 0)") }
+
+    assert_equal(%w[list b], seen)
   end
 
   def test_a_script_that_works_on_all_keys
