@@ -19,18 +19,15 @@ Canonical guide for AI coding agents working on this repository.
 
 ## Stack and status
 
-**The parallel runner exists (`lib/fast_rspec/runner/`); the frontends that feed it and the batteries are landing milestone by milestone.** Do not describe the intended replacement stack as already operational.
+**Pre-1.0. Both frontends, every battery, isolation and the runner work and are checked against the upstream suites.** Never bump `version.rb` along with other work: a merged bump publishes the gem.
 
-| Area | Current stack / intended contract |
+| Area | Current stack |
 |---|---|
 | Runtime | Ruby >= 3.2; development pin Ruby 4.0 (`mise.toml`, `apps/fast-rspec/.ruby-version`); no runtime gem dependencies |
-| Tooling | Bundler, Rake, rake-compiler on CRuby, RuboCop with Minitest/performance/Rake plugins |
-| Existing scaffold | Configuration/autoload entrypoint, detection, conditional Railtie, native/pure rendering, bootstrap tests and CLI scaffold |
-| Planned frameworks | Clean RSpec + Minitest implementations on one engine, including `ActiveSupport::TestCase`; Rails 7.1+ |
-| Planned batteries | Rebuild WebMock, Faker, VCR, database_cleaner, SimpleCov, factory_bot; wire upstream shoulda, Capybara/Cuprite, Devise, Sidekiq/Wurk and ActiveJob |
-| Planned platforms | CRuby: preloaded fork pool; JRuby 10+ / TruffleRuby 24+ and anything without fork: thread pool |
-
-Until a rebuilt battery passes its oracle, it may delegate to an installed upstream gem via the planned `FastRspec::Battery#fallback` API. These are design contracts, not implemented capabilities.
+| Tooling | Bundler (gems in `tmp/bundle`, never the machine's), Rake, rake-compiler on CRuby, RuboCop with Minitest/performance/Rake plugins |
+| Frameworks | Our RSpec 3.13 and Minitest 5/6 on one runner, including `ActiveSupport::TestCase` and rspec-rails; Rails 7.2+ tested |
+| Batteries | Ours: webmock, vcr, faker, factory_bot (+ rails), database_cleaner, simplecov. Upstream, wired: shoulda, Capybara/Cuprite, Devise |
+| Platforms | CRuby: preloaded fork pool; JRuby 10+ / TruffleRuby 24+ and anything without fork: thread pool |
 
 ## Commands
 
@@ -38,44 +35,46 @@ Keep this table aligned with `bin/check` and `apps/fast-rspec/Rakefile`. Unsuppo
 
 | Task | Command and actual behavior |
 |---|---|
-| Install (fresh clone) | `bin/setup`: build-essential if missing, `mise install` (Ruby from `apps/fast-rspec/.ruby-version`/`mise.toml`), `bundle install`, compile the extension. Then `git config core.hooksPath .githooks` for the rubocop pre-commit hook |
+| Install (fresh clone) | `bin/setup`: build-essential if missing, Ruby through mise unless rbenv has it, the bundle in `tmp/bundle`, the extension. Then `git config core.hooksPath .githooks` for the rubocop pre-commit hook |
 | Default pre-PR gate | `bin/check`: what your change can break, stages side by side: lint, public-tree guard; when code changed also compile, unit, forced-PureRuby unit and package smoke. A failed stage prints its output |
-| What CI runs | lint always; the unit suite on 3.2, 4.0, JRuby and TruffleRuby plus package smoke when code changed; the demo apps when code they run on changed. `bin/changed` is the one path map, read by CI and `bin/check`. Monthly canary: 3.3, 3.4 and Ruby head |
+| What CI runs | lint always; the unit suite on 3.2, 4.0, JRuby and TruffleRuby plus package smoke when code changed; the oracles, demo apps and integration suites whose code changed. `bin/changed` is the one path map, read by CI and `bin/check`. Monthly canary: 3.3, 3.4 and Ruby head |
 | Fast gate (inner loop) | `bin/check fast`: lint + unit tests; skips compilation |
 | Full gate | `bin/check full`: every stage whatever changed, plus oracles and demo apps; the oracle stage runs the pinned upstream suites, where skips-with-reason don't gate |
-| Own suite | `bin/rake test`: plain-Ruby bootstrap harness over fixed `test/unit/**/*_test.rb` glob; not dogfooded Minitest or a parallel runner |
-| Single-file filtering | `TEST=...` is not supported by the current Rake task; it still runs the fixed glob |
+| Own suite | `bin/rake test`: our own Minitest on every core. Its `test:canary` first checks from outside that failures are still reported |
+| Single files | `bin/test test/unit/cli_test.rb`, `file.rb:12`, `-n NAME`, `--seed N` |
 | Lint | `bundle exec rubocop` (in `apps/fast-rspec/`) |
-| Demo stacks | `demo/rails/bin/stacks`, `demo/ruby/bin/stacks`; `bin/rake test:apps` runs both; `STRICT=1` also fails on fast_rspec failures |
-| Build + install smoke | `bin/rake smoke`: builds first, then installs in a temporary GEM_HOME and requires without Rails |
-| Oracles | `bin/rake test:oracles` (`ORACLE=<name>` for one): fetches the pinned upstream suite per `test/oracles/<gem>/.sha`, runs it with `lib/compat` shadowed, prints per-suite pin/pass/skip/% rows, writes the same rows to `tmp/oracles/results.json`; skips never gate |
-| Benchmarks | `bin/rake bench` (or `bundle exec rake bench` in `apps/fast-rspec/`): measures fresh-process require cost, allocations and a 10k empty-block floor (no engine yet, so not an example-run number); prints a markdown table, exit 0. Results live in `docs/benchmarks.md`; no `bench:vs_stock` task exists |
+| Demo stacks | `demo/rails/bin/stacks`, `demo/ruby/bin/stacks`; `bin/rake test:apps` runs both; `STRICT=1`, as in CI, also fails on fast_rspec failures |
+| Integration | `test/integration/rails/run` (`RAILS_VERSION='~> 7.2.0'`), `test/integration/isolation/run` against the servers named in `FAST_RSPEC_TEST_{POSTGRES,MYSQL,REDIS}_URL` |
+| Build + install smoke | `bin/rake smoke`: builds, installs into a temporary GEM_HOME, runs an RSpec and a Minitest suite with nothing else in the Gemfile |
+| Oracles | `bin/rake test:oracles` (`ORACLE=<name>` for one): the pinned upstream suite per `test/oracles/<gem>/.sha` with `lib/compat` shadowed. Falling below the pass count in `.floor` fails; raise the floor when it rises. A suite that loads upstream's own library is `blocked` |
+| Benchmarks | `bin/rake bench`: generated suites on upstream and on this checkout, as a markdown table for `docs/benchmarks.md`. Idle machine only |
 
-## Layout (planned)
+## Layout
 
-This heading preserves the `#layout-planned` design-document link. The gem lives under `apps/fast-rspec/`; gem-code paths in this table are relative to it, while `bin/`, `demo/` and `docs/` stay at the repository root. Rows explicitly separate scaffold from planned layers; a scaffold file does not imply a completed subsystem.
+The gem lives under `apps/fast-rspec/`; `bin/`, `demo/` and `docs/` are at the repository root.
 
-| State | Path | Responsibility |
-|---|---|---|
-| Scaffold | `lib/fast_rspec.rb`, `lib/fast_rspec/{configuration,detect,render}.rb` | Entry, configuration, host detection, native/pure render dispatch |
-| Scaffold | `lib/fast_rspec/version.rb` | Gem version constant (`FastRspec::VERSION`), required by the entrypoint and the gemspec |
-| Scaffold | `lib/fast_rspec/rails/railtie.rb`, `ext/fast_rspec/`, `exe/fast_rspec` | Conditional Rails wiring, native extension, CLI |
-| Scaffold | `lib/fast_rspec/render/pure_ruby.rb` | Pure-Ruby twin of the C extension in `ext/fast_rspec/`, selected when the native ext is unavailable (`FAST_RSPEC_DISABLE_EXT=1`, a non-CRuby engine or a failed ext build) |
-| Existing tooling (gem) | `Rakefile`, `test/` | Rake gates, bootstrap tests |
-| Existing tooling (repo root) | `bin/`, `demo/{rails,ruby}/` | Gate scripts, dual-stack demo harnesses |
-| Planned | `lib/fast_rspec/engine/` | Framework-neutral examples/groups, hooks, memoization, filtering, ordering |
-| Planned | `lib/fast_rspec/{rspec,minitest,rails}/` | Full frontend DSLs, assertions, mocks, reporters and Rails test integration |
-| Planned | `lib/compat/`, `exe/rspec` | Upstream require paths and CLI. The files already present there are inert placeholders, not an implemented upstream-compat layer: the `lib/compat/` stubs only `require 'fast_rspec'`, `exe/rspec` aborts “runner not implemented yet”, and neither is packaged into the gem. Do not shadow installed frameworks before replacements work |
-| Planned | `lib/fast_rspec/batteries/<name>/` | Upstream constants and `applies?`, `configured_by_user?`, idempotent `install!` |
-| Planned | `lib/fast_rspec/wiring/<name>.rb` | Auto-configuration for upstream integrations not rebuilt |
-| Implemented | `lib/fast_rspec/runner.rb`, `lib/fast_rspec/runner/` | Driver contract, serial/fork/thread pools, crash retry, lifecycle hooks, runtime log, longest-first scheduling |
-| Planned | `lib/fast_rspec/isolation/`, `reporter/` | Worker DB/Redis/tmp/ports/ENV isolation; ordered output, JSON/JUnit, merged coverage |
+| Path | Responsibility |
+|---|---|
+| `lib/fast_rspec.rb` | What Bundler.require loads: constants on demand, the Railtie |
+| `lib/fast_rspec/base.rb` | What everything else requires: autoloads, configuration, the load path |
+| `lib/fast_rspec/runner{.rb,/}` | Driver contract, serial/fork/thread pools, crash retry, lifecycle hooks, runtime log, longest-first scheduling |
+| `lib/fast_rspec/rspec/` | core (`parallel/` connects it to the runner), support, expectations, matchers, mocks, rails |
+| `lib/fast_rspec/minitest/` | Minitest; `pool/` connects it to the runner |
+| `lib/fast_rspec/rails/` | Railtie, `parallelize`, worker hooks, warm-up |
+| `lib/fast_rspec/batteries{.rb,/}` | Our implementations; `<name>/wiring.rb` sets each up: `applies?`, `configured_by_user?`, idempotent `install!` |
+| `lib/fast_rspec/wiring/` | The same for upstream gems we do not rebuild |
+| `lib/fast_rspec/isolation{.rb,/}` | A database, Redis database and tmp per worker |
+| `lib/fast_rspec/render*`, `ext/fast_rspec/` | Native extension and its pure-Ruby twin |
+| `lib/compat/` | Upstream's require paths, each a `require` of ours. First in the gem's `require_paths` |
+| `lib/generators/` | rspec-rails' generators, where Rails looks for them |
+| `exe/` | `fast_rspec`, `rspec`, `minitest` |
+| `test/unit`, `test/integration`, `test/oracles`, `test/canary` | See Commands |
 
 ## Conventions
 
 - SOLID, especially SRP: detection has no installation side effects; batteries know nothing about the runner.
 - Build against `docs/target/*.md`; load lazily and check allocations. Keep RuboCop `TargetRubyVersion` aligned with the gemspec floor.
-- Before wiring anything, check for user configuration. Log automatic wiring at `FAST_RSPEC_DEBUG=1`.
+- Before wiring anything, check for user configuration. A default must never change what a passing test does: no cleaning, blocking, faking or adapter swaps unless the project asks. Log automatic wiring at `FAST_RSPEC_DEBUG=1`.
 - Use frozen string literals everywhere. Comments explain non-obvious reasons, not the code itself.
 - Minimize allocations/syscalls in scheduler/reporter loops: one IPC message per file, not per example; no per-test process spawn.
 - Pin the Ruby series, not an exact patch (`4.0`, not `4.0.10`) in `mise.toml` and `apps/fast-rspec/.ruby-version`: CI runner images build only the latest patch of each series, so an exact-patch pin 404s in `ruby/setup-ruby`.
@@ -83,7 +82,7 @@ This heading preserves the `#layout-planned` design-document link. The gem lives
 
 ## Testing rules
 
-- Current unit tests use the plain-Ruby bootstrap harness. Minitest-style tests dogfooded through our own Minitest are the goal, not today's runner.
+- Unit tests are Minitest tests on our own Minitest, in parallel: keep process-wide changes (`trap`, constants, `ENV`) inside the test or in a child process.
 - Grow coverage through unit → frontends → demo apps → upstream oracles → benchmarks. Prove identical behavior on CRuby, JRuby and TruffleRuby as implementations land.
 - Demo apps are acceptance tests: Rails 8.1 and plain Ruby each have RSpec and Minitest suites, unchanged across `STACK=upstream|fast_rspec` via `gemfiles/*.gemfile`. Keep upstream green; never weaken demo tests to make fast_rspec pass.
 - Upstream suites are the compatibility specification. A failure is our defect unless documented in `docs/idea/parity-divergences.md`.

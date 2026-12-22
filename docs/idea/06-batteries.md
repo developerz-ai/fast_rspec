@@ -32,23 +32,23 @@ Wired gems (❌) stay optional: not in our gemspec, auto-configured when in the 
 | database_cleaner | transaction / deletion / truncation for AR, Sequel, Redis | per-adapter truncation SQL |
 | simplecov | stdlib `Coverage` + merged per-worker results, same `.resultset.json` + HTML/JSON formatters | HTML report |
 
-**Wired upstream gems** (`lib/fast_rspec/wiring/<name>.rb`): shoulda (auto `integrate`, Rails 8.1 `executable` fix), capybara/cuprite (per-worker port, browser, `save_path`; required before user support files), devise, sidekiq/wurk, ActiveJob.
+**Wired upstream gems** (`lib/fast_rspec/wiring/<name>.rb`): shoulda (auto `integrate`, Rails 8.1 `executable` fix), capybara/cuprite (per-worker port, browser, `save_path`; required before user support files), devise.
 
 Fallback: until a rebuilt battery passes its oracle, if the user's bundle has the upstream gem we may delegate to it (logged at `FAST_RSPEC_DEBUG=1`); removed per battery once green.
 
 | Battery | Applies when | Default wiring |
 |---|---|---|
 | factory_bot | always (Rails → we require factory_bot_rails before init; `Bundler.require` won't) | `find_definitions` only if `FactoryBot.factories` empty; `Syntax::Methods` in RSpec + Minitest + AS::TestCase; sequences **not** offset (per-worker DB) |
-| faker | always | `I18n.backend.eager_load!` before fork (first call ~1.2 s otherwise); seed = suite seed + worker id; `unique.clear` per test |
-| webmock | always | `disable_net_connect!(allow_localhost: true)`, reset per test |
+| faker | always | `I18n.backend.eager_load!` before fork (first call ~1.2 s otherwise); seed = suite seed + worker id; `unique` is never cleared for you, as upstream (a cleared generator could repeat a value whose row outlived its test) |
+| webmock | always | nothing but a set of stubs per worker thread (decided 2026-12-21: what may go out is the project's to say) |
 | vcr | **only if** the app uses VCR (cassette dir exists or `VCR` referenced) — `hook_into :webmock` overrides WebMock's allow-list | `cassette_library_dir` = existing dir, rspec metadata, record `:once`, locked + atomic cassette writes |
-| database_cleaner | AR / Sequel / Redis present | transactional tests first; truncation only for tests that need it |
+| database_cleaner | always | cleaners per worker thread; never cleans by itself (a suite may rely on what is in the database) |
 | shoulda | always | `integrate` with detected framework + Rails; Rails 8.1 shoulda-context fix |
 | time helpers | ActiveSupport present | `ActiveSupport::Testing::TimeHelpers` everywhere |
 | capybara | `spec/system` / `test/system` exist | cuprite headless, per-worker port + save_path |
 | devise | Devise present | integration + controller test helpers |
-| jobs | Sidekiq / Wurk / ActiveJob present | fake mode, per-worker Redis DB, `perform_enqueued_jobs` |
-| coverage | `COVERAGE=1` | simplecov started before app load, merged across workers |
+| jobs | Sidekiq / Wurk present | per-worker Redis DB; mode and queue adapter stay the project's |
+| coverage | `FAST_RSPEC_COVERAGE=1` | simplecov started before app load, merged across workers |
 
 Off switch: `FastRspec.configure { |c| c.batteries.disable :vcr }` or `FAST_RSPEC_DISABLE=vcr,capybara`.
 

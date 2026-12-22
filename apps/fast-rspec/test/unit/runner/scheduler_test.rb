@@ -4,7 +4,7 @@ require 'test_helper'
 require 'stringio'
 require 'tmpdir'
 
-class SchedulerTest < Bootstrap::Test
+class SchedulerTest < Minitest::Test
   Unit = Struct.new(:id, :weight)
 
   class Driver

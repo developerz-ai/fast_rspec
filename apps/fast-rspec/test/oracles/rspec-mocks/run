@@ -8,15 +8,28 @@
 # line makes the runner classify the run as a skip whose reason is this output.
 set -euo pipefail
 # rspec releases from its monorepo; the suite lives in its rspec-mocks/ dir.
-cd "$ORACLE_SRC/rspec-mocks"
+# rspec puts ./lib at the front of the load path, which from the checkout would be
+# upstream's own implementation, so the suite runs in a copy that has everything but lib/.
+workspace="$(mktemp -d)"
+trap 'rm -rf "$workspace"' EXIT
+tar -C "$ORACLE_SRC" --exclude=./rspec-mocks/lib --exclude=./rspec-mocks/tmp \
+  -cf - ./rspec-mocks | tar -C "$workspace" -xf -
+cd "$workspace/rspec-mocks"
+# partial_double_spec writes to tmp/ without creating it: a checkout has one, the copy above not.
+mkdir -p tmp
+
+# At the end of the load path, behind lib/compat: rspec-support ships the helpers that the
+# specs use, and one spec requires whatever files it finds in rspec-mocks's lib/.
+export RUBYLIB="$ORACLE_SRC/rspec-support/lib:$ORACLE_SRC/rspec-mocks/lib"
 
 # The suite output is streamed into a log file while it runs: a suite the
 # runner kills on timeout leaves its partial output behind, so the skip reason
 # can say where the suite hung.
 suite_status=0
-log="$(mktemp)"
-trap 'rm -f "$log"' EXIT
-bundle exec rspec 2>&1 | tee "$log" || suite_status=$?
+log="$workspace/oracle.log"
+# The specs ask `Diff::LCS::VERSION` which layout to expect; upstream loads it with
+# the differ, ours has no use for diff-lcs. This file defines the constant only.
+bundle exec ruby "$FAST_RSPEC_ROOT/exe/rspec" -r diff/lcs/version 2>&1 | tee "$log" || suite_status=$?
 
 # The totals line decides the counts. One shared helper owns the parsing
 # (test/oracles/support/totals.rb) so the unit suite can pin it: rspec's

@@ -3,8 +3,20 @@
 require_relative 'support/pools'
 
 # Every pool must deliver the same results as a serial run.
-class PoolTest < Bootstrap::Test
+class PoolTest < Minitest::Test
   include PoolFixtures
+
+  # A teardown may still use the database that was set up before it.
+  def test_exit_hooks_run_in_reverse
+    hooks = FastRspec::Runner::Hooks
+    order = []
+    %i[first second].each { |name| hooks.on(:worker_exit, name) { order << name } }
+    hooks.run(:worker_exit, 0)
+
+    assert_equal %i[second first], order & %i[first second]
+  ensure
+    %i[first second].each { |name| hooks.off(:worker_exit, name) }
+  end
 
   def test_every_pool_returns_every_payload
     pools.each do |pool|

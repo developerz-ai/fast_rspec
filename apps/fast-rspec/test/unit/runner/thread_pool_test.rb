@@ -2,7 +2,7 @@
 
 require_relative 'support/pools'
 
-class ThreadPoolTest < Bootstrap::Test
+class ThreadPoolTest < Minitest::Test
   include PoolFixtures
 
   def test_threads_boot_run_and_shut_down_on_their_own_thread
@@ -94,6 +94,13 @@ class ThreadPoolTest < Bootstrap::Test
     # This test may itself run in a worker.
     assert_equal [FastRspec::Runner.worker_id], ids.uniq
     assert_operator ids.size, :>=, 4
+  end
+
+  def test_threads_started_by_a_unit_belong_to_its_worker
+    ids = -> { [FastRspec::Runner.worker_id, Thread.new { Thread.new { FastRspec::Runner.worker_id }.value }.value] }
+    driver = run_pool(FastRspec::Runner::ThreadPool.new(3), Driver.new((1..9).to_a) { ids.call })
+
+    assert_equal [1], driver.results.values.map { |pair| pair.uniq.size }.uniq
   end
 
   def test_exclusive_units_run_alone_on_the_calling_thread

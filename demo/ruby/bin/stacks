@@ -11,6 +11,8 @@ require 'open3'
 
 ROOT = File.expand_path('..', __dir__)
 LOG_DIR = File.join(ROOT, 'tmp', 'stacks')
+# Not among the machine's gems, where the commands of our checkout would shadow upstream's.
+BUNDLE = ENV.fetch('BUNDLE_PATH', File.expand_path('../../tmp/bundle/lib', ROOT)).freeze
 STACKS = %w[upstream fast_rspec].freeze
 SUITES = {
   'rspec' => %w[bundle exec rspec],
@@ -20,7 +22,7 @@ SUITES = {
 Row = Struct.new(:suite, :stack, :ok, :count, :wall, :note)
 
 def env_for(stack)
-  { 'STACK' => stack, 'BUNDLE_GEMFILE' => File.join(ROOT, 'gemfiles', "#{stack}.gemfile") }
+  { 'STACK' => stack, 'BUNDLE_PATH' => BUNDLE, 'BUNDLE_GEMFILE' => File.join(ROOT, 'gemfiles', "#{stack}.gemfile") }
 end
 
 def count_from(suite, output)

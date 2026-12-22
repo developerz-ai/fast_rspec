@@ -23,7 +23,12 @@ module FastRspec
 
         def off(event, key) = @hooks.fetch(event).delete(key)
 
-        def run(event, *) = @hooks.fetch(event).each_value { |hook| hook.call(*) }
+        # Leaving goes in reverse: what was set up last may still use what was there before it.
+        def run(event, *)
+          hooks = @hooks.fetch(event).values
+          hooks.reverse! if event == :worker_exit
+          hooks.each { |hook| hook.call(*) }
+        end
       end
     end
   end

@@ -1,0 +1,125 @@
+# frozen_string_literal: true
+
+require_relative '../minitest' unless defined?(Minitest::Runnable)
+require_relative 'assertions'
+
+module Minitest
+  # Subclass it; every public `test_*` method is a test and runs in its own instance.
+  class Test < Runnable
+    include Reportable
+    include Assertions
+    include Guard
+    extend Guard
+
+    PASSTHROUGH_EXCEPTIONS = [NoMemoryError, SignalException, SystemExit].freeze
+    SETUP_METHODS = %w[before_setup setup after_setup].freeze
+    TEARDOWN_METHODS = %w[before_teardown teardown after_teardown].freeze
+
+    # `setup` and `teardown` belong to the suite; the before_/after_ pairs to libraries, which
+    # must call super.
+    module LifecycleHooks
+      (SETUP_METHODS + TEARDOWN_METHODS).each { |name| define_method(name) { nil } }
+    end
+    include LifecycleHooks
+
+    # Guards $stdout and $stderr, which `capture_io` swaps, when tests run on threads.
+    @io_lock = Mutex.new
+
+    class << self
+      attr_accessor :io_lock
+
+      # Runs this class's tests in alphabetical order.
+      def i_suck_and_my_tests_are_order_dependent!
+        singleton_class.class_eval do
+          %i[run_order test_order].each do |name|
+            undef_method(name) if method_defined?(name)
+            define_method(name) { :alpha }
+          end
+        end
+      end
+
+      def make_my_diffs_pretty!
+        require 'pp'
+        define_method(:mu_pp, &:pretty_inspect)
+      end
+
+      # Declares the tests of this class and its subclasses thread-safe.
+      def parallelize_me!
+        return unless Minitest.parallel_executor
+
+        include Parallel::Test
+        extend Parallel::Test::ClassMethods
+      end
+
+      # The class itself runs nothing; its subclasses do.
+      def abstract_test_case!(klass = self)
+        extend(Module.new { define_method(:run) { |*args| super(*args) unless equal?(klass) } })
+      end
+
+      def runnable_methods
+        names = methods_matching(/^test_/).sort
+        case (order = run_order)
+        when :random, :parallel
+          srand(Minitest.seed)
+          names.shuffle
+        when :alpha, :sorted then names
+        else raise "Unknown test_order: #{order.inspect}"
+        end
+      end
+    end
+
+    def class_name = self.class.name
+
+    def run
+      time_it do
+        capture_exceptions do
+          before_setup
+          setup
+          after_setup
+          __send__(name)
+        end
+        # Each on its own: one that raises must not cost the others.
+        capture_exceptions { before_teardown }
+        capture_exceptions { teardown }
+        capture_exceptions { after_teardown }
+      end
+      Result.from(self)
+    end
+
+    def capture_exceptions
+      yield
+    rescue *PASSTHROUGH_EXCEPTIONS
+      raise
+    rescue Assertion => e
+      failures << e
+    rescue Exception => e # rubocop:disable Lint/RescueException -- any of them is the test's failure
+      failures << UnexpectedError.new(sanitize_exception(e))
+    end
+
+    # Results cross process boundaries, so an exception that cannot be marshalled is replaced:
+    # by a bare one of its class if possible, else by a RuntimeError that names it.
+    def sanitize_exception(error)
+      Marshal.dump(error)
+      error
+    rescue StandardError
+      neuter_exception(error)
+    end
+
+    def neuter_exception(error)
+      new_exception(error.class, error.message.dup, error.backtrace)
+    rescue StandardError
+      message = "Neutered Exception #{error.class}: #{error.message}"
+      new_exception(RuntimeError, message, error.backtrace, true)
+    end
+
+    def new_exception(klass, message, backtrace, strip = false) # rubocop:disable Style/OptionalBooleanParameter
+      copy = klass.new(message)
+      copy.set_backtrace(backtrace)
+      copy.instance_variables.each { |name| copy.remove_instance_variable(name) } if strip
+      Marshal.dump(copy) # raises if this one is no better
+      copy
+    end
+  end
+end
+
+require_relative 'unit' if Minitest.legacy_api? && ENV['MT_COMPAT']

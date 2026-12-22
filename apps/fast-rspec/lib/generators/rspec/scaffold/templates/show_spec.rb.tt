@@ -1,0 +1,14 @@
+require 'rails_helper'
+
+RSpec.describe "<%= ns_table_name %>/show", <%= type_metatag(:view) %> do
+  before do
+    assign(:<%= singular_table_name %>, <%= creation(distinct_attributes) %>)
+  end
+
+  it "renders attributes in <p>" do
+    render
+<% output_attributes.each do |attribute| -%>
+    expect(rendered).to match(/<%= raw_value_for(attribute) %>/)
+<% end -%>
+  end
+end

@@ -2,15 +2,16 @@
 
 source 'https://rubygems.org'
 
-gem 'factory_bot', path: ENV.fetch('ORACLE_SRC')
 gem 'fast_rspec', path: File.expand_path('../../..', __dir__)
 gem 'rake'
-# Bundler does not install a path gem's development dependencies, so the spec
-# suite's needs are listed here: rspec (ships the runner executable),
+# The factory_bot gem itself is absent on purpose: its lib/ must never be on the
+# load path here, or a require path we lack would quietly test upstream's code.
+# What its spec suite needs is listed instead: rspec (ships the runner executable),
 # rspec-its and simplecov (both required by spec/spec_helper.rb), and
 # activerecord + sqlite3 for the acceptance specs, mirroring upstream's own
 # Gemfile at this pin.
 gem 'activerecord'
+gem 'ostruct' # required by the specs; not a default gem since Ruby 4.0
 gem 'rspec'
 gem 'rspec-its'
 gem 'simplecov'

@@ -1,26 +1,60 @@
 #!/usr/bin/env bash
 # Oracle suite runner for simplecov: runs the upstream suite against fast_rspec's
-# compat shims. The runner injects ORACLE_SRC, FAST_RSPEC_ROOT, ORACLE_NAME,
-# BUNDLE_GEMFILE (this oracle's overlay Gemfile) and RUBYOPT=-rcompat_shadow;
-# run scripts never touch RUBYOPT or the bundle themselves.
-# Upstream's rake default task is [:rubocop, :spec, :cucumber]: the Rakefile
-# requires cucumber/rake/task unconditionally (only rubocop is rescued),
-# aborting rake under this overlay before any suite code - and cucumber's
-# output has no parseable summary line, so a completed rake run could never
-# print an honest RESULT. This script runs the spec suite exactly the way
-# upstream's rake :spec task runs it (default spec/**/*_spec.rb pattern,
-# options from .rspec) and lets rspec's totals line decide: the counts are
-# printed as `ORACLE RESULT pass=<n> fail=<n> skip=<n>`; exiting without that
-# line makes the runner classify the run as a skip whose reason is this output.
+# compat shims. The runner injects ORACLE_SRC, FAST_RSPEC_ROOT, ORACLE_NAME and
+# BUNDLE_GEMFILE (this oracle's overlay Gemfile).
+#
+# Upstream's fixtures load the library by path (`require "lib/simplecov"`), which no
+# load path trick can redirect. So the suite runs in a copy of the checkout whose lib/
+# holds our shims and nothing else: there is no upstream code left to test by accident.
+#
+#   ORACLE_RSPEC=fast_rspec  run the specs with our own RSpec instead of the installed one
+#   ORACLE_FEATURES=1        run the cucumber features as well (needs Chrome, takes minutes);
+#                            their output goes to stderr and does not change the result line
+#
+# This script runs the spec suite exactly the way upstream's rake :spec task runs it
+# (default spec/**/*_spec.rb pattern, options from .rspec) and lets rspec's totals line
+# decide: the counts are printed as `ORACLE RESULT pass=<n> fail=<n> skip=<n>`; exiting
+# without that line makes the runner classify the run as a skip whose reason is this output.
 set -euo pipefail
-cd "$ORACLE_SRC"
+
+oracle="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+gem_root="$(cd "$oracle/../../.." && pwd)"
+workspace="$(mktemp -d)"
+trap 'rm -rf "$workspace"' EXIT
+tar -C "$ORACLE_SRC" --exclude=./lib --exclude=./.git --exclude=./tmp -cf - . | tar -C "$workspace" -xf -
+mkdir -p "$workspace/lib"
+compat="$gem_root/lib/compat"
+cp -R "$compat"/simplecov* "$workspace/lib/"
+if [[ -e "$compat/minitest/simplecov_plugin.rb" ]]; then
+  mkdir -p "$workspace/lib/minitest"
+  cp "$compat/minitest/simplecov_plugin.rb" "$workspace/lib/minitest/"
+fi
+
+# The runner's RUBYOPT puts all of lib/compat first, our RSpec included. What runs this suite
+# is not what it tests, so by default only simplecov is replaced.
+export RUBYOPT="-I$workspace/lib -I$gem_root/lib ${RUBYOPT:-}"
+if [[ "${ORACLE_RSPEC:-upstream}" != fast_rspec ]]; then
+  RUBYOPT="$RUBYOPT -r$oracle/simplecov_only"
+else
+  export FAST_RSPEC_WORKERS=1 # the specs share one coverage directory
+fi
+cd "$workspace"
+
+# Left out: the one feature that needs Rails 6.1, which does not run on Ruby 3.2+. Projects
+# that bundle for themselves are locked to a Bundler and gems from 2022; they resolve anew.
+if [[ "${ORACLE_FEATURES:-}" == 1 ]]; then
+  rm -f "$workspace"/test_projects/*/Gemfile.lock
+  features="$oracle/features"
+  BUNDLE_GEMFILE="$features/Gemfile" bundle install >&2
+  BUNDLE_GEMFILE="$features/Gemfile" RUBYOPT="-I$features $RUBYOPT" \
+    bundle exec cucumber --no-profile --publish-quiet --format progress --tags 'not @rails6' features >&2 || true
+fi
 
 # The suite output is streamed into a log file while it runs: a suite the
 # runner kills on timeout leaves its partial output behind, so the skip reason
 # can say where the suite hung.
 suite_status=0
-log="$(mktemp)"
-trap 'rm -f "$log"' EXIT
+log="$workspace/oracle.log"
 bundle exec rspec 2>&1 | tee "$log" || suite_status=$?
 
 # The totals line decides the counts. One shared helper owns the parsing

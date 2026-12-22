@@ -1,0 +1,174 @@
+# frozen_string_literal: true
+
+module Minitest
+  autoload :CommandLine, File.expand_path('options.rb', __dir__)
+
+  # Class variables, because suites and tools reach for these two by name to stop autorun.
+  # rubocop:disable Style/ClassVars
+  @@installed_at_exit ||= false
+  @@after_run = []
+
+  # Runs the suite when the process exits.
+  def self.autorun
+    Warning[:deprecated] = true
+    return if @@installed_at_exit
+
+    @@installed_at_exit = true
+    FastRspec::Batteries.prepare(:minitest)
+    at_exit { run_at_exit }
+  end
+
+  def self.installed_at_exit? = @@installed_at_exit
+
+  def self.after_run(&block)
+    @@after_run << block
+  end
+
+  def self.run_after_run_hooks = @@after_run.reverse_each(&:call)
+  private_class_method :run_after_run_hooks
+  # rubocop:enable Style/ClassVars
+
+  class << self
+    # `reporter` is set only while plugins initialise.
+    attr_accessor :seed, :parallel_executor, :reporter, :info_signal, :allow_fork
+
+    def cattr_accessor(name) = singleton_class.attr_accessor(name)
+
+    def run(args = [])
+      pooled = @at_exit_run
+      @at_exit_run = false
+      prepare_plugins(args)
+      options = process_args(args)
+      self.seed = options[:seed]
+      srand(seed)
+      FastRspec::Batteries.install!(seed: seed) if pooled
+
+      reporter = build_reporter(options)
+      finished = execute(reporter, options, pooled)
+      reporter.report
+      report_reproduction(options[:io]) if pooled
+
+      # A plugin may have replaced the summary, and then nothing here knows the count.
+      summary = reporter.reporters.grep(SummaryReporter).first
+      return empty_run!(options) if finished && summary&.count&.zero?
+
+      finished && reporter.passed?
+    end
+
+    def process_args(args = [])
+      CommandLine.new(args) { |opts, options| add_plugin_options(opts, options) }.options
+    end
+
+    def empty_run!(options)
+      filter = options[:include] || options[:filter]
+      return true unless filter
+
+      warn "Nothing ran for filter: #{filter}"
+      suggest_names(filter)
+      nil
+    end
+
+    def run_all_suites(reporter, options) = __run(reporter, options)
+
+    # Suites are shuffled. The serial ones go first: they report without taking the lock that
+    # parallel ones share.
+    def __run(reporter, options)
+      suites = Runnable.runnables.shuffle
+      parallel, serial = suites.partition { |suite| suite.run_order == :parallel }
+      suites = serial + parallel
+      return parallel_executor.run_suites(suites, reporter, options) if @pooled
+
+      suites.map { |suite| suite.run_suite(reporter, options) }
+    end
+
+    def run_one_method(klass, method_name)
+      result = klass.new(method_name).run
+      raise "#{klass}#run _must_ return a Result" unless result.is_a?(Result)
+
+      result
+    end
+
+    def clock_time = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+    private
+
+    def run_at_exit
+      error = $! # rubocop:disable Style/SpecialGlobalVars -- the English name needs a require
+      return if error && !(error.is_a?(SystemExit) && error.success?)
+
+      passed = nil
+      owner = Process.pid
+      at_exit do
+        next if Process.pid != owner && !allow_fork
+
+        run_after_run_hooks
+        exit(passed || false)
+      end
+
+      # Only this run gets the worker pool: `Minitest.run` called by a test stays in-process.
+      @at_exit_run = true
+      passed = run(ARGV)
+    end
+
+    # minitest 5 finds plugins by itself; in 6 they are opt-in.
+    def prepare_plugins(args)
+      declined = args.delete('--no-plugins')
+      return (warn '--no-plugins is a no-op' if declined) unless legacy_api?
+
+      load_plugins unless declined || ENV['MT_NO_PLUGINS']
+    end
+
+    def add_plugin_options(opts, options)
+      return if extensions.empty?
+
+      opts.separator ''
+      opts.separator "Known extensions: #{extensions.join(', ')}"
+      each_plugin_hook(:options) { |receiver, hook| receiver.public_send(hook, opts, options) }
+    end
+
+    def build_reporter(options)
+      reporter = CompositeReporter.new(SummaryReporter.new(options[:io], options))
+      reporter << ProgressReporter.new(options[:io], options) unless options[:quiet]
+      self.reporter = reporter
+      init_plugins(options)
+      self.reporter = nil
+      reporter
+    end
+
+    # True when every suite ran; nil when interrupted, by the user or by a reporter.
+    def execute(reporter, options, pooled)
+      @pooled = pooled && parallel_executor.respond_to?(:run_suites)
+      parallel_executor.start if parallel_executor.respond_to?(:start)
+      reporter.start
+      begin
+        run_all_suites(reporter, options)
+        finished = true
+      rescue Interrupt
+        warn 'Interrupted. Exiting...'
+      end
+      parallel_executor.shutdown if parallel_executor.respond_to?(:shutdown)
+      finished
+    ensure
+      @pooled = false
+    end
+
+    def report_reproduction(io)
+      line = parallel_executor.reproduction if parallel_executor.respond_to?(:reproduction)
+      io.puts '', line if line
+    end
+
+    def suggest_names(filter)
+      require 'did_you_mean'
+
+      names = Runnable.runnables.flat_map(&:runnable_methods)
+      similar = DidYouMean::SpellChecker.new(dictionary: names).correct(filter)
+      warn DidYouMean::Formatter.message_for(similar) unless similar.empty?
+    rescue LoadError
+      nil # suggestions are a nicety
+    end
+  end
+
+  self.info_signal = 'INFO'
+  self.allow_fork = false
+  self.parallel_executor = Parallel.default_executor
+end

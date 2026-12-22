@@ -1,0 +1,45 @@
+Run options: include {full_description: /shares/}
+suite message
+
+A
+  shares 2 (FAILED - 1)
+
+B
+context B
+  nested
+    behaves like shared
+      shares 1
+    behaves like shared
+      shares 3 (FAILED - 2)
+context B done
+
+Failures:
+
+  1) A shares 2
+     Failure/Error: RSpec.shared_examples('shared') { |n| it("shares #{n}") { expect(n).to eq 1 } }
+
+       expected: 1
+            got: 2
+
+       (compared using ==)
+     Shared Example Group: "shared" called from ./spec/mixed_spec.rb:20
+     # ./spec/mixed_spec.rb:8:in 'block (2 levels) in <top (required)>'
+
+  2) B nested behaves like shared shares 3
+     Failure/Error: RSpec.shared_examples('shared') { |n| it("shares #{n}") { expect(n).to eq 1 } }
+
+       expected: 1
+            got: 3
+
+       (compared using ==)
+     Shared Example Group: "shared" called from ./spec/mixed_spec.rb:42
+     # ./spec/mixed_spec.rb:8:in 'block (2 levels) in <top (required)>'
+
+Finished in T (files took T to load)
+3 examples, 2 failures
+
+Failed examples:
+
+rspec ./spec/mixed_spec.rb[1:6] # A shares 2
+rspec ./spec/mixed_spec.rb[2:6:2:1] # B nested behaves like shared shares 3
+

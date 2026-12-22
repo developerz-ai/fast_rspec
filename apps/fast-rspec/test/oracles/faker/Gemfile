@@ -2,17 +2,14 @@
 
 source 'https://rubygems.org'
 
-gem 'faker', path: ENV.fetch('ORACLE_SRC')
+# Not `gem 'faker'`: the upstream library must stay out of the bundle, or a require path we
+# forgot would load it unnoticed. The suite's locale assertions go through I18n.
 gem 'fast_rspec', path: File.expand_path('../../..', __dir__)
-gem 'rake'
-# faker's suite is test-unit/minitest at this pin (there is no spec/ dir), so
-# `bundle exec rake test` is the invocation. The Rakefile requires rubocop and
-# yard at load even for that single task; test/test_helper.rb requires the
-# rest (simplecov + its JSON formatter, minitest, test-unit, timecop).
-gem 'minitest'
-gem 'rubocop'
-gem 'simplecov'
-gem 'simplecov-json_formatter'
-gem 'test-unit'
-gem 'timecop'
-gem 'yard'
+gem 'i18n'
+# What test/test_helper.rb loads, at upstream's pins. The JSON formatter it requires is
+# `simplecov_json_formatter`, a dependency of this simplecov line.
+gem 'minitest', '5.27.0'
+gem 'rake', '13.3.1'
+gem 'simplecov', '0.22.0'
+gem 'test-unit', '3.7.7'
+gem 'timecop', '0.9.11'

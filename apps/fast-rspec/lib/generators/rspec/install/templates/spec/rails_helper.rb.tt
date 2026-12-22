@@ -1,0 +1,61 @@
+# This file is copied to spec/ when you run 'rails generate rspec:install'
+require 'spec_helper'
+ENV['RAILS_ENV'] ||= 'test'
+require_relative '../config/environment'
+# Specs empty the database: never let them near the production one.
+abort("The Rails environment is running in production mode!") if Rails.env.production?
+<% if has_active_record_migration? -%>
+# With `--require rails_helper` in .rspec, uncomment this for the generators' sake: they load
+# this file too, before new migrations have run.
+# return unless Rails.env.test?
+<% end -%>
+require 'rspec/rails'
+# Add additional requires below this line. Rails is not loaded until this point!
+
+# Helpers, custom matchers and shared examples usually live in spec/support. Uncomment the next
+# line to load all of them, or require the ones a spec needs in that spec. Their names should
+# not end in _spec.rb, or they would be run as specs as well.
+#
+# Rails.root.glob('spec/support/**/*.rb').sort_by(&:to_s).each { |f| require f }
+
+<% if has_active_record_migration? -%>
+# Loads the current schema into the test database if migrations are pending there.
+begin
+  ActiveRecord::Migration.maintain_test_schema!
+rescue ActiveRecord::PendingMigrationError => e
+  abort e.to_s.strip
+end
+
+<% end -%>
+RSpec.configure do |config|
+<% if has_active_record? -%>
+  # Where `fixtures :posts` looks for posts.yml.
+  config.fixture_paths = [
+    Rails.root.join('spec/fixtures')
+  ]
+
+  # Runs each example in a transaction that is rolled back afterwards. Set it to false if
+  # something else cleans the database, as database_cleaner does.
+  config.use_transactional_fixtures = true
+
+  # Uncomment to turn off ActiveRecord support entirely.
+  # config.use_active_record = false
+<% else -%>
+  # The app does not use ActiveRecord. If that changes, replace this line with these:
+  #   config.fixture_paths = [Rails.root.join('spec/fixtures')]
+  #   config.use_transactional_fixtures = true
+  config.use_active_record = false
+<% end -%>
+
+  # What a spec can do depends on its type: `type: :request`, for example, has `get` and `post`.
+  # Give it as metadata,
+  #
+  #     RSpec.describe "Posts", type: :request do
+  #
+  # or uncomment the next line to derive it from the directory (spec/requests, spec/models, ...).
+  # config.infer_spec_type_from_file_location!
+
+  # Leave Rails' own lines out of backtraces. Other gems can go as well:
+  # config.filter_gems_from_backtrace("gem name")
+  config.filter_rails_from_backtrace!
+end

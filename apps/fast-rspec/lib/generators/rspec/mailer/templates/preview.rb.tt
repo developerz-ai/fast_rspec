@@ -1,0 +1,13 @@
+<% module_namespacing do -%>
+<% url = "http://localhost:3000/rails/mailers/#{with_suffix(file_path, '_mailer')}" -%>
+# All previews: <%= url %>
+class <%= mailer_class %>Preview < ActionMailer::Preview
+<% actions.each_with_index do |action, index| -%>
+<%= "\n" if index.positive? -%>
+  # <%= url %>/<%= action %>
+  def <%= action %>
+    <%= mailer_class %>.<%= action %>
+  end
+<% end -%>
+end
+<% end -%>

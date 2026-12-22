@@ -1,0 +1,17 @@
+require 'rails_helper'
+
+RSpec.describe "<%= ns_table_name %>/new", <%= type_metatag(:view) %> do
+  before do
+    assign(:<%= singular_table_name %>, <%= creation(default_attributes, 'new') %>)
+  end
+
+  it "renders new <%= ns_file_name %> form" do
+    render
+
+    assert_select "form[action=?][method=?]", <%= index_helper %>_path, "post" do
+<% output_attributes.each do |attribute| -%>
+      assert_select <%= form_field(attribute) %>
+<% end -%>
+    end
+  end
+end

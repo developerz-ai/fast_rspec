@@ -1,0 +1,19 @@
+# Read about fixtures at https://api.rubyonrails.org/classes/ActiveRecord/FixtureSet.html
+
+<% if attributes.empty? -%>
+# one:
+#   column: value
+#
+# two:
+#   column: value
+<% else -%>
+<% %w[one two].each_with_index do |label, index| -%>
+<% if index.positive? -%>
+
+<% end -%>
+<%= label %>:
+<% attributes.each do |attribute| -%>
+  <%= attribute.name %>: <%= attribute.default %>
+<% end -%>
+<% end -%>
+<% end -%>

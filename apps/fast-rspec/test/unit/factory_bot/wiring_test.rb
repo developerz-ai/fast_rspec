@@ -1,0 +1,113 @@
+# frozen_string_literal: true
+
+require_relative 'support'
+
+module FactoryBotTests
+  # In processes of their own: the wiring changes test frameworks globally.
+  class WiringTest < Case
+    parallelize_me! # every test is a process of its own
+
+    WIRING = 'FastRspec::Batteries::FactoryBot::Wiring'
+    PREAMBLE = "require 'fast_rspec'; require 'fast_rspec/batteries/factory_bot/wiring'; W = #{WIRING};".freeze
+
+    def test_applies_by_looking_only
+      in_project do |dir|
+        script = "#{PREAMBLE} p [W.applies?, W.configured_by_user?, defined?(FactoryBot)]"
+
+        assert_equal '[true, false, nil]', ruby(script, chdir: dir)
+      end
+      Dir.mktmpdir { |dir| assert_equal 'false', ruby("#{PREAMBLE} p W.applies?", chdir: dir) }
+    end
+
+    def test_the_methods_are_there_and_the_suites_own_win
+      in_project do |dir|
+        File.write("#{dir}/spec/own_spec.rb", <<~RUBY)
+          RSpec.describe 'factories' do
+            let(:create) { :mine }
+            it('works') { expect([build(:thing).class, create]).to eq [Object, :mine] }
+          end
+        RUBY
+        File.write("#{dir}/own_test.rb", <<~RUBY)
+          require 'minitest/autorun'
+          module Mine; def create = :mine; end
+          class Minitest::Test; include Mine; end
+          class OwnTest < Minitest::Test
+            def test_works = assert_equal([Object, :mine], [build(:thing).class, create])
+          end
+        RUBY
+
+        assert_includes command('rspec', chdir: dir), '1 example, 0 failures'
+        assert_includes command('minitest', 'own_test.rb', chdir: dir), '1 runs, 1 assertions, 0 failures, 0 errors'
+      end
+    end
+
+    def test_install_twice_registers_definitions_once
+      in_project do |dir|
+        script = "#{PREAMBLE} 2.times { W.install! }; FactoryBot.build(:thing); p FactoryBot.factories.map(&:name)"
+
+        assert_equal '[:thing, :broken]', ruby(script, chdir: dir)
+      end
+    end
+
+    def test_user_definitions_are_left_alone
+      in_project do |dir|
+        script = "#{PREAMBLE} require 'factory_bot'; FactoryBot.define { factory(:mine) }; W.install!; " \
+                 'p W.configured_by_user?, FactoryBot.factories.map(&:name)'
+
+        assert_equal "true\n[:mine]", ruby(script, chdir: dir)
+      end
+    end
+
+    # Loading twice raises, and a suite may do it as late as in a `before(:suite)` hook.
+    def test_a_suite_may_still_load_its_definitions_after_install
+      in_project do |dir|
+        script = "#{PREAMBLE} W.install!; FactoryBot.find_definitions; p FactoryBot.build(:thing).class, " \
+                 'FactoryBot.factories.count'
+
+        assert_equal "Object\n2", ruby(script, chdir: dir)
+      end
+    end
+
+    def test_definitions_load_when_first_needed_and_unknown_names_still_raise
+      in_project do |dir|
+        script = "#{PREAMBLE} W.install!; p FactoryBot.factories.count, FactoryBot.generate(:number), " \
+                 'FactoryBot.build(:thing).class, (FactoryBot.build(:nope) rescue $!.message)'
+
+        assert_equal "0\n1\nObject\n\"Factory not registered: \\\"nope\\\"\"", ruby(script, chdir: dir)
+      end
+    end
+
+    def test_factories_are_compiled_before_the_fork_and_broken_ones_wait_for_their_test
+      in_project do |dir|
+        script = <<~RUBY
+          #{PREAMBLE}
+          W.install!
+          FactoryBot.find_definitions
+          compiled = []
+          FactoryBot::Blueprint.singleton_class.prepend(Module.new { define_method(:new) { |*a| compiled << a[1]; super(*a) } })
+          FastRspec::Runner::Hooks.run(:before_fork)
+          FactoryBot.build(:thing)
+          p compiled, (FactoryBot.build(:broken) rescue $!.class)
+        RUBY
+
+        assert_equal "[Object]\nNameError", ruby(script, chdir: dir)
+      end
+    end
+
+    private
+
+    def command(name, *, chdir:)
+      paths = %w[lib/compat lib].map { |dir| "-I#{File.join(ROOT, dir)}" }
+      Open3.capture2e(RbConfig.ruby, *paths, File.join(ROOT, 'exe', name), *, chdir: chdir).first
+    end
+
+    def in_project
+      Dir.mktmpdir do |dir|
+        Dir.mkdir(File.join(dir, 'spec'))
+        File.write(File.join(dir, 'spec/factories.rb'),
+                   'FactoryBot.define { sequence(:number); factory(:thing, class: Object); factory(:broken) }')
+        yield dir
+      end
+    end
+  end
+end

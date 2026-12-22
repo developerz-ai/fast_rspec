@@ -17,6 +17,8 @@ require 'open3'
 
 ROOT = File.expand_path('..', __dir__)
 LOG_DIR = File.join(ROOT, 'tmp', 'stacks')
+# Not among the machine's gems, where the commands of our checkout would shadow upstream's.
+BUNDLE = ENV.fetch('BUNDLE_PATH', File.expand_path('../../tmp/bundle/lib', ROOT)).freeze
 STACKS = %w[upstream fast_rspec].freeze
 SUITES = {
   'rspec' => %w[bundle exec rspec],
@@ -26,11 +28,12 @@ SUITES = {
 Run = Struct.new(:suite, :stack, :status, :counts, :seconds, :log, :hint)
 
 def clean_env(stack)
-  env = ENV.keys.grep(/\A(BUNDLE_|BUNDLER_|RUBYGEMS_GEMDEPS)/).to_h { |k| [k, nil] }
+  env = ENV.keys.grep(/\A(BUNDLE_|BUNDLER_|GEM_|RUBYGEMS_GEMDEPS)/).to_h { |k| [k, nil] }
   env['RUBYOPT'] = ENV['RUBYOPT'].to_s.gsub(%r{-rbundler/setup\S*}, '').strip
   env.merge(
     'STACK' => stack,
     'BUNDLE_GEMFILE' => File.join(ROOT, 'gemfiles', "#{stack}.gemfile"),
+    'BUNDLE_PATH' => BUNDLE,
     'RAILS_ENV' => 'test'
   )
 end

@@ -38,10 +38,13 @@ module FastRspec
 
     class << self
       # The worker slot this process or thread runs in; nil in the parent and in serial runs.
-      def worker_id = Thread.current.thread_variable_get(:fast_rspec_worker_id) || @worker_id
+      # Threads a test starts belong to its worker: they join its thread's ThreadGroup.
+      def worker_id = Thread.current.group.instance_variable_get(:@fast_rspec_worker_id) || @worker_id
 
       def enter_worker(id, thread: false)
-        thread ? Thread.current.thread_variable_set(:fast_rspec_worker_id, id) : @worker_id = id
+        return @worker_id = id unless thread
+
+        ThreadGroup.new.add(Thread.current).instance_variable_set(:@fast_rspec_worker_id, id)
       end
 
       def run(driver, config: FastRspec.configuration)

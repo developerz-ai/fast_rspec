@@ -6,7 +6,7 @@ require 'open3'
 require 'tmpdir'
 
 # bin/check against stubbed tools: which stages run, and that no failure is lost.
-class CheckTest < Bootstrap::Test
+class CheckTest < Minitest::Test
   BIN = File.expand_path('../../../../bin', __dir__).freeze
   LINT = ['exec rubocop --parallel|', 'public-tree'].freeze
   FAST = [*LINT, 'exec rake test|'].freeze

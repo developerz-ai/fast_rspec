@@ -1,0 +1,152 @@
+# frozen_string_literal: true
+
+require_relative 'support'
+
+module FactoryBotTests
+  class DefinitionTest < Case
+    def test_overrides_win_and_replaced_blocks_never_run
+      define { factory(:user, class: User) { name { raise 'evaluated' } } }
+
+      assert_equal 'Ann', FactoryBot.build(:user, name: 'Ann').name
+      assert_equal 'Bob', FactoryBot.build(:user, 'name' => 'Bob').name
+    end
+
+    def test_attributes_are_computed_once_per_instance
+      calls = 0
+      define do
+        factory :user, class: User do
+          name { (calls += 1).to_s }
+          email { "#{name}@#{name}" }
+        end
+      end
+
+      assert_equal '1@1', FactoryBot.build(:user).email
+      assert_equal '2@2', FactoryBot.build(:user).email
+    end
+
+    def test_attribute_blocks_of_every_calling_convention
+      define do
+        factory :user, class: User do
+          name { 'plain' }
+          email { |evaluator| "#{evaluator.name}@x" }
+          add_attribute(:role, &-> { "lambda #{name}" })
+          add_attribute(:id, &:name)
+        end
+      end
+
+      assert_equal ['plain', 'plain@x', 'lambda plain', 'plain'], FactoryBot.build(:user).to_a.first(4)
+    end
+
+    def test_nested_traits_reach_siblings_and_transients
+      define do
+        factory :user, class: User do
+          transient { prefix { 'Dr' } }
+          name { "#{prefix} Ann" }
+          trait(:admin) { role { 'admin' } }
+          trait(:boss) do
+            admin
+            prefix { 'Sir' }
+          end
+        end
+      end
+      boss = FactoryBot.build(:user, :boss)
+
+      assert_equal ['Sir Ann', 'admin'], [boss.name, boss.role]
+      assert_equal 'Mx Ann', FactoryBot.build(:user, :admin, prefix: 'Mx').name
+    end
+
+    # Upstream binds a global trait to the first factory that uses it.
+    def test_a_global_trait_uses_the_traits_of_each_factory
+      define do
+        trait(:titled) { title_part }
+        factory(:doctor, class: User) { trait(:title_part) { name { 'Dr' } } }
+        factory(:knight, class: User) { trait(:title_part) { name { 'Sir' } } }
+      end
+
+      names = %i[doctor knight].map { |factory| FactoryBot.build(factory, :titled).name }
+
+      assert_equal %w[Dr Sir], names
+    end
+
+    def test_foreign_key_override_replaces_the_association
+      define do
+        factory(:user, class: User)
+        factory(:post, class: Post) { association :author, factory: :user }
+      end
+      post = FactoryBot.build(:post, author_id: 7)
+
+      assert_equal [nil, 7], [post.author, post.author_id]
+      assert_equal [User], [FactoryBot.build(:post).author.class]
+    end
+
+    def test_modify_reaches_compiled_factories_traits_and_children
+      define do
+        factory :user, class: User do
+          name { 'old' }
+          trait(:admin) { role { 'admin' } }
+          factory :child
+        end
+      end
+      builds = -> { [FactoryBot.build(:user), FactoryBot.build(:user, :admin), FactoryBot.build(:child)].map(&:name) }
+
+      assert_equal %w[old old old], builds.call
+      FactoryBot.modify { factory(:user) { name { 'new' } } }
+
+      assert_equal %w[new new new], builds.call
+    end
+
+    def test_attributes_named_after_kernel_methods_or_later_core_extensions
+      Object.class_eval { def fast_rspec_late_extension = raise('shadowed') }
+      attributes = Struct.new(:format, :fast_rspec_late_extension)
+      define do
+        factory :odd, class: attributes do
+          format { 'a4' }
+          fast_rspec_late_extension { 'fine' }
+        end
+      end
+
+      assert_equal %w[a4 fine], FactoryBot.build(:odd).to_a
+    ensure
+      Object.send(:remove_method, :fast_rspec_late_extension)
+    end
+
+    def test_an_attribute_may_take_the_name_of_another_ones_compiled_method
+      define do
+        factory :user, class: Struct.new(:name, :__compute_name) do
+          name { 'Alice' }
+          __compute_name { 'other' }
+        end
+      end
+
+      assert_equal %w[Alice other], FactoryBot.build(:user).to_a
+    end
+
+    def test_a_model_that_is_an_array_is_built_whole
+      model = Class.new(Array) { attr_accessor :name }
+      define { factory(:list, class: model) { name { 'list' } } }
+
+      list = FactoryBot.build(:list)
+
+      assert_equal [model, 'list', []], [list.class, list.name, list.to_a]
+    end
+
+    def test_enum_traits_without_active_support
+      define { factory(:user, class: User) { traits_for_enum :role, %w[admin guest] } }
+
+      assert_equal 'guest', FactoryBot.build(:user, :guest).role
+    end
+
+    def test_upstream_messages
+      define do
+        factory(:user, class: User) { missing_trait }
+        factory(:post, class: 'NoSuchThing')
+      end
+
+      assert_equal 'Trait not registered: "missing_trait" referenced within "user" definition',
+                   raised(KeyError) { FactoryBot.build(:user) }.message
+      assert_includes raised(NameError) { FactoryBot.build(:post) }.message, 'NoSuchThing'
+      assert_equal 'Factory already registered: user',
+                   raised(FactoryBot::DuplicateDefinitionError) { FactoryBot.define { factory :user } }.message
+    end
+  end
+end

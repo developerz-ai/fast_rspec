@@ -1,18 +1,26 @@
 # frozen_string_literal: true
 
 require 'bundler/gem_tasks'
+require 'English'
 
 if RUBY_ENGINE == 'ruby'
   require 'rake/extensiontask'
   Rake::ExtensionTask.new('fast_rspec') { |ext| ext.lib_dir = 'lib/fast_rspec' }
 end
 
-desc 'Own suite (bootstrap harness until our Minitest runs it — roadmap M1)'
-task :test do
-  ruby '-Itest', '-e', "require 'test_helper'; Bootstrap.run(Dir['test/unit/**/*_test.rb'].sort)"
+desc 'Own suite, on our own Minitest and every core (bin/test runs single files)'
+task test: 'test:canary' do
+  ruby 'exe/minitest', *Dir['test/unit/**/*_test.rb']
 end
 
 namespace :test do
+  desc 'Check from outside that our Minitest, which judges the suite, still reports failures'
+  task :canary do
+    output = IO.popen([RbConfig.ruby, 'test/canary/failing.rb'], err: %i[child out], &:read)
+    reported = output.include?('3 runs, 2 assertions, 1 failures, 1 errors, 0 skips')
+    abort "our Minitest does not report failures any more:\n#{output}" if $CHILD_STATUS.success? || !reported
+  end
+
   desc 'Run upstream suites (rspec-core, minitest, factory_bot, …) against FastRspec (ORACLE=<name> for one)'
   task :oracles do
     require_relative 'test/oracles/support/runner'
@@ -25,9 +33,9 @@ namespace :test do
   end
 end
 
-desc 'Benchmarks vs our own past self'
+desc 'Generated suites on upstream and on fast_rspec, for docs/benchmarks.md'
 task :bench do
-  ruby 'bench/run.rb'
+  Bundler.with_unbundled_env { ruby 'bench/run.rb' }
 end
 
 desc 'Build the gem, install into a temp GEM_HOME, require it without Rails'

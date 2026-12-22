@@ -1,0 +1,26 @@
+# frozen_string_literal: true
+
+module WebMock
+  module Util
+    # A Regexp or template stub is matched as text, and people write that text in many ways: with
+    # or without scheme, default port, trailing slash and percent-encoding. So it is tried
+    # against every way to write the same URI.
+    module URIVariations
+      def variations_of_uri_as_strings(uri, only_with_scheme: false)
+        normalized = normalize_uri(uri.dup)
+        uris = [normalized]
+        uris.push(normalized.omit(:path)) if normalized.path == '/'
+        uris.concat(uris.map { |variation| variation.omit(:port) }) if normalized.port == normalized.default_port
+        strings = uris.flat_map { |variation| [variation.to_s, Percent.decode(variation.to_s)] }
+        strings.concat(strings.map { |string| string.delete_prefix('http://') }) if schemeless?(normalized,
+                                                                                                only_with_scheme)
+        # Bytes: the decoded form of a request URI need not be valid in any encoding.
+        strings.map(&:b).uniq
+      end
+
+      private
+
+      def schemeless?(uri, only_with_scheme) = uri.scheme == 'http' && !only_with_scheme
+    end
+  end
+end

@@ -1,0 +1,19 @@
+require 'rails_helper'
+
+RSpec.describe "<%= ns_table_name %>/edit", <%= type_metatag(:view) %> do
+  let(:<%= singular_table_name %>) { <%= creation(default_attributes) %> }
+
+  before do
+    assign(:<%= singular_table_name %>, <%= singular_table_name %>)
+  end
+
+  it "renders the edit <%= ns_file_name %> form" do
+    render
+
+    assert_select "form[action=?][method=?]", <%= singular_route_name %>_path(<%= singular_table_name %>), "post" do
+<% output_attributes.each do |attribute| -%>
+      assert_select <%= form_field(attribute) %>
+<% end -%>
+    end
+  end
+end

@@ -2,8 +2,8 @@
 
 source 'https://rubygems.org'
 
+# The database_cleaner gem itself is absent on purpose: just evaluating its gemspec loads one of
+# its library files.
 gem 'byebug'
-gem 'database_cleaner', path: ENV.fetch('ORACLE_SRC')
 gem 'fast_rspec', path: File.expand_path('../../..', __dir__)
-gem 'rake'
 gem 'rspec'

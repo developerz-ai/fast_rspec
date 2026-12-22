@@ -122,19 +122,19 @@ module OracleScripts
   TXT
 end
 
-class OracleFixtureTest < Bootstrap::Test
+class OracleFixtureTest < Minitest::Test
   include OracleScripts
 
   private
 
   # The bootstrap harness ships only assert/assert_equal/assert_includes/
   # refute_nil; these are its complements, same primitive style.
-  def refute(cond, msg = 'expected falsy') = cond && raise(Bootstrap::Failure, msg)
+  def refute(cond, msg = 'expected falsy') = cond && raise(Minitest::Assertion, msg)
 
   def refute_includes(collection, obj)
     return unless collection.include?(obj)
 
-    raise Bootstrap::Failure, "expected #{obj.inspect} to be absent"
+    raise Minitest::Assertion, "expected #{obj.inspect} to be absent"
   end
 
   def assert_predicate(obj, predicate, msg = 'expected predicate to hold')
@@ -146,7 +146,7 @@ class OracleFixtureTest < Bootstrap::Test
   end
 
   def refute_path_exists(path, msg = 'expected no file at path')
-    File.exist?(path) && raise(Bootstrap::Failure, msg)
+    File.exist?(path) && raise(Minitest::Assertion, msg)
   end
 
   def pin_error(dir)
@@ -378,14 +378,14 @@ class OracleGuardsTest < OracleFixtureTest
     assert_includes e.message, message if message
     e
   else
-    raise Bootstrap::Failure, "expected #{klass} to be raised"
+    raise Minitest::Assertion, "expected #{klass} to be raised"
   end
 
   # Runs the runner expecting a setup abort; returns the stderr it died with.
   def aborting_run(root)
     silence_stderr do
       run_runner(root)
-      raise Bootstrap::Failure, 'expected the runner to abort with SystemExit'
+      raise Minitest::Assertion, 'expected the runner to abort with SystemExit'
     rescue SystemExit
       $stderr.string
     end
@@ -434,6 +434,103 @@ class OraclesRunnerTest < OracleFixtureTest
     assert_includes row['reason'], 'no ORACLE RESULT after exit 1'
     assert_includes row['reason'], 'upstream boom'
     assert_equal 1, row['upstream_exit']
+  end
+
+  # FAIL_SCRIPT passes one example of four, PASS_SCRIPT all of its own.
+  def test_only_falling_below_the_floor_gates
+    { 1 => [0, 'floor 1 held'], 2 => [1, 'regressed: 2 passed before'], 0 => [0, 'raise test/oracles/beta'] }
+      .each do |floor, (expected, note)|
+        status, row = run_with_floor('beta', FAIL_SCRIPT, floor)
+
+        assert_equal [expected, 'fail'], [status, row['verdict']]
+        assert_includes row['reason'], note
+      end
+  end
+
+  # Our defect, not the environment's: it fails the run even beside a suite that completed.
+  def test_a_suite_that_loads_upstreams_own_library_is_blocked_and_fails_the_run
+    Dir.mktmpdir do |root|
+      build_oracle(root, 'beta', sha: local_pin(root, 'beta'), run: PASS_SCRIPT)
+      script = "#{PASS_SCRIPT}\necho /src/lib/upstream.rb >> \"$ORACLE_LEAKS\"\n"
+      build_oracle(root, 'alpha', sha: local_pin(root, 'alpha'), run: script)
+      status, rows, = run_runner(root)
+      alpha = rows.find { |row| row['name'] == 'alpha' }
+
+      assert_equal [1, 'blocked'], [status, alpha['verdict']]
+      assert_includes alpha['reason'], 'upstream library file(s) instead of ours, first /src/lib/upstream.rb'
+    end
+  end
+
+  # A leak recorded by a run that never printed its totals.
+  def test_a_leak_without_totals_fails_the_run
+    Dir.mktmpdir do |root|
+      build_oracle(root, 'beta', sha: local_pin(root, 'beta'), run: PASS_SCRIPT)
+      script = "#!/bin/sh\necho /src/lib/upstream.rb >> \"$ORACLE_LEAKS\"\nexit 1\n"
+      build_oracle(root, 'alpha', sha: local_pin(root, 'alpha'), run: script)
+      status, rows, = run_runner(root)
+      alpha = rows.find { |row| row['name'] == 'alpha' }
+
+      assert_equal [1, 'blocked'], [status, alpha['verdict']]
+      assert_includes alpha['reason'], 'upstream library file(s) instead of ours'
+    end
+  end
+
+  # The floor counts the main suite's examples only; the webmock script marks the others.
+  def test_a_failed_auxiliary_suite_fails_the_run_at_the_floor
+    script = "#{FAIL_SCRIPT}echo 'ORACLE AUXILIARY FAILED bundle exec ruby -Itest test/test_webmock.rb'\nexit 1\n"
+    status, row = run_with_floor('beta', script, 1, beside: PASS_SCRIPT)
+
+    assert_equal [1, 'fail'], [status, row['verdict']]
+    assert_includes row['reason'], 'floor 1 held'
+    assert_includes row['reason'], 'auxiliary suite(s) failed: bundle exec ruby -Itest test/test_webmock.rb'
+  end
+
+  def test_a_failed_auxiliary_suite_fails_a_run_without_totals
+    script = "#!/bin/sh\necho 'ORACLE AUXILIARY FAILED test/test_webmock.rb'\nexit 1\n"
+    status, row = run_with_floor('beta', script, 1, beside: PASS_SCRIPT)
+
+    assert_equal [1, 'blocked'], [status, row['verdict']]
+    assert_includes row['reason'], 'auxiliary suite(s) failed: test/test_webmock.rb'
+  end
+
+  def test_a_run_killed_after_its_totals_fails_at_the_floor
+    status, row = run_with_floor('beta', "#{FAIL_SCRIPT}kill -9 $$\n", 1, beside: PASS_SCRIPT)
+
+    assert_equal [1, 'fail'], [status, row['verdict']]
+    assert_includes row['reason'], '2 failure(s), signal 9; floor 1 held; the run was killed by signal 9'
+  end
+
+  # Known failures are counted ones: a failed exit without any is something else.
+  def test_a_failed_exit_without_counted_failures_fails_the_run_at_the_floor
+    status, row = run_with_floor('beta', FAILED_WITH_TOTALS_SCRIPT, 3, beside: PASS_SCRIPT)
+
+    assert_equal [1, 'fail'], [status, row['verdict']]
+    assert_includes row['reason'], 'no counted failure explains the exit'
+  end
+
+  # Counted failures at the floor are the known ones, whatever the exit.
+  def test_counted_failures_at_the_floor_with_a_failed_exit_do_not_gate
+    status, row = run_with_floor('beta', "#{FAIL_SCRIPT}exit 1\n", 1)
+
+    assert_equal [0, 'fail'], [status, row['verdict']]
+  end
+
+  def test_missing_examples_are_a_regression_even_when_nothing_failed
+    status, row = run_with_floor('alpha', PASS_SCRIPT, 1_000)
+
+    assert_equal [1, 'pass'], [status, row['verdict']]
+    assert_includes row['reason'], 'regressed'
+  end
+
+  # `beside`: the script of another oracle, `alpha`, in the same run.
+  def run_with_floor(name, script, floor, beside: nil)
+    Dir.mktmpdir do |root|
+      build_oracle(root, 'alpha', sha: local_pin(root, 'alpha'), run: beside) if beside
+      build_oracle(root, name, sha: local_pin(root, name), run: script)
+      File.write(File.join(root, 'test/oracles', name, '.floor'), "#{floor}\n")
+      status, rows, = run_runner(root)
+      [status, rows.find { |row| row['name'] == name }]
+    end
   end
 
   def test_all_blocked_runs_return_two
@@ -770,7 +867,7 @@ class OracleResultsTest < OracleFixtureTest
     assert_equal 'minitest', lines.fetch('ORACLE_NAME')
     assert_equal File.expand_path(root), lines.fetch('FAST_RSPEC_ROOT')
     assert_equal File.join(root, 'test', 'oracles', 'minitest', 'Gemfile'), lines.fetch('BUNDLE_GEMFILE')
-    assert_equal '', lines.fetch('BUNDLE_PATH')
+    assert_equal File.expand_path('../../tmp/bundle/oracle-minitest/lib', root), lines.fetch('BUNDLE_PATH')
     assert_equal '', lines.fetch('BUNDLER_SETUP')
   end
 
@@ -822,21 +919,21 @@ class OracleResultsTest < OracleFixtureTest
   end
 
   def assert_row_shape(row, root)
-    assert_equal %w[name pin pass fail skip pct verdict reason upstream_exit], row.keys
+    assert_equal %w[name pin pass fail skip pct verdict reason upstream_exit floor gating], row.keys
     assert_equal expected_row(root), row
   end
 
   def expected_row(root)
     { 'name' => 'alpha', 'pin' => File.join(root, 'src', 'alpha'),
       'pass' => 3, 'fail' => 0, 'skip' => 0, 'pct' => 100, 'verdict' => 'pass',
-      'reason' => nil, 'upstream_exit' => 0 }
+      'reason' => nil, 'upstream_exit' => 0, 'floor' => nil, 'gating' => nil }
   end
 end
 
 # The oracle run scripts parse the upstream suite's totals line through
 # test/oracles/support/totals.rb: the unit suite pins that parsing so a wrong
 # regex cannot ship unnoticed and turn a failing suite into a skip.
-class OraclesTotalsTest < Bootstrap::Test
+class OraclesTotalsTest < Minitest::Test
   def test_rspec_totals_line_counts
     result = totals('12 examples, 0 failures')
 
@@ -942,7 +1039,8 @@ class OracleLauncherExitTest < OracleFixtureTest
   def launcher_status(root, name, suite_exit:, totals_exit:)
     bin = launcher_bin(root, suite_exit, totals_exit)
     src = File.join(root, 'src', name)
-    FileUtils.mkdir_p(src)
+    # faker's launcher copies these two out of the checkout.
+    FileUtils.mkdir_p([src, File.join(root, 'src/test'), File.join(root, 'src/tasks')])
     launcher = File.join(real_root, 'oracles', name, 'run')
     Dir.chdir(src) do
       _out, _err, status = Open3.capture3(launcher_env(root, bin, name), 'bash', launcher)
@@ -980,7 +1078,7 @@ class OracleLauncherExitTest < OracleFixtureTest
   end
 end
 
-class OraclesTotalsCLITest < Bootstrap::Test
+class OraclesTotalsCLITest < Minitest::Test
   def test_the_command_line_prints_the_result_line
     Dir.mktmpdir do |root|
       out = StringIO.new

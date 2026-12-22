@@ -1,0 +1,83 @@
+# frozen_string_literal: true
+
+require 'open3'
+require 'rbconfig'
+
+class WebMockCompatTest < Minitest::Test
+  LIB = File.expand_path('../../../lib', __dir__)
+  PATHS = Dir.glob('webmock{.rb,/**/*.rb}', base: "#{LIB}/compat").map { |path| path.delete_suffix('.rb') }.freeze
+  # These need their test framework, or define things at the top level of a cucumber run.
+  FRAMEWORKS = %w[webmock/cucumber webmock/minitest webmock/rspec webmock/test_unit].freeze
+
+  def test_every_path_is_ours_and_no_upstream_file_loads
+    out = ruby(<<~RUBY)
+      #{(PATHS - FRAMEWORKS).inspect}.each { |path| require path }
+      puts $LOADED_FEATURES.grep(%r{gems/(webmock|addressable|crack|hashdiff)-|oracles/webmock/lib})
+    RUBY
+
+    assert_equal '', out
+  end
+
+  def test_minitest_integration_resets_after_each_test
+    out = ruby(<<~RUBY)
+      require 'webmock/minitest'
+      class T < Minitest::Test
+        def self.test_order = :alpha
+        def test_a = stub_request(:get, 'example.com') && assert_equal('', Net::HTTP.get(URI('http://example.com')))
+        def test_b
+          assert_raises(WebMock::NetConnectNotAllowedError) { Net::HTTP.get(URI('http://example.com')) }
+          error = assert_raises(Minitest::Assertion) { assert_requested(:get, 'other.com') }
+          assert_includes error.message, 'was expected to execute 1 time but it executed 0 times'
+        end
+      end
+      puts Minitest.run(['--seed', '1']) ? 'green' : 'red'
+      $stdout.flush
+      exit!(true)
+    RUBY
+
+    assert_equal 'green', out.lines.last.chomp
+  end
+
+  # The clients' own code never runs: a file with the client's name stands in for it.
+  def test_a_client_loaded_after_webmock_is_intercepted
+    out = ruby(<<~RUBY)
+      require 'webmock'
+      WebMock.enable!
+      Dir.mktmpdir do |dir|
+        File.write("\#{dir}/patron.rb", 'module Patron; class Session; def handle_request(r) = :real; end; end')
+        $LOAD_PATH.unshift(dir)
+        puts WebMock::HttpLibAdapterRegistry.instance.http_lib_adapters.key?(:patron)
+        require 'patron'
+        puts Patron::Session
+        WebMock.disable!
+        puts Patron::Session
+      end
+    RUBY
+
+    assert_equal "false\nWebMock::HttpLibAdapters::PatronAdapter::WebMockPatronSession\nPatron::Session\n", out
+  end
+
+  def test_a_client_loaded_late_keeps_its_exception_to_disable
+    out = ruby(<<~RUBY)
+      require 'webmock'
+      WebMock.disable!(except: [:patron])
+      Dir.mktmpdir do |dir|
+        File.write("\#{dir}/patron.rb", 'module Patron; class Session; def handle_request(r) = :real; end; end')
+        $LOAD_PATH.unshift(dir)
+        require 'patron.rb'
+        puts Patron::Session
+      end
+    RUBY
+
+    assert_equal "WebMock::HttpLibAdapters::PatronAdapter::WebMockPatronSession\n", out
+  end
+
+  private
+
+  def ruby(code)
+    out, status = Open3.capture2e(RbConfig.ruby, '-W0', "-I#{LIB}/compat", "-I#{LIB}", '-rtmpdir', '-e', code)
+
+    assert_predicate status, :success?, out
+    out
+  end
+end

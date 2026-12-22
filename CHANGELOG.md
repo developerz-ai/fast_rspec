@@ -4,12 +4,16 @@
 
 ### Added
 
-- Parallel runner (`FastRspec::Runner`): fork pool on CRuby, real threads on JRuby/TruffleRuby, longest-first scheduling from a runtime log, one retry for a crashed worker's unit, graceful Ctrl-C. The frontends that use it land next.
-- `FAST_RSPEC_DISABLE=vcr,capybara` turns batteries off from the environment.
+- Our own RSpec (core, expectations, mocks, rails) and Minitest (5 and 6), with upstream's commands, require paths, generators and output, on every core.
+- Batteries: webmock, vcr, faker, factory_bot (+ rails), database_cleaner and simplecov, loaded when first mentioned and configured only where the project has not.
+- Rails: `parallelize` on our workers, a database per worker for PostgreSQL, MySQL and SQLite, a Redis database per worker; shoulda, Capybara and Devise set up.
+- Parallel runner: fork pool on CRuby, real threads on JRuby and TruffleRuby, longest-first scheduling from a runtime log, one retry for a crashed worker's file, graceful Ctrl-C.
+- Commands `fast_rspec`, `rspec` and `minitest`. `FAST_RSPEC_DISABLE`, `FAST_RSPEC_DEBUG`.
 
 ### Changed
 
-- `bin/changed` maps changed paths to checks for both CI and `bin/check`, which now runs its stages side by side.
+- `bin/changed` maps changed paths to checks for both CI and `bin/check`, which runs its stages side by side. CI runs the oracles and integration suites of what changed.
+- The repository's own tests run on fast_rspec.
 
 ## [0.1.0] - 2026-11-12
 

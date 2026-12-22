@@ -1,0 +1,227 @@
+# frozen_string_literal: true
+
+module RSpec
+  module Core
+    # Loads the spec files, runs them and turns the outcome into an exit code.
+    class Runner
+      INTERRUPT_MESSAGE = "\nRSpec is shutting down and will print the summary report... " \
+                          'Interrupt again to force quit ' \
+                          '(warning: at_exit hooks will be skipped if you force quit).'
+
+      # @private
+      attr_reader :options, :configuration, :world
+
+      # @private
+      attr_writer :parallel
+
+      class << self
+        # Runs the specs when the process ends, for `ruby some_spec.rb`.
+        def autorun
+          if autorun_disabled?
+            return RSpec.deprecate('Requiring `rspec/autorun` when running RSpec via the `rspec` command')
+          end
+          return if installed_at_exit? || running_in_drb?
+
+          at_exit { perform_at_exit }
+          @installed_at_exit = true
+        end
+
+        # @private
+        def perform_at_exit
+          # Do not run specs after the script itself failed.
+          return unless $!.nil? || $!.is_a?(SystemExit) # rubocop:disable Style/SpecialGlobalVars -- English is not worth loading for this
+
+          invoke
+        end
+
+        # Runs the suite given by ARGV and exits with its status.
+        def invoke
+          disable_autorun!
+          @parallel = !installed_at_exit?
+          status = run(ARGV, $stderr, $stdout).to_i
+          exit(status) if status != 0
+        ensure
+          @parallel = false
+        end
+
+        # Runs the suite in this process and returns the exit status, 0 when everything passed.
+        def run(args, err = $stderr, out = $stdout)
+          parallel = take_parallel_permission
+          trap_interrupt
+          options = ConfigurationOptions.new(args)
+          return options.options[:runner].call(options, err, out) if options.options[:runner]
+
+          runner = new(options)
+          runner.parallel = true if parallel
+          runner.run(err, out)
+        end
+
+        def disable_autorun!
+          @autorun_disabled = true
+        end
+
+        # @private
+        # Workers are for the command only, once: whoever calls `run` from code may have set up
+        # streams, a world or state of their own that has to stay in this process.
+        def take_parallel_permission
+          @parallel.tap { @parallel = false }
+        end
+
+        # @private
+        def autorun_disabled? = @autorun_disabled ||= false
+
+        # @private
+        def installed_at_exit? = @installed_at_exit ||= false
+
+        # @private
+        # Whether this process is a DRb server (such as Spork) running specs for others.
+        def running_in_drb?
+          return false unless defined?(DRb) && (server = current_drb_server)&.alive?
+
+          require 'socket'
+          require 'uri'
+          own_address = IPSocket.getaddress(Socket.gethostname)
+          ['127.0.0.1', 'localhost', own_address].include?(URI(server.uri).host)
+        rescue SocketError
+          false
+        end
+
+        # @private
+        def trap_interrupt
+          trap('INT') { handle_interrupt }
+        end
+
+        # @private
+        def handle_interrupt
+          return exit!(1) if RSpec.world.wants_to_quit
+
+          RSpec.world.wants_to_quit = true
+          $stderr.puts(INTERRUPT_MESSAGE) # rubocop:disable Style/StderrPuts -- `warn` is silent under -W0
+        end
+
+        private
+
+        def current_drb_server
+          DRb.current_server
+        rescue DRb::DRbServerNotFound
+          nil
+        end
+      end
+
+      def initialize(options, configuration = RSpec.configuration, world = RSpec.world)
+        @options = options
+        @configuration = configuration
+        @world = world
+        @parallel = false
+      end
+
+      def run(err, out)
+        setup(err, out)
+        return @configuration.reporter.exit_early(exit_code) if RSpec.world.wants_to_quit
+
+        status = run_specs(@world.ordered_example_groups)
+        persist_example_statuses
+        status
+      end
+
+      # Applies the options and loads the spec files.
+      def setup(err, out)
+        FastRspec::Batteries.prepare(:rspec) if @parallel
+        configure(err, out)
+        return if RSpec.world.wants_to_quit
+
+        @configuration.load_spec_files
+        FastRspec::Batteries.install!(seed: @configuration.seed) if @parallel
+      ensure
+        @world.announce_filters
+      end
+
+      # Runs the given groups and returns the exit status.
+      def run_specs(example_groups)
+        examples_count = @world.example_count(example_groups)
+        passed = @configuration.reporter.report(examples_count) do |reporter|
+          if examples_count.zero? && @configuration.fail_if_no_examples
+            return @configuration.with_suite_hooks { @configuration.failure_exit_code }
+          end
+
+          run_groups(example_groups, reporter)
+        end
+        print_reproduction_command if parallel?
+
+        exit_code(passed)
+      end
+
+      # @private
+      def configure(err, out)
+        @configuration.error_stream = err
+        # A stream set by a file loaded before must not be replaced.
+        @configuration.output_stream = out if @configuration.output_stream == $stdout
+        @options.configure(@configuration)
+      end
+
+      # @private
+      def exit_code(examples_passed = false) # rubocop:disable Style/OptionalBooleanParameter -- public signature
+        return @configuration.error_exit_code || @configuration.failure_exit_code if @world.non_example_failure
+
+        examples_passed ? 0 : @configuration.failure_exit_code
+      end
+
+      private
+
+      def run_groups(example_groups, reporter)
+        if parallel?
+          passed = Parallel.run(example_groups, @configuration, reporter)
+          return passed unless passed.nil?
+        end
+
+        @configuration.with_suite_hooks do
+          next Parallel.run_serially(example_groups, reporter) if parallel?
+
+          example_groups.map { |group| group.run(reporter) }.all?
+        end
+      end
+
+      # A bisect depends on everything running here, in order.
+      def parallel?
+        return false if !@parallel || @configuration.dry_run?
+        return false if @configuration.formatters.any?(Formatters::BaseBisectFormatter)
+
+        return false unless workers_wanted?(FastRspec.configuration)
+
+        require 'fast_rspec/rspec/core/parallel'
+        true
+      end
+
+      # parallel_tests has already started a process per core, unless told otherwise.
+      def workers_wanted?(settings)
+        settings.workers > 1 && (settings.workers_forced? || !ENV.key?('PARALLEL_TEST_GROUPS'))
+      end
+
+      # Only between lines meant for people, never in the output of, say, the JSON formatter.
+      def print_reproduction_command
+        command = Parallel.take_reproduction_command
+        output = @configuration.output_stream
+        writers = @configuration.formatters.grep(Formatters::BaseFormatter).select do |formatter|
+          stream = formatter.output
+          stream = stream.output if stream.is_a?(OutputWrapper)
+          stream.equal?(output)
+        end
+        return if command.nil? || writers.empty? || !writers.all?(Formatters::BaseTextFormatter)
+
+        output.puts "Ran in parallel. The worker with the first failure alone: #{command}"
+      end
+
+      def persist_example_statuses
+        path = @configuration.example_status_persistence_file_path
+        return if path.nil? || @configuration.dry_run
+
+        ExampleStatusPersister.persist(@world.all_examples, path)
+      rescue SystemCallError => e
+        RSpec.warning "Could not write example statuses to #{path} (configured as " \
+                      '`config.example_status_persistence_file_path`) due to a system error: ' \
+                      "#{e.inspect}. Please check that the config option is set to an accessible, " \
+                      'valid file path', call_site: nil
+      end
+    end
+  end
+end

@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# The inner loop: bin/test [files, or file:line] [-n NAME] [--seed N]
+# Paths are relative to apps/fast-rspec; without any, the whole unit suite runs.
+set -euo pipefail
+. "$(dirname "$0")/support/env.sh"
+# Bash 3.2 (macOS) has no mapfile. An option's value (`-n .`) is not a path.
+explicit=false value=false
+for arg in "$@"; do
+  if $value; then value=false; continue; fi
+  case "$arg" in
+    -n | --name | -e | --exclude | -s | --seed) value=true ;;
+    -*) ;;
+    *) [ -e "${arg%%:*}" ] && explicit=true ;;
+  esac
+done
+if ! $explicit; then
+  while IFS= read -r file; do set -- "$@" "$file"; done < <(find test/unit -name '*_test.rb' | sort)
+fi
+exec bundle exec ruby exe/minitest "$@"

@@ -1,0 +1,3 @@
+# frozen_string_literal: true
+
+require 'fast_rspec/rspec/matchers/built_in/raise_error'

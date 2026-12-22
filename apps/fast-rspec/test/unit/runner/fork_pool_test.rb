@@ -4,7 +4,7 @@ require 'pty' if Process.respond_to?(:fork)
 require_relative 'support/pools'
 
 # What only separate processes can do: die, lose a result, or be started again.
-class ForkPoolTest < Bootstrap::Test
+class ForkPoolTest < Minitest::Test
   include PoolFixtures
 
   class Unloadable
@@ -144,6 +144,39 @@ class ForkPoolTest < Bootstrap::Test
 
       assert_includes driver.crashes.fetch(2), 'could not be read'
       assert_equal [1, 3], driver.results.keys.sort
+    end
+  end
+
+  # As in a serial run: what a test left for the end happens, once, in the process it ran in.
+  def test_exit_handlers_of_tests_run_and_the_parents_do_not
+    skip unless FORK
+
+    Dir.mktmpdir do |dir|
+      note = ->(name) { File.write(File.join(dir, name), '') }
+      parent = Process.pid
+      at_exit { note.call('parents') if Process.pid != parent && Dir.exist?(dir) }
+      left = fork_run([1, 2]) { |n| at_exit { note.call("unit#{n}") } && Tempfile.new('left').path }
+
+      assert_equal %w[unit1 unit2], Dir.children(dir).sort
+      assert_empty(left.results.values.select { |path| File.exist?(path) })
+    end
+  end
+
+  # The driver captures what units print; it no longer collects by the time the process exits.
+  def test_what_exit_handlers_print_reaches_the_workers_own_output
+    skip unless FORK
+
+    Tempfile.create('out') do |out|
+      pid = fork do
+        $stdout.reopen(out.path, 'a')
+        driver = Driver.new([1]) { at_exit { print 'at exit' } }
+        driver.define_singleton_method(:boot) { |id| super(id).tap { $stdout.reopen(File::NULL) } }
+        run_pool(FastRspec::Runner::ForkPool.new(1), driver)
+        exit!(0)
+      end
+      Process.wait(pid)
+
+      assert_equal 'at exit', File.read(out.path)
     end
   end
 

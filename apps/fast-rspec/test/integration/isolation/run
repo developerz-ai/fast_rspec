@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Integration tests of worker isolation and the database_cleaner adapters, in a bundle of their
+# own. See helper.rb for the servers they need and the variables that name them.
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+export BUNDLE_PATH="$PWD/../../tmp/bundle/lib" # see bin/support/env.sh
+export BUNDLE_GEMFILE="$PWD/test/integration/isolation/Gemfile"
+bundle check >/dev/null || bundle install
+[ $# -gt 0 ] || set -- test/integration/isolation/*_test.rb
+# Serial: the scenarios start worker pools themselves, which must not happen inside a worker.
+exec env FAST_RSPEC_WORKERS=1 bundle exec ruby exe/minitest "$@"

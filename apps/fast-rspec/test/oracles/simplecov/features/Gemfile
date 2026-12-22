@@ -1,0 +1,19 @@
+# frozen_string_literal: true
+
+source 'https://rubygems.org'
+
+gem 'fast_rspec', path: File.expand_path('../../../..', __dir__)
+
+# What upstream's features drive the report with.
+gem 'aruba', '~> 2.0' # 3 works in a random directory; upstream's env.rb names the old one
+gem 'capybara'
+gem 'cucumber', '< 12' # 12 dropped the --strict in the profiles of upstream's projects
+gem 'cuprite'
+gem 'rackup'
+gem 'webrick'
+
+# What the projects under test run.
+gem 'minitest', '~> 5.0' # 6 no longer finds plugins by itself
+gem 'rake'
+gem 'rspec'
+gem 'test-unit'

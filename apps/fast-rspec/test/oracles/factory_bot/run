@@ -7,14 +7,20 @@
 # printed as `ORACLE RESULT pass=<n> fail=<n> skip=<n>`; exiting without that
 # line makes the runner classify the run as a skip whose reason is this output.
 set -euo pipefail
-cd "$ORACLE_SRC"
+
+# rspec puts ./lib at the front of the load path, which from the checkout would be
+# upstream's own implementation. Running from a directory that has everything but
+# lib/ leaves fast_rspec's shims as the only factory_bot there is.
+workspace="$(mktemp -d)"
+trap 'rm -rf "$workspace"' EXIT
+tar -C "$ORACLE_SRC" --exclude=./lib --exclude=./.git --exclude=./tmp --exclude=./coverage -cf - . | tar -C "$workspace" -xf -
+cd "$workspace"
 
 # The suite output is streamed into a log file while it runs: a suite the
 # runner kills on timeout leaves its partial output behind, so the skip reason
 # can say where the suite hung.
 suite_status=0
-log="$(mktemp)"
-trap 'rm -f "$log"' EXIT
+log="$workspace/oracle.log"
 bundle exec rspec 2>&1 | tee "$log" || suite_status=$?
 
 # The totals line decides the counts. One shared helper owns the parsing

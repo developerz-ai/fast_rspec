@@ -2,7 +2,9 @@
 
 source 'https://rubygems.org'
 
-gem 'fast_rspec', path: File.expand_path('../../..', __dir__)
+# The simplecov gem and what it depends on (docile, simplecov-html, simplecov_json_formatter)
+# are absent on purpose: fast_rspec replaces all four. It comes in through the load path, as its
+# `rspec` command would clash with the one that runs this suite.
 gem 'rake'
 gem 'rspec'
-gem 'simplecov', path: ENV.fetch('ORACLE_SRC')
+gem 'test-unit' # run by the exit code specs

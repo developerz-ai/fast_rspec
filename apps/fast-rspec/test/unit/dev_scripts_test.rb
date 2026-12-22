@@ -5,7 +5,7 @@ require 'fileutils'
 require 'open3'
 require 'tmpdir'
 
-class DevScriptFixtureTest < Bootstrap::Test
+class DevScriptFixtureTest < Minitest::Test
   private
 
   def executable(name)
@@ -76,7 +76,7 @@ class DevScriptFixtureTest < Bootstrap::Test
       'SCRIPT_LOG' => File.join(@root, 'commands.log'),
       'APP_DIR' => File.join(@root, 'apps/fast-rspec'),
       'TEST_ENGINE' => 'ruby', 'FAIL_COMMAND' => '',
-      'BASH_ENV' => nil, 'ENV' => nil
+      'BASH_ENV' => nil, 'ENV' => nil, 'RBENV_VERSION' => nil, 'BUNDLE_PATH' => nil, 'CI' => '1'
     }
   end
 
@@ -94,7 +94,7 @@ class DevScriptFixtureTest < Bootstrap::Test
       @environment, File.join(@environment.fetch('PATH'), 'bash'),
       File.join(@root, 'bin', name), *, chdir: @root
     )
-    raise Bootstrap::Failure, output unless status.exited?
+    raise Minitest::Assertion, output unless status.exited?
 
     [status.exitstatus, command_log]
   end
@@ -109,6 +109,23 @@ class SetupScriptTest < DevScriptFixtureTest
   def test_absent_mise_uses_system_ruby
     with_fixture do
       assert_equal [0, ['system bundle install', 'system ruby', 'system bundle exec rake compile']], run_script('setup')
+    end
+  end
+
+  # The checkout's `rspec` and `minitest` commands must not end up among the machine's gems.
+  def test_a_developers_machine_gets_a_bundle_inside_the_repository
+    with_fixture do
+      @environment['CI'] = nil
+
+      assert_includes run_script('setup').last, "system bundle config set --local path #{@root}/tmp/bundle/lib"
+    end
+  end
+
+  def test_a_ruby_from_rbenv_is_enough
+    with_fixture(mise: true) do
+      @environment['RBENV_VERSION'] = '4.0.10'
+
+      assert_equal 'system bundle install', run_script('setup').last.first
     end
   end
 
@@ -175,56 +192,5 @@ end
 class RakeScriptTest < DevScriptFixtureTest
   def test_rake_delegates_from_the_app_dir
     with_fixture { assert_equal [0, ['system bundle exec rake test:oracles']], run_script('rake', 'test:oracles') }
-  end
-end
-
-class GemSmokeScriptTest < DevScriptFixtureTest
-  def bundler_environment_guard
-    <<~BASH
-      [ -z "${RUBYOPT+x}" ] || exit 98
-      for variable in "${!BUNDLE_@}"; do exit 98; done
-    BASH
-  end
-
-  def bundler_guarded_stub(directory, name, body)
-    stub(directory, name, "#{bundler_environment_guard}#{body}")
-  end
-
-  def gem_smoke_stubs(directory)
-    stub(directory, 'ls', %q(while [ "${1#-}" != "$1" ]; do shift; done; printf '%s\n' "$@"))
-    stub(directory, 'head', %q(IFS= read -r first; printf '%s\n' "$first"))
-    stub(directory, 'mktemp', 'echo "$PWD/.smoke-home"')
-    stub(directory, 'rm', 'exit 0')
-    bundler_guarded_stub(directory, 'gem', 'echo "system gem $*" >> "$SCRIPT_LOG"')
-    bundler_guarded_stub(directory, 'ruby', %q(echo "system ruby" >> "$SCRIPT_LOG"; printf '%s' "$TEST_ENGINE"))
-  end
-
-  def fake_built_gem
-    FileUtils.mkdir_p("#{app_dir}/pkg")
-    File.write("#{app_dir}/pkg/fast_rspec-0.0.1.gem", 'stub gem archive')
-  end
-
-  def app_dir
-    @environment.fetch('APP_DIR')
-  end
-
-  def bundler_environment
-    { 'RUBYOPT' => '-rbundler/setup', 'BUNDLE_GEMFILE' => '/tmp/Gemfile',
-      'BUNDLE_WITHOUT' => 'development' }
-  end
-
-  def expected_gem_smoke_commands
-    [0, ['system gem env gempath', 'system gem install --no-document pkg/fast_rspec-0.0.1.gem',
-         'system ruby']]
-  end
-
-  def test_gem_smoke_installs_the_built_gem_from_the_app_dir
-    with_fixture do
-      @environment.merge!(bundler_environment)
-      fake_built_gem
-      gem_smoke_stubs(@environment.fetch('PATH'))
-
-      assert_equal expected_gem_smoke_commands, run_script('gem-smoke')
-    end
   end
 end

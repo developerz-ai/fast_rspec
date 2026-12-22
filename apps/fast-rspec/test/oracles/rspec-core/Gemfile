@@ -2,13 +2,21 @@
 
 source 'https://rubygems.org'
 
-gem 'aruba'
+# The suite's own dependencies, as in the monorepo's Gemfile (logger and ostruct are no
+# longer default gems on Ruby 4.0).
+gem 'aruba', '>= 1.1.0', '< 3.0.0'
+gem 'coderay'
+gem 'cucumber', '>= 1.3'
+gem 'drb'
 gem 'fast_rspec', path: File.expand_path('../../..', __dir__)
+gem 'flexmock'
+gem 'logger'
+gem 'minitest'
+gem 'mocha'
+gem 'ostruct'
 gem 'rake'
-# rspec releases from its monorepo (github.com/rspec/rspec), where every
-# component lives in its own directory: ORACLE_SRC is that checkout, pinned to
-# the commit in .sha.
-gem 'rspec-core', path: File.join(ENV.fetch('ORACLE_SRC'), 'rspec-core')
-gem 'rspec-expectations', path: File.join(ENV.fetch('ORACLE_SRC'), 'rspec-expectations')
-gem 'rspec-mocks', path: File.join(ENV.fetch('ORACLE_SRC'), 'rspec-mocks')
-gem 'rspec-support', path: File.join(ENV.fetch('ORACLE_SRC'), 'rspec-support')
+gem 'rr'
+gem 'test-unit'
+gem 'thread_order'
+# rspec itself is absent on purpose: its lib/ must never be in the bundle here, or a
+# require path we lack would quietly test upstream's code.

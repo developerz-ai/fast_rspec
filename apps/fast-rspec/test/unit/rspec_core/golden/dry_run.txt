@@ -1,0 +1,81 @@
+
+A
+  passes
+  fails
+  example at ./spec/mixed_spec.rb:13
+  aggregates
+  deprecates
+  shares 2
+  is anonymous
+  has a cause
+
+B
+  sees the ivar
+  is not written yet (PENDING: Not yet implemented)
+  is expected to fail (PENDING: No reason given)
+  is fixed (PENDING: No reason given)
+  skips
+  nested
+    behaves like shared
+      shares 1
+    behaves like shared
+      shares 3
+
+Broken before
+  is x
+  is y
+
+Broken after
+  is z
+
+Large
+  group 0
+    example 0
+    example 1
+    example 2
+  group 1
+    example 0
+    example 1
+    example 2
+  group 2
+    example 0
+    example 1
+    example 2
+  group 3
+    example 0
+    example 1
+    example 2
+  group 4
+    example 0
+    example 1
+    example 2
+  group 5
+    example 0
+    example 1
+    example 2
+  group 6
+    example 0
+    example 1
+    example 2
+  group 7
+    example 0
+    example 1
+    example 2
+
+Pending: (Failures listed here are expected and do not affect your suite's status)
+
+  1) B is not written yet
+     # Not yet implemented
+     # ./spec/mixed_spec.rb:36
+
+  2) B is expected to fail
+     # No reason given
+     # ./spec/mixed_spec.rb:37
+
+  3) B is fixed
+     # No reason given
+     # ./spec/mixed_spec.rb:38
+
+Finished in T (files took T to load)
+42 examples, 0 failures, 3 pending
+

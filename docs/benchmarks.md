@@ -15,15 +15,42 @@ Ruby 3.4.7 (+PRISM, YJIT off), x86_64-linux. `require` measured in a fresh proce
 | factory_bot 6.6 | ~3.0k | 213 ms | 82k | — |
 | vcr 6.4 | ~4.9k | 145 ms | 65k | — |
 
-## fast_rspec
-Measured 2026-11-01 with `bench/run.rb`: median of 15 fresh `ruby -I lib` processes, serial. `ruby 3.4.11 (2026-09-23 revision 592f1ffdb3) +PRISM [x86_64-linux]`, YJIT off, 8 cores, native C extension (`FastRspec::Render.native?` = true).
+## fast_rspec against upstream
 
-| Metric | Result | Target |
-|---|---|---|
-| `require "fast_rspec"` | 1.03 ms | < 20 ms |
-| Allocations during `require` | 86 | < 5k |
-| 10,000 empty blocks, serial (harness floor, no engine) | 0.0035 s | < 0.5 s (10k trivial examples) |
+`bin/rake bench` (`apps/fast-rspec/bench/run.rb`) writes the same generated suites for both and runs
+them with upstream's gems and with this checkout. CPU is the whole process tree's.
 
-No example engine exists yet (`lib/fast_rspec/engine/` is empty), so the 10k row is the cost of calling 10,000 empty `proc {}` serially, not an example-run number. The `require` row covers only the scaffold (`Configuration`, `Detect`, `Render` are autoloaded). Neither row is comparable with the upstream baselines above until the engine lands. The targets (`require` < 20 ms / < 5k allocs; 10k trivial examples serial < 0.5 s) are targets, not claims.
+2026-12-21, one run per cell on a machine that was busy with other work, so treat differences
+under ~20% as noise. `ruby 4.0.10 +PRISM`, YJIT off, 8 cores, rspec-core 3.13.7, minitest 6.1.0.
+To be repeated on an idle machine before any claim leans on it.
 
-Reproduce: `cd apps/fast-rspec && bundle exec rake bench` (`BENCH_RUNS=N` changes the sample count).
+| Suite | Stack | Wall | CPU | Peak memory |
+|---|---|---|---|---|
+| RSpec: 10,000 trivial examples, 1 file | upstream | 3.31 s | 3.30 s | 82 MB |
+| | fast_rspec, 1 worker | 1.22 s | 1.22 s | 59 MB |
+| | fast_rspec | 1.09 s | 1.08 s | 60 MB |
+| RSpec: 10,000 trivial examples, 100 files | upstream | 3.79 s | 3.78 s | 75 MB |
+| | fast_rspec, 1 worker | 1.33 s | 1.33 s | 40 MB |
+| | fast_rspec | 1.53 s | 2.76 s | 42 MB |
+| RSpec: 64 files, 20 examples of 10 ms CPU | upstream | 15.04 s | 15.02 s | 33 MB |
+| | fast_rspec, 1 worker | 14.91 s | 14.87 s | 24 MB |
+| | fast_rspec | 3.53 s | 17.82 s | 26 MB |
+| Minitest: 10,000 trivial examples, 1 file | upstream | 0.66 s | 0.67 s | 41 MB |
+| | fast_rspec, 1 worker | 0.70 s | 0.49 s | 40 MB |
+| | fast_rspec | 0.58 s | 1.09 s | 40 MB |
+| Minitest: 10,000 trivial examples, 100 files | upstream | 0.91 s | 0.90 s | 32 MB |
+| | fast_rspec, 1 worker | 0.47 s | 0.46 s | 29 MB |
+| | fast_rspec | 0.51 s | 0.50 s | 30 MB |
+| Minitest: 64 files, 20 examples of 10 ms CPU | upstream | 14.14 s | 14.04 s | 23 MB |
+| | fast_rspec, 1 worker | 13.73 s | 13.71 s | 20 MB |
+| | fast_rspec | 3.38 s | 16.19 s | 21 MB |
+
+Where the work is in the tests, 8 workers took about a quarter of the time (CPU-bound rows:
+4.0–4.2×, on a machine busy with other work). Where there is almost none, the gain comes from a leaner framework, and starting workers can cost more
+than it saves (RSpec, 100 trivial files).
+
+Real suites, same day and machine: the demo apps on both stacks (`demo/*/bin/stacks`): Rails
+RSpec 20.2 s → 9.8 s, Rails Minitest 13.7 s → 8.8 s; this repository's own unit suite 222 s on
+its old serial harness → about 50 s on fast_rspec.
+
+Reproduce: `cd apps/fast-rspec && bundle exec rake bench` (`BENCH_RUNS=N` samples per cell).

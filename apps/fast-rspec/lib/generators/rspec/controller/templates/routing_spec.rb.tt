@@ -1,0 +1,14 @@
+require 'rails_helper'
+
+<% module_namespacing do -%>
+RSpec.describe '<%= class_name %>Controller', <%= type_metatag(:routing) %> do
+  describe 'routing' do
+<% actions.each_with_index do |action, index| -%>
+<%= "\n" if index.positive? -%>
+    it 'routes to #<%= action %>' do
+      expect(get: "/<%= file_path %>/<%= action %>").to route_to("<%= file_path %>#<%= action %>")
+    end
+<% end -%>
+  end
+end
+<% end -%>

@@ -80,7 +80,7 @@ module PoolFixtures
 
   def assert_raised(error)
     yield
-    raise Bootstrap::Failure, "expected #{error}"
+    raise Minitest::Assertion, "expected #{error}"
   rescue error => e
     e
   end

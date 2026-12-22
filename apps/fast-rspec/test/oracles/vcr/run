@@ -1,21 +1,44 @@
 #!/usr/bin/env bash
 # Oracle suite runner for vcr: runs the upstream spec suite against fast_rspec's
 # compat shims. The runner injects ORACLE_SRC, FAST_RSPEC_ROOT, ORACLE_NAME,
-# BUNDLE_GEMFILE (this oracle's overlay Gemfile) and RUBYOPT=-rcompat_shadow;
-# run scripts never touch RUBYOPT or the bundle themselves.
+# BUNDLE_GEMFILE (this oracle's overlay Gemfile) and RUBYOPT=-rcompat_shadow.
 # Once the suite completes, the counts parsed from rspec's totals line are
 # printed as `ORACLE RESULT pass=<n> fail=<n> skip=<n>`; exiting without that
 # line makes the runner classify the run as a skip whose reason is this output.
 set -euo pipefail
-cd "$ORACLE_SRC"
+
+# The suite puts its checkout's own lib/ first on the load path (rspec's default, and
+# spec_helper), which would silently test upstream's code. So it runs in a copy whose lib/ holds
+# our compat paths instead.
+workspace="$(mktemp -d)"
+trap 'rm -rf "$workspace"' EXIT
+tar -C "$ORACLE_SRC" --exclude=./lib --exclude=./tmp -cf - . | tar -C "$workspace" -xf -
+mkdir -p "$workspace/lib"
+compat="$FAST_RSPEC_ROOT/lib/compat"
+for path in vcr vcr.rb webmock webmock.rb; do
+  ln -s "$compat/$path" "$workspace/lib/$path"
+done
+
+# Our own RSpec runs the examples, unless ORACLE_RSPEC=upstream asks for the installed one, which
+# tells a battery's defect from a runner's. That mode is without compat_shadow and its leak guard,
+# but neither the workspace nor the bundle has upstream's library.
+shims="-I$workspace/lib -I$FAST_RSPEC_ROOT/lib"
+if [[ "${ORACLE_RSPEC:-fast_rspec}" == upstream ]]; then
+  export RUBYOPT="$shims"
+else
+  export RUBYOPT="$shims $RUBYOPT"
+fi
+# Serial, as upstream runs it: every example uses the same cassette directory.
+export FAST_RSPEC_WORKERS=1
+echo "runner: ${ORACLE_RSPEC:-fast_rspec} rspec"
+cd "$workspace"
 
 # The suite output is streamed into a log file while it runs: a suite the
 # runner kills on timeout leaves its partial output behind, so the skip reason
 # can say where the suite hung.
 suite_status=0
-log="$(mktemp)"
-trap 'rm -f "$log"' EXIT
-bundle exec rspec 2>&1 | tee "$log" || suite_status=$?
+log="$workspace/oracle.log"
+bundle exec rspec "$@" 2>&1 | tee "$log" || suite_status=$?
 
 # The totals line decides the counts. One shared helper owns the parsing
 # (test/oracles/support/totals.rb) so the unit suite can pin it: rspec's

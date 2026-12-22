@@ -1,6 +1,12 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-require 'fast_rspec'
+# Unlike a gem's executable this can also be run straight from a checkout.
+lib = File.expand_path('../lib', __dir__)
+$LOAD_PATH.unshift(File.join(lib, 'compat'), lib) unless $LOAD_PATH.include?(File.join(lib, 'compat'))
 
-abort "fast_rspec #{FastRspec::VERSION}: runner not implemented yet — see docs/idea/03-runner.md"
+# Ahead of an rspec-core that another gem brought into the bundle.
+require 'fast_rspec/base'
+FastRspec.shadow_upstream!
+require 'rspec/core'
+RSpec::Core::Runner.invoke

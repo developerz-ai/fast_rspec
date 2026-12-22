@@ -1,0 +1,100 @@
+# frozen_string_literal: true
+
+require_relative 'support'
+
+# Tests on several workers recording one cassette. Separate Cassette objects see only the file,
+# as separate processes would.
+class VCRConcurrencyTest < Minitest::Test
+  include VCRTestSupport
+
+  def test_once_keeps_the_first_recording
+    with_vcr do |dir|
+      first, second = Array.new(2) { cassette(:once) }
+      eject_with(first, 'http://a.com/first')
+      eject_with(second, 'http://a.com/second')
+
+      assert_equal ['http://a.com/first'], recorded_uris(dir, 'x')
+    end
+  end
+
+  def test_new_episodes_from_all_of_them_are_kept
+    with_vcr do |dir|
+      urls = Array.new(8) { |n| "http://a.com/#{n}" }
+      cassettes = urls.map { cassette(:new_episodes) }
+      cassettes.zip(urls).map { |one, url| Thread.new { eject_with(one, url) } }.each(&:join)
+
+      assert_equal urls, recorded_uris(dir, 'x').sort
+      assert_equal %w[x.yml], Dir.children(dir)
+    end
+  end
+
+  def test_an_isolated_worker_has_cassettes_of_its_own
+    with_vcr do
+      VCR.use_cassette('main') do
+        own = Thread.new { VCR.current_cassette.name }.value
+        isolated = Thread.new do
+          VCR.isolate_thread!
+          before = VCR.current_cassette
+          VCR.insert_cassette('worker')
+          [before, Thread.new { VCR.current_cassette.name }.value, VCR.eject_cassette.name]
+        end.value
+
+        assert_equal 'main', own
+        assert_equal [nil, 'worker', 'worker'], isolated
+        assert_equal 'main', VCR.current_cassette.name
+      end
+    end
+  end
+
+  def test_a_thread_outliving_its_worker_still_sees_the_workers_cassettes
+    with_vcr do
+      started = Queue.new
+      go = Queue.new
+      Thread.new do
+        VCR.isolate_thread!
+        VCR.insert_cassette('worker')
+        started << Thread.new do
+          go.pop
+          VCR.current_cassette.name
+        end
+      end.join
+      child = started.pop
+      Thread.new { VCR.turned_on? }.join # another thread's first access forgets finished ones
+      go << true
+
+      assert_equal 'worker', child.value
+    end
+  end
+
+  def test_a_finished_worker_is_forgotten
+    contexts = VCR::Contexts.new
+    worker = Thread.new { contexts.isolate! }.tap(&:join)
+    Thread.new { contexts.current }.join
+
+    assert_empty contexts.instance_variable_get(:@roots)
+    refute_includes contexts.instance_variable_get(:@contexts).keys, worker
+  end
+
+  def test_a_hook_working_on_one_worker_does_not_disable_the_others
+    hooks = VCR::LibraryHooks.new
+    disabled = hooks.exclusively_enabled(:faraday) do
+      worker = Thread.new do
+        ThreadGroup.new.add(Thread.current)
+        hooks.disabled?(:webmock)
+      end
+      [hooks.disabled?(:webmock), worker.value]
+    end
+
+    assert_equal [true, false], disabled
+  end
+
+  private
+
+  # `recording?` reads the file, as the first request would.
+  def cassette(mode) = VCR::Cassette.new('x', record: mode).tap(&:recording?).tap(&:http_interactions)
+
+  def eject_with(cassette, url)
+    cassette.record_http_interaction(interaction(url))
+    cassette.eject
+  end
+end

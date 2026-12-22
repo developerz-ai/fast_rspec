@@ -21,8 +21,21 @@ module Oracles
   SKIP = 'skip'
   COMPLETED_VERDICTS = [PASS, FAIL].freeze
 
-  Row = Struct.new(:name, :pin, :pass, :fail, :skip, :pct, :verdict, :reason, :upstream_exit,
-                   keyword_init: true)
+  # `floor` is the pass count the suite reached before (test/oracles/<name>/.floor). A completed
+  # run with failures still reads `fail`, but only falling below the floor gates: fewer passes
+  # than before is a regression even when nothing failed, because examples went missing.
+  # `gating` names what fails the run whatever the counts and the other suites: upstream's library
+  # loaded in place of ours, a failed auxiliary suite, whose examples the floor does not count, or
+  # a failed exit that no counted failure explains.
+  Row = Struct.new(:name, :pin, :pass, :fail, :skip, :pct, :verdict, :reason, :upstream_exit, :floor, :gating,
+                   keyword_init: true) do
+    def regression?
+      return true if gating
+      return false unless COMPLETED_VERDICTS.include?(verdict)
+
+      floor ? pass < floor : verdict == FAIL
+    end
+  end
 
   # Aggregate verdict and counts printed after the per-suite table. A run with
   # no completed suite is never reported as compatibility verification, even
@@ -38,7 +51,7 @@ module Oracles
     end
 
     def exit_status
-      return 1 if @rows.any? { |row| row.verdict == FAIL }
+      return 1 if @rows.any?(&:regression?)
       return 2 if @done.zero? && @rows.any? { |row| row.verdict == BLOCKED }
 
       0
@@ -229,6 +242,8 @@ module Oracles
   # there are no adapters to inspect (offline fixtures), so the probe is inert.
   module Compat
     REQUIRE_LINE = /\Arequire ['"]fast_rspec['"]\z/
+    # A newer major's suite sits beside the older one: minitest-6 tests lib/compat/minitest too.
+    MAJOR_SUFFIX = /-\d+\z/
 
     module_function
 
@@ -236,7 +251,7 @@ module Oracles
       dir = File.join(root, 'lib', 'compat')
       return nil unless File.directory?(dir)
 
-      path = File.join(dir, "#{name.tr('-', '/')}.rb")
+      path = File.join(dir, "#{name.sub(MAJOR_SUFFIX, '').tr('-', '/')}.rb")
       return "compat adapter #{relative(path, root)} is missing" unless File.file?(path)
       return nil if implementation?(path)
 
@@ -266,7 +281,10 @@ module Oracles
   # crash/timeout failures classify as blocked unless skip.txt accepts them;
   # only counted run failures fail, and accepted skips never gate the status.
   class Suite
+    GEM_KEYS = %w[GEM_HOME GEM_PATH RUBYLIB].freeze
     RESULT_LINE = /\AORACLE RESULT pass=(\d+) fail=(\d+) skip=(\d+)\z/
+    # What a run script prints for each suite it runs beside the counted one that fails.
+    AUXILIARY_LINE = /\AORACLE AUXILIARY FAILED (.+)\z/
 
     def initialize(name:, pin:, root:, env:, io:)
       @name = name
@@ -303,41 +321,94 @@ module Oracles
 
     def finish(src)
       log = File.join(tmp_dir, "#{@name}.log")
+      FileUtils.rm_f(leaks_path)
       script = File.join(oracle_dir, 'run')
       status = Shell.run(child_env(src, shadow: true), [script], chdir: @root, log: log, timeout: @timeout)
-      counts = result_counts(log)
-      return unavailable_row('timeout', "run timed out after #{@timeout}s (#{log})") if status == :timeout
+      counts, failed, last_line = read_log(log)
+      # These fail the run however it ended: a leak is our defect, a failed auxiliary suite too.
+      leak = leak_reason
+      auxiliary = "auxiliary suite(s) failed: #{failed.join(', ')}" if failed.any? && !@compat_reason
+      gating = leak || auxiliary
+      return uncounted_row(log, status, last_line, gating) unless counts && status != :timeout
 
-      unless counts
-        return unavailable_row('run', "no ORACLE RESULT after exit #{status.exitstatus}: #{Shell.tail(log)}",
-                               upstream_exit: status.exitstatus)
-      end
-
-      counted_row(counts, status, status.exitstatus)
+      gating ||= unexplained_exit(counts, status) unless @compat_reason
+      @compat_reason ||= leak
+      counted_row(counts, status, status.exitstatus, gating: gating)
     end
 
-    def counted_row(counts, status, upstream_exit)
+    def uncounted_row(log, status, last_line, gating)
+      if status == :timeout
+        return unavailable_row('timeout', "run timed out after #{@timeout}s (#{log})", gating: gating)
+      end
+
+      unavailable_row('run', "no ORACLE RESULT after #{ending(status)}: #{Shell.clip(last_line)}",
+                      upstream_exit: status.exitstatus, gating: gating)
+    end
+
+    def ending(status) = status.signaled? ? "signal #{status.termsig}" : "exit #{status.exitstatus}"
+
+    def counted_row(counts, status, upstream_exit, gating:)
       pass, fail, skip = counts
       # A placeholder cannot supply compatibility proof even when the upstream
       # suite exits zero and totals parse as a clean pass.
-      attrs = { pass: pass, fail: fail, skip: skip, upstream_exit: upstream_exit }
+      attrs = { pass: pass, fail: fail, skip: skip, upstream_exit: upstream_exit, gating: gating }
       if @compat_reason
         reason = Compat.block_reason(@compat_reason, counts, upstream_exit)
         return row(attrs.merge(verdict: BLOCKED, reason: reason))
       end
-      return row(attrs.merge(verdict: PASS)) if status.success? && fail.zero?
+      clean = status.success? && fail.zero?
+      return row(attrs.merge(verdict: PASS, reason: (floor_note(pass) if floor && pass != floor))) if clean
 
-      reason = fail.zero? ? "upstream exit #{upstream_exit}" : "#{fail} failure(s)"
-      reason += ", exit #{upstream_exit}" if !fail.zero? && !status.success?
-      row(attrs.merge(verdict: FAIL, reason: reason))
+      row(attrs.merge(verdict: FAIL, reason: failure_reason(pass, fail, status, gating)))
     end
 
-    def result_counts(log)
-      line = File.readlines(log, chomp: true).reverse.map(&:strip).find { |entry| RESULT_LINE.match?(entry) }
-      match = line&.match(RESULT_LINE)
-      return unless match
+    def failure_reason(pass, fail, status, gating)
+      what = [("#{fail} failure(s)" if fail.positive?), (ending(status) unless status.success?)].compact.join(', ')
+      [what, (floor_note(pass) if floor), gating].compact.join('; ')
+    end
 
-      [match[1].to_i, match[2].to_i, match[3].to_i]
+    # Counted failures below the floor are known ones; a failed exit beyond them is not, and
+    # neither is a run that was killed, whose totals may not be its last word.
+    def unexplained_exit(counts, status)
+      return "the run was killed by signal #{status.termsig}" if status.signaled?
+
+      'no counted failure explains the exit' if counts[1].zero? && !status.success?
+    end
+
+    def leaks_path = File.join(tmp_dir, "#{@name}.leaks")
+
+    def leak_reason
+      return unless File.exist?(leaks_path)
+
+      files = File.readlines(leaks_path, chomp: true).uniq
+      "the suite loaded #{files.size} upstream library file(s) instead of ours, first #{files.first}"
+    end
+
+    def floor_note(pass)
+      return "floor #{floor} held" if pass == floor
+      return "regressed: #{floor} passed before" if pass < floor
+
+      "above the floor of #{floor}: raise test/oracles/#{@name}/.floor to #{pass}"
+    end
+
+    def floor
+      path = File.join(oracle_dir, '.floor')
+      @floor ||= Integer(File.read(path).strip, 10) if File.file?(path)
+    end
+
+    # The last totals, the auxiliary suites that failed and the last line with text, in one pass
+    # that keeps nothing else: a suite can print a lot before it times out.
+    def read_log(log)
+      counts = nil
+      failed = []
+      last = nil
+      File.foreach(log, chomp: true) do |line|
+        last = line unless line.empty?
+        text = line.strip
+        failed << text[AUXILIARY_LINE, 1] if text.match?(AUXILIARY_LINE)
+        counts = text.match(RESULT_LINE).captures.map(&:to_i) if text.match?(RESULT_LINE)
+      end
+      [counts, failed, last]
     end
 
     def row(counts)
@@ -345,21 +416,23 @@ module Oracles
       fail = counts.fetch(:fail)
       skip = counts.fetch(:skip)
       verdict = counts.fetch(:verdict)
+      # Rounded down: 100% means nothing failed.
       # Only a completed run has a meaningful pass rate. Blocked/skipped rows
       # keep their raw counts for diagnosis, but a rate there would claim
       # compatibility evidence the run never produced.
-      pct = COMPLETED_VERDICTS.include?(verdict) ? (pass * 100.0 / (pass + fail + skip)).round : nil
-      attrs = counts.merge(name: @name, pin: @pin.sha, pct: pct)
+      pct = COMPLETED_VERDICTS.include?(verdict) ? (pass * 100.0 / (pass + fail + skip)).floor : nil
+      attrs = counts.merge(name: @name, pin: @pin.sha, pct: pct, floor: floor)
       Row.new(**attrs)
     end
 
     # Only an explicit skip.txt entry makes an unavailable run non-gating.
     # Everything else is blocked and cannot be read as compatibility proof.
-    def unavailable_row(stage, reason, upstream_exit: nil)
+    def unavailable_row(stage, reason, upstream_exit: nil, gating: nil)
       documented = documented_skip("#{@name}:#{stage}")
       reason = "#{reason} — documented: #{documented}" if documented
+      reason = "#{reason}; #{gating}" if gating
       row(pass: 0, fail: 0, skip: 0, verdict: documented ? SKIP : BLOCKED, reason: reason,
-          upstream_exit: upstream_exit)
+          upstream_exit: upstream_exit, gating: gating)
     end
 
     # skip.txt documents accepted skips as `<id> <reason> (<issue url>)`; a
@@ -387,12 +460,25 @@ module Oracles
       env = @env.each_with_object({}) do |(key, value), out|
         out[key] = inherited_bundle_key?(key) ? nil : value
       end
+      GEM_KEYS.each { |key| env[key] = before_bundler(key) }
       env['RUBYOPT'] = RUBYOPT_PREFIX if shadow
       env['ORACLE_SRC'] = src
+      env['ORACLE_LEAKS'] = leaks_path
       env['FAST_RSPEC_ROOT'] = @root
       env['ORACLE_NAME'] = @name
       env['BUNDLE_GEMFILE'] = File.join(oracle_dir, 'Gemfile')
+      # A bundle of its own: in the machine's gems, the dev bundle or another oracle's bundle, our
+      # `rspec` command would replace upstream's. The path keeps `/lib/ruby/` in it, which rspec's
+      # backtrace filter looks for.
+      env['BUNDLE_PATH'] = File.expand_path("../../tmp/bundle/oracle-#{@name}/lib", @root)
       env
+    end
+
+    # With gems kept inside the repository `bundle exec` points these there, and Bundler itself,
+    # which is not there, would be loaded from two places.
+    def before_bundler(key)
+      original = @env["BUNDLER_ORIG_#{key}"] || @env[key]
+      original unless original == 'BUNDLER_ENVIRONMENT_PRESERVER_INTENTIONALLY_NIL'
     end
 
     def inherited_bundle_key?(key)
@@ -414,14 +500,18 @@ module Oracles
     # directory from that checkout.
     REMOTES = {
       'minitest' => 'minitest/minitest',
+      'minitest-6' => 'minitest/minitest',
       'rspec-core' => 'rspec/rspec',
       'rspec-expectations' => 'rspec/rspec',
       'rspec-mocks' => 'rspec/rspec',
+      'rspec-rails' => 'rspec/rspec-rails',
       'webmock' => 'bblimke/webmock',
+      'webmock-6' => 'bblimke/webmock',
       'vcr' => 'vcr/vcr',
       'faker' => 'faker-ruby/faker',
       'database_cleaner' => 'DatabaseCleaner/database_cleaner',
       'simplecov' => 'simplecov-ruby/simplecov',
+      'simplecov-1' => 'simplecov-ruby/simplecov',
       'factory_bot' => 'thoughtbot/factory_bot'
     }.freeze
     DEFAULT_TIMEOUT = 1800

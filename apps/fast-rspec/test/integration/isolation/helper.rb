@@ -1,0 +1,150 @@
+# frozen_string_literal: true
+
+require 'fileutils'
+require 'tmpdir'
+require 'uri'
+require 'fast_rspec'
+require 'fast_rspec/isolation'
+
+# Runs scenarios against real servers, whose URLs come from the environment:
+#   FAST_RSPEC_TEST_POSTGRES_URL  postgres://postgres:postgres@127.0.0.1:5432
+#   FAST_RSPEC_TEST_MYSQL_URL     mysql://root:mysql@127.0.0.1:3306
+#   FAST_RSPEC_TEST_REDIS_URL     redis://127.0.0.1:6379, a server of the suite's own: it is
+#                                 flushed afterwards, and must be empty to begin with
+# A user allowed to create databases is needed. Tests of an absent server are skipped.
+module IsolationHelper
+  WORKERS = 3
+  @reported = {}
+
+  def self.report_skip(variable)
+    return if @reported[variable]
+
+    @reported[variable] = true
+    puts "SKIP: #{variable} is not set; tests that need this server do not run"
+  end
+
+  # Reports what each worker's `shutdown` block returned, once every worker ran its units.
+  class Driver
+    attr_reader :results, :failures, :units
+
+    def initialize(units, work, report)
+      @units = Array.new(units, &:itself)
+      @work = work
+      @report = report
+      @results = {}
+      @failures = []
+    end
+
+    def id(unit) = "unit #{unit}"
+    def weight(_unit) = 1
+    def exclusive?(_unit) = false
+    def boot(_id) = nil
+
+    def call(unit)
+      @work.call(unit)
+      nil
+    rescue StandardError => e
+      "#{e.class}: #{e.message} #{e.backtrace.first(3)}"
+    end
+
+    def shutdown = @report.call
+    def result(_unit, payload, _slot) = (@failures << payload if payload)
+    def crashed(_unit, reason, _slot) = @failures << reason
+    def finished(payload, slot) = @results[slot.id] = payload
+  end
+
+  # A scenario changes process-global state (connections, ENV, hooks), so it gets a process and
+  # a project directory of its own. Returns the block's value.
+  def in_project(&block)
+    reader, writer = IO.pipe
+    writer.binmode
+    pid = Process.fork do
+      reader.close
+      value = begin
+        [:ok, Dir.mktmpdir { |dir| Dir.chdir(File.realpath(dir), &block) }]
+      rescue Exception => e # rubocop:disable Lint/RescueException -- re-raised in the test
+        [:error, "#{e.class}: #{e.message}\n#{e.backtrace.first(6).join("\n")}"]
+      end
+      writer.write(Marshal.dump(value))
+      writer.close
+      exit!(0)
+    end
+    writer.close
+    status, value = Marshal.load(reader.read) # rubocop:disable Security/MarshalLoad -- our own child
+    status == :ok ? value : raise(value)
+  ensure
+    Process.wait(pid) if pid
+  end
+
+  # Every worker runs `work` for its share of the units, then `report`; returns the reports by
+  # worker id.
+  def run_workers(pool: :fork, workers: WORKERS, units: workers * 4, work: ->(_) {}, &report)
+    report ||= -> {}
+    FastRspec::Isolation.install!
+    FastRspec.configuration.workers = workers
+    FastRspec.configuration.pool = pool
+    driver = Driver.new(units, work, report)
+    FastRspec::Runner.run(driver)
+    raise driver.failures.join("\n") if driver.failures.any?
+
+    driver.results
+  end
+
+  def server(variable)
+    ENV.fetch(variable) do
+      IsolationHelper.report_skip(variable)
+      skip "#{variable} is not set"
+    end
+  end
+
+  def postgres(database) = sql_config(server('FAST_RSPEC_TEST_POSTGRES_URL'), 'postgresql', database)
+  def mysql(database) = sql_config(server('FAST_RSPEC_TEST_MYSQL_URL'), 'trilogy', database)
+  def redis_url = server('FAST_RSPEC_TEST_REDIS_URL').chomp('/')
+
+  def sql_config(url, adapter, database)
+    uri = URI.parse(url)
+    { 'adapter' => adapter, 'host' => uri.host, 'port' => uri.port, 'username' => uri.user,
+      'password' => uri.password, 'database' => database }
+  end
+
+  def load_active_record
+    require 'active_record'
+    ActiveRecord::Migration.verbose = false
+    ENV['RAILS_ENV'] = 'test'
+  end
+
+  # Starts from an empty server-side database and leaves Active Record connected to it. Drops
+  # what earlier runs left: the database and its clones, named as this suite names them, `frs_`
+  # first, and nothing else on the server.
+  def create_database(config)
+    load_active_record
+    name = config.fetch('database')
+    raise ArgumentError, "#{name} is not a name of this suite's" unless name.match?(/\Afrs_[\w-]+_test\z/)
+
+    maintenance = config['adapter'] == 'postgresql' ? 'postgres' : nil
+    ActiveRecord::Base.establish_connection(config.merge('database' => maintenance))
+    connection = ActiveRecord::Base.connection
+    existing(connection).grep(/\A#{name}([-_]?\d+)?\z/).each do |database|
+      connection.execute("DROP DATABASE #{connection.quote_column_name(database)}")
+    end
+    connection.execute("CREATE DATABASE #{connection.quote_column_name(name)}")
+    ActiveRecord::Base.configurations = { 'test' => config }
+    ActiveRecord::Base.establish_connection(:test)
+  end
+
+  def existing(connection)
+    postgres = connection.adapter_name == 'PostgreSQL'
+    connection.select_values(postgres ? 'SELECT datname FROM pg_database' : 'SHOW DATABASES')
+  end
+
+  def define_users
+    ActiveRecord::Schema.define(version: 1) do
+      create_table(:users) { |t| t.string :name }
+      create_table(:posts) { |t| t.references :user, foreign_key: true }
+    end
+    Object.const_set(:User, Class.new(ActiveRecord::Base))
+    Object.const_set(:Post, Class.new(ActiveRecord::Base))
+  end
+
+  def separator = ActiveRecord.gem_version >= Gem::Version.new('8.1') ? '_' : '-'
+end

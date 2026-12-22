@@ -1,70 +1,102 @@
 # frozen_string_literal: true
 
-# Boot-cost and floor benchmarks. Plain Ruby, stdlib only.
-# Every sample runs in a fresh `ruby -I lib` child; the median of BENCH_RUNS (default 15) is reported.
+# The same generated suites on the installed upstream gems and on this checkout, as a markdown
+# table: wall time, CPU time of the whole process tree, and peak memory of its largest process.
 #
-#   cd apps/fast-rspec && bundle exec rake bench
+#   bundle exec rake bench          # BENCH_RUNS=5 samples per cell, the median is reported
+#
+# On an idle machine only. YJIT is off unless RUBY_YJIT_ENABLE=1 is set; the output says which.
 require 'etc'
-require 'open3'
+require 'fileutils'
 require 'rbconfig'
+require 'tmpdir'
 
-RUNS = Integer(ENV.fetch('BENCH_RUNS', '15'))
-EXAMPLES = 10_000
-LIB = File.expand_path('../lib', __dir__)
+module Bench
+  ROOT = File.expand_path('..', __dir__)
+  RUNS = Integer(ENV.fetch('BENCH_RUNS', '5'))
+  # Child processes must not inherit the bundle `rake` runs in.
+  CLEAN = ENV.keys.grep(/\ABUNDLE|\AGEM_|\AFAST_RSPEC/).to_h { |key| [key, nil] }.merge('RUBYOPT' => nil).freeze
 
-REQUIRE_PROBE = <<~RUBY
-  GC.start
-  allocs = GC.stat(:total_allocated_objects)
-  t0 = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  require 'fast_rspec'
-  ms = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0) * 1000
-  puts "\#{ms} \#{GC.stat(:total_allocated_objects) - allocs}"
-RUBY
+  Suite = Struct.new(:title, :files, :examples, :body)
+  SUITES = [
+    Suite.new('10,000 trivial examples, 1 file', 1, 10_000, ''),
+    Suite.new('10,000 trivial examples, 100 files', 100, 100, ''),
+    Suite.new('64 files, 20 examples of 10 ms CPU', 64, 20, 'burn; ')
+  ].freeze
 
-# No example engine exists yet (lib/fast_rspec/engine/ is empty): invoke empty blocks serially.
-FLOOR_PROBE = <<~RUBY.freeze
-  blocks = Array.new(#{EXAMPLES}) { proc {} }
-  t0 = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  blocks.each(&:call)
-  puts Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0
-RUBY
+  BURN = <<~RUBY
+    def burn
+      deadline = Process.clock_gettime(Process::CLOCK_THREAD_CPUTIME_ID) + 0.01
+      nil while Process.clock_gettime(Process::CLOCK_THREAD_CPUTIME_ID) < deadline
+    end
+  RUBY
 
-NATIVE_PROBE = <<~RUBY
-  require 'fast_rspec'
-  puts FastRspec::Render.native?
-RUBY
+  Sample = Struct.new(:wall, :cpu, :megabytes)
 
-def child(code)
-  out, err, status = Open3.capture3(RbConfig.ruby, '-I', LIB, '-e', code)
-  abort "bench child failed: #{err}" unless status.success?
+  module_function
 
-  out.split.map { Float(_1, exception: false) || _1 }
+  def call
+    puts RUBY_DESCRIPTION, "#{Etc.nprocessors} cores, median of #{RUNS} runs, #{versions}", ''
+    puts '| Suite | Stack | Wall | CPU | Peak memory |', '|---|---|---|---|---|'
+    SUITES.each { |suite| frameworks.each { |name, stacks| compare(suite, name, stacks) } }
+  end
+
+  def frameworks
+    ours = %W[-I#{ROOT}/lib/compat -I#{ROOT}/lib]
+    {
+      'RSpec' => { 'upstream' => ['-S', 'rspec'], 'fast_rspec, 1 worker' => [*ours, "#{ROOT}/exe/rspec"],
+                   'fast_rspec' => [*ours, "#{ROOT}/exe/rspec"] },
+      'Minitest' => { 'upstream' => ['-e', LOADER], 'fast_rspec, 1 worker' => [*ours, '-e', LOADER],
+                      'fast_rspec' => [*ours, '-e', LOADER] }
+    }
+  end
+
+  LOADER = "require 'minitest/autorun'; Dir['./test/*_test.rb'].each { |file| require file }"
+  private_constant :LOADER
+
+  def versions
+    %w[rspec-core minitest].map { |name| "#{name} #{Gem::Specification.find_by_name(name).version}" }.join(', ')
+  end
+
+  def compare(suite, framework, stacks)
+    Dir.mktmpdir do |dir|
+      write(suite, dir)
+      stacks.each do |stack, command|
+        env = stack.include?('1 worker') ? CLEAN.merge('FAST_RSPEC_WORKERS' => '1') : CLEAN
+        run(env, command, dir) # fills the file cache, and our log of how long each file takes
+        samples = Array.new(RUNS) { run(env, command, dir) }
+        puts row("#{framework}: #{suite.title}", stack, samples)
+      end
+    end
+  end
+
+  def row(title, stack, samples)
+    middle = Sample.members.to_h { |name| [name, samples.map(&name).sort[RUNS / 2]] }
+    format('| %<title>s | %<stack>s | %<wall>.2f s | %<cpu>.2f s | %<megabytes>d MB |',
+           title: title, stack: stack, **middle)
+  end
+
+  def write(suite, dir)
+    %w[spec test tmp].each { |name| Dir.mkdir("#{dir}/#{name}") }
+    suite.files.times do |file|
+      numbers = suite.examples.times
+      specs = numbers.map { |n| "  it('adds #{n}') { #{suite.body}expect(1 + 1).to eq 2 }\n" }.join
+      tests = numbers.map { |n| "  def test_adds_#{n} = (#{suite.body}assert_equal(2, 1 + 1))\n" }.join
+      File.write("#{dir}/spec/f#{file}_spec.rb", "#{BURN}RSpec.describe 'file #{file}' do\n#{specs}end\n")
+      File.write("#{dir}/test/f#{file}_test.rb", "#{BURN}class F#{file}Test < Minitest::Test\n#{tests}end\n")
+    end
+  end
+
+  # GNU time reports the whole tree's CPU time, and the largest process' peak memory.
+  def run(env, command, dir)
+    report = "#{dir}/time"
+    done = system(env, '/usr/bin/time', '-o', report, '-f', '%e %U %S %M', RbConfig.ruby, *command,
+                  chdir: dir, out: File::NULL, err: File::NULL)
+    abort "failed: #{command.join(' ')}" unless done
+
+    wall, user, sys, kilobytes = File.read(report).split.map(&:to_f)
+    Sample.new(wall, user + sys, kilobytes / 1024)
+  end
 end
 
-def median(values)
-  sorted = values.sort
-  mid = sorted.size / 2
-  sorted.size.odd? ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2.0
-end
-
-require_samples = Array.new(RUNS) { child(REQUIRE_PROBE) }
-floor_samples = Array.new(RUNS) { child(FLOOR_PROBE).first }
-native = child(NATIVE_PROBE).first == 'true'
-yjit = defined?(RubyVM::YJIT) && RubyVM::YJIT.enabled?
-
-require_ms = median(require_samples.map(&:first))
-allocs = median(require_samples.map(&:last))
-floor_s = median(floor_samples)
-
-puts RUBY_DESCRIPTION
-puts "YJIT: #{yjit ? 'on' : 'off'} | cores: #{Etc.nprocessors} | render: #{native ? 'native' : 'pure'} | " \
-     "serial | median of #{RUNS} fresh processes"
-puts
-puts '| Metric | Result | Target |'
-puts '|---|---|---|'
-puts format('| `require "fast_rspec"` | %<ms>.2f ms | < 20 ms |', ms: require_ms)
-puts format('| Allocations during `require` | %<n>d | < 5k |', n: allocs)
-puts format('| %<n>d empty blocks, serial (harness floor, no engine) | %<s>.4f s | < 0.5 s (10k trivial examples) |',
-            n: EXAMPLES, s: floor_s)
-puts
-puts 'Note: no example engine exists yet, so the 10k row is an empty-block floor, not an example-run number.'
+Bench.call

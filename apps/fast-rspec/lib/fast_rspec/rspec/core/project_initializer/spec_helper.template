@@ -1,0 +1,57 @@
+# `rspec --init` generated this file. The `.rspec` file next to it contains
+# `--require spec_helper`, so it is loaded before every run, even for a single
+# spec file: keep it light. What only some specs need, such as the application
+# or a database, belongs in a separate helper that those specs require.
+#
+# All options: https://rubydoc.info/gems/rspec-core/RSpec/Core/Configuration
+RSpec.configure do |config|
+  # Another assertion library can be chosen here.
+  config.expect_with :rspec do |expectations|
+    # Mentions the chained calls in the messages of custom matchers:
+    # "be bigger than 2 and smaller than 4" rather than "be bigger than 2".
+    expectations.include_chain_clauses_in_custom_matcher_descriptions = true
+  end
+
+  # Another library for test doubles can be chosen here.
+  config.mock_with :rspec do |mocks|
+    # Stubbing a method that the real object does not have is an error.
+    mocks.verify_partial_doubles = true
+  end
+
+  # Metadata of a shared context is added to the groups that include it,
+  # instead of making groups with the same metadata include the context.
+  config.shared_context_metadata_behavior = :apply_to_host_groups
+
+# These are recommended too. To use them, uncomment the block.
+=begin
+  # Runs only what is tagged with `:focus`, when anything is. `fit`,
+  # `fdescribe` and `fcontext` are shorthands that add the tag.
+  config.filter_run_when_matching :focus
+
+  # Remembers how examples fared, for `--only-failures` and `--next-failure`.
+  # Do not check this file into version control.
+  config.example_status_persistence_file_path = "spec/examples.txt"
+
+  # Does not add RSpec's methods to every object: `RSpec.describe` instead of
+  # `describe`, `expect(...)` instead of `should`.
+  config.disable_monkey_patching!
+
+  # Turns on Ruby's warnings.
+  config.warnings = true
+
+  # Shows more when running a single file, unless a formatter was chosen.
+  if config.files_to_run.one?
+    config.default_formatter = "doc"
+  end
+
+  # Lists the slowest examples and groups after the run.
+  config.profile_examples = 10
+
+  # Random order brings out specs that depend on each other. The seed is
+  # printed after each run; pass it with `--seed` to repeat the same order.
+  config.order = :random
+
+  # Makes `--seed` also determine the random values used in specs.
+  Kernel.srand config.seed
+=end
+end
