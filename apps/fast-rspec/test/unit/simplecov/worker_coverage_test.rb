@@ -25,6 +25,7 @@ class SimpleCovWorkerCoverageTest < Minitest::Test
       def boot(_id) = nil
       def test_on(_thread) = nil
       def stop_early = nil
+      def heeds_exit_status? = true
       def call(unit, _notes) = (sleep 0.01; @work.call(unit); nil)
       def shutdown = nil
       def result(*) = nil

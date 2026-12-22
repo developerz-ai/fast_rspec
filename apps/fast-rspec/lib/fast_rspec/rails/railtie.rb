@@ -12,7 +12,6 @@ module FastRspec
     if Detect.rspec?
       config.app_generators.test_framework :rspec
       config.app_generators.integration_tool :rspec
-      config.app_generators.system_tests :rspec
     end
 
     # Rails hides them from `rails generate` once they are what it calls itself.

@@ -14,7 +14,7 @@ module FastRspec
     class RuntimeLog
       HEADER = '# fast_rspec: seconds, tests, F if any failed and A if it runs alone for so many more runs, ' \
                "file, group; below it its slow tests\n"
-      GROUP = /\A(\d{1,7}\.\d+)\t([1-9]\d{0,7})\t(?:-|(?=[FA])(F)?(?:A(\d{1,3}))?)\t([^\t]+)\t([^\t]+)\z/
+      GROUP = /\A(\d{1,7}\.\d+)\t([1-9]\d{0,7})\t(?:-|(?=[FA])(F)?(?:A(\d{1,3}))?)\t([^\t\0]+)\t([^\t]+)\z/
       TEST = /\A\t(\d{1,7}\.\d+)\t([^\t]+)\z/
       UNWRITABLE = /[\t\r\n]/
 
@@ -85,11 +85,14 @@ module FastRspec
         return if !kept? || (@fresh.empty? && @current_names.empty?)
 
         make_directory
+        lock = lock_directory
         write(merged.map { |file, groups| groups.map { |name, entry| lines(file, name, entry) }.join }.join)
       rescue *READ_ONLY => e
         FastRspec.debug { "runtime log not saved: #{e.message}" }
       rescue SystemCallError => e
         Runner.say "runtime log not saved: #{e.message}"
+      ensure
+        lock&.close
       end
 
       private
@@ -101,7 +104,7 @@ module FastRspec
         files = load
         @current_names.each { |file, names| files[file] = files.fetch(file, {}).slice(*names) }
         @fresh.each { |file, groups| (files[file] ||= {}).merge!(groups) }
-        files.select { |file, _groups| File.exist?(File.expand_path(file, @root)) }
+        files.select { |file, _groups| File.exist?(File.absolute_path(file, @root)) }
              .sort.to_h { |file, groups| [file, groups.sort] }
       end
 
@@ -118,6 +121,17 @@ module FastRspec
         Dir.mkdir(File.dirname(@path))
       rescue Errno::EEXIST
         nil
+      end
+
+      # Another run that ends now has to wait, or what the first of them adds would be lost when the second
+      # writes. Some network drives have no locks: there that is a risk to take.
+      def lock_directory
+        directory = File.open(File.dirname(@path)) # rubocop:disable Style/FileOpen -- `save` closes it
+        directory.flock(File::LOCK_EX)
+        directory
+      rescue SystemCallError, NotImplementedError => e
+        FastRspec.debug { "runtime log not locked: #{e.message}" }
+        directory
       end
 
       # Readers see the old file or the new one, never a part.

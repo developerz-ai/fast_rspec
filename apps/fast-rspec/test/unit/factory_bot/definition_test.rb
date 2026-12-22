@@ -152,6 +152,14 @@ module FactoryBotTests
                    raised(ArgumentError) { define { factory(:task, automatically_define_enum_traits: 'no') } }.message
     end
 
+    # Beside a real trait it is an error, upstream too.
+    def test_nil_in_place_of_the_only_trait_means_none
+      define { factory(:user, class: User) { trait(:admin) { role { 'admin' } } } }
+
+      assert_equal [nil, nil], [FactoryBot.build(:user, nil), FactoryBot.build(:user, nil, false)].map(&:role)
+      assert_match(/\ATrait not registered: nil/, raised(KeyError) { FactoryBot.build(:user, nil, :admin) }.message)
+    end
+
     def test_an_unknown_trait_is_answered_with_the_known_ones
       define do
         trait(:shared)

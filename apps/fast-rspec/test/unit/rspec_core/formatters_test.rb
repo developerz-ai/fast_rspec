@@ -27,6 +27,20 @@ class RSpecCoreFormattersTest < Minitest::Test
     assert_equal 1, run_spec(spec, '-fd', '--out', 'doc.txt', '-fp').out.scan('Shared Example Group: "x"').size
   end
 
+  def test_dots_take_a_color_that_is_configured_while_they_are_printed
+    spec = <<~RUBY
+      RSpec.configuration.color_mode = :on
+      RSpec.describe('g') do
+        it('a') {}
+        it('b') { RSpec.configuration.success_color = :blue }
+        it('c') {}
+        it('d') { RSpec.configuration.color_mode = :off }
+      end
+    RUBY
+
+    assert_match(/^\e\[32m\.\e\[0m(\e\[34m\.\e\[0m){2}\.$/, run_spec(spec, '--order', 'defined').out)
+  end
+
   MODES.each do |name, args|
     define_method(:"test_#{name}_is_printed_as_by_rspec") do
       skip 'the files were recorded on CRuby 3.4+' unless RECORDED_HERE

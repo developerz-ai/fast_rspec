@@ -27,7 +27,7 @@ module FastRspec
       'minitest' => "Make #{FIRST_LINE} test/test_helper.rb."
     }.freeze
     # Rake's Minitest::TestTask loads Minitest ahead of every file.
-    PRELUDE = %(`t.test_prelude = 'require "fast_rspec"'` to the Minitest::TestTask in the Rakefile)
+    PRELUDE = %(`t.test_prelude = 'require "fast_rspec"'` to the Minitest::TestTask)
 
     # The process that started over, which keeps its number.
     STARTED_OVER = 'FAST_RSPEC_STARTED_OVER'
@@ -46,7 +46,7 @@ module FastRspec
       def replace!(gem)
         start_over(gem)
         @refused = true
-        raise Error, "#{runner_message(gem)} #{gem == 'minitest' ? way_ahead : REMEDIES.fetch(gem)}"
+        raise Error, runner_message(gem, gem == 'minitest' ? way_ahead : REMEDIES.fetch(gem))
       end
 
       # Upstream's framework comes first where a Rakefile, a test file or `bundle exec`, which picks
@@ -69,7 +69,7 @@ module FastRspec
       # Without fast_rspec in the bundle it is none of our business.
       def warn_about_runner
         gem = runner if Gem.loaded_specs.key?('fast_rspec') && !@refused
-        say("#{runner_message(gem)} #{REMEDIES.fetch(gem)}") if gem
+        say(runner_message(gem, REMEDIES.fetch(gem))) if gem
       end
 
       # Batteries that were loaded from upstream's gem before ours could be.
@@ -114,16 +114,16 @@ module FastRspec
 
       # The helper's first line came too late, and this process could not start over.
       def way_ahead
-        "It was loaded before test/test_helper.rb: start the suite with `bundle exec fast_rspec`, or " +
-          if $PROGRAM_NAME == '-e' then "add #{PRELUDE}."
-          else "make #{FIRST_LINE} the file that loads Minitest."
-          end
+        other = "make #{FIRST_LINE} the file that loads Minitest"
+        other = "add #{PRELUDE} in the Rakefile" if $PROGRAM_NAME == '-e'
+        "It was loaded before test/test_helper.rb: start the suite with `bundle exec fast_rspec`, or #{other}."
       end
 
       def ours?(method) = method.source_location.first.start_with?(File.expand_path('..', __dir__))
 
-      def runner_message(gem)
-        "upstream #{gem} is running this suite, not fast_rspec: another gem needs it, or the Gemfile names it."
+      def runner_message(gem, remedy)
+        "upstream #{gem} is running this suite, not fast_rspec: another gem needs it, or the Gemfile names it. " \
+          "#{remedy} `bundle exec fast_rspec doctor` checks the rest."
       end
 
       def loaded?(gem)

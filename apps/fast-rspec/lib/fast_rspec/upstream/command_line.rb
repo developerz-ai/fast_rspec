@@ -21,6 +21,9 @@ module FastRspec
           own.size > 1 ? ruby_arguments(own) : parse(own.first)
         end
 
+        # Whether the system tells at all, which Windows does not.
+        def known? = !read(Process.pid).empty?
+
         # Splits a line that has lost its quotes: what `ps` prints, or the title that `bundle exec`
         # gives the process. ARGV still has them, unless the program changed it.
         def parse(line, program: $PROGRAM_NAME, argv: ARGV)

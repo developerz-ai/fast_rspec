@@ -9,6 +9,7 @@
 # Rails. The installed RSpec runs all of it: what runs this suite is not what it tests.
 #
 #   run spec/a_spec.rb ...   those files only
+#   ORACLE_PART=1/2 run      a share of the suite, for one of two machines
 set -euo pipefail
 
 oracle="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,10 +26,12 @@ cd "$workspace"
 grep -rl 'StaticCoverageExtractor\.prism_loaded?' spec |
   xargs sed -i.orig 's/StaticCoverageExtractor\.prism_loaded?/StaticCoverageExtractor.available?/'
 # index.html is a page of our own. The sandbox specs read the report out of upstream's, which has
-# the contents of coverage.json in a script; ours writes that file beside it.
+# the contents of coverage.json in a script; ours writes that file beside it. The suite fails if Ruby
+# warns, which it does when a method is defined twice.
 cat >> spec/support/sandbox_project.rb << 'RUBY'
 
 module SandboxProject
+  remove_method :html_report_data
   def html_report_data(coverage_dir: "coverage") = coverage_json(coverage_dir: coverage_dir)
 end
 RUBY
@@ -37,8 +40,7 @@ cp "$oracle/Gemfile" "$oracle/Gemfile.lock" .
 
 # In place of the runner's own RUBYOPT, which sets up this bundle in every process: the sandbox
 # projects have theirs. Its check for upstream files has nothing to find here.
-export RUBYOPT="-I$workspace/lib -r$FAST_RSPEC_ROOT/test/oracles/support/private_constants"
-export ORACLE_NAMESPACE=SimpleCov
+export RUBYOPT="-I$workspace/lib"
 export SIMPLECOV_NO_DOGFOOD=1 # it measures its own coverage with upstream's internals
 
 # Most sandbox specs run this project as it is, with the gems its lockfile names.
@@ -62,27 +64,37 @@ run_specs() {
   local log status=0
   log="$(mktemp "$logs/XXXXXX")"
   # Some specs leave settings behind for the next. One seed, or the floor would depend on it.
-  bundle exec rspec --seed 1 "$@" > "$log" 2>&1 || status=$?
+  bundle exec rspec --seed 1 --require "$oracle/spec_setup" "$@" > "$log" 2>&1 || status=$?
   cat "$log"
   # Without a totals line there is no result at all: 255 makes xargs give up.
   RUBYOPT='' ruby "$FAST_RSPEC_ROOT/test/oracles/support/totals.rb" \
     --dialect rspec --oracle "${ORACLE_NAME:-?}" "$log" > "$log.counts" || exit 255
+  # The known failures of another process would explain this exit to the runner.
+  if ((status != 0)) && grep -q ' fail=0 ' "$log.counts"; then
+    echo "ORACLE AUXILIARY FAILED ${1##*/} (exit $status, but no example failed)"
+  fi
   return "$status"
 }
 export -f run_specs
-export logs="$workspace/oracle-logs"
+export oracle logs="$workspace/oracle-logs"
 mkdir "$logs"
 
 # One line is what one process runs. The sandbox specs start projects of their own, a quarter of an
-# hour for one core, so each file is a process: upstream runs them side by side too.
+# hour for one core, so each file is a process: upstream runs them side by side too. The largest
+# files come first, as they take longest: that keeps all cores busy to the end, and parts equal.
 if (($# > 0)); then
   processes=("$*")
 else
-  processes=("")
+  all=("")
+  # shellcheck disable=SC2012 # upstream's file names are plain
   while IFS= read -r file; do
     left_out "$file" && continue
-    if [[ "$file" == spec/sandbox/* ]]; then processes+=("$file"); else processes[0]+=" $file"; fi
-  done < <(find spec -name '*_spec.rb' | sort)
+    if [[ "$file" == spec/sandbox/* ]]; then all+=("$file"); else all[0]+=" $file"; fi
+  done < <(find spec -name '*_spec.rb' -not -path 'spec/sandbox/*' | sort; LC_ALL=C ls -S spec/sandbox/*_spec.rb)
+  part="${ORACLE_PART:-1/1}" processes=()
+  for index in "${!all[@]}"; do
+    if ((index % ${part#*/} == ${part%/*} - 1)); then processes+=("${all[index]}"); fi
+  done
 fi
 suite_status=0
 printf '%s\n' "${processes[@]}" |

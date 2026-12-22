@@ -64,6 +64,7 @@ module IsolationHelper
     def interrupted = nil
     def test_on(_thread) = nil
     def stop_early = nil
+    def heeds_exit_status? = true
   end
 
   # A scenario changes process-global state (connections, ENV, hooks), so it gets a process and

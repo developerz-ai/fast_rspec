@@ -80,25 +80,9 @@ class EarlyEndTest < Minitest::Test
       2.times { |i| RSpec.describe(i.to_s) { it('a') {} } }
     RUBY
 
-    assert_includes result.out, 'no database'
-    assert_includes result.out, 'lost 0'
+    assert_match(/worker \d failed to start: RuntimeError: no database/, result.out)
+    assert_includes result.out, "lost #{result.out[/worker (\d) failed/, 1]}"
     assert_equal '', result.err
-  end
-
-  # Suites that test signal handling send these to themselves, and to processes they fork.
-  def test_signals_a_test_sends_are_its_own_business
-    skip unless FORK
-
-    driver = Driver.new([1, 2]) do |n|
-      child = fork { sleep }
-      Process.kill('TERM', child)
-      status = Process.wait2(child).last
-      [status.termsig, (Process.kill('TERM', Process.pid) && sleep if n == 1)]
-    rescue SignalException => e
-      e.message
-    end
-
-    assert_equal({ 1 => 'SIGTERM', 2 => [Signal.list['TERM'], nil] }, run_pool(workers(2), driver).results.sort.to_h)
   end
 
   private

@@ -18,7 +18,7 @@ module FastRspec
 
       def load(packet)
         items, unannounced = Marshal.load(packet) # rubocop:disable Security/MarshalLoad -- from our own worker
-        [items.map { |item| item.is_a?(Array) ? unwrap(*item) : item }, unannounced]
+        [items.map { |item| item.is_a?(Array) ? unwrap(*item) : item }, unannounced.to_set]
       end
 
       def plain?(result) = result.passed? && !result.metadata?

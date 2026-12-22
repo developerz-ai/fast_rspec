@@ -14,8 +14,8 @@ bin/check                             # before a pull request: what your change 
 ```
 
 `bin/check` reads the same map of paths to checks as CI (`bin/changed`), so green here on Ruby 4.0
-usually means green there. CI adds Ruby 3.2, JRuby, TruffleRuby, the upstream projects' own suites and
-real databases. How the pieces fit: [`docs/idea/10-testing-ci.md`](../docs/idea/10-testing-ci.md).
+usually means green there. CI adds Ruby 3.2, JRuby, TruffleRuby, the upstream projects' own suites, sample
+Rails apps and real databases. How the pieces fit, and how to run those here: [`docs/idea/10-testing-ci.md`](../docs/idea/10-testing-ci.md).
 
 ## What a change needs
 
@@ -29,7 +29,7 @@ changed flags, output or exit codes, and shims.
 
 The conventions, for people and AI agents alike, are in [`AGENTS.md`](../AGENTS.md). An AI agent
 maintains the project: it answers issues, reviews pull requests and merges them once they are marked
-ready and the "CI OK" check is green. Merging a change of `version.rb` publishes the gem, so leave
-that file alone.
+ready, its review has passed and the "CI OK" check is green. Merging a change of `version.rb` publishes
+the gem, so leave that file alone.
 
 Security problems: see [`SECURITY.md`](SECURITY.md), not a public issue.

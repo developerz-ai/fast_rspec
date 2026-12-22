@@ -44,17 +44,19 @@ module Oracles
     def initialize(rows)
       @rows = rows
       @done = rows.count { |row| COMPLETED_VERDICTS.include?(row.verdict) }
+      @blocked = rows.count { |row| row.verdict == BLOCKED }
     end
 
     def to_s
       "oracle summary: #{counts} - #{verdict}"
     end
 
+    # A blocked suite may have lost examples, and nobody would know: it fails the run whatever the
+    # others did. What may be missing is a skip, with its reason in skip.txt.
     def exit_status
       return 1 if @rows.any?(&:regression?)
-      return 2 if @done.zero? && @rows.any? { |row| row.verdict == BLOCKED }
 
-      0
+      @blocked.zero? ? 0 : 2
     end
 
     private
@@ -70,7 +72,8 @@ module Oracles
                                                                     @rows.all? { |row| row.verdict == SKIP }
       return 'no compatibility verification: all available executions blocked' if @done.zero?
 
-      "compatibility verification completed for #{@done} suite(s)"
+      missing = ", not for the #{@blocked} blocked" if @blocked.positive?
+      "compatibility verification completed for #{@done} suite(s)#{missing}"
     end
   end
 
@@ -300,6 +303,8 @@ module Oracles
       @io = io
       @engine = engine
       @timeout = Integer(env.fetch('ORACLE_TIMEOUT', Runner::DEFAULT_TIMEOUT))
+      @part = env['ORACLE_PART']
+      @floor = read_floor
     end
 
     def call
@@ -315,6 +320,8 @@ module Oracles
     end
 
     private
+
+    attr_reader :floor
 
     def install(src)
       log = output_path('-install.log')
@@ -395,11 +402,22 @@ module Oracles
       return "floor #{floor} held" if pass == floor
       return "regressed: #{floor} passed before" if pass < floor
 
-      "above the floor of #{floor}: raise test/oracles/#{@name}/#{File.basename(floor_path)} to #{pass}"
+      line = "line #{@part.to_i} of " if @part
+      "above the floor of #{floor}: raise #{line}test/oracles/#{@name}/#{File.basename(floor_path)} to #{pass}"
     end
 
-    def floor
-      @floor ||= Integer(File.read(floor_path).strip, 10) if File.file?(floor_path)
+    # The .floor of a suite that is too long for one machine has a line for each part that its `run`
+    # can be asked for (ORACLE_PART=1/2). A part is held to its own line, the whole suite to their sum.
+    def read_floor
+      return unless File.file?(floor_path)
+
+      floors = File.readlines(floor_path, chomp: true).map { |line| Integer(line, 10) }
+      return floors.sum unless @part
+
+      parts = (1..floors.size).map { |number| "#{number}/#{floors.size}" }
+      raise ArgumentError, "ORACLE_PART=#{@part}: #{@name} has #{parts.join(', ')}" unless parts.include?(@part)
+
+      floors[parts.index(@part)]
     end
 
     def floor_path = File.join(oracle_dir, ".floor#{suffix}")
@@ -518,8 +536,8 @@ module Oracles
   end
 
   # Discovers test/oracles/<name>/ dirs, runs each pinned suite and reports one
-  # Row per suite. Exit 1 on a counted run failure, 2 when nothing completed
-  # and anything is blocked, 0 for completed runs or documented-only skips.
+  # Row per suite. Exit 1 on a counted run failure, 2 when a suite is blocked,
+  # 0 when all the others completed or are documented skips.
   class Runner
     # rspec releases from its monorepo (github.com/rspec/rspec): the split
     # repos are archived and stopped at 3.13.2/3.13.3, so the rspec oracles

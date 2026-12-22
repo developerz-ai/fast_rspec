@@ -122,7 +122,20 @@ class RailsWiringTest < Minitest::Test
     end
   RUBY
 
+  OWN_SIGN_IN = <<~RUBY
+    require 'test_helper'
+
+    class ActiveSupport::TestCase
+      def sign_in(user) = "in: \#{user}"
+    end
+
+    class OwnSignInTest < ActionDispatch::IntegrationTest
+      test('is the one of the project') { assert_equal 'in: a', sign_in(:a) }
+    end
+  RUBY
+
   def test_devise_helpers
     in_app('test/integration/sign_in_test.rb' => DEVISE) { assert_passes(rails('test')) }
+    in_app('test/integration/own_sign_in_test.rb' => OWN_SIGN_IN) { assert_passes(rails('test')) }
   end
 end

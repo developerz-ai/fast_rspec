@@ -209,13 +209,13 @@ module RSpec
         # Wording a failure inspects the object, which may call the very method that is mocked.
         # Such a call must neither count nor fail in turn.
         def failing
-          @failing_in = Thread.current
+          @failing_in = Thread.__fast_rspec_current
           yield
         ensure
           @failing_in = nil
         end
 
-        def failing_in_this_thread? = !@failing_in.nil? && @failing_in.equal?(Thread.current)
+        def failing_in_this_thread? = !@failing_in.nil? && @failing_in.equal?(Thread.__fast_rspec_current)
 
         def raise_count_error(actual_count, args, expected_from = nil)
           type = @count_type unless @count_type == :exactly

@@ -11,12 +11,15 @@ module SimpleCov
         false
       end
 
+      def track_tests? = false
+
       # A runner wraps each of its tests in this.
       def track_test(_id) = yield
 
       def production_coverage(path = nil)
         not_provided('production_coverage', 'the report leaves production coverage out') if path
       end
+      alias production_coverage= production_coverage
 
       private
 

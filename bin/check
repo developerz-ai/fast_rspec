@@ -3,8 +3,8 @@
 # active Ruby; CI adds the other Rubies.
 #   bin/check        lint + unit; plus package smoke when code changed
 #   bin/check fast   lint + unit (inner loop)
-#   bin/check full   everything, whatever changed: adds every oracle, the demo
-#                    apps and the command lines compared with upstream's
+#   bin/check full   whatever changed; adds every oracle, the demo apps and the command lines compared
+#                    with upstream's. Not the integration suites: docs/idea/10-testing-ci.md
 set -euo pipefail
 bin="$(cd "$(dirname "$0")" && pwd)"
 . "$bin/support/env.sh"
@@ -60,7 +60,7 @@ settle
 # These use every core themselves, so they run one after the other.
 if [ "$mode" = full ]; then
   stage oracles bundle exec rake test:oracles; settle
-  stage apps bundle exec rake test:apps; settle
+  stage apps env STRICT=1 bundle exec rake test:apps; settle
   stage command-line test/integration/command_line/run; settle
   stage command-line-minitest-5 env MINITEST_VERSION=5.27.0 \
     test/integration/command_line/run test/integration/command_line/minitest_test.rb

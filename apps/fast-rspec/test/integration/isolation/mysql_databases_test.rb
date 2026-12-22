@@ -118,7 +118,7 @@ class MysqlDatabasesTest < Minitest::Test
     first, second = in_project do
       create_database(mysql('frs_partly_test'))
       define_users
-      execute('CREATE TABLE tags (name TEXT)',
+      execute('CREATE TABLE tags (name TEXT) COLLATE utf8mb4_unicode_ci', # which SHOW CREATE has in two ways
               'CREATE TRIGGER greet BEFORE INSERT ON users FOR EACH ROW SET NEW.name = CONCAT("hi ", NEW.name)',
               "INSERT INTO users (name) VALUES ('seed')")
       look = lambda do

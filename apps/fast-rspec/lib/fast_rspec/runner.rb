@@ -28,6 +28,10 @@ module FastRspec
   #                                  another thread, or in a signal handler
   #   stop_early                     in the signal handler of a worker process, after Ctrl-C: have
   #                                  `call` return as soon as upstream would end the run
+  #   signalled                      there, too, for a SIGINT that a test has sent to its own process:
+  #                                  do what upstream does then
+  #   heeds_exit_status?             whether upstream's exit status is that of an exit handler which a
+  #                                  test has registered, if it raises or calls `exit`
   #   shutdown                       in the worker, after its last unit; Marshal-able payload or nil
   #   result(unit, payload, worker)  in the parent; return :stop to dispatch nothing more
   #   crashed(unit, reason, worker)  in the parent; the unit has no payload and will not be retried.

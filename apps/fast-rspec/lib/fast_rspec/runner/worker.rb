@@ -11,6 +11,10 @@ module FastRspec
       # has reset it does no harm, and hardly anybody has a use for it.
       WHERE = 'URG'
 
+      # Seconds that a SIGINT from a terminal, which goes to every process, may be ahead of what the parent
+      # has to say about it.
+      AHEAD = 0.5
+
       def initialize(id, driver, wire)
         @id = id
         @driver = driver
@@ -47,22 +51,31 @@ module FastRspec
       private
 
       def work
-        while !@leaving && (index = @wire.read_index) && index < Wire::LEAVE
+        while !@leaving && (index = @wire.read_index) && !Wire::WORDS.cover?(index)
+          break if @stopping # it was given before the interrupt
+
           serve(index)
         end
         @leaving = true
         @wire.send_message([:bye, shutdown])
       end
 
-      # The parent passes on what it gets. Between units there is nothing to stop: it will hand out no
-      # more of them. When it ends before its time, it has us leave: a `throw`, as no test can rescue it,
-      # while its `ensure` blocks and `after` hooks run as they do after a signal.
+      # The parent passes on what it gets, and says so. A SIGINT of which it says nothing comes from a test.
+      # When it ends before its time, it has us leave: a `throw`, as no test can rescue it, while its
+      # `ensure` blocks and `after` hooks run as they do after a signal.
       def interrupted
         return if @leaving
-        return (@driver.stop_early if @running) if copy? || !@wire.told_to_leave?
 
-        @leaving = true
-        throw :leave
+        case copy? ? nil : @wire.word(AHEAD)
+        when Wire::LEAVE
+          @leaving = true
+          throw :leave
+        when Wire::INTERRUPT
+          @stopping = true
+          @driver.stop_early if @running
+        else
+          @driver.signalled if @running
+        end
       end
 
       def boot

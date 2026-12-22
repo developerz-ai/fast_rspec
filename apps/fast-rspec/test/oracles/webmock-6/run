@@ -2,9 +2,6 @@
 # webmock 6 runs its suites the way 3 does; only the checkout differs.
 set -euo pipefail
 
-# Some of its specs describe private classes that are not here, beside the public ones.
-export ORACLE_NAMESPACE=WebMock
-export RUBYOPT="-r$FAST_RSPEC_ROOT/test/oracles/support/private_constants ${RUBYOPT:-}"
 # See docs/idea/parity-divergences.md: one is about the hashdiff gem, one about which of two correct
 # ways to write a difference is taken.
 export KNOWN_FAILURES=2

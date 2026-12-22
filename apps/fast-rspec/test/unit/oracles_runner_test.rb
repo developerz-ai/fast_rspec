@@ -410,8 +410,7 @@ class OraclesRunnerTest < OracleFixtureTest
   end
 
   def assert_matrix(by_name, status)
-    # A completed failing suite gates with 1; the blocked crash does not add
-    # its own status because at least one suite completed.
+    # A regression gates with 1, whatever else is blocked.
     assert_equal 1, status
     assert_pass_row(by_name.fetch('alpha'))
     assert_fail_row(by_name.fetch('beta'))
@@ -525,13 +524,44 @@ class OraclesRunnerTest < OracleFixtureTest
     assert_includes row['reason'], 'regressed'
   end
 
+  # A suite in parts has a floor for each: one that lost examples must not hide behind the other.
+  def test_a_part_is_held_to_its_own_line_of_the_floor
+    script = "#!/bin/sh\necho \"ORACLE RESULT pass=${ORACLE_PART%/*} fail=0 skip=0\"\n"
+
+    status, row = run_with_floor('alpha', script, "1\n9", env: { 'ORACLE_PART' => '1/2' })
+
+    assert_equal [0, 1], [status, row['floor']]
+
+    status, row = run_with_floor('alpha', script, "1\n9", env: { 'ORACLE_PART' => '2/2' })
+
+    assert_equal [1, 9, 'regressed: 9 passed before'], [status, row['floor'], row['reason']]
+    _status, row = run_with_floor('alpha', script, "1\n1", env: { 'ORACLE_PART' => '2/2' })
+
+    assert_equal 'above the floor of 1: raise line 2 of test/oracles/alpha/.floor to 2', row['reason']
+  end
+
+  def test_the_whole_suite_is_held_to_the_sum_of_its_parts
+    assert_equal 0, run_with_floor('alpha', PASS_SCRIPT, "1\n2").first
+    assert_equal 1, run_with_floor('alpha', PASS_SCRIPT, "2\n2").first
+  end
+
+  # It would run the whole suite, or another share than the floor is for.
+  def test_a_part_that_a_suite_does_not_have_is_refused
+    error = assert_raises(ArgumentError) do
+      run_with_floor('alpha', PASS_SCRIPT, "1\n2", env: { 'ORACLE_PART' => '1/3' })
+    end
+
+    assert_equal 'ORACLE_PART=1/3: alpha has 1/2, 2/2', error.message
+    assert_raises(ArgumentError) { run_with_floor('alpha', PASS_SCRIPT, 3, env: { 'ORACLE_PART' => '1/2' }) }
+  end
+
   # `beside`: the script of another oracle, `alpha`, in the same run.
-  def run_with_floor(name, script, floor, beside: nil)
+  def run_with_floor(name, script, floor, beside: nil, env: {})
     Dir.mktmpdir do |root|
       build_oracle(root, 'alpha', sha: local_pin(root, 'alpha'), run: beside) if beside
       build_oracle(root, name, sha: local_pin(root, name), run: script)
       File.write(File.join(root, 'test/oracles', name, '.floor'), "#{floor}\n")
-      status, rows, = run_runner(root)
+      status, rows, = run_runner(root, env: env)
       [status, rows.find { |row| row['name'] == name }]
     end
   end
@@ -674,7 +704,8 @@ class OraclesVerdictTest < OracleFixtureTest
     assert_includes row['reason'], 'exit 2'
   end
 
-  def test_a_completed_suite_reports_blocked_runs_in_the_summary
+  # What the other suite proves says nothing about the floor of the one that crashed.
+  def test_a_blocked_suite_fails_the_run_beside_one_that_completed
     Dir.mktmpdir do |root|
       build_completed(root, 'alpha')
       build_oracle(root, 'fake', sha: local_pin(root, 'fake'), run: CRASH_SCRIPT)
@@ -685,11 +716,12 @@ class OraclesVerdictTest < OracleFixtureTest
   end
 
   def assert_mixed_summary(status, by_name, output)
-    assert_equal 0, status
+    assert_equal 2, status
     assert_equal 'pass', by_name.fetch('alpha')['verdict']
     assert_equal 'blocked', by_name.fetch('fake')['verdict']
     assert_includes output, 'completed=1'
     assert_includes output, 'blocked=1'
+    assert_includes output, 'completed for 1 suite(s), not for the 1 blocked'
   end
 end
 
@@ -1092,8 +1124,9 @@ class OracleLauncherExitTest < OracleFixtureTest
   def launcher_status(root, name, suite_exit:, totals_exit:)
     bin = launcher_bin(root, suite_exit, totals_exit)
     src = File.join(root, 'src', name)
-    # faker's launcher copies these two out of the checkout.
-    FileUtils.mkdir_p([src, File.join(root, 'src/test'), File.join(root, 'src/tasks')])
+    # faker's launcher copies two of these out of the checkout, webmock's corrects the server.
+    FileUtils.mkdir_p([src, *%w[src/test src/tasks src/spec/support].map { |dir| File.join(root, dir) }])
+    File.write(File.join(root, 'src/spec/support/webmock_server.rb'), "socket.read(1)\nsocket.puts <<EOT\nEOT\n")
     launcher = File.join(real_root, 'oracles', name, 'run')
     Dir.chdir(src) do
       _out, _err, status = Open3.capture3(launcher_env(root, bin, name), 'bash', launcher)
@@ -1189,32 +1222,5 @@ class OraclesTotalsCLITest < Minitest::Test
     file = File.join(root, 'suite.log')
     File.write(file, "#{output}\n")
     Oracles::Totals::CLI.run(['--dialect', 'rspec', '--oracle', 'minitest', file], out: out, err: err)
-  end
-end
-
-# support/private_constants.rb, which lets a spec file load that names upstream's private classes.
-class OraclePrivateConstantsTest < Minitest::Test
-  HOOK = File.expand_path('../oracles/support/private_constants.rb', __dir__)
-
-  def test_a_class_of_upstreams_is_empty_and_a_private_one_of_ours_stays
-    skip 'TruffleRuby raises for a private constant at once; the oracles run on CRuby' if RUBY_ENGINE == 'truffleruby'
-
-    code = <<~RUBY
-      module Library
-        class Mine; def self.answer = 42; end
-        private_constant :Mine
-        def self.answer = Mine.answer
-      end
-      Library::Mine
-      p Library::Theirs.instance_methods(false), Library.answer
-      begin
-        Other
-      rescue NameError => e
-        puts e.name
-      end
-    RUBY
-    output, = Open3.capture2e({ 'ORACLE_NAMESPACE' => 'Library' }, RbConfig.ruby, '-r', HOOK, '-e', code)
-
-    assert_equal "[]\n42\nOther\n", output
   end
 end

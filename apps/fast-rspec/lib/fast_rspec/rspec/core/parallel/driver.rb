@@ -136,6 +136,11 @@ module RSpec
 
         def stop_early = @recorder.interrupt
 
+        # The run ends once this example has been reported.
+        def signalled = Core::Runner.handle_interrupt
+
+        def heeds_exit_status? = true
+
         def interrupted
           @recorder.interrupt if @threads
           $stderr.puts(Core::Runner::INTERRUPT_MESSAGE) # rubocop:disable Style/StderrPuts -- see FastRspec::Runner.say

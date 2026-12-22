@@ -81,28 +81,34 @@ module FastRspec
           false # a new clone does not wait
         end
 
+        # Under a name that says whose it is until it has its mark. A run that is interrupted while the
+        # server copies would leave a database that nobody could tell from others, for the next to avoid.
         def recreate(name)
+          unfinished = "fast_rspec_unfinished_#{Digest::SHA256.hexdigest([@template, name].inspect)[0, 24]}"
           cloned = session(MAINTENANCE) do |session|
             own_mark(session, name)
-            target = session.quote_name(name)
-            # A killed worker's session may still be on the old clone (FORCE needs PostgreSQL 13).
-            force = server_version(session) >= 130_000 ? ' WITH (FORCE)' : ''
-            session.execute("DROP DATABASE IF EXISTS #{target}#{force}")
-            clone(session, name)
+            [name, unfinished].each { |old| drop(session, old) }
+            clone(session, unfinished, name)
           end
-          unless cloned
-            load_schema(name)
-            session(name) { |session| sign(session, name, signature(session)) }
-          end
+          load_schema(unfinished, name) unless cloned
           # All of them: a table may be empty and its sequence not at the start.
-          session(name) { |session| truncate(session, tables(session)) } if cloned && !@rows
+          session(unfinished) { |session| truncate(session, tables(session)) } if cloned && !@rows
+          session(MAINTENANCE) do |session|
+            session.execute("ALTER DATABASE #{session.quote_name(unfinished)} RENAME TO #{session.quote_name(name)}")
+          end
+        end
+
+        # A killed worker's session may still be on it (FORCE needs PostgreSQL 13).
+        def drop(session, name)
+          force = server_version(session) >= 130_000 ? ' WITH (FORCE)' : ''
+          session.execute("DROP DATABASE IF EXISTS #{session.quote_name(name)}#{force}")
         end
 
         # PostgreSQL gives sessions on the template five seconds to leave before it refuses.
-        def clone(session, name)
-          target, template = [name, @template].map { |database| session.quote_name(database) }
+        def clone(session, unfinished, name)
+          target, template = [unfinished, @template].map { |database| session.quote_name(database) }
           session.execute("CREATE DATABASE #{target} TEMPLATE #{template}#{copy_strategy(session)}")
-          sign(session, name, @signature)
+          sign(session, unfinished, mark(name, @signature))
           copy_grants(session, target)
           copy_settings(session, target)
           true
@@ -112,8 +118,8 @@ module FastRspec
           false
         end
 
-        def sign(session, name, state = nil)
-          session.execute("COMMENT ON DATABASE #{session.quote_name(name)} IS #{session.quote(mark(name, state))}")
+        def sign(session, database, mark = label(database))
+          session.execute("COMMENT ON DATABASE #{session.quote_name(database)} IS #{session.quote(mark)}")
         end
 
         # Who may do what with the database, where that is not left at the default.
@@ -135,7 +141,8 @@ module FastRspec
           settings = session.rows(<<~SQL)
             SELECT CASE setrole WHEN 0 THEN '' ELSE 'ROLE ' || quote_ident(pg_get_userbyid(setrole)) || ' IN ' END,
                    unnest(setconfig)
-            FROM pg_db_role_setting JOIN pg_database ON pg_database.oid = setdatabase WHERE datname = #{session.quote(@template)}
+            FROM pg_db_role_setting JOIN pg_database ON pg_database.oid = setdatabase
+            WHERE datname = #{session.quote(@template)}
           SQL
           settings.each do |role, setting|
             name, value = setting.split('=', 2)
@@ -158,13 +165,15 @@ module FastRspec
         def server_version(session) = session.rows('SHOW server_version_num').first.first.to_i
 
         # A schema file holds none of the template's rows, so a template with rows cannot be replaced by it.
-        def load_schema(name)
+        def load_schema(unfinished, name)
           Isolation.debug("#{@template} is in use by another session; loading the schema into #{name}")
-          return if @seeded.empty? && @connector.load_schema(name)
+          unless @seeded.empty? && @connector.load_schema(unfinished)
+            raise Error, "cannot clone #{@template}: another session is connected to it. Close it (psql, a database " \
+                         'browser, a server running in the test environment). If workers can share this database, ' \
+                         'say `database_tasks: false` in database.yml, or FAST_RSPEC_DISABLE=databases for all.'
+          end
 
-          raise Error, "cannot clone #{@template}: another session is connected to it. Close it (psql, a database " \
-                       'browser, a server running in the test environment). If workers can share this database, say ' \
-                       '`database_tasks: false` in database.yml, or FAST_RSPEC_DISABLE=databases for all of them.'
+          session(unfinished) { |session| sign(session, unfinished, mark(name, signature(session))) }
         end
 
         def name_length(name) = name.bytesize

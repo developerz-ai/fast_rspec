@@ -11,10 +11,15 @@ module FastRspec
       # This end is gone: there are tests that close every file they can find.
       class Broken < Error; end
 
+      # In place of an index. A SIGINT comes with the last two: the user has interrupted the run, and leave
+      # at once, whatever is running.
       STOP = 0xFFFFFFFF
+      INTERRUPT = STOP - 1
+      LEAVE = STOP - 2
+      WORDS = LEAVE..STOP
 
-      # In place of an index: leave at once, whatever is running. A SIGINT comes with it.
-      LEAVE = STOP - 1
+      # Seconds from one look for a word to the next.
+      INTERVAL = 0.005
 
       INDEX = 4
       READ_AHEAD = 65_536
@@ -30,19 +35,30 @@ module FastRspec
 
       def send_indexes(indexes) = write(indexes.pack('N*'))
 
-      # Not through the buffer of the IO, or `told_to_leave?` would not see what is in there.
+      # For a signal handler, which may have interrupted the above. IO#write would not have it: it holds a lock.
+      def send_word(word)
+        @io.send([word].pack('N'), 0)
+      rescue Errno::EPIPE, Errno::ECONNRESET
+        raise Closed
+      end
+
+      # Not through the buffer of the IO, or `word` would not see what is in there.
       def read_index
         @io.recv(INDEX, Socket::MSG_WAITALL)&.unpack1('N')
       rescue IOError, Errno::EBADF
         raise Broken
       end
 
-      # Whether LEAVE is waiting to be read. For a signal handler, so it changes nothing.
-      def told_to_leave?
-        waiting = @io.recv_nonblock(READ_AHEAD, Socket::MSG_PEEK, exception: false)
-        waiting.is_a?(String) && waiting.unpack('N*').last == LEAVE
-      rescue IOError, SystemCallError
-        false
+      # The last of the WORDS that wait to be read, if one does within so many seconds. For a signal
+      # handler, so it changes nothing.
+      def word(patience)
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + patience
+        until WORDS.cover?(last = waiting.last)
+          return if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+
+          sleep INTERVAL
+        end
+        last
       end
 
       def send_message(message) = send_encoded(encode(message))
@@ -67,6 +83,13 @@ module FastRspec
       def close = @io.close
 
       private
+
+      def waiting
+        bytes = @io.recv_nonblock(READ_AHEAD, Socket::MSG_PEEK, exception: false)
+        bytes.is_a?(String) ? bytes.unpack('N*') : []
+      rescue IOError, SystemCallError
+        []
+      end
 
       # The peer is our own worker process, not an untrusted source. It may know classes the
       # parent does not: a test can define one.

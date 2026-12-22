@@ -52,11 +52,12 @@ module RSpec
       def method_name = nil
     end
 
-    # What ActiveSupport::Testing::TaggedLogging expects of a test case.
+    # What ActiveSupport::Testing::TaggedLogging expects of a test case. Rails logs the `name` of a
+    # test with it, where there is one, and an example has none.
     module TaggedLoggingAdapter
       private
 
-      def tagged_logger = ::Rails.logger
+      def tagged_logger = nil
     end
   end
 end

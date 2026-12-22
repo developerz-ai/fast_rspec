@@ -154,21 +154,62 @@ class RSpecCoreLifecycleTest < Minitest::Test
     assert_includes result.out, 'is not used'
   end
 
+  DESCRIPTIONS_AFTERWARDS = <<~RUBY
+    parent = Process.pid
+    at_exit do
+      next unless Process.pid == parent
+
+      RSpec.world.all_examples.each do |example|
+        warn [example.description, *example.metadata.values_at(:description, :full_description)].inspect
+      end
+    end
+    RSpec.configure do |c|
+      c.after { File.write('workers', "\#{[Process.pid, Thread.current] != [parent, Thread.main]}\n", mode: 'a') }
+    end
+    RSpec.describe('g') { it { expect(1).to eq 1 } }
+    RSpec.describe('h') { it { expect(2).to eq 2 } }
+  RUBY
+
   # Nobody asks for the metadata while the example runs, and a worker has to send it along.
   def test_a_generated_description_is_in_the_metadata_afterwards
-    spec = <<~RUBY
-      parent = Process.pid
-      at_exit do
-        example = RSpec.world.all_examples.first
-        warn example.description, example.metadata.values_at(:description, :full_description) if Process.pid == parent
-      end
-      RSpec.describe('g') { it { expect(1).to eq 1 } }
-    RUBY
-    %w[1 2].each do |workers|
-      result = run_spec(spec, env: { 'FAST_RSPEC_WORKERS' => workers })
+    { '1' => false, '2' => true }.each do |workers, pooled|
+      with_specs('a_spec.rb' => DESCRIPTIONS_AFTERWARDS) do |dir|
+        result = rspec(dir, 'a_spec.rb', '--order', 'defined', env: { 'FAST_RSPEC_WORKERS' => workers })
+        descriptions = { 'g' => 'is expected to eq 1', 'h' => 'is expected to eq 2' }
 
-      assert_equal "is expected to eq 1\nis expected to eq 1\ng is expected to eq 1\n", result.err
+        assert_equal descriptions.map { |group, text| "#{[text, text, "#{group} #{text}"]}\n" }.join, result.err
+        assert_equal "#{pooled}\n" * 2, File.read("#{dir}/workers")
+      end
     end
+  end
+
+  # Upstream names a shared group once its examples have taken their copies of its metadata.
+  def test_the_name_of_a_shared_group_is_not_metadata_of_its_examples
+    result = run_spec(<<~RUBY)
+      RSpec.configure { |c| c.before(:example, :shared_group_name) { raise 'not for these' } }
+      RSpec.shared_examples('shared') do
+        it 'a' do |example|
+          names = [example.metadata, example.metadata[:example_group], self.class.metadata].map { |hash| hash[:shared_group_name] }
+          expect(names).to eq [nil, nil, 'shared']
+        end
+      end
+      RSpec.describe('g') { it_behaves_like 'shared' }
+    RUBY
+
+    assert_includes result.out, '1 example, 0 failures'
+  end
+
+  # Not from when somebody first asks: that may be an example that works in another directory.
+  def test_paths_in_metadata_are_those_from_when_the_example_was_defined
+    shared = <<~RUBY
+      RSpec.shared_examples('shared') do
+        it('moves') { |e| Dir.chdir('/') { expect(e.metadata[:absolute_file_path]).to eq "\#{HERE}/shared.rb" } }
+      end
+    RUBY
+    spec = "HERE = Dir.pwd\nrequire './shared'\nRSpec.describe('g') { it_behaves_like 'shared' }"
+    out = with_specs('shared.rb' => shared, 'a_spec.rb' => spec) { |dir| rspec(dir, 'a_spec.rb').out }
+
+    assert_includes out, '1 example, 0 failures'
   end
 
   def test_an_instance_can_be_inspected_after_its_example

@@ -145,8 +145,27 @@ class RuntimeLogTest < Minitest::Test
     end
   end
 
+  # Somebody else has the lock, and adds something before it is our turn.
+  def test_runs_that_save_at_the_same_time_wait_for_each_other
+    in_project('') do |root, path|
+      mine = log_in(root)
+      mine.record(A, entry(1.0))
+      File.open(File.dirname(path)) do |directory|
+        directory.flock(File::LOCK_EX)
+        saving = Thread.new { mine.save }
+        saving.join(0.2)
+        write(path, "2.0\t1\t-\tb_spec.rb\t1\n")
+        directory.flock(File::LOCK_UN)
+        saving.join
+      end
+
+      assert_equal([1.0, 2.0], [A, B].map { |group| log_in(root)[group]&.seconds })
+    end
+  end
+
   DAMAGE = [
-    "garbage\n", "2.0\t./old_format_spec.rb[1]\n", "2.0\t3\t-\t\xFF\t1\n", "\t9.9\tof a line that made no sense\n",
+    "garbage\n", "1.0\t1\t-\tb_\0spec.rb\t1\n", "1.0\t1\t-\t~nobody_of_this_name/b_spec.rb\t1\n",
+    "2.0\t./old_format_spec.rb[1]\n", "2.0\t3\t-\t\xFF\t1\n", "\t9.9\tof a line that made no sense\n",
     "1.0\t0\t-\tb_spec.rb\t1\n", "#{'9' * 400}.0\t1\t-\tb_spec.rb\t1\n", "\0" * 100, "\n1.0\t1\t-\tb_sp"
   ].freeze
 

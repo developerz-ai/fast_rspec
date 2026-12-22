@@ -23,14 +23,19 @@ module FastRspec
 
     BINSTUBS = { 'rspec' => 'rspec-core', 'minitest' => 'minitest' }.freeze
 
-    SUITES = { 'rspec' => %w[spec _spec.rb], 'minitest' => %w[test _test.rb] }.freeze
+    SUITES = { 'rspec' => 'spec/**/*_spec.rb', 'minitest' => 'test/**/{test_*,*_test}.rb' }.freeze
 
     # What starts a suite other than our rspec command, which puts ours first: Minitest's
     # own files, and what mentions one of these.
-    TEST_FILES = %w[{,*/,*/*/}test/test_helper.rb test/**/*_test.rb].freeze
+    TEST_HELPERS = '{,*/,*/*/}test/test_helper.rb'
+    TEST_FILES = [TEST_HELPERS, SUITES['minitest']].freeze
     RSPEC_FILES = %w[Rakefile lib/tasks/**/*.rake spec/**/*_spec.rb].freeze
     RSPEC_AUTORUN = %r{^\s*require ['"]rspec/autorun['"]}
     RSPEC_TASK = %r{^\s*require ['"]rspec/core/rake_task['"]}
+    # The task that loads Minitest ahead of the test files, unless its `test_prelude` says otherwise.
+    MINITEST_TASK = /^(?!.*#).*\bMinitest::TestTask\b/
+    # Upstream's process starts over with ours once something loads us.
+    HANDED_OVER = %w[minitest rspec rspec-core].freeze
 
     COVERAGE_FILES = %w[.simplecov test/test_helper.rb spec/spec_helper.rb spec/rails_helper.rb].freeze
 
@@ -38,7 +43,7 @@ module FastRspec
     PARALLELIZE = /^\s*parallelize\b/
     ONE_AT_A_TIME = /^\s*parallelize[ (]\s*workers:\s*[01]\b/
 
-    # Upstream's `rspec` command, which its Rake task runs, hands over to ours as soon as a helper does one of these.
+    # Upstream's framework hands over to ours as soon as a file does one of these.
     LOADS_OURS = %r{^\s*(?:require ['"]fast_rspec['"]|Bundler\.require\b|require.*config/environment)}
     REQUIRE = /^\s*(?:require|require_relative|load)[ (]\s*['"]([^'"]+)['"]/
     # What it loads is checked where it is defined.
@@ -48,18 +53,20 @@ module FastRspec
     autoload :Commands,    'fast_rspec/doctor/commands'
     autoload :LostGems,    'fast_rspec/doctor/lost_gems'
     autoload :MinitestSix, 'fast_rspec/doctor/minitest_six'
+    autoload :Tools,       'fast_rspec/doctor/tools'
 
-    def initialize(root: Dir.pwd, bundle: Bundle.current, out: $stdout)
+    def initialize(root: Dir.pwd, bundle: Bundle.current, starts_over: Upstream::CommandLine.known?, out: $stdout)
       @root = root
       @bundle = bundle
+      @starts_over = starts_over
       @commands = Commands.new(root)
       @out = out
     end
 
     def run
-      todo = [replaced_gems, *gems_of_the_app, *lost_gems, *required_deciders, coverage_threshold, upstream_binstubs,
-              upstream_command, *misled_files, *minitest_six, *parallel_commands].compact
-      @out.puts(environment, '', *suites, *serial_ci, *deciders, *kept_gems, *unused_gems, '')
+      todo = [*gems_to_change, coverage_threshold, upstream_binstubs, upstream_command, *misled_files, minitest_task,
+              *minitest_six, *parallel_commands].compact
+      @out.puts(environment, '', *suites, *serial_ci, *deciders, *kept_gems, *unused_gems, *tools.hints, '')
       @out.puts(todo.empty? ? 'Nothing left to do.' : ['To do:', *todo.map { |item| "  - #{item}" }])
       todo.empty? ? 0 : 1
     end
@@ -80,11 +87,16 @@ module FastRspec
     end
 
     def suites
-      found = SUITES.filter_map do |name, (dir, suffix)|
-        count = files("#{dir}/**/*#{suffix}").size
-        "  #{name.ljust(8)}  #{dir}/, #{count} #{count == 1 ? 'file' : 'files'}#{serial_note(name)}" if count.positive?
+      found = suite_files.map do |name, tests|
+        directory = SUITES[name][%r{\A\w+/}]
+        "  #{name.ljust(8)}  #{directory}, #{tests.size} #{tests.one? ? 'file' : 'files'}#{serial_note(name)}"
       end
       found.empty? ? ['  no *_spec.rb in spec/ and no *_test.rb in test/'] : found
+    end
+
+    def suite_files
+      @suite_files ||= SUITES.transform_values { |pattern| files(pattern).grep_v(HELPER) }
+                             .reject { |_, tests| tests.empty? }
     end
 
     # Rails leaves the choice to the suite, and so do we.
@@ -108,6 +120,11 @@ module FastRspec
 
     def rails? = File.exist?(path('bin/rails'))
 
+    def gems_to_change
+      [replaced_gems, *gems_of_the_app, *lost_gems, *required_deciders, *required_for_tools,
+       *tools.missing(@bundle.without(replaced))]
+    end
+
     # A gem that builds on RSpec brings it along.
     def unused_gems
       left = @bundle.without(replaced)
@@ -118,14 +135,26 @@ module FastRspec
       end
     end
 
-    def replaced = (@bundle.named & (BUILT_IN + PARALLEL_RUNNERS)) - @bundle.deciding - of_the_app
+    def replaced = (@bundle.named & (BUILT_IN + PARALLEL_RUNNERS)) - @bundle.deciding - of_the_app - tools.wanted.keys
+
+    def tools
+      @tools ||= Tools.new(@bundle, suites: suite_files.keys, rails: rails?, editor: File.directory?(path('.vscode')))
+    end
 
     # Where the project may use upstream's gem without having ours.
     def of_the_app = @bundle.elsewhere.keys & @bundle.named & APP_GEMS
 
     def kept_gems
-      (of_the_app & @bundle.unrequired).map do |gem|
-        "  gem '#{gem}' stays for the group #{@bundle.elsewhere[gem].join(', ')}: tests use ours"
+      groups = (of_the_app & @bundle.unrequired).to_h { |gem| [gem, "the group #{@bundle.elsewhere[gem].join(', ')}"] }
+      { **groups, **tools.wanted.slice(*(@bundle.unrequired - @bundle.deciding)) }.map do |gem, user|
+        "  gem '#{gem}' stays for #{user}: tests use ours"
+      end
+    end
+
+    def required_for_tools
+      lines = @bundle.named - @bundle.unrequired - @bundle.deciding
+      tools.wanted.slice(*lines).map do |gem, tool|
+        "add `require: false` to the line with gem '#{gem}'. Do not remove it: #{tool} looks for it"
       end
     end
 
@@ -190,11 +219,30 @@ module FastRspec
       return [] if bundle.ahead.empty?
 
       starts = helper_loads_ours? ? RSPEC_AUTORUN : Regexp.union(RSPEC_AUTORUN, RSPEC_TASK)
-      starters = files(TEST_FILES) + files(RSPEC_FILES).select { |file| read(file).match?(starts) }
-      misled = starters.group_by { |file| bundle.misled_by(read(file).scan(REQUIRE).flatten) }
+      starters = files(TEST_FILES).uniq + files(RSPEC_FILES).select { |file| read(file).match?(starts) }
+      misled = starters.group_by { |file| misled_by(bundle, file) }
       misled.except(nil).map do |gem, files|
         "make `require 'fast_rspec'` the first line of #{some(files)}, or upstream's #{gem} is loaded there, not ours"
       end
+    end
+
+    def misled_by(bundle, file)
+      features = read(file).scan(REQUIRE).flatten
+      gem = bundle.misled_by(features)
+      gem unless @starts_over && HANDED_OVER.include?(gem) && (loads_ours?(file) || helped?(features))
+    end
+
+    def helped?(features)
+      features.grep(HELPER).any? { |name| name.include?('test') ? test_helper_loads_ours? : helper_loads_ours? }
+    end
+
+    def minitest_task
+      return if @starts_over || !@bundle.without(replaced).ahead.include?('minitest')
+
+      tasks = files(%w[Rakefile lib/tasks/**/*.rake]).select do |file|
+        read(file).match?(MINITEST_TASK) && !read(file).include?('test_prelude')
+      end
+      "add #{Upstream::PRELUDE} in #{tasks.join(', ')}, or upstream's minitest is loaded there, not ours" if tasks.any?
     end
 
     def upstream_command
@@ -206,7 +254,9 @@ module FastRspec
         'the first line of spec/spec_helper.rb, or use `bundle exec fast_rspec`'
     end
 
-    def helper_loads_ours? = files('spec/*.rb').any? { |file| read(file).match?(LOADS_OURS) }
+    def helper_loads_ours? = files('spec/*.rb').any? { |file| loads_ours?(file) }
+    def test_helper_loads_ours? = files(TEST_HELPERS).any? { |file| loads_ours?(file) }
+    def loads_ours?(file) = read(file).match?(LOADS_OURS)
 
     def minitest_six
       MinitestSix.new(@bundle, files('{test,spec}/**/*.rb').to_h { |file| [file, read(file)] }).findings

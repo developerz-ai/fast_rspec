@@ -24,7 +24,7 @@ module FastRspec
         return count * (@per_test || 1.0) unless entry
         return count * entry.average if entry.slow.empty? || count == entry.tests
 
-        yield.sum { |name| entry.slow.fetch(name, entry.usual) }
+        yield.sum(&costs(group))
       end
 
       # Cuts a list of tests, in their order, where a part would take longer than `limit`. Returns
@@ -33,8 +33,7 @@ module FastRspec
         first = 0
         sum = 0.0
         ranges = []
-        names.each_with_index do |name, index|
-          cost = seconds(group, 1) { [name] }
+        names.map(&costs(group)).each_with_index do |cost, index|
           if index > first && sum + cost > limit
             ranges << (first..(index - 1))
             first = index
@@ -43,6 +42,17 @@ module FastRspec
           sum += cost
         end
         ranges << (first..(names.size - 1))
+      end
+
+      private
+
+      # What a test of the group takes, by its name.
+      def costs(group)
+        entry = @log[group]
+        return ->(_name) { @per_test || 1.0 } unless entry
+
+        usual = entry.usual
+        ->(name) { entry.slow.fetch(name, usual) }
       end
     end
   end

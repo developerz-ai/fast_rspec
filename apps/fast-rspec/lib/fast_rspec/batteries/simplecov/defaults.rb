@@ -5,7 +5,7 @@ require 'fast_rspec/batteries/simplecov/default_profiles'
 require 'fast_rspec/batteries/simplecov/formatter'
 
 # Upstream loads these for itself, and test helpers have come to rely on it.
-{ ERB: 'erb', FileUtils: 'fileutils', JSON: 'json', Pathname: 'pathname' }.each do |name, path|
+{ FileUtils: 'fileutils', JSON: 'json', Pathname: 'pathname' }.each do |name, path|
   autoload name, path
 end
 

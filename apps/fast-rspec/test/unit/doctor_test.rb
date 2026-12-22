@@ -2,11 +2,13 @@
 
 require 'test_helper'
 require 'fileutils'
-require 'stringio'
 require 'tempfile'
 require 'tmpdir'
+require_relative 'doctor/support/examination'
 
 class DoctorTest < Minitest::Test
+  include DoctorExamination
+
   Bundle = FastRspec::Doctor::Bundle
 
   def test_a_switched_project_has_nothing_left_to_do
@@ -140,6 +142,42 @@ class DoctorTest < Minitest::Test
     end
   end
 
+  # What loaded upstream's first starts over with ours, where the system says how it was started.
+  def test_files_that_get_ours_in_the_end_are_named_only_where_nothing_starts_over
+    files = { 'test/test_helper.rb' => "require 'fast_rspec'\n",
+              'test/test_a.rb' => "require 'minitest/autorun'\nrequire 'test_helper'\n" }
+
+    { files => '', files.merge('test/test_b.rb' => "require 'minitest/autorun'\n") => 'test/test_b.rb',
+      files.merge('test/test_helper.rb' => '') => 'test/test_a.rb' }.each do |tests, named|
+      assert_equal named, misled(tests)
+    end
+    assert_equal 'test/test_a.rb', misled(files, starts_over: false)
+  end
+
+  # It loads Minitest before any file of the project, unless told otherwise.
+  def test_minitests_own_rake_task_is_named_where_nothing_starts_over
+    task = "require 'minitest/test_task'\nMinitest::TestTask.create { |t| t.warning = true }\n"
+    todo = "add `t.test_prelude = 'require \"fast_rspec\"'` to the Minitest::TestTask in Rakefile, or upstream's"
+    { [task, false] => true, [task, true] => false, ["#{task}# test_prelude", false] => false }
+      .each do |(rakefile, starts_over), named|
+        report = with_minitest_ahead({ 'Rakefile' => rakefile }, starts_over: starts_over).last
+
+        assert_equal named, report.include?(todo), report
+      end
+  end
+
+  # Upstream's simplecov counts nothing of what our workers cover, whatever comes after it.
+  def test_a_battery_that_is_loaded_too_early_is_named_even_if_ours_follow
+    Dir.mktmpdir do |gem|
+      File.write("#{gem}/simplecov.rb", '')
+      report = examine({ 'test/test_helper.rb' => "require 'simplecov'\nrequire 'fast_rspec'\n" },
+                       named: %w[fast_rspec cobertura], load_path: [['simplecov', gem]],
+                       needs: { 'cobertura' => %w[simplecov], 'simplecov' => [], 'fast_rspec' => [] }).last
+
+      assert_includes report, "first line of test/test_helper.rb, or upstream's simplecov is loaded there"
+    end
+  end
+
   # Its Rake task runs upstream's command, which hands over to ours once a helper loads it.
   def test_the_rake_task_of_upstream_matters_only_if_no_helper_loads_ours
     Dir.mktmpdir do |gem|
@@ -249,7 +287,12 @@ class DoctorTest < Minitest::Test
     end
   end
 
-  def with_minitest_ahead(files, named: %w[fast_rspec reporters])
+  # The files that are said to load upstream's Minitest.
+  def misled(files, **)
+    with_minitest_ahead(files, **).last[/the first line of (.*), or upstream's minitest/, 1].to_s
+  end
+
+  def with_minitest_ahead(files, named: %w[fast_rspec reporters], **)
     Dir.mktmpdir do |gems|
       { 'reporters' => 'reporters', 'minitest' => 'minitest', 'ours' => 'minitest' }.each do |dir, feature|
         FileUtils.mkdir_p("#{gems}/#{dir}/minitest")
@@ -257,26 +300,10 @@ class DoctorTest < Minitest::Test
       end
       File.delete("#{gems}/reporters/minitest/autorun.rb")
       File.write("#{gems}/ours/fast_rspec.rb", '')
-      examine(files, named: named,
-                     needs: { 'reporters' => %w[minitest], 'minitest' => [], 'fast_rspec' => [] },
-                     load_path: [%w[reporters reporters], %w[minitest minitest], %w[fast_rspec ours]]
-                                .map { |gem, dir| [gem, "#{gems}/#{dir}"] })
+      load_path = [%w[reporters reporters], %w[minitest minitest], %w[fast_rspec ours]]
+                  .map { |gem, dir| [gem, "#{gems}/#{dir}"] }
+      examine(files, **, named: named, load_path: load_path,
+                         needs: { 'reporters' => %w[minitest], 'minitest' => [], 'fast_rspec' => [] })
     end
-  end
-
-  def examine(files, **)
-    Dir.mktmpdir do |root|
-      files.each do |name, content|
-        FileUtils.mkdir_p(File.dirname(File.join(root, name)))
-        File.write(File.join(root, name), content)
-      end
-      examine_in(root, **)
-    end
-  end
-
-  def examine_in(root, **bundle)
-    bundle = { named: [], unrequired: [], elsewhere: {}, versions: {}, needs: {}, load_path: [] }.merge(bundle)
-    out = StringIO.new
-    [FastRspec::Doctor.new(root: root, bundle: Bundle.new(**bundle), out: out).run, out.string]
   end
 end

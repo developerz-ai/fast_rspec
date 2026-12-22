@@ -7,20 +7,6 @@ require_relative 'helper'
 class RspecRailsTest < Minitest::Test
   include RailsAppHelper
 
-  def in_rspec_app(files = {})
-    in_app(files) do
-      FileUtils.rm_rf(File.join(@app, 'test'))
-      # Rails knows the test framework by the spec directory, or by the gem if it is there.
-      FileUtils.mkdir_p(File.join(@app, 'spec'))
-
-      assert_passes(rails('generate', 'rspec:install'))
-      yield
-    end
-  end
-
-  def empty_spec(subject) = "RSpec.describe(#{subject}) { it('is') { expect(1).to eq(1) } }"
-  def spec(body) = "require 'rails_helper'\n\n#{body}"
-
   def test_generated_scaffold_specs_pass
     in_rspec_app do
       generated = rails('generate', 'scaffold', 'Comment', 'body:string')
@@ -51,6 +37,8 @@ class RspecRailsTest < Minitest::Test
 
         assert_output(rails('generate', generator, *arguments), %r{create\s+spec/#{path}\w*(?:\.\w+)*\.rb})
       end
+      # rspec-rails takes no part in this one.
+      assert_output(rails('generate', 'system_test', 'things'), %r{create\s+test/system/things_test\.rb})
       # `ruby -c` checks only its first file.
       Dir.chdir(@app) { Dir['spec/**/*_spec.rb'] }.each do |path|
         checked = run_command('ruby', '-wc', path)

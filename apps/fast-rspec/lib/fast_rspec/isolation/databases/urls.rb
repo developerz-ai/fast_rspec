@@ -52,6 +52,7 @@ module FastRspec
 
           def leads_to?(url, key)
             _, host, port, socket, template = key
+            return false if url.engine == :SQLite && SQLite.memory?(url.database) # each process has its own
             return SQLite.path(url.database) == SQLite.path(template) if url.engine == :SQLite
             return false unless ['', template].include?(url.database)
 

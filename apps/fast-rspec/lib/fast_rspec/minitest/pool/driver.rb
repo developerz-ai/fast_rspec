@@ -94,6 +94,12 @@ module FastRspec
 
       def stop_early = @collecting&.stop
 
+      # Upstream has no handler, so a test can rescue it.
+      def signalled = raise(Interrupt, '')
+
+      # The handler that `autorun` has registered before them comes last, and has its own.
+      def heeds_exit_status? = false
+
       def shutdown
         @beside_tests.each(&:report)
         nil
@@ -106,7 +112,8 @@ module FastRspec
         results = payload ? Packet.load(payload).first : []
         return if results.map(&:name).sort != unit.names.sort || MinitestPool.runs_itself?(unit.klass)
 
-        names = @again[unit] = suspects(unit, results.select { |result| failed?(result) }.map(&:name))
+        @again[unit] = suspects(unit, results.select { |result| failed?(result) }.map(&:name))
+        names = @again[unit].to_set
         results.sum { |result| names.include?(result.name) ? result.time.to_f : 0.0 }
       end
 
@@ -152,6 +159,7 @@ module FastRspec
       def suspects(unit, failed)
         return failed if MinitestPool.single_tests?(unit.klass)
 
+        failed = failed.to_set
         unit.names.take(unit.names.rindex { |name| failed.include?(name) } + 1)
       end
 

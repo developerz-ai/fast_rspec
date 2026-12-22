@@ -20,7 +20,7 @@ module RSpec
               @actual = code.to_i
               expected_code?(@actual)
             else
-              @wrong_type = response.class
+              @wrong_type = response.class if response # without one, upstream's message is about its status
               false
             end
           end
@@ -97,6 +97,8 @@ module RSpec
           private
 
           def expected_code?(code) = CODES[expected].cover?(code)
+
+          def actual_status = actual.to_s
 
           def expected_status
             codes = CODES[expected]

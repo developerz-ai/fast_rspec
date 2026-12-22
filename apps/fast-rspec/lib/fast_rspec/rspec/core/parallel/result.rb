@@ -68,6 +68,8 @@ module RSpec
         # Why the example failed, or nil if it did not.
         def failure = (@exception if @fields.first == :failed)
 
+        def pending? = @fields.first == :pending
+
         def give_to(example)
           result = Example::ExecutionResult.new
           FIELDS.zip(@fields) { |name, value| result.public_send(:"#{name}=", value) }

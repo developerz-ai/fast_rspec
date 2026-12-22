@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require 'timeout'
 
 class WorkQueueTest < Minitest::Test
   # What the queue asks of the scheduler; `costs` are seconds.
@@ -43,6 +44,25 @@ class WorkQueueTest < Minitest::Test
 
   def test_nothing_is_brought_forward_if_nobody_could_run_the_others
     assert_equal [0, 1, 2, 3], rounds(queue([1, 1, 1, 9], urgent: [2]), others: false)
+  end
+
+  # What nobody could measure does not hold up anything.
+  def test_units_that_take_no_time_stay_where_they_are
+    assert_equal [0, 1, 2, 3], rounds(queue([0.0, 0.0, 0.0, 0.0]))
+    assert_equal [2, 3], rounds(queue([0.0, 0.0, 1.0, 0.0]))
+  end
+
+  # Looking through all of them for each takes minutes.
+  def test_a_large_suite
+    all = [*0...50_000]
+    Timeout.timeout(20) do
+      [[0.0, []], [0.001, all], [0.001, all.last(25_000)]].each do |cost, urgent|
+        queue = queue(all.map { cost }, workers: 8, urgent: urgent)
+        rounds(queue) until queue.empty?
+
+        assert_equal 0, queue.tests
+      end
+    end
   end
 
   def test_what_comes_back_goes_where_it_was_and_a_retry_to_a_new_worker

@@ -200,7 +200,9 @@ module RSpec
         return message unless args_for_multiple_calls.one?
 
         diff = diff_of(expected_args, args_for_multiple_calls.first)
-        diff.gsub(/\e\[\d+m/, '').strip.empty? ? message : "#{message}\nDiff:#{diff}"
+        # Only then: a pattern does not match a diff in UTF-16, which could not be colored either.
+        visible = Mocks.configuration.color? ? diff.gsub(/\e\[\d+m/, '') : diff
+        visible.strip.empty? ? message : "#{message}\nDiff:#{diff}"
       end
 
       # A hash and keywords look the same, so say which is which when only that differs.

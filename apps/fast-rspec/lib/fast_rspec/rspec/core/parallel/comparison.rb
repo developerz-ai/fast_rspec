@@ -49,10 +49,17 @@ module RSpec
           error = @before[failure]
           name = "#{error.class.name}: " unless EXPECTATIONS.match?(error.class.name)
           example = @unit.examples[failure].full_description.strip
-          FastRspec::Runner::Aftermath.line("#{example}: #{name}#{error.message}")
+          pending = ' (pending when alone)' if pending_now?(failure)
+          FastRspec::Runner::Aftermath.line("#{example}#{pending}: #{name}#{error.message}")
         end
 
         private
+
+        def pending_now?(index)
+          @second.any? do |kind, detail, result|
+            kind == :example_finished && detail == index && Result.wrap(result).pending?
+          end
+        end
 
         def overruled?(failure) = @after.key?(failure) && !@before.key?(failure) && earlier_results.key?(failure)
 

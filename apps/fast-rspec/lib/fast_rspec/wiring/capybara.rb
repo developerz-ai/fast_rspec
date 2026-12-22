@@ -5,6 +5,9 @@ module FastRspec
     # Browser tests side by side: a server, a browser and a place for screenshots per worker,
     # and cuprite as the driver where it is the one in the bundle.
     module Capybara
+      LOOPBACK = %w[localhost 127.0.0.1 [::1]].freeze
+      private_constant :LOOPBACK
+
       # Loads cuprite when its driver is first built: suites may never open a browser, and
       # ferrum takes a while. Cuprite registers its driver as it loads, over the one the suite
       # (or we) registered under that name by then.
@@ -103,22 +106,23 @@ module FastRspec
 
         ::Capybara.server_port = Isolation.port(port, id)
         ::Capybara.app_host = moved(::Capybara.app_host, port)
-        allow_server(port)
+        allow_server(port) if defined?(::WebMock::Config)
       end
       private_class_method :move_server
 
-      # A suite that blocks the network may have named the server's port as the exception.
+      # A suite that blocks the network may have named the server's port as the exception, beside
+      # other servers that have the same one.
       def allow_server(port)
-        return unless defined?(::WebMock::Config)
-
         config = ::WebMock::Config.instance
-        config.allow = Array(config.allow).map { |place| moved(place, port) } if config.allow
+        return unless config.allow
+
+        hosts = [*LOOPBACK, ::Capybara.server_host, ::Capybara.app_host.to_s[%r{//([^/:]+)}, 1]].compact
+        own = %r{\A(?:\w+://)?(?:#{Regexp.union(hosts)}):#{port}\b}
+        config.allow = Array(config.allow).map { |place| own === place ? moved(place, port) : place } # rubocop:disable Style/CaseEquality -- not all are strings
       end
       private_class_method :allow_server
 
-      def moved(place, port)
-        place.is_a?(String) ? place.sub(/:#{port}\b/, ":#{::Capybara.server_port}") : place
-      end
+      def moved(address, port) = address&.sub(/:#{port}\b/, ":#{::Capybara.server_port}")
       private_class_method :moved
 
       # Set by capybara/rails, not by the suite.

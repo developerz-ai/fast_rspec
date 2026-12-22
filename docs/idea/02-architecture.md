@@ -24,7 +24,7 @@ Minitest ──┘    hooks · let · world  └─ Minitest reporters (summary,
 |---|---|
 | `require 'rspec/core'`, `'rspec/expectations'`, `'rspec/mocks'`, `'rspec/rails'`, `'rspec/autorun'` | shim files in `lib/compat/` loading ours |
 | `require 'minitest'`, `'minitest/autorun'`, `'minitest/spec'`, `'minitest/mock'`, `'minitest/pride'` | same; `lib/compat` is unshifted onto `$LOAD_PATH` when `fast_rspec` loads |
-| minitest gem still installed (activesupport depends on it) | our path wins; guard raises a clear error if upstream `Minitest` loaded first |
+| minitest gem still installed (activesupport depends on it) | our path wins; where upstream `Minitest` was loaded first, the process starts over with ours, or raises an error that names a way around |
 | `rspec` executable | `exe/rspec` (users drop rspec-core, so no clash) |
 | Battery require paths (`factory_bot`, `factory_bot_rails`, `faker`, `vcr`, `webmock`, `webmock/rspec`, `webmock/minitest`, `database_cleaner/active_record`, `simplecov`) | shims in `lib/compat/` → ours; same constants. **No** shims for shoulda/capybara — those load upstream |
 | Other third-party gems that hook RSpec/Minitest (e.g. `rspec-sidekiq`, `minitest-reporters`, `pundit-matchers`) | they call our public API; top ones get oracle runs |

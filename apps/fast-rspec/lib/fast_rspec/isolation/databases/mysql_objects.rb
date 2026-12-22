@@ -40,6 +40,14 @@ module FastRspec
 
         # Of a trigger, `table` and `event` are what fires it.
         Item = Struct.new(:kind, :name, :sql, :settings, :table, :event) do
+          def ==(other) = traits == other.traits
+          alias_method :eql?, :==
+          def hash = traits.hash
+
+          # MySQL mentions the character set of a column that was given a collation, but not of one that
+          # has it from its table. In a copy every column was given it.
+          def traits = [kind, name, sql.gsub(/ CHARACTER SET \w+(?= COLLATE \w)/, ''), settings, table, event]
+
           def modes = settings['sql_mode'].to_s
 
           def create(session)

@@ -28,8 +28,15 @@ module RSpec
 
         private
 
-        # Whether to use colors is settled by the first: finding out asks the terminal.
-        def dot = @dot ||= ConsoleCodes.wrap('.', :success)
+        # The same one until a color is configured: finding out whether to use them asks the terminal.
+        def dot
+          config = RSpec.configuration
+          return @dot if @color == config.success_color && @color_mode == config.color_mode
+
+          @color = config.success_color
+          @color_mode = config.color_mode
+          @dot = ConsoleCodes.wrap('.', :success)
+        end
       end
     end
   end

@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'English'
 require_relative 'helper'
 
 # Whose databases are touched, and when a clone may be used again.
@@ -249,6 +250,59 @@ class ClonesTest < Minitest::Test
     end
   end
 
+  # Enough for clones without a mark, which nobody could tell from a database of somebody else's.
+  def test_a_mysql_user_who_may_not_create_routines_is_told_and_leaves_nothing
+    config = mysql('frs_rights_test')
+    message, left = in_project do
+      create_database(config)
+      connection = ActiveRecord::Base.connection
+      connection.execute("DROP USER IF EXISTS 'frs_few'@'%'")
+      connection.execute("CREATE USER 'frs_few'@'%' IDENTIFIED BY 'frs_few'")
+      connection.execute('GRANT SELECT, INSERT, DELETE, CREATE, DROP, ALTER, INDEX ' \
+                         "ON `frs\\_rights\\_test%`.* TO 'frs_few'@'%'")
+      connect(config.merge('username' => 'frs_few', 'password' => 'frs_few'))
+      message = refusal { run_workers(workers: 2) }
+      connect(config)
+      ActiveRecord::Base.connection.execute("DROP USER 'frs_few'@'%'")
+      [message, existing(ActiveRecord::Base.connection).grep(/frs_rights/)]
+    end
+
+    assert_match(/may not make frs_rights_test.\d. Allow it to create databases and routines/, message)
+    assert_equal(['frs_rights_test'], left)
+  end
+
+  # Ctrl-C in the first second. What the server goes on to make would have no mark, and be in the way for good.
+  SERVERS.each do |server|
+    define_method(:"test_a_#{server}_run_that_ends_while_it_makes_clones_leaves_none_without_a_mark") do
+      names, left = in_project do
+        template(server, "frs_early_#{server}_test")
+        unmarked = -> { existing(ActiveRecord::Base.connection).grep(/frs_early_#{server}_test_run|_unfinished_/) }
+        before = unmarked.call # other tests stop a run as well
+        FastRspec::Isolation::Databases.engine_for(server == 'mysql' ? 'trilogy' : server).prepend(EndEarly)
+        refusal { run_workers(workers: 2) }
+        FileUtils.touch('interrupted')
+        names = run_workers(workers: 2) { current_database }
+        [names, unmarked.call - before]
+      end
+
+      assert_equal(Array.new(2) { |id| [id, clone_name("frs_early_#{server}_test", id)] }.to_h, names)
+      assert_empty(left)
+    end
+  end
+
+  # Ends the first run when a database is there and its mark is not: PostgreSQL's as if killed, for the
+  # copy may take long, MySQL's by an interrupt.
+  module EndEarly
+    def sign(...)
+      if !File.exist?('interrupted') && FastRspec::Runner.worker_id
+        exit!(1) unless instance_of?(FastRspec::Isolation::Databases::Mysql)
+        Thread.main.raise(Interrupt)
+        sleep 0.2
+      end
+      super
+    end
+  end
+
   # What `db:test:prepare` does, which some suites run in a subprocess: the clone is theirs, and stays ours.
   SERVERS.each do |server|
     define_method(:"test_a_#{server}_clone_that_a_test_makes_again_is_still_a_clone") do
@@ -256,14 +310,17 @@ class ClonesTest < Minitest::Test
         template(server, "frs_again_#{server}_test")
         Array.new(2) do
           run_workers(workers: 2) do
-            name = current_database
-            ActiveRecord::Tasks::DatabaseTasks.purge(ActiveRecord::Base.connection_db_config)
-            name
+            config = ActiveRecord::Base.connection_db_config
+            ActiveRecord::Base.connection_handler.clear_all_connections!(:all)
+            purge = -> { ActiveRecord::Tasks::DatabaseTasks.purge(config) }
+            here = FastRspec::Runner.worker_id.zero?
+            here ? purge.call : Process.wait(fork(&purge))
+            [config.database, here || $CHILD_STATUS.success?]
           end
         end
       end
 
-      assert_equal(Array.new(2) { |id| [id, clone_name("frs_again_#{server}_test", id)] }.to_h, names.first)
+      assert_equal(Array.new(2) { |id| [id, [clone_name("frs_again_#{server}_test", id), true]] }.to_h, names.first)
       assert_equal(*names)
     end
   end

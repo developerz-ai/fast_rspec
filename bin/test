@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
-# The inner loop: bin/test [files, or file:line] [-n NAME] [--seed N]
+# The inner loop: bin/test [files, or file:line] [-n NAME] [--seed N] [--partition I/N]
 # Paths are as seen from apps/fast-rspec or from the repository; without any, the whole unit
 # suite runs.
 set -euo pipefail
 . "$(dirname "$0")/support/env.sh"
-args=() files=false value=false
+args=() files=false value=false partition=false
 for arg in "$@"; do
   # An option's value (`-n .`) is not a path.
   if $value; then value=false; args+=("$arg"); continue; fi
+  # One of the parts CI makes of the suite. `minitest` has no such option, only the variable.
+  if $partition; then partition=false; export FAST_RSPEC_PARTITION="$arg"; continue; fi
   case "$arg" in
     -n | --name | -i | --include | -e | -x | --exclude | -s | --seed | -S | --skip) value=true ;;
+    --partition) partition=true; continue ;;
+    --partition=*) export FAST_RSPEC_PARTITION="${arg#*=}"; continue ;;
     -*) ;;
     *)
       arg="${arg#apps/fast-rspec/}"
@@ -18,6 +22,7 @@ for arg in "$@"; do
   esac
   args+=("$arg")
 done
+if $partition; then echo "bin/test: --partition takes a part such as 2/5" >&2; exit 64; fi
 if ! $files; then
   # Bash 3.2 (macOS) has no mapfile.
   while IFS= read -r file; do args+=("$file"); done < <(find test/unit -name '*_test.rb' | sort)

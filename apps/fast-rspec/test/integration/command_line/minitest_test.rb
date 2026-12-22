@@ -20,16 +20,37 @@ class MinitestCommandLineTest < Minitest::Test
     end
   RUBY
 
-  # Classes that ran in parallel are reported in the order in which they finished.
+  PROGRESS = /(?<=^# Running:\n\n).*?(?=^Finished in )/m
+  REPORTS = /^ +\d+\) .*(?=^\d+ runs, )/m
+
+  # Classes that ran in parallel are reported in the order in which they finished. Nothing else is:
+  # not the tests of one class, and not what is said about each.
   def comparable(text, stack)
     return text unless stack == :parallel
 
-    lines = text.gsub(/^ +\d+\) /, '  N) ').lines
-    lines.map { |line| line.match?(/\A[.EFS]+$/) ? line.chars.sort.join : line }.sort.join
+    text.sub(PROGRESS) { |lines| by_class(lines.gsub(/^[.EFS]+$/) { |dots| dots.chars.sort.join }.lines).join }
+        .sub(REPORTS) { |reports| by_class(reports.split(/^ +\d+\) /)).join('  N) ') }
+  end
+
+  def by_class(parts)
+    parts.each_with_index.sort_by { |part, index| [part[/^[^#\n]+(?=#test_)/].to_s, index] }.map(&:first)
   end
 
   def assert_same_file(test, args = '--seed 1', **)
     assert_same_as_upstream("ruby -Itest test/a_test.rb #{args}", { 'test/a_test.rb' => test }, **)
+  end
+
+  # The reports of a class are the same lines as another's, in the wrong places.
+  def test_a_failure_with_the_message_of_another_is_noticed
+    test = <<~RUBY
+      require 'minitest/autorun'
+      MESSAGES = ENV['FAST_RSPEC_WORKERS'] == '3' ? %w[one two] : %w[two one]
+      class A < Minitest::Test; def test_a = flunk(MESSAGES[0]); end
+      class B < Minitest::Test; def test_b = flunk(MESSAGES[1]); end
+    RUBY
+    difference = assert_raises(Minitest::Assertion) { assert_same_file(test) }
+
+    assert_includes difference.message, 'stdout of `ruby -Itest test/a_test.rb --seed 1`, parallel.'
   end
 
   # The run options of --help are one list for all of them.

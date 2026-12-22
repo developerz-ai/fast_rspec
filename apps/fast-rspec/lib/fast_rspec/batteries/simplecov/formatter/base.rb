@@ -39,10 +39,14 @@ module SimpleCov
       # The file to open, below output_path.
       def entry_point_filename = nil
 
+      def displayable_output_path = File.join(*[displayable_directory, entry_point_filename].compact)
+
       # Relative inside the working directory.
-      def displayable_output_path
+      def displayable_directory
         relative = Pathname.new(output_path).relative_path_from(Pathname.pwd).to_s
-        File.join(*[relative.start_with?('..') ? output_path : relative, entry_point_filename].compact)
+        relative.start_with?('..') ? output_path : relative
+      rescue ArgumentError
+        output_path # was given as relative, or is on another drive
       end
     end
   end

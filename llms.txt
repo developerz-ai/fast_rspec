@@ -43,7 +43,7 @@ end
 - `parallelize(workers: 1)` keeps its meaning: serial.
 - Tests that depend on run order fail under some seed here as they do upstream.
 - With threads (JRuby, TruffleRuby) tests that change process-wide state run alone; mark ones that do so out of sight with `exclusive: true`.
-- Examples that share a file, a port or other state fail beside each other, and pass when they run again alone. On forked workers too, `exclusive: true` on them or their group runs them alone, after everything else.
+- Examples that share a file, a port or other state fail beside each other, and pass when they run again alone. On forked workers too, `exclusive: true` on them or their group runs them alone, after everything else. Do that for specs that write into the repository: a clash can damage a fixture, which running again does not repair.
 - Differences from upstream are listed in `docs/idea/parity-divergences.md`. Report others as a "Compatibility gap" issue.
 
 ## Links

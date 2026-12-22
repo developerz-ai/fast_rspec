@@ -57,8 +57,17 @@ module SimpleCov
     def owner_name(owner)
       return owner unless owner.is_a?(Module)
 
-      name = Module.instance_method(:to_s).bind_call(owner)
-      name.gsub(/0x\h+/, '0x0').sub(/\A#<Class:([A-Z_][\w:]*)>\z/, '\1')
+      class_name(owner).gsub(/0x\h+/, '0x0').sub(/\A#<Class:([A-Z_][\w:]*)>\z/, '\1')
+    end
+
+    # Ruby names a singleton class by calling `inspect` on what it belongs to. Liquid::Utils, for one,
+    # has a method of that name that wants an argument.
+    def class_name(owner)
+      Module.instance_method(:to_s).bind_call(owner)
+    rescue StandardError
+      attached = owner.attached_object
+      name = Module.instance_method(:name).bind_call(attached) if attached.is_a?(Module)
+      name || Kernel.instance_method(:to_s).bind_call(owner)
     end
   end
 end

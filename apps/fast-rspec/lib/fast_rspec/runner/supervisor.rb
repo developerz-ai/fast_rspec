@@ -49,7 +49,8 @@ module FastRspec
         @staffing = staffing
         @limit = staffing.limit
         @start = start
-        @queue = WorkQueue.new(scheduler, indexes, staffing.limit, urgent: scheduler.failed & indexes)
+        urgent = indexes.select { |index| scheduler.failed?(index) }
+        @queue = WorkQueue.new(scheduler, indexes, staffing.limit, urgent: urgent)
         @boot = 0.0
         @retried = {}
         @slots = {}
@@ -232,7 +233,7 @@ module FastRspec
       def dismiss
         return if @slots.empty?
 
-        have_them_leave
+        tell(Wire::LEAVE)
         deadline = clock + LAST_SECONDS
         sleep 0.01 until @slots.each_value.all? { |slot| ended?(slot) } || clock > deadline
       ensure
@@ -243,9 +244,10 @@ module FastRspec
         end
       end
 
-      def have_them_leave
+      # The signal has them look at what is on the wire.
+      def tell(word)
         @slots.each_value do |slot|
-          slot.wire.send_indexes([Wire::LEAVE])
+          slot.wire.send_word(word)
         rescue Wire::Closed
           next # already gone
         end
@@ -264,7 +266,7 @@ module FastRspec
       # What it was given but had not begun is as good as new.
       def bury(slot)
         retire(slot)
-        return if slot.state == :gone
+        return check_exit(slot) if slot.state == :gone
 
         Hooks.run(:worker_lost, slot.id)
         reason = "worker #{slot.id} died (#{slot.status})#{explain(slot.status)}"
@@ -274,6 +276,13 @@ module FastRspec
         @queue.put_back(slot.backlog.drop(1))
         retry_unit(slot.backlog.first) || report_death(slot, reason)
         start(slot.id) unless stopped? || @queue.empty?
+      end
+
+      # All its tests have been reported. What then runs are handlers they have registered.
+      def check_exit(slot)
+        return if @interrupts > 1 || slot.status.success? || (slot.status.exited? && !@driver.heeds_exit_status?)
+
+        @driver.crashed(nil, "an exit handler has ended worker #{slot.id} (#{slot.status})", slot)
       end
 
       def explain(status)
@@ -314,7 +323,7 @@ module FastRspec
         @interrupts += 1
         return signal('KILL') if @interrupts > 1
 
-        signal('INT')
+        tell(Wire::INTERRUPT)
         @verdicts.interrupted
       end
 
@@ -324,7 +333,7 @@ module FastRspec
         Runner.mention_waiting_for(running.map { |index| @driver.units[index] }, @driver)
       end
 
-      # Safe inside the trap: only signals. The loop, or `run` on its way out, does the reaping.
+      # Safe inside the trap. The loop, or `run` on its way out, does the reaping.
       def signal(name, slots = @slots.each_value)
         slots.each do |slot|
           next if slot.status

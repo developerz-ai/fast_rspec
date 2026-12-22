@@ -21,6 +21,60 @@ class SimpleCovUnusualRunsTest < Minitest::Test
     end
   end
 
+  def test_storing_no_result_leaves_the_stored_ones_alone
+    in_project do |run|
+      stored = run.call("#{START} SimpleCov.start; require 'calculator'").resultset
+      result = run.call("require 'simplecov'; SimpleCov::ResultMerger.store_result({})")
+
+      assert_equal ['', 0], [result.err, result.status.exitstatus]
+      assert_equal stored, result.resultset
+    end
+  end
+
+  # The report says when it was written. The time of its file comes from a clock that lags a little.
+  def test_overwriting_the_report_of_a_run_that_ended_meanwhile_is_said
+    warnings = [60, -60].map do |seconds|
+      in_project do |run|
+        run.call(<<~RUBY).err
+          #{START} SimpleCov.start; require 'calculator'; require 'time'
+          Dir.mkdir('coverage')
+          meta = { timestamp: (Time.now + #{seconds}).iso8601, command_name: 'another' }
+          File.write('coverage/coverage.json', JSON.generate(meta: meta))
+          File.utime(*[SimpleCov.process_start_time - 0.002] * 2, 'coverage/coverage.json')
+        RUBY
+      end
+    end
+
+    assert_includes warnings.first, 'loses coverage data from a concurrent test run'
+    refute_includes warnings.last, 'concurrent'
+  end
+
+  # Two runs of a suite that follow each other at once: the second does not add to the first one's result.
+  def test_a_result_from_the_moment_the_run_began_is_an_earlier_runs
+    in_project do |run|
+      result = run.call(<<~RUBY)
+        require 'simplecov'
+        SimpleCov.process_start_time = Time.at(100)
+        { 'one' => [1, 0], 'two' => [0, 1] }.each do |run_id, lines|
+          entry = { 'coverage' => { 'a.rb' => { 'lines' => lines } }, 'timestamp' => 100.0, 'run_id' => run_id }
+          SimpleCov::ResultMerger.store_result('suite' => entry)
+        end
+      RUBY
+
+      assert_equal({ 'a.rb' => { 'lines' => [0, 1] } }, result.resultset.dig('suite', 'coverage'), result.err)
+    end
+  end
+
+  def test_a_report_in_a_relative_directory
+    in_project do |run|
+      result = run.call("#{START} SimpleCov.formatter = SimpleCov::Formatter::JSONFormatter.new(output_dir: '.'); " \
+                        "SimpleCov.start; require 'calculator'")
+
+      assert_equal 0, result.status.exitstatus, result.err
+      assert_includes result.err, 'Coverage report generated for suite to ./coverage.json'
+    end
+  end
+
   # simplecov/no_defaults loads no formatter, and the end of the run asks for the last report.
   def test_no_defaults_ends_without_a_report
     in_project do |run|
@@ -33,11 +87,21 @@ class SimpleCovUnusualRunsTest < Minitest::Test
 
   def test_settings_for_what_we_do_not_offer_say_so_and_keep_the_coverage
     in_project do |run|
-      result = run.call("#{START} SimpleCov.start { track_tests; production_coverage 'p.json' }; require 'calculator'")
+      result = run.call("#{START} SimpleCov.start { track_tests; self.production_coverage = 'p.json' }; " \
+                        "require 'calculator'")
 
       assert_includes result.err, 'has no `track_tests`: the report does not tell which test covered a line.'
       assert_includes result.err, 'has no `production_coverage`: the report leaves production coverage out.'
       assert_includes result.err, 'Line coverage: 3 / 7'
+    end
+  end
+
+  # As with upstream's when no test was tracked.
+  def test_formatters_that_ask_for_what_we_do_not_offer_get_nothing
+    in_project do |run|
+      result = run.call("#{START} SimpleCov.start; p SimpleCov.track_tests?, SimpleCov.result.contexts")
+
+      assert_equal "false\nnil\n", result.out, result.err
     end
   end
 

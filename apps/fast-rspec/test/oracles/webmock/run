@@ -24,6 +24,19 @@ compat="$FAST_RSPEC_ROOT/lib/compat"
 for path in webmock webmock.rb; do
   ln -s "$compat/$path" "$workspace/lib/$path"
 done
+# The suite's own server reads one byte, answers and closes. With the rest of a request still on its
+# way that resets the connection: 50 of 3000 POSTs from Net::HTTP without any WebMock, none once the
+# request is read. Without this the number of failures depended on luck. The answer comes before the
+# body is read, since one example announces a body that it never sends.
+server="$workspace/spec/support/webmock_server.rb"
+sed -i.orig -e 's|socket\.read(1)$|length = socket.gets("\\r\\n\\r\\n").to_s[/^content-length: *(\\d+)/i, 1]|' \
+  -e '/^ *EOT$/a\
+        socket.read(length.to_i)
+' "$server"
+if (($(grep -c 'length = \|length\.to_i' "$server") != 2)); then
+  echo "oracle ${ORACLE_NAME:-?}: webmock_server.rb no longer reads one byte, see how it does now"
+  exit 1
+fi
 
 # Our own RSpec runs the examples, unless ORACLE_RSPEC=upstream asks for the installed one, which
 # tells a battery's defect from a runner's. That mode is without compat_shadow and its leak guard,
@@ -86,8 +99,7 @@ fi
 
 # With the service every example passes but those KNOWN_FAILURES counts, so the floor, some 160 lower,
 # would hide a regression. ../webmock-6/run sets its own; here it is what webmock 6 does another way,
-# see docs/idea/parity-divergences.md. About one run in a hundred has one more: "a recursive post request"
-# is reset by the suite's own server, which reads one byte and closes. It does that without WebMock too.
+# see docs/idea/parity-divergences.md.
 failed="${totals##*fail=}"
 if [[ -n "${HTTP_STATUS_SERVICE:-}" ]] && ((${failed%% *} > ${KNOWN_FAILURES:-38})); then
   echo "ORACLE AUXILIARY FAILED the spec suite, which has no other failures with HTTP_STATUS_SERVICE set"

@@ -45,6 +45,7 @@ class IsolationConnectionsTest < Minitest::Test
       result = run_against(port, tls, <<~RUBY, ASKING + PARENT)
         require 'net/http'
         HTTP = Net::HTTP.start('127.0.0.1', PORT, use_ssl: TLS, verify_mode: 0)
+        HTTP.keep_alive_timeout = 60 # or it connects anew after 2 s
         CLIENT = ->(path) { HTTP.get(path).body }
         CLIENT.call('/index')
       RUBY

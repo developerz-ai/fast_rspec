@@ -2,7 +2,7 @@
 
 require_relative 'helper'
 
-# rubocop:disable-next Metrics/AbcSize -- a test here is a scenario told from start to end
+# rubocop:disable-next Metrics/AbcSize, Metrics/MethodLength -- a test here is a scenario told from start to end
 class SequelDatabasesTest < Minitest::Test
   include IsolationHelper
 
@@ -30,11 +30,11 @@ class SequelDatabasesTest < Minitest::Test
                                                                     c: ->(_db) { { database: 'frs_shard_c_test' } } })
       db.freeze
       shards = %i[default b c]
-      work = ->(_) { shards.each { |shard| db[:rows].server(shard).insert(worker: FastRspec::Runner.worker_id) } }
-      results = run_workers(workers: 2, work: work) do
+      results = run_workers(workers: 2) do
         shards.map do |shard|
+          db[:rows].server(shard).insert(worker: FastRspec::Runner.worker_id)
           [db.fetch('SELECT current_database() AS name').server(shard).first[:name],
-           db[:rows].server(shard).select_map(:worker).uniq]
+           db[:rows].server(shard).select_map(:worker)]
         end
       end
       [results, shards.map { |shard| db[:rows].server(shard).count }]

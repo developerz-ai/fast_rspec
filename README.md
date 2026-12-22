@@ -94,7 +94,7 @@ FastRspec.configure { |c| c.disable :vcr, :capybara }
 
 Workers take the next test class or example group from one shared queue. In no process does one run before another that a serial run has before it, so what a test leaves behind does not reach those that usually come first. What failed last time goes ahead, and so does what would hold up the end, as measured in the previous run. There are as many workers as the suite is worth, up to one per CPU the container may use; small runs stay in one process. The output reads as if the suite had run serially, and a failure comes with a command that repeats what its worker ran.
 
-Test files that share a directory, a port or a service are green on upstream and get in each other's way here. So what fails in a parallel run runs once more, alone, and has failed if it fails again. The run says at its end what passed only then, and how it had failed; the next runs keep those files apart from the others.
+Test files that share a directory, a port or a service are green on upstream and get in each other's way here. So what fails in a parallel run runs once more, alone, and has failed if it fails again. The run says at its end what passed only then, and how it had failed; the next runs keep those files apart from the others. That cannot bring back a file of the repository that such a clash has overwritten: commit before the first parallel run, and give tests that write to a fixed directory one each, or with RSpec `exclusive: true`.
 
 | | |
 |---|---|

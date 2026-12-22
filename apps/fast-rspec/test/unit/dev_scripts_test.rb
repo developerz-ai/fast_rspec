@@ -26,8 +26,6 @@ class DevScriptFixtureTest < Minitest::Test
       if [ "$*" = "$FAIL_COMMAND" ]; then exit 37; fi
     BASH
     stub(directory, 'gem', %(echo "#{label} gem $*" >> "$SCRIPT_LOG"))
-    # Asked for a setting it has none; giving it one works.
-    stub(directory, 'git', %(echo "#{label} git $*" >> "$SCRIPT_LOG"; [ $# -gt 2 ]))
   end
 
   def mise_stub(directory)
@@ -110,19 +108,29 @@ class SetupScriptTest < DevScriptFixtureTest
 
   # The checkout's `rspec` and `minitest` commands must not end up among the machine's gems.
   def test_a_developers_machine_gets_a_bundle_inside_the_repository
-    with_fixture do
-      @environment['CI'] = nil
-
+    with_clone do
       assert_includes run_script('setup').last, "system bundle config set --local path #{@root}/tmp/bundle/lib"
     end
   end
 
   def test_a_developers_clone_gets_the_pre_commit_hook
-    with_fixture do
-      @environment['CI'] = nil
+    with_clone { assert_equal '.githooks', hooks_path_after_setup }
+  end
 
-      assert_equal ['system git config core.hooksPath', 'system git config core.hooksPath .githooks'],
-                   run_script('setup').last.last(2)
+  # Git looks for all hooks in one place, so ours would switch off a pre-push hook, too.
+  def test_a_clone_with_a_hook_of_its_own_keeps_it
+    with_clone do
+      File.write("#{@root}/.git/hooks/pre-push", '', perm: 0o755)
+
+      assert_equal '', hooks_path_after_setup
+    end
+  end
+
+  def test_a_clone_that_has_its_hooks_elsewhere_keeps_them
+    with_clone do
+      git('config', 'core.hooksPath', 'mine')
+
+      assert_equal 'mine', hooks_path_after_setup
     end
   end
 
@@ -156,6 +164,27 @@ class SetupScriptTest < DevScriptFixtureTest
     with_fixture(failure: 'install') do
       assert_equal [37, ['system bundle install']], run_script('setup')
     end
+  end
+
+  private
+
+  # With Git's own sample hooks, whatever the machine's templates are.
+  def with_clone
+    with_fixture do
+      File.symlink(executable('git'), "#{@environment.fetch('PATH')}/git")
+      @environment.update('CI' => nil, 'GIT_CONFIG_GLOBAL' => File::NULL, 'GIT_CONFIG_NOSYSTEM' => '1')
+      git('init', '--quiet', '--template=')
+      FileUtils.mkdir_p("#{@root}/.git/hooks")
+      File.write("#{@root}/.git/hooks/pre-commit.sample", '', perm: 0o755)
+      yield
+    end
+  end
+
+  def git(*) = Open3.capture2e(@environment, 'git', '-C', @root, *).first.chomp
+
+  def hooks_path_after_setup
+    assert_equal 0, run_script('setup').first
+    git('config', 'core.hooksPath')
   end
 end
 
@@ -197,6 +226,18 @@ class TestScriptTest < DevScriptFixtureTest
     with_test_files do
       assert_equal [0, ['system bundle exec ruby exe/minitest --seed 1 test/unit/a_test.rb test/unit/b_test.rb']],
                    run_script('test', '--seed', '1')
+    end
+  end
+
+  # Which `minitest` itself has no option for.
+  def test_a_part_is_handed_on_in_the_environment
+    with_test_files do
+      stub(@environment.fetch('PATH'), 'bundle', 'echo "$FAST_RSPEC_PARTITION: $*" >> "$SCRIPT_LOG"')
+      command = '2/5: exec ruby exe/minitest test/unit/a_test.rb'
+
+      assert_equal [0, [command]], run_script('test', '--partition', '2/5', 'test/unit/a_test.rb')
+      assert_equal [0, [command] * 2], run_script('test', 'test/unit/a_test.rb', '--partition=2/5')
+      assert_equal 64, run_script('test', '--partition').first
     end
   end
 

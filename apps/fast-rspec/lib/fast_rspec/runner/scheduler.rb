@@ -26,8 +26,11 @@ module FastRspec
         @driver.units.each_index.partition { |index| apart?(index) || @driver.exclusive?(@driver.units[index]) }
       end
 
-      # The units that had a failure last time.
-      def failed = @groups.each_index.select { |index| failed_before?(index) }
+      # Whether the unit had a failure last time. For all at once, before the log learns of this run.
+      def failed?(index)
+        @failed ||= @groups.each_index.select { |other| failed_before?(other) }.to_h { |other| [other, true] }
+        @failed.key?(index)
+      end
 
       # What the unit is worth next to the others: seconds, or tests if nothing has been measured.
       def cost(index) = @costs[index]

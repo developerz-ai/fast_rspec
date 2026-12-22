@@ -98,7 +98,7 @@ module FastRspec
       def stopped? = ended? || @verdicts.paused?
 
       def run_shared(indexes)
-        @queue = WorkQueue.new(@scheduler, indexes, @size, urgent: @scheduler.failed & indexes)
+        @queue = WorkQueue.new(@scheduler, indexes, @size, urgent: indexes.select { |index| @scheduler.failed?(index) })
         until @queue.empty? || ended?
           [@size, @queue.size].min.times { |id| start(id) }
           wait_for_threads

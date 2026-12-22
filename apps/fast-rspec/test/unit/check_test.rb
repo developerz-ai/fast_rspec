@@ -13,10 +13,12 @@ class CheckTest < Minitest::Test
   CODE = [*FAST, 'exec rake smoke'].freeze
   COMMAND_LINE = 'command_line/run'
   MINITEST5 = 'command_line/run test/integration/command_line/minitest_test.rb'
-  EXTRAS = ['exec rake test:oracles', 'exec rake test:apps', COMMAND_LINE, MINITEST5].freeze
+  # Without STRICT, a failure of fast_rspec is only shown.
+  APPS = 'STRICT=1 exec rake test:apps'
+  EXTRAS = ['exec rake test:oracles', APPS, COMMAND_LINE, MINITEST5].freeze
   STAGE_NAMES = { 'exec rubocop --parallel' => 'lint', 'public-tree' => 'public-tree',
                   'exec rake test' => 'unit', 'exec rake smoke' => 'smoke',
-                  'exec rake test:oracles' => 'oracles', 'exec rake test:apps' => 'apps',
+                  'exec rake test:oracles' => 'oracles', APPS => 'apps',
                   COMMAND_LINE => 'command-line', MINITEST5 => 'command-line-minitest-5' }.freeze
 
   def test_code_change_runs_every_required_stage
@@ -41,7 +43,7 @@ class CheckTest < Minitest::Test
 
       assert_equal [(CODE + EXTRAS).sort, 1], [commands.sort, status.exitstatus]
       assert_includes output, "✗ failed: #{STAGE_NAMES.fetch(command)}\n"
-      assert_match(/^    output of #{command}\n  again, in apps.fast-rspec: .*#{command.sub('exec ', '')}$/, output)
+      assert_match(/^    output of #{command}\n  again, in apps.fast-rspec: .*#{command.sub(/.*exec /, '')}$/, output)
     end
   end
 
@@ -79,7 +81,7 @@ class CheckTest < Minitest::Test
     FileUtils.cp(File.join(BIN, 'check'), File.join(root, 'bin'))
     FileUtils.cp(File.join(BIN, 'support/env.sh'), File.join(root, 'bin/support'))
     logged = "echo \"$command\" >> \"$CHECK_LOG\"\necho \"output of $command\"\n[ \"$command\" != \"$CHECK_FAIL\" ]\n"
-    script(root, 'stubs/bundle', "command=\"$*\"\n#{logged}")
+    script(root, 'stubs/bundle', "command=\"${STRICT:+STRICT=$STRICT }$*\"\n#{logged}")
     script(root, 'apps/fast-rspec/test/integration/command_line/run',
            "command=\"command_line/run${1:+ $1}\"\n#{logged}")
     script(root, 'bin/check-public-tree', "command=public-tree\n#{logged}")

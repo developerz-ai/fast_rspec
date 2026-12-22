@@ -39,6 +39,8 @@ module SimpleCov
       def store_result(result)
         synchronize_resultset do
           command_name, data = result.to_hash.first
+          next unless data # no result, nothing to store
+
           resultset = read_resultset
           known = resultset[command_name]
           data = joined(known, data) if known && of_this_run?(known, data['run_id'])
@@ -71,7 +73,7 @@ module SimpleCov
       # Without a run id, or with one that repeats, the time has to tell.
       def of_this_run?(data, run_id)
         started = ::SimpleCov.process_start_time
-        recent = started && data['timestamp'] >= started.to_f
+        recent = started && data['timestamp'] > started.to_f
         return recent || (data['run_id'] == run_id && RunIdentity.authoritative?) if data['run_id'] && run_id
 
         recent

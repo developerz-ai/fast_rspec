@@ -1,7 +1,9 @@
 # ✅ Testing & CI
 
-The loop is `bin/test FILE` (seconds), `bin/check` (lint, the unit suite and the package), then CI (a few minutes, every engine). All three
-run only what a change can break, and `bin/changed` is the one place that knows what that is.
+The loop is `bin/test FILE` (seconds), `bin/check` (lint, the unit suite and the package), then CI (a few minutes, every
+engine). `bin/check` and CI run only what a change can break. `bin/changed` is the one place that knows what that is, and
+`changed_map_test.rb` checks for every file in `lib/` that its gem's own suite is among them, and the command-line
+comparison if that loads the file.
 
 ## Suites
 
@@ -12,7 +14,7 @@ run only what a change can break, and `bin/changed` is the one place that knows 
 | `demo/{ruby,rails}/bin/stacks` | the same spec and test files pass on the upstream gems and on fast_rspec; `STRICT=1` in CI, so either failing fails | the pinned Ruby |
 | `test/oracles` | the upstream projects' own suites pass on our implementation, never fewer examples than `.floor` | the pinned Ruby, the suites whose implementation changed |
 | `test/integration/{isolation,rails}` | a database per worker on real PostgreSQL, MySQL, SQLite and Redis; `rails test`, rspec-rails and generators in a real app, Rails 8.1 and 7.2 | the pinned Ruby |
-| `test/integration/command_line` | `rspec` and `minitest` accept, print, exit with and leave behind what upstream's do, Minitest 6 and 5 | the pinned Ruby |
+| `test/integration/command_line` | `rspec` and `minitest` accept, print, exit with and leave behind what upstream's do, Minitest 6 and 5. `helper_test.rb` checks that the comparison notices a difference, `starting_over_test.rb` that a suite runs on ours where a Rakefile, `m` or a test file loads upstream's gem first | the pinned Ruby |
 
 Databases and Redis are never mocked.
 
@@ -40,6 +42,12 @@ Databases and Redis are never mocked.
     it pays off: 2.1 s of CPU time for one `rspec` instead of 5.2 s, and 72 s instead of 103 s for tests that stay in
     one process.
   - **Oracles keep their checkout, bundle and lockfile** in a cache until the pin, the Gemfile or our Ruby changes.
+  - **simplecov 1.x's suite is shared between two machines** (`ORACLE_PART=1/2`). Its sandbox specs start hundreds of
+    projects with `bundle exec`, some 1200 s of CPU time that cannot be saved without changing them. Each file is a
+    process; the largest go first and are dealt out in turn. `.floor` has a line for each part, so a part that loses
+    examples fails by itself, and `changed_test.rb` checks that `bin/changed` names as many parts as there are lines.
+- An oracle fails if a suite passes fewer examples than its floor, and also if one gets no result at all, whatever the
+  others did: a crash may hide lost examples. A suite that cannot run needs a reason in its `skip.txt`.
 - WebMock's suite makes real requests to a status service. Its default host is gone, so CI starts the service that
   WebMock's own CI uses. Any failure beyond the known ones (`KNOWN_FAILURES` in the suite's `run`) then fails the job,
   above the floor too.
@@ -48,10 +56,18 @@ Databases and Redis are never mocked.
 
 ## Locally
 
-- `bin/setup` on a fresh clone: Ruby, the bundle inside `tmp/bundle`, the pre-commit lint hook.
+- `bin/setup` on a fresh clone: Ruby, the bundle inside `tmp/bundle`, the pre-commit lint hook unless the clone has hooks
+  of its own.
 - `bin/check` runs its stages side by side and shows the output of those that fail, with the command to repeat each.
-  `bin/check fast` is lint and unit tests, `bin/check full` everything: the oracles, the demo apps and
-  the command-line comparison, too.
+  `bin/check fast` is lint and unit tests, `bin/check full` adds the oracles, the demo apps and the command-line
+  comparison.
+- `bin/check` never runs the integration suites, `actionlint` or another Ruby. CI does. After a change of the isolation or
+  the Rails integration, in `apps/fast-rspec`:
+  - `test/integration/rails/run`, and with `RAILS_VERSION='~> 7.2.0'`, needs no server;
+  - `test/integration/isolation/run` takes the servers from `FAST_RSPEC_TEST_POSTGRES_URL`, `FAST_RSPEC_TEST_MYSQL_URL`,
+    `FAST_RSPEC_TEST_REDIS_URL` and `FAST_RSPEC_TEST_MEMCACHED_SERVER`, and skips the tests of those that are not set. The
+    `integration` job in `ci.yml` shows how to start them.
+- A part that failed in CI: `bin/test --partition 2/4`, with the numbers of its job.
 - JRuby and TruffleRuby: `RBENV_VERSION=jruby-10.1.3.1 bin/setup`, then `bin/test` with the same variable.
 
 ## Look ahead (`canary.yml`, monthly)

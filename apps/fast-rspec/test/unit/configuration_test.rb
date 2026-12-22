@@ -6,10 +6,13 @@ class ConfigurationTest < Minitest::Test
   KEYS = %w[FAST_RSPEC_WORKERS FAST_RSPEC_POOL FAST_RSPEC_DISABLE FAST_RSPEC_CONFIRM PARALLEL_TEST_GROUPS
             TEST_ENV_NUMBER].freeze
 
+  # Those that a container may use, if that is where this runs.
+  PROCESSORS = FastRspec::Runner::Machine.new.processors
+
   def test_defaults_to_every_core_without_forcing_workers
     config = configuration
 
-    assert_equal Etc.nprocessors, config.workers
+    assert_equal PROCESSORS, config.workers
     refute_predicate config, :workers_forced?
   end
 
@@ -29,7 +32,7 @@ class ConfigurationTest < Minitest::Test
   def test_a_suffix_of_the_projects_own_does_not_mean_that_the_suite_is_divided
     config = configuration('TEST_ENV_NUMBER' => '_sys')
 
-    assert_equal [Etc.nprocessors, false, '_sys'], [config.workers, config.divided?, config.env_suffix]
+    assert_equal [PROCESSORS, false, '_sys'], [config.workers, config.divided?, config.env_suffix]
     assert_equal ['', ''], [configuration('TEST_ENV_NUMBER' => '2'), configuration].map(&:env_suffix)
   end
 

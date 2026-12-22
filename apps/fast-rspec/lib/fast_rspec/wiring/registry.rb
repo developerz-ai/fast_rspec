@@ -10,10 +10,11 @@ module FastRspec
   # something set it up already) and `install!(frontend)`, which may be called more than once.
   # `FastRspec.configuration.disable(:devise)` or FAST_RSPEC_DISABLE=devise turns one off.
   module Wiring
-    autoload :Capybara,    'fast_rspec/wiring/capybara'
-    autoload :Devise,      'fast_rspec/wiring/devise'
-    autoload :Shoulda,     'fast_rspec/wiring/shoulda'
-    autoload :TimeHelpers, 'fast_rspec/wiring/time_helpers'
+    autoload :Capybara,        'fast_rspec/wiring/capybara'
+    autoload :Devise,          'fast_rspec/wiring/devise'
+    autoload :OptionalHelpers, 'fast_rspec/wiring/optional_helpers'
+    autoload :Shoulda,         'fast_rspec/wiring/shoulda'
+    autoload :TimeHelpers,     'fast_rspec/wiring/time_helpers'
 
     NAMES = {
       time_helpers: :TimeHelpers, devise: :Devise, shoulda: :Shoulda, capybara: :Capybara

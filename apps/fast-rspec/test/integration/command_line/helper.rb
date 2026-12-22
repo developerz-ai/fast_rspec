@@ -20,16 +20,17 @@ module CommandLineHelper
     serial: { **OURS, 'FAST_RSPEC_WORKERS' => '1' },
     parallel: { **OURS, 'FAST_RSPEC_WORKERS' => '3' }
   }.freeze
-  # Nothing of the machine or of the run that these tests are part of.
+  # Nothing of the machine or of the run that these tests are part of, whose workers set the first.
   CLEAN = {
+    'FAST_RSPEC_WORKERS' => nil, **ENV.keys.grep(/\AFAST_RSPEC_/).to_h { |name| [name, nil] },
     'BUNDLE_BIN_PATH' => nil, 'CI' => nil, 'NO_COLOR' => nil, 'RUBYLIB' => nil, 'RUBYOPT' => '-rbundler/setup',
-    'FAST_RSPEC_SEQUENCE' => nil, 'SEED' => nil, 'SPEC_OPTS' => nil, 'TERM' => 'xterm', 'TESTOPTS' => nil,
-    'TEST_ENV_NUMBER' => nil, 'XDG_CONFIG_HOME' => nil
+    'SEED' => nil, 'SPEC_OPTS' => nil, 'TERM' => 'xterm', 'TESTOPTS' => nil, 'TEST_ENV_NUMBER' => nil,
+    'XDG_CONFIG_HOME' => nil
   }.freeze
 
   LIBRARIES = Regexp.union(ROOT, Gem.dir, *RbConfig::CONFIG.values_at('rubylibdir', 'sitedir'))
   TIME = /\d+(?:\.\d+)?(?:e-\d+)?/
-  # What differs between any two runs of upstream, too, and then what is ours to say.
+  # What differs between any two runs of upstream, too.
   VARIABLE = {
     /(?:\d+ minutes? )?#{TIME} seconds?/ => 'T seconds',
     /T seconds average/ => 'T seconds',
@@ -48,12 +49,16 @@ module CommandLineHelper
     /^(?:[ \t]*(?:\e\[\d+m)?(?:from |# )?LIB(?:\e\[0m)?\n)+/ => "LIB\n",
     /"LIB"(?:,"LIB")*/ => '"LIB"',
     '},{"id"' => "},\n{\"id\"", # for a readable difference
-    /(?<=DEFAULT_FAILURE_NOTIFIER = ).*/ => 'SOURCE', # a failure without a line in the spec shows the library's
+    /(?<=DEFAULT_FAILURE_NOTIFIER = ).*/ => 'SOURCE' # a failure without a line in the spec shows the library's
+  }.freeze
+  # What a parallel run may say besides.
+  PARALLEL = {
     # What fails in parallel runs twice, and so do -d and Minitest's `must_equal` say something twice.
     /^((?:Exception '|DEPRECATED: ).*\n)\1/ => '\1',
     /^(?:Ran in parallel\.|The first failure came back|The worker with the first failure).*\n/ => '',
     /^\n(?:Passes with FAST_RSPEC_WORKERS=1.*\n)?Reproduce: .*\n/ => ''
   }.freeze
+  GIVEN_SEED = /seed[ =]+\d|rand(?:om)?:\d/i
 
   SPEC_SUITE = {
     'spec/spec_helper.rb' => '',
@@ -71,6 +76,8 @@ module CommandLineHelper
         end
       end
     end.to_h(&:value)
+    outcomes.each { |stack, outcome| outcome.transform_values! { |text| normalise(text, stack) } }
+    hide_seeds(outcomes) unless seed_given?(command, files, env)
     upstream = outcomes.delete(:upstream)
 
     outcomes.each { |stack, ours| assert_same_outcome(upstream, ours, stack, command) }
@@ -105,12 +112,11 @@ module CommandLineHelper
     end
   end
 
+  # All files that are there in the end: what was written, by the run ahead too, and what is gone.
   def outcome(project, command, env, terminal)
-    before = files_in(project)
     out, err, status = run_in(project, command, env, terminal: terminal)
-    written = files_in(project).reject { |name, content| before[name] == content }
-    { 'exit status' => status.to_s, 'stdout' => out, 'stderr' => err, **written }
-      .transform_values { |text| normalise(text, project, command) }
+    { 'exit status' => status.to_s, 'stdout' => out, 'stderr' => err, **files_in(project) }
+      .transform_values { |text| text.gsub(File.dirname(project).b, '') }
   end
 
   def run_in(project, command, env, terminal: false)
@@ -133,6 +139,8 @@ module CommandLineHelper
     text
   rescue Errno::EIO # how a terminal ends
     text.gsub("\r\n", "\n") # which it makes of every line end
+  ensure
+    reader.close
   end
 
   def files_in(project)
@@ -142,11 +150,19 @@ module CommandLineHelper
     end.to_h
   end
 
-  def normalise(text, project, command)
+  def normalise(text, stack)
     text = text.dup.force_encoding(Encoding::UTF_8).scrub { |bytes| "<#{bytes.unpack1('H*')}>" }
-    text.gsub!(File.dirname(project), '')
     VARIABLE.each { |pattern, replacement| text.gsub!(pattern, replacement) }
-    text.gsub!(/seed[ =]\d+/, 'seed N') unless command.include?('seed')
+    PARALLEL.each { |pattern, replacement| text.gsub!(pattern, replacement) } if stack == :parallel
     text
+  end
+
+  # A seed that nobody chose is another one in each run; one that somebody did must be reported.
+  def seed_given?(command, files, env)
+    [command, *env.map { |variable| variable.join('=') }, *files.values].any? { |text| text.b.match?(GIVEN_SEED) }
+  end
+
+  def hide_seeds(outcomes)
+    outcomes.each_value { |outcome| outcome.each_value { |text| text.gsub!(/seed[ =]\d+/, 'seed N') } }
   end
 end

@@ -11,7 +11,14 @@ class UpstreamConflictTest < Minitest::Test
 
   ROOT = File.expand_path('../..', __dir__)
   PATHS = ["-I#{ROOT}/lib/compat", "-I#{ROOT}/lib"].freeze
-  RUNNING_MINITEST = 'module Minitest; VERSION = "5.27.0"; @@installed_at_exit = true; class Runnable; end; end'
+  RUNNING_MINITEST = <<~RUBY
+    module Minitest
+      VERSION = '5.27.0'
+      @@installed_at_exit = true
+      class Runnable; end
+      class << self; attr_accessor :seed; end
+    end
+  RUBY
 
   # A gem such as rspec-its brings rspec-core along, which Bundler may put ahead of us.
   def test_the_rspec_command_is_ours_whatever_comes_first_on_the_load_path
@@ -59,6 +66,80 @@ class UpstreamConflictTest < Minitest::Test
     end
   end
 
+  STARTS_LATE = { 'a_test.rb' => <<~'RUBY', 'support/late.rb' => '', 'loader.rb' => <<~'LOADER' }.freeze
+    require 'minitest/autorun'
+    require 'fast_rspec'
+    require 'minitest/autorun'
+    require 'late'
+    Minitest.singleton_class.prepend(Module.new { def run(args) = puts("#{$PROGRAM_NAME} #{args}") || super })
+    class LateTest < Minitest::Test
+      def test_it = assert_equal('5.27.0', Minitest::VERSION)
+    end
+  RUBY
+    $LOAD_PATH.unshift('./support')
+    file, *rest = ARGV
+    ARGV.clear
+    Process.setproctitle([$PROGRAM_NAME, file, *rest].join(' ')) if rest.delete('--title')
+    require "./#{file}"
+    ARGV.replace(rest)
+  LOADER
+
+  # Also where a program of its own, such as rake's loader or `m`, loaded the test file.
+  def test_a_command_that_loaded_upstreams_minitest_first_starts_over_on_ours_as_it_was
+    with_bundle("gem 'minitest', '~> 5.0', path: 'vendor'", STARTS_LATE) do |run|
+      { ['-e', "require 'minitest/autorun'; require './a_test.rb'", '--', '-v', '-n', '/a b|it/'] => '-e',
+        ['-w', 'a_test.rb', '-v', '-n', '/a b|it/'] => 'a_test.rb', ['loader.rb', 'a_test.rb', '-v'] => 'loader.rb',
+        ['loader.rb', 'a_test.rb', '--title', '-v'] => 'loader.rb' }.each do |command, program|
+        out = run.call(*(%w[-Isupport] unless program == 'loader.rb'), *command)
+
+        assert_equal "#{program} #{command.drop(command.index('-v'))}\n", out.lines.first
+        assert_includes out, "\n1 runs, 1 assertions, 0 failures, 0 errors, 0 skips\n"
+      end
+    end
+  end
+
+  # The options of `ruby -I support -S rspec`, which upstream's Rake task takes, too.
+  def test_the_handed_over_rspec_command_keeps_the_options_for_ruby
+    upstream = <<~RUBY
+      module RSpec
+        def self.world = Struct.new(:example_groups).new([])
+        module Core; class Runner; def run = nil; end; end
+      end
+      load 'a_spec.rb'
+    RUBY
+    spec = "require 'fast_rspec'\nrequire 'late'\nRSpec.describe('a') { it('runs') { expect($VERBOSE).to be true } }"
+    out = with_bundle('', 'rspec' => upstream, 'a_spec.rb' => spec, 'support/late.rb' => '') do |run|
+      run.call('-w', '-Isupport', 'rspec', 'a_spec.rb')
+    end
+
+    assert_includes out, "\n1 example, 0 failures\n"
+  end
+
+  # What came from a pipe is gone, and a fork would start over what its parent does.
+  def test_where_nothing_can_start_over_the_message_names_a_way_that_works
+    late = "require 'minitest/autorun'; require 'fast_rspec'"
+    forked = "fork { #{late} }; Process.wait"
+    ways = { ['-e', "$PROGRAM_NAME = 'title'; #{late}"] => 'the first line of the file that loads Minitest' }
+    ways[['-e', forked]] = "add `t.test_prelude = 'require \"fast_rspec\"'`" if Process.respond_to?(:fork)
+    with_bundle do |run|
+      ways.each do |command, way|
+        out = run.call(*command)
+
+        assert_includes out, 'start the suite with `bundle exec fast_rspec`, or '
+        assert_includes out, way
+      end
+    end
+  end
+
+  # Upstream's test class would get half of our methods.
+  def test_our_minitest_is_not_loaded_on_top_of_upstreams
+    out = with_bundle do |run|
+      run.call('-e', "require 'minitest'; Minitest.seed = 1; require 'fast_rspec'; require 'minitest/autorun'")
+    end
+
+    assert_includes out, 'upstream minitest is running this suite, not fast_rspec'
+  end
+
   # Bundler puts minitest ahead of us where only a gem that sorts after us needs it.
   def test_the_doctor_knows_the_order_bundler_gives_the_load_path
     out = in_bundle(<<~RUBY)
@@ -84,7 +165,7 @@ class UpstreamConflictTest < Minitest::Test
     { "gem 'minitest', '~> 5.0', path: 'vendor'" => [], "gem 'minitest', '< 6', path: 'vendor', require: false" =>
       %w[minitest] }.each do |line, unrequired|
       with_bundle(line) do |run|
-        2.times { assert_equal "#{[%w[minitest], unrequired, '5.27.0', true]}\n", run.call(script), line }
+        2.times { assert_equal "#{[%w[minitest], unrequired, '5.27.0', true]}\n", run.call('-e', script), line }
       end
     end
   end
@@ -155,21 +236,21 @@ class UpstreamConflictTest < Minitest::Test
   private
 
   # A bundle of path gems, so nothing is installed: ours, and one that needs what we replace.
-  def in_bundle(script) = with_bundle { |run| run.call(script) }
+  def in_bundle(script) = with_bundle { |run| run.call('-e', script) }
 
   # `lines` are more of the Gemfile. The first run writes the lockfile, later ones find it.
-  def with_bundle(lines = '')
+  def with_bundle(lines = '', more = {})
     files = { 'Gemfile' => "gem 'fast_rspec', path: '#{ROOT}'\ngem 'reporters', path: 'vendor'\n#{lines}",
               'vendor/reporters/reporters.gemspec' => gemspec('reporters', needs: %w[minitest simplecov]),
               'vendor/minitest/minitest.gemspec' => gemspec('minitest', version: '5.27.0'),
               'vendor/minitest/lib/minitest.rb' => RUNNING_MINITEST,
               'vendor/minitest/lib/minitest/autorun.rb' => "require 'minitest'",
               'vendor/simplecov/simplecov.gemspec' => gemspec('simplecov'),
-              'vendor/simplecov/lib/simplecov.rb' => 'module SimpleCov; UPSTREAM = true; end' }
+              'vendor/simplecov/lib/simplecov.rb' => 'module SimpleCov; UPSTREAM = true; end', **more }
     with_upstream(files) do |dir|
       env = Bundler.unbundled_env.merge('BUNDLE_GEMFILE' => "#{dir}/Gemfile")
-      yield lambda { |script|
-        Open3.capture2e(env, RbConfig.ruby, '-rbundler/setup', '-e', script, unsetenv_others: true, chdir: dir).first
+      yield lambda { |*command|
+        Open3.capture2e(env, RbConfig.ruby, '-rbundler/setup', *command, unsetenv_others: true, chdir: dir).first
       }
     end
   end

@@ -10,7 +10,7 @@ module FastRspec
       # Tests in the queue.
       attr_reader :tests
 
-      # `indexes` in ascending order.
+      # `indexes` in ascending order, and so the urgent ones among them.
       def initialize(scheduler, indexes, workers, urgent: [])
         @scheduler = scheduler
         @workers = workers
@@ -33,7 +33,7 @@ module FastRspec
         return @retries.first if last.negative? && @retries.any?
         return if @indexes.empty? || last > @indexes.last
 
-        brought_forward(last, &) || (open_to?(last) ? @indexes.first : @indexes.bsearch { |index| index > last })
+        brought_forward(last, &) || first_after(last, @indexes)
       end
 
       # Whether a worker whose last unit was `last` can take everything there is.
@@ -43,12 +43,13 @@ module FastRspec
         count(index, -1)
         return if @retries.delete(index)
 
-        # Nearly always the first, and only `shift` leaves the others where they are.
-        index == @indexes.first ? @indexes.shift : @indexes.delete_at(@indexes.bsearch_index { |other| other >= index })
-        @urgent.delete(index)
+        remove(index, @indexes)
+        remove(index, @urgent) if includes?(@urgent, index)
       end
 
       def put_back(indexes)
+        return if indexes.empty?
+
         indexes.each { |index| count(index, 1) }
         @indexes.concat(indexes).sort!
         @longest = longest_first
@@ -69,19 +70,37 @@ module FastRspec
       private
 
       def brought_forward(last)
-        index = @urgent.find { |urgent| urgent > last } || long(last)
+        index = first_after(last, @urgent) || long(last)
         index if index && (index == @indexes.first || yield)
       end
 
-      # One that takes as long as all workers together would need for what is left.
+      # One that takes as long as all workers together would need for what is left. There cannot be more
+      # of them than workers; those that have been taken are dropped here.
       def long(last)
-        @longest.shift until waiting?(@longest.first)
-        share = @cost / @workers
-        @longest.take_while { |index| @scheduler.cost(index) >= share }
-                .find { |index| index > last && waiting?(index) }
+        found = []
+        while (index = @longest.first) && holds_up?(index)
+          @longest.shift
+          found << index if includes?(@indexes, index)
+        end
+        @longest.unshift(*found)
+        found.find { |index| index > last }
       end
 
-      def waiting?(index) = index == @indexes.first || @indexes.bsearch { |other| other >= index } == index
+      # What takes no time at all does not, though all that is left may be like that.
+      def holds_up?(index)
+        cost = @scheduler.cost(index)
+        cost.positive? && cost >= @cost / @workers
+      end
+
+      # These three are for lists in ascending order.
+      def first_after(last, list) = list.bsearch { |index| index > last }
+
+      def includes?(list, index) = list.bsearch { |other| other >= index } == index
+
+      # Nearly always the first, and only `shift` leaves the others where they are.
+      def remove(index, list)
+        list.first == index ? list.shift : list.delete_at(list.bsearch_index { |other| other >= index })
+      end
 
       def longest_first = @indexes.sort_by { |index| [-@scheduler.cost(index), index] }
 

@@ -3,13 +3,13 @@
 # Time.parse, #to_json and these constants are there for any suite that loads upstream's.
 require 'json'
 require 'time'
-autoload :CGI,           'cgi/escape'
 autoload :Digest,        'digest'
 autoload :Etc,           'etc'
 autoload :Forwardable,   'forwardable'
 autoload :StringScanner, 'strscan'
 
 require 'fast_rspec/upstream'
+require 'fast_rspec/stdlib/autoloads'
 require 'fast_rspec/batteries/simplecov/namespace'
 
 # Code coverage under upstream's API: configuration, lifecycle and reports of simplecov 0.22 and

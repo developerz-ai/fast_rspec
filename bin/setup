@@ -21,8 +21,19 @@ fi
 [ -z "${BUNDLE_PATH:-}" ] || bundle config set --local path "$BUNDLE_PATH"
 bundle install
 
-# Lint before each commit (.githooks/pre-commit), unless this clone has hooks of its own.
-if [ -z "${CI:-}" ] && ! git config core.hooksPath >/dev/null; then git config core.hooksPath .githooks; fi
+# Lint before each commit (.githooks/pre-commit), unless this clone has hooks of its own: Git takes
+# all of them from one directory.
+if [ -z "${CI:-}" ] && ! git config core.hooksPath >/dev/null; then
+  own=""
+  for hook in "$(git rev-parse --git-path hooks)"/*; do
+    case "$hook" in *.sample) ;; *) if [ -f "$hook" ] && [ -x "$hook" ]; then own="$hook"; fi ;; esac
+  done
+  if [ -z "$own" ]; then
+    git config core.hooksPath .githooks
+  else
+    echo "bin/setup: this clone has hooks of its own. To lint before each commit, call .githooks/pre-commit from yours."
+  fi
+fi
 
 echo
 echo '✓ ready: bin/test [files] for the inner loop, bin/check before a pull request'

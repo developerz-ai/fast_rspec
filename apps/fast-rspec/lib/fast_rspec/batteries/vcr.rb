@@ -2,13 +2,12 @@
 
 # #to_json and these constants are there for any suite that loads upstream's.
 require 'json'
-autoload :CGI,           'cgi/escape'
-autoload :ERB,           'erb'
 autoload :StringIO,      'stringio'
 autoload :StringScanner, 'strscan'
 autoload :Zlib,          'zlib'
 
 require_relative '../upstream'
+require_relative '../stdlib/autoloads'
 require_relative 'vcr/version'
 require_relative 'vcr/errors'
 require_relative 'vcr/logger'

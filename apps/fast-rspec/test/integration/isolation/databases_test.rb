@@ -238,8 +238,8 @@ class DatabasesIsolationTest < Minitest::Test
       require 'pg'
       other = PG.connect(host: config['host'], port: config['port'], user: config['username'],
                          password: config['password'], dbname: config['database'])
-      results = run_workers(workers: 2, work: ->(_) { User.create! }) do
-        [ActiveRecord::Base.connection_db_config.database, User.exists?]
+      results = run_workers(workers: 2) do
+        [ActiveRecord::Base.connection_db_config.database, User.create!.persisted?]
       end
       other.close
       results

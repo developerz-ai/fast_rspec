@@ -185,33 +185,26 @@ module FastRspec
             !config.database.to_s.match?(test) && (config.env_name == env || !config.env_name.match?(test))
         end
 
-        def register(config)
-          key = self.class.key(config)
+        # On a machine that never ran the suite there may be nothing to clone yet.
+        def register(config, created: false)
           connector = Connector.new(config, pool_of(config))
-          unless @clones.known?(key) || there?(config, connector)
-            return Isolation.debug("#{config.database} does not exist and has no schema file to create it from")
+          created ||= connector.load_schema(config.database) if missing_file?(config)
+          @clones.register(self.class.key(config), connector, config.database.to_s, rows: !schema_only?) do |id|
+            user_name(config, id)
           end
+        rescue ::ActiveRecord::NoDatabaseError
+          return register(config, created: true) if !created && connector.load_schema(config.database)
 
-          @clones.register(key, connector, config.database.to_s, rows: !schema_only?) { |id| user_name(config, id) }
+          Isolation.debug("#{config.database} does not exist and has no schema file to create it from")
         rescue ::ActiveRecord::ConnectionNotEstablished => e
           Databases.report_unreachable(config.database, e)
-        end
-
-        # On a machine that never ran the suite there may be nothing to clone yet.
-        def there?(config, connector)
-          exists?(config, connector) || connector.load_schema(config.database) || sqlite?(config)
         end
 
         # What Rails would do is in a file that is loaded for its own tests.
         def schema_only? = Databases.schema_only && !::ActiveRecord.autoload?(:TestDatabases)
 
-        def exists?(config, connector)
-          return memory?(config) || File.exist?(SQLite.path(config.database)) if sqlite?(config)
-
-          connector.session(config.database) { |session| session.rows('SELECT 1') }
-          true
-        rescue ::ActiveRecord::NoDatabaseError
-          false
+        def missing_file?(config)
+          sqlite?(config) && !memory?(config) && !File.exist?(SQLite.path(config.database))
         end
 
         # A connection made by hand is called `primary` as well.

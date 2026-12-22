@@ -17,30 +17,30 @@ module FastRspec
         @unit = unit
         @before = items(first)
         @after = items(second)
-        @items = (@before.keys | @after.keys).filter_map { |name| judge(name) }
+        @items = (@before.keys | @after.keys).to_h { |name| [name, judge(name)] }.compact
       end
 
       def packet
-        unannounced = @items.each_index.select { |index| @items[index].unannounced }
-        Packet.dump(@items.map(&:result), unannounced)
+        items = @items.values
+        Packet.dump(items.map(&:result), items.each_index.select { |index| items[index].unannounced })
       end
 
-      def failed? = @items.any?(&:failed?)
+      def failed? = @items.each_value.any?(&:failed?)
 
       # One line on the first failure that did not come back, if any.
       def cleared
-        still = @items.select(&:failed?).map { |item| item.result.name }
-        item = @before.each_value.find { |other| other.failed? && !still.include?(other.result.name) }
-        describe(item.result) if item
+        name, item = @before.find { |name, first| first.failed? && !@items[name]&.failed? }
+        describe(item.result, @items[name]&.result) if item
       end
 
       private
 
-      def describe(result)
+      def describe(result, second)
         error = result.failure.error
         kind = "#{error.class.name}: " unless error.is_a?(::Minitest::Assertion)
         file = result.source_location.first.delete_prefix("#{Dir.pwd}/")
-        Runner::Aftermath.line("#{result.name} in #{file}, #{kind}#{error.message}")
+        skipped = ' (skipped when alone)' if second&.skipped?
+        Runner::Aftermath.line("#{result.name} in #{file}#{skipped}, #{kind}#{error.message}")
       end
 
       def items(packet)

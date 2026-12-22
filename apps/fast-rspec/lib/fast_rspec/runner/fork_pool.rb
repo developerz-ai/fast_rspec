@@ -28,7 +28,6 @@ module FastRspec
         Hooks.run(:before_fork, size)
         load_for_workers
         prepare_heap(scheduler)
-        @temporary_files = temporary_files
         @parents = []
         @verdicts = Verdicts.new(driver, scheduler)
         run_all(*scheduler.divide, begun)
@@ -107,6 +106,9 @@ module FastRspec
         leave_parents_handlers_alone
         streams = [$stdout, $stderr].map(&:dup)
         Worker.new(id, driver, Wire.new(socket)).run
+      rescue Exception => e # rubocop:disable Lint/RescueException -- raised again
+        @uncaught = e unless e.is_a?(SystemExit)
+        raise
       ensure
         restore(streams) if streams
       end
@@ -123,13 +125,15 @@ module FastRspec
       # ends the process before the parent's (its reporter among them) get their turn.
       def leave_parents_handlers_alone
         worker = Process.pid
+        parents_files = temporary_files
         at_exit do
           next if Process.pid != worker # a process some test has forked
 
           error = $! # rubocop:disable Style/SpecialGlobalVars -- the English name needs a require
-          # Not `warn`, on which some projects raise: then `exit!` would not be reached.
-          $stderr.puts(error.full_message) unless error.nil? || error.is_a?(SystemExit) # rubocop:disable Style/StderrPuts
-          (temporary_files - @temporary_files).each(&:close!) # `exit!` skips finalizers
+          # Ruby would do so after the last handler. Not `warn`, on which some projects raise: then `exit!` would
+          # not be reached.
+          $stderr.puts(@uncaught.full_message) if @uncaught # rubocop:disable Style/StderrPuts
+          (temporary_files - parents_files).each(&:close!) # `exit!` skips finalizers
           [$stdout, $stderr].each(&:flush)
           exit!(error.is_a?(SystemExit) ? error.status : error.nil?)
         end

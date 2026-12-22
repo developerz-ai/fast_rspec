@@ -7,17 +7,20 @@ module FastRspec
     # a worker that has run nothing yet. Only what fails then, too, has failed.
     class Verdicts
       # What became of a unit: its payload, or else the reason why there is none. `partly` has the
-      # seconds that a second run should take which leaves out some of its tests.
-      Answer = Struct.new(:index, :worker, :payload, :reason, :seconds, :notes, :partly) do
+      # seconds that a second run should take which leaves out some of its tests, `position` the number of
+      # units its worker had run by then, this one included.
+      Answer = Struct.new(:index, :worker, :payload, :reason, :seconds, :notes, :partly, :position) do
         def self.lost(index, worker, reason, seconds = 0.0) = new(index, worker, nil, reason, seconds, nil)
 
         def failed? = reason ? true : notes.failed?
         def cut_short? = reason ? false : notes.cut_short?
       end
 
-      # A unit of which something failed at first and passed alone, and what. `ran` are the units its
-      # worker had run by then, this one the last.
-      Clash = Struct.new(:id, :failure, :ran)
+      # A unit of which something failed at first and passed alone, and what.
+      Clash = Struct.new(:id, :failure, :worker, :position) do
+        # The units its worker had run by then, this one the last.
+        def ran = worker.history.take(position)
+      end
 
       # When so many in a row fail again, the others will have reasons of their own, too.
       ENOUGH = 5
@@ -81,10 +84,9 @@ module FastRspec
       # the last time, too, come last: they are the ones most likely to use up the patience for all.
       def run_again(&)
         @paused = false
-        known = @scheduler.failed
-        @held.sort_by! { |answer| [known.include?(answer.index) ? 1 : 0, answer.index] }
+        @held.sort_by! { |answer| [@scheduler.failed?(answer.index) ? 1 : 0, answer.index] }
         announce
-        run_first_again(&) until @held.empty? || ended? || hopeless?(@held.first)
+        run_first_again(&) until @held.empty? || ended? || @interrupted || hopeless?(@held.first)
         release
       rescue BootError => e # everything else has run, and what failed has failed
         Runner.say(e.message)
@@ -102,6 +104,7 @@ module FastRspec
       # `soon` if the failure may be what ends the run.
       def hold(answer)
         soon = @driver.fail_fast? || answer.cut_short?
+        answer.position = answer.worker.history.size
         @held << answer
         @paused = true if soon
         answer.partly = @driver.held(unit(answer), answer.payload, soon)
@@ -143,10 +146,7 @@ module FastRspec
 
       def clash(first, failure)
         forgive
-        unit = unit(first)
-        history = first.worker.history
-        ran = history.take(history.index { |other| other.equal?(unit) } + 1)
-        @clashes << Clash.new(@driver.id(unit), failure, ran)
+        @clashes << Clash.new(@driver.id(unit(first)), failure, first.worker, first.position)
         @scheduler.clashed(first.index)
       end
 

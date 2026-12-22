@@ -48,7 +48,13 @@ class SchedulerTest < Minitest::Test
     units = [unit('a', 1), unit('b', 1), unit('c', 1, failed: true), unit('d', 1)]
     known = log(units[0] => 9.0, units[1] => [0.1, true], units[2] => 0.2)
 
-    assert_equal [1, 2], scheduler(units, known).failed
+    plan = scheduler(units, known)
+
+    assert_equal([1, 2], (0..3).select { |index| plan.failed?(index) })
+    plan.lost(0)
+    plan.save
+
+    refute plan.failed?(0), 'that is this time'
   end
 
   def test_parts_of_a_group_are_worth_what_their_tests_take
@@ -59,6 +65,20 @@ class SchedulerTest < Minitest::Test
 
     assert_in_delta 9.4, plan.seconds(1)
     assert_in_delta 0.6, plan.seconds(0)
+  end
+
+  # The others share what the slow ones leave, which takes a look at all of them.
+  def test_what_a_test_usually_takes_is_found_out_once
+    names = Array.new(100) { |n| "test_#{n}" }
+    entry = Runner::RuntimeLog::Entry.new(100.0, 100, false, names.first(50).to_h { |name| [name, 1.5] })
+    looks = 0
+    entry.define_singleton_method(:usual) { super().tap { looks += 1 } }
+    group = Runner::Group.new('f.rb', '1')
+    log = Runner::RuntimeLog.new(nil).tap { |all| all.record(group, entry) }
+    ranges = Runner::Estimates.new(log, [group]).cut(group, names, 15.0)
+
+    assert_equal [0..9, 10..19, 20..29, 30..39, 40..49, 50..79, 80..99], ranges
+    assert_equal 1, looks
   end
 
   def test_a_guess_is_not_passed_off_as_knowledge

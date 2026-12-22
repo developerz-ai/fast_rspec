@@ -58,9 +58,10 @@ module RSpec
     end
 
     class << self
-      # Once for all workers, before they are forked.
+      # Once for all workers, before they are forked, and before anything is replaced that loading a
+      # file takes, such as `File.path`.
       def load_basics
-        BASICS.each_key { |file| require "fast_rspec/rspec/mocks/#{file}" }
+        @load_basics ||= BASICS.each_key { |file| require "fast_rspec/rspec/mocks/#{file}" }
       end
 
       # For failures that concern no object in particular.

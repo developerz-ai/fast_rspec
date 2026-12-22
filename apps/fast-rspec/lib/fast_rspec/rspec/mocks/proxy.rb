@@ -177,10 +177,10 @@ module RSpec
       # Wording the failure inspects the object; if that calls the mocked method, let the original
       # answer instead of failing without end.
       def unexpected_arguments(method_double, args, block)
-        return method_double.original_method.call(*args, &block) if @failing_in.equal?(Thread.current)
+        return method_double.original_method.call(*args, &block) if @failing_in.equal?(Thread.__fast_rspec_current)
 
         begin
-          @failing_in = Thread.current if method_double.original_method
+          @failing_in = Thread.__fast_rspec_current if method_double.original_method
           yield
         ensure
           @failing_in = nil

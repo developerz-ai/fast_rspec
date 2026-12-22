@@ -26,10 +26,10 @@ WebMock's suites ran with the status service CI starts for them; without it some
 | factory_bot | 6.7.0 | 785 | 0 | 0 |  |
 | faker | 3.8.0 | 2178 | 1 | 0 | a private helper nothing calls |
 | vcr | 6.4.1 | 1991 | 7 | 1 | specs that stub VCR's private methods |
-| webmock | 3.34.0 | 5646 | 39 | 0 | what WebMock 6 changed (38); a request the suite's own server reset (1) |
+| webmock | 3.34.0 | 5647 | 38 | 0 | what WebMock 6 changed |
 | webmock | 6.0.0 | 6722 | 2 | 0 | the wording of a difference inside a list; a spec of the hashdiff gem |
-| simplecov | 0.22.0 | 356 | 34 | 0 | what 1.x changed (33); `open("\|cmd")`, which Ruby 4.0 removed (1) |
-| simplecov | 1.3.2 | 2591 | 749 | 0 | specs that call, stub or replace private methods and classes (about 640); how branches of a file nothing loads are numbered (42); parts not offered. All 372 examples that run a whole project pass |
+| simplecov | 0.22.0 | 357 | 33 | 0 | each of them is [accounted for](idea/parity-divergences.md#the-33-failures-of-simplecov-022s-suite); 31 fail on simplecov 1.3.2 too |
+| simplecov | 1.3.2 | 2610 | 730 | 0 | each has [a reason](idea/parity-divergences.md#the-730-failures-of-simplecov-132s-suite); 627 are about parts that upstream marks private or uses only itself. All 372 examples that run a whole project pass |
 | database_cleaner | 2.1 (`23fb7a71`) | 87 | 0 | 0 |  |
 
 Also run against fast_rspec, outside the oracle runner: the demo apps' RSpec and Minitest suites
@@ -51,7 +51,7 @@ backtraces, which ours hides. Failures are the project's own, on this machine wi
 | dry-validation | `9db360e` | 228 | 0 | same | same |
 | hanami-utils | `dd4dd91` | 623 | 1 | same | same |
 | httparty | `ba2d808` | 1068 | 0 | same | same |
-| i18n-tasks | `42f1368` | 693 | 0 | same | same once the files that share a directory are `exclusive: true`; 210 failures before |
+| i18n-tasks | `42f1368` | 693 | 0 | same | unmodified: no failures. Same with the files that share a directory `exclusive: true` ([below](#two-suites-that-share-a-directory)) |
 | jwt | `3b90423` | 1359 | 0 | same | same |
 | mail | `d645d7b` | 1837 | 0 | same | same |
 | monetize | `1ed31b1` | 354 | 0 | same | same |
@@ -66,8 +66,25 @@ backtraces, which ours hides. Failures are the project's own, on this machine wi
 | rspec-parameterized | `5caa77b` | 113 | 0 | same | same |
 | rubocop-ast | `e7f9ec9` | 2914 | 2 | same | same |
 | rubocop-rspec | `2f7b251` | 2559, without the one file that needs yard | 0 | same | same |
-| thor | `e0c1eff` | 997 | 0 | same | same once `spec/actions` is `exclusive: true`; 53 failures before |
+| thor | `e0c1eff` | 997 | 0 | same | unmodified: **fails in some runs**. Same with `spec/actions` `exclusive: true` ([below](#two-suites-that-share-a-directory)) |
 | tty-prompt | `2c2c44e` | 494 | 0 | same | same |
+
+### Two suites that share a directory
+
+Spec files of i18n-tasks and thor write to one fixed directory, so they fail beside each other. "Same" in their rows is
+for a copy with `exclusive: true` on those files. As they are, with nothing but the Gemfile changed, they ran twelve
+times each from a clean checkout, six of them with two more runs after it (4 workers, code of `e024319`, only counts
+compared):
+
+| Suite | First run, no runtime log | Second and third run | With `FAST_RSPEC_CONFIRM=0` |
+|---|---|---|---|
+| i18n-tasks | 12 of 12 without a failure; 27 to 36 groups failed at first and passed alone | 12 of 12 without a failure; 0 to 5 groups | 128 to 163 failures |
+| thor | 8 of 12 without a failure; 4 to 6 groups failed at first and passed alone | 4 of 12, after the first runs without a failure; no groups | 39 to 52 failures |
+
+In thor's other 4 first runs 1 to 61 examples failed for good. Its `link_file` specs put a symlink to a fixture of the
+repository into the shared directory. If another file writes to that path at this moment, it empties the fixture
+(`spec/fixtures/command.thor` or `spec/fixtures/doc/README`), and every run fails until Git restores it. So thor needs
+`exclusive: true`.
 
 Three more depend on something else than their code, so their runs are not equal:
 

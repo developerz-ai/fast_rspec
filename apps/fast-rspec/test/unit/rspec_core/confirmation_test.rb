@@ -78,7 +78,9 @@ class RSpecCoreConfirmationTest < Minitest::Test
   def test_every_kind_of_failure_is_confirmed
     each_pool("#{FIRST}#{WAYS}") do |result|
       assert_equal [0, '10 examples, 0 failures, 2 pending'], [result.status, result.out[/^\d+ examples.*/]], result.out
-      assert_equal 8, result.out[/^Failed with.*/m].scan(/^  \S+\[\d\]: \S/).size, result.out
+      named = result.out[/^Failed with.*/m].scan(/^  \S+\[\d\]: (.+)/).flatten
+
+      assert_equal [8, %w[fixed skip]], [named.size, named.grep(/ a \(pending when alone\)/).map { |name| name[/\w+/] }]
       refute_includes result.out, 'outside of examples'
     end
   end

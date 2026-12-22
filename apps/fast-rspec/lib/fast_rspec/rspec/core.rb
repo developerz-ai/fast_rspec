@@ -8,9 +8,7 @@ require 'fast_rspec/base'
 require 'fast_rspec/rspec/support'
 require 'fast_rspec/rspec/support/caller_filter'
 require 'fast_rspec/rspec/support/ruby_features'
-
-# Suites use it without a `require`, as rspec-core loads it.
-autoload :StringIO, 'stringio'
+require 'fast_rspec/rspec/core/stdlib'
 
 RSpec::Support.define_optimized_require_for_rspec(:core) { |file| require "fast_rspec/rspec/#{file}" }
 

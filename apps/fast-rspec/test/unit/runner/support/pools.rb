@@ -59,6 +59,8 @@ module PoolFixtures
     def interrupted = nil
     def test_on(_thread) = nil
     def stop_early = nil
+    def signalled = raise(Interrupt, '')
+    def heeds_exit_status? = true
   end
 
   FORK = Process.respond_to?(:fork) && RUBY_ENGINE == 'ruby'

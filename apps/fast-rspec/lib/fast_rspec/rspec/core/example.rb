@@ -46,7 +46,7 @@ module RSpec
       # @private
       # One of the user's own metadata values, without building the hash for it.
       def tag(key, default = nil)
-        source = @metadata || (@user_metadata.key?(key) ? @user_metadata : @example_group_class.own_metadata)
+        source = @metadata || (@user_metadata.key?(key) ? @user_metadata : @example_group_class.inheritable_metadata)
         source.fetch(key, default)
       end
 
@@ -55,7 +55,8 @@ module RSpec
       def tag?(key)
         return @metadata.key?(key) || key == :example_group if @metadata
 
-        @user_metadata.key?(key) || @example_group_class.own_metadata.key?(key) || Metadata::RESERVED_KEYS.include?(key)
+        @user_metadata.key?(key) || @example_group_class.inheritable_metadata.key?(key) ||
+          Metadata::RESERVED_KEYS.include?(key)
       end
 
       def execution_result = @execution_result ||= ExecutionResult.new
@@ -165,12 +166,14 @@ module RSpec
           @metadata = build_metadata
           RSpec.configuration.apply_derived_metadata_to(@metadata)
         else
+          # An example may change the directory, or stub `File.expand_path`, before it asks.
+          Metadata::Builder.paths_for(@example_block.source_location.first)
           @example_group_class.defer_metadata_of(self)
         end
       end
 
       def build_metadata
-        hash = Metadata::ExampleHash.create(@example_group_class.own_metadata, @user_metadata, @index,
+        hash = Metadata::ExampleHash.create(@example_group_class.inheritable_metadata, @user_metadata, @index,
                                             @description_argument, @example_block)
         hash[:execution_result] = execution_result
         hash[:shared_group_inclusion_backtrace] = @inclusion_backtrace

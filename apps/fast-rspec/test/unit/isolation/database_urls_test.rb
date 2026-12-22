@@ -44,6 +44,10 @@ class DatabaseUrlsTest < Minitest::Test
     assert_equal 'sqlite://db/test.sqlite3_0', lead('sqlite://db/test.sqlite3', key)
   end
 
+  def test_a_database_in_memory_is_the_subprocesss_own
+    assert_nil lead('sqlite3::memory:', ['sqlite3', nil, nil, nil, ':memory:'])
+  end
+
   def test_a_url_without_a_name_takes_it_from_the_configuration
     assert_equal 'postgres://localhost/app_test_0?pool=2', lead('postgres://localhost/?pool=2', POSTGRES)
     assert_nil lead('postgres://localhost', POSTGRES, variable: 'STATISTICS')

@@ -64,6 +64,9 @@ module SimpleCov
     def groups = @groups ||= ::SimpleCov.grouped(files, groups: @filter_config.groups)
     def configured_group?(name) = @filter_config.groups.key?(name)
     def created_at = @created_at ||= Time.now
+
+    # Which test covered what: nil, as upstream has it for a run without `track_tests`. Formatters ask.
+    def contexts = nil
     def command_name = @command_name ||= ::SimpleCov.command_name
 
     # Of a merged result, each suite's.

@@ -28,7 +28,8 @@ module SimpleCov
       # Another run that ended while this one was going has written its report here.
       def self.warn_about_overwriting(path, result)
         started = ::SimpleCov.process_start_time
-        return unless started && File.exist?(path) && File.mtime(path) > started
+        # Spares reading an old report, which can be large. File times lag milliseconds behind Time.now.
+        return unless started && File.exist?(path) && File.mtime(path) > started - 1
 
         meta = JSON.parse(File.read(path)).fetch('meta')
         written = Time.iso8601(meta.fetch('timestamp'))

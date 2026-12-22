@@ -100,7 +100,7 @@ module RSpec
         end
 
         def invert(actuals_for, actual_size)
-          expecteds_for = Array.new(actual_size) { |index| [index, []] }.to_h
+          expecteds_for = (0...actual_size).to_h { |index| [index, []] }
           actuals_for.each do |expected, indexes|
             indexes.each { |index| expecteds_for[index] << expected }
           end

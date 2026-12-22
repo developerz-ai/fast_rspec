@@ -99,7 +99,19 @@ class MinitestConfirmationTest < Minitest::Test
 
   # What comes after the failure cannot be its reason; and where Rails deals out single tests, what
   # comes before it cannot be either.
+  # It has not failed, but it has not passed either.
+  def test_a_test_that_is_skipped_when_it_runs_alone
+    code = "#{FIRST}\nsuite('A') { def test_it = (first?(1) ? raise('x') : skip) }\nsuite('B') { def test_b = pass }"
+    each_pool(code) do |run|
+      assert_includes run.out, '  A: test_it in suite.rb (skipped when alone), RuntimeError: x'
+      assert_equal '2 runs, 1 assertions, 0 failures, 0 errors, 1 skips', run.totals
+    end
+  end
+
+  # On threads such classes run one after another, and if that with the failure is the first, it is final.
   def test_a_second_run_leaves_out_what_it_can
+    skip unless POOLS.include?('fork')
+
     code = <<~RUBY
       #{FIRST}
       require 'fast_rspec/minitest/pool/settings'
@@ -113,7 +125,7 @@ class MinitestConfirmationTest < Minitest::Test
     RUBY
     [nil, '1'].product([nil, '1']).each do |split, real|
       env = { 'PLAIN' => '1', 'SPLIT' => split, 'REAL' => real }
-      run = MinitestRuns.suite(code, workers: 2, pool: POOLS.first, env: env, clashes: !real)
+      run = MinitestRuns.suite(code, workers: 2, env: env, clashes: !real)
       ran = run.out.scan(/ran (\d)/).flatten
 
       assert_equal "6 runs, #{real ? 2 : 1} assertions, #{real ? 1 : 0} failures, 0 errors, 0 skips", run.totals

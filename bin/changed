@@ -8,7 +8,8 @@
 #   demo=true|false      the demo apps, or the code they run on
 #   integration=true|false  worker isolation or the Rails integration: real servers, sample apps
 #   command_line=true|false  what `rspec` and `minitest` accept, print and exit with, compared with upstream's
-#   oracles=["…"]        the upstream suites whose implementation changed, as a JSON list
+#   oracles=[{…}]        the upstream suites whose implementation changed, as a JSON list of jobs:
+#                        {"suite":"vcr"}, or {"suite":"simplecov-1","part":"1/2"} and one for 2/2
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -41,27 +42,34 @@ while IFS= read -r -d '' path; do
     exe/* | Rakefile | *.gemspec) demo=true ;;
   esac
   case "$rel" in
+    lib/fast_rspec/*/*) ;;
+    lib/fast_rspec*) integration=true ;; # loaded in every project
+  esac
+  case "$rel" in
     lib/fast_rspec/isolation* | lib/fast_rspec/rails/* | lib/fast_rspec/wiring/* | lib/fast_rspec/runner* | \
       lib/fast_rspec/rspec/rails* | lib/fast_rspec/batteries/database_cleaner* | lib/compat/rspec/rails* | \
       lib/compat/rspec-rails* | lib/compat/database_cleaner* | lib/generators/* | test/integration/isolation/* | test/integration/rails/*) integration=true ;;
   esac
+  # The comparison is about all that `rspec` and `minitest` load where there is no Rails, database or
+  # battery in use. So a new file is compared unless it is one of those.
   case "$rel" in
-    lib/fast_rspec/rspec/core* | lib/fast_rspec/rspec/support* | lib/fast_rspec/minitest* | lib/fast_rspec/runner* | \
-      lib/fast_rspec/cli* | lib/compat/rspec.rb | lib/compat/rspec/core* | lib/compat/minitest* | exe/* | \
-      test/integration/command_line/*) command_line=true ;;
+    lib/fast_rspec/batteries/*/wiring.rb) command_line=true ;;
+    lib/fast_rspec/batteries/* | lib/fast_rspec/isolation/*/* | lib/fast_rspec/wiring/* | lib/fast_rspec/doctor* | \
+      lib/fast_rspec/rails/* | lib/fast_rspec/rspec/rails* | lib/compat/rspec/rails* | lib/compat/rspec-rails*) ;;
+    lib/fast_rspec* | lib/compat/rspec* | lib/compat/minitest* | exe/* | test/integration/command_line/*)
+      command_line=true ;;
   esac
   case "$rel" in
     lib/compat/rspec/rails* | lib/compat/rspec-rails* | lib/fast_rspec/rspec/rails* | lib/fast_rspec/rails/* | lib/generators/*)
       demo=true oracles+=" rspec-rails" ;;
-    lib/fast_rspec/rspec/core* | lib/compat/rspec/core* | lib/compat/rspec.rb | exe/rspec)
-      demo=true oracles+=" rspec-core" ;;
     lib/fast_rspec/rspec/support* | lib/compat/rspec/support*)
       demo=true oracles+=" rspec-core rspec-expectations rspec-mocks" ;;
     lib/fast_rspec/rspec/expectations* | lib/fast_rspec/rspec/matchers* | lib/compat/rspec/expectations* | lib/compat/rspec/matchers*)
       demo=true oracles+=" rspec-expectations" ;;
     lib/fast_rspec/rspec/mocks* | lib/compat/rspec/mocks*) demo=true oracles+=" rspec-mocks" ;;
+    lib/fast_rspec/rspec* | lib/compat/rspec* | exe/rspec) demo=true oracles+=" rspec-core" ;;
     lib/fast_rspec/minitest* | lib/compat/minitest*) demo=true oracles+=" minitest minitest-6" ;;
-    lib/fast_rspec/batteries/*/* | lib/compat/*)
+    lib/fast_rspec/batteries/* | lib/compat/*)
       name="${rel#lib/fast_rspec/batteries/}" name="${name#lib/compat/}" demo=true
       # A gem's other entry points (database_cleaner-redis, simplecov-html, factory_bot_rails) are its,
       # and so is the suite of a newer major (webmock-6).
@@ -77,7 +85,12 @@ done <"$paths"
 
 json=""
 for name in $ALL_ORACLES; do
-  case " $oracles " in *" $name "*) json+="${json:+,}\"$name\"" ;; esac
+  case " $oracles " in *" $name "*) ;; *) continue ;; esac
+  case "$name" in
+    # Too long for one machine. Its .floor has a line for each part.
+    simplecov-1) for part in 1/2 2/2; do json+="${json:+,}{\"suite\":\"$name\",\"part\":\"$part\"}"; done ;;
+    *) json+="${json:+,}{\"suite\":\"$name\"}" ;;
+  esac
 done
 printf 'code=%s\ndemo=%s\nintegration=%s\ncommand_line=%s\noracles=[%s]\n' \
   "$code" "$demo" "$integration" "$command_line" "$json"

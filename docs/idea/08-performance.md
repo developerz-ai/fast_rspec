@@ -91,7 +91,7 @@ Hot loops are the parent's dispatch loop and the result path. Pick structures fo
 
 | Concern | Structure / algorithm | Complexity | Why |
 |---|---|---|---|
-| Dispatch | units in serial order in an array, and sorted by est. duration in another | O(n log n) once, O(log n) per unit | the first that comes after a worker's last; the few long enough to go ahead are at the front of the other |
+| Dispatch | units in serial order in an array, and sorted by est. duration in another | O(n log n) once, O(log n) per unit | the first that comes after a worker's last; the few long enough to go ahead, no more than there are workers, are at the front of the other |
 | Worker readiness | `IO.select` over worker sockets; threads: `Queue` | O(workers) | one syscall wakes on any worker |
 | Units on the wire | their index, 4 bytes | O(1) | both sides have the same list |
 | Runtime log | flat text file, loaded into a Hash by file and group | O(n) load, O(1) lookup | the last time counts; small differences are ignored, which keeps the file and the order stable |

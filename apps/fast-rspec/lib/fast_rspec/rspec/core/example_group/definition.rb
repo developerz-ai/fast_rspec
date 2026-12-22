@@ -41,6 +41,21 @@ module RSpec
         def own_metadata = @metadata
 
         # @private
+        # What the examples have of it, also when they build theirs late: the name of a shared group
+        # is set once its body is through.
+        def inheritable_metadata
+          return own_metadata unless @named_late
+
+          own_metadata.dup.tap { |copy| copy.delete(:shared_group_name) }
+        end
+
+        # @private
+        def shared_group_name=(name)
+          @named_late = !own_metadata.key?(:shared_group_name)
+          own_metadata[:shared_group_name] = name
+        end
+
+        # @private
         def defer_metadata_of(example)
           (@deferred_examples ||= []) << example
         end
@@ -91,7 +106,7 @@ module RSpec
             group = example_group("#{report_label} #{shared_name}", caller: call_site) do
               find_and_eval_shared('examples', shared_name, call_site.first, *args, &customization_block)
             end
-            group.own_metadata[:shared_group_name] = shared_name
+            group.shared_group_name = shared_name
             group
           end
         end

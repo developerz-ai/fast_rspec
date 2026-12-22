@@ -72,11 +72,30 @@ class ChangedTest < Minitest::Test
   end
 
   def test_all_and_workflow_change_run_everything
-    every = JSON.parse(run_script('.', '--all').fetch('oracles'))
+    every = run_script('.', '--all').fetch('oracles')
 
     assert_equal Dir.children(File.expand_path('../oracles', __dir__)).sort - %w[support], every.sort
     assert_equal areas(demo: true, integration: true, command_line: true, oracles: every),
                  changed('.github/workflows/ci.yml')
+  end
+
+  def test_an_entry_point_beside_its_directory_counts_as_much
+    assert_equal areas(demo: true, oracles: %w[webmock webmock-6]), changed("#{LIB}/fast_rspec/batteries/webmock.rb")
+    assert_equal areas(demo: true, command_line: true, oracles: %w[rspec-core]),
+                 changed("#{LIB}/compat/rspec/autorun.rb")
+  end
+
+  # A part without a line in .floor, or a line without a part, is a share of the suite that nobody checks.
+  def test_the_parts_of_a_suite_are_those_its_floor_has_lines_for
+    parts = jobs(output_of('.', '--all')).group_by { |job| job['suite'] }
+    parts.transform_values! { |of_suite| of_suite.map { |job| job['part'] } }
+
+    assert_equal %w[1/2 2/2], parts['simplecov-1']
+    parts.each do |suite, given|
+      size = File.readlines(File.expand_path("../oracles/#{suite}/.floor", __dir__)).size
+
+      assert_equal size == 1 ? [nil] : (1..size).map { |number| "#{number}/#{size}" }, given, suite
+    end
   end
 
   def test_a_file_renamed_out_of_the_gem_still_counts
@@ -94,7 +113,7 @@ class ChangedTest < Minitest::Test
 
   def areas(code: true, demo: false, integration: false, command_line: false, oracles: [])
     { 'code' => code.to_s, 'demo' => demo.to_s, 'integration' => integration.to_s,
-      'command_line' => command_line.to_s, 'oracles' => JSON.generate(oracles) }
+      'command_line' => command_line.to_s, 'oracles' => oracles }
   end
 
   def changed(*paths)
@@ -122,8 +141,16 @@ class ChangedTest < Minitest::Test
     git(root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '--quiet', '--allow-empty', '-m', 'base')
   end
 
-  # The script works on the repository it sits in, so the fixture gets its own copy.
+  # With the names of the suites in place of their jobs.
   def run_script(root, *)
+    answer = output_of(root, *)
+    answer.merge('oracles' => jobs(answer).map { |job| job['suite'] }.uniq)
+  end
+
+  def jobs(answer) = JSON.parse(answer.fetch('oracles'))
+
+  # The script works on the repository it sits in, so the fixture gets its own copy.
+  def output_of(root, *)
     script = root == '.' ? SCRIPT : File.join(root, '.git', 'changed').tap { |copy| FileUtils.cp(SCRIPT, copy) }
     output, status = Open3.capture2e('bash', script, *)
 

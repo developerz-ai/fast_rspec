@@ -1,0 +1,141 @@
+# frozen_string_literal: true
+
+require 'bundler'
+require 'fileutils'
+require 'open3'
+require 'shellwords'
+require 'tmpdir'
+
+# Upstream's gems beside ours in one bundle, where a gem that sorts after ours needs them or the
+# Gemfile names them. Whatever starts the suite loads upstream's first, and it runs on ours all the same.
+class StartingOverTest < Minitest::Test
+  parallelize_me!
+
+  ROOT = File.expand_path('../../..', __dir__)
+  # The Gemfile of each bundle, beside what all have.
+  GEMS = {
+    'minitest_5' => ["gem 'minitest', '5.27.0', require: false"],
+    'minitest_5_reporters' => ["gem 'minitest', '5.27.0', require: false", "gem 'minitest-reporters', '1.8.0'"],
+    'minitest_6' => ["gem 'minitest', '6.1.0', require: false"],
+    'minitest_6_reporters' => ["gem 'minitest', '6.1.0', require: false", "gem 'minitest-reporters', '1.8.0'"],
+    'rspec' => ["gem 'rspec-core', '3.13.7', require: false", "gem 'rspec-its', '2.0.0'"]
+  }.freeze
+
+  FILES = {
+    'Rakefile' => <<~RUBY,
+      require 'minitest/test_task'
+      require 'rake/testtask'
+      Minitest::TestTask.create(:own)
+      Rake::TestTask.new(:rakes) { |t| t.libs << 'test'; t.options = '-v'; t.pattern = 'test/*_test.rb' }
+      Rake::TestTask.new(:direct) { |t| t.loader = :direct; t.libs << '.' << 'test'; t.pattern = 'test/*_test.rb' }
+      if Rake.application.top_level_tasks == %w[spec]
+        require 'rspec/core/rake_task'
+        RSpec::Core::RakeTask.new(:spec) { |t| t.ruby_opts = '-w -Isupport' }
+      end
+    RUBY
+    'test/test_helper.rb' => <<~RUBY,
+      require 'fast_rspec'
+      require 'minitest/autorun'
+      Bundler.require
+      Minitest::Reporters.use!(Minitest::Reporters::DefaultReporter.new) if defined?(Minitest::Reporters)
+    RUBY
+    'test/early_test.rb' => <<~RUBY,
+      require 'minitest/autorun'
+      require 'test_helper'
+
+      class EarlyTest < Minitest::Test
+        def test_version = assert_equal(Gem.loaded_specs['minitest'].version.to_s, Minitest::VERSION)
+        def test_origin = assert_includes(Minitest.method(:run).source_location.first, '/lib/fast_rspec/')
+      end
+    RUBY
+    'spec/spec_helper.rb' => "require 'fast_rspec'\n",
+    'spec/early_spec.rb' => <<~RUBY,
+      require 'rspec/autorun'
+      require 'spec_helper'
+      require 'late'
+
+      RSpec.describe('early') do
+        it('is ours') { expect(RSpec::Core::Runner.method(:run).source_location.first).to include('/lib/fast_rspec/') }
+        it('warns') { expect($VERBOSE).to be true }
+      end
+    RUBY
+    'support/late.rb' => ''
+  }.freeze
+
+  { 'rake own' => 2, "rake own A='-v -n \"/a b|origin/\"'" => 1, 'rake rakes' => 2, 'rake direct' => 2,
+    'ruby -Itest test/early_test.rb -n /origin/' => 1, 'm test/early_test.rb:5' => 1, 'm test' => 2,
+    'minitest test/early_test.rb' => 2, '%<minitest>s/minitest -Itest test/early_test.rb' => 2,
+    "ruby -Itest -e 'require \"minitest/autorun\"; ARGV.each { |file| load(file) }' test/early_test.rb" => 2 }
+    .each do |command, tests|
+    GEMS.keys.grep(/minitest/).each do |bundle|
+      next if command.include?('/minitest') && bundle.include?('5') # which has no command of its own
+
+      define_method("test_#{command}_with_#{bundle}") do
+        out, status = run_in_project(bundle, format(command, minitest: executables(bundle, 'minitest')))
+
+        assert_predicate status, :success?, out
+        assert_match(/^\e?\S*#{tests} (?:runs|tests), .*\b0 failures, 0 errors/, out)
+      end
+    end
+  end
+
+  ['%<rspec>s/rspec', 'rake spec', 'ruby spec/early_spec.rb'].each do |command|
+    define_method("test_#{command}_with_rspec_core") do
+      command = format(command, rspec: executables('rspec', 'rspec-core'))
+      command = command.sub('ruby ', '').prepend('ruby -w -Ispec -Isupport ') unless command.start_with?('rake')
+      out, status = run_in_project('rspec', command)
+
+      assert_predicate status, :success?, out
+      assert_includes out, "\n2 examples, 0 failures\n"
+    end
+  end
+
+  private
+
+  def run_in_project(bundle, command)
+    Dir.mktmpdir do |dir|
+      FILES.each do |name, content|
+        FileUtils.mkdir_p(File.dirname("#{dir}/#{name}"))
+        File.write("#{dir}/#{name}", content)
+      end
+      bundler(bundle, 'exec', *command.shellsplit, chdir: dir)
+    end
+  end
+
+  # Where the commands of a gem are, whatever `bundle exec` finds under their names.
+  def executables(bundle, gem)
+    out, = bundler(bundle, 'show', gem)
+    path = out.lines.last.chomp
+    Dir.exist?("#{path}/exe") ? "#{path}/exe" : "#{path}/bin"
+  end
+
+  def bundler(name, *command, chdir: ROOT)
+    env = Bundler.unbundled_env.merge('BUNDLE_GEMFILE' => gemfile(name), 'BUNDLE_PATH' => ENV.fetch('BUNDLE_PATH'),
+                                      'FAST_RSPEC_WORKERS' => nil, 'SEED' => nil)
+    Open3.capture2e(env, 'bundle', *command, unsetenv_others: true, chdir: chdir)
+  end
+
+  LOCK = Mutex.new
+  private_constant :LOCK
+
+  # Kept, with its lockfile, for the next run.
+  def gemfile(name)
+    path = "#{ROOT}/tmp/command_line_integration/starting_over/#{name}/Gemfile"
+    LOCK.synchronize do
+      FileUtils.mkdir_p(File.dirname(path))
+      File.open("#{path}.busy", 'w') do |file|
+        file.flock(File::LOCK_EX) # tests run in several processes
+        install(path, GEMS.fetch(name)) unless File.exist?("#{path}.lock")
+      end
+    end
+    path
+  end
+
+  def install(path, gems)
+    common = ["gem 'fast_rspec', path: '#{ROOT}'", "gem 'rake', '13.4.2'", "gem 'm', '1.7.0', require: false"]
+    File.write(path, "source 'https://rubygems.org'\n#{[*common, *gems].join("\n")}\n")
+    env = Bundler.unbundled_env.merge('BUNDLE_GEMFILE' => path, 'BUNDLE_PATH' => ENV.fetch('BUNDLE_PATH'))
+    out, status = Open3.capture2e(env, 'bundle', 'install', unsetenv_others: true)
+    raise out unless status.success?
+  end
+end

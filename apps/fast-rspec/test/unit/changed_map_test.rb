@@ -1,0 +1,99 @@
+# frozen_string_literal: true
+
+require 'test_helper'
+require 'json'
+require 'open3'
+require 'tempfile'
+require 'tmpdir'
+
+# For every file in lib/, bin/changed has to run the suites that can notice a change of it. What
+# those are is found out here without looking at its patterns.
+class ChangedMapTest < Minitest::Test
+  GEM = File.expand_path('../..', __dir__).freeze
+  SCRIPT = File.expand_path('../../bin/changed', GEM).freeze
+  COMPARISON = "#{GEM}/test/integration/command_line".freeze
+  ORACLES = (Dir.children("#{GEM}/test/oracles") - %w[support]).freeze
+  # What is not in a directory with the name of its gem.
+  ALSO = { 'rspec/matchers' => %w[rspec-expectations],
+           'rspec/support' => %w[rspec-core rspec-expectations rspec-mocks] }.freeze
+  # Every project loads what is directly in lib/fast_rspec.
+  INTEGRATED = %r{\Alib/(?:generators/|fast_rspec/(?:(?:isolation|rails|runner|wiring)\b|\w+\.rb))}
+
+  def test_no_file_escapes_the_suites_that_run_on_it
+    skip 'the map is the same for every engine' unless RUBY_ENGINE == 'ruby'
+
+    compared = loaded_by_the_command_lines
+    missing = areas_of_each(kinds_of_files(compared)).filter_map do |path, areas|
+      suites = suites_that_notice(path, compared) - areas
+      [path, suites] if suites.any?
+    end
+
+    assert_operator compared.size, :>, 200
+    assert_empty missing.to_h
+  end
+
+  private
+
+  def suites_that_notice(path, compared)
+    name = path[%r{\Alib/(?:compat|fast_rspec/batteries|fast_rspec)/(.*)}, 1].to_s
+    suites = ['code', 'demo', *suites_of_its_gem(name)]
+    suites << 'command_line' if compared.include?(path)
+    suites << 'integration' if path.match?(INTEGRATED)
+    suites
+  end
+
+  # A gem's other entry points (factory_bot_rails) are its, and so is the suite of a newer major (webmock-6).
+  def suites_of_its_gem(name)
+    own = ORACLES.select { |oracle| name.tr('-', '/').start_with?(oracle.sub(/-\d\z/, '').tr('-', '/')) }
+    ALSO.each { |start, oracles| own |= oracles if name.start_with?(start) }
+    own.empty? && name.start_with?('rspec') ? %w[rspec-core] : own
+  end
+
+  # Every file, but of each directory on the fifth level only one that is compared and one that is not:
+  # no pattern looks further down.
+  def kinds_of_files(compared)
+    files = Dir.glob('lib/**/*', base: GEM).select { |path| File.file?("#{GEM}/#{path}") && !path.end_with?('.md') }
+    files.uniq { |path| path.count('/') < 4 ? path : [path.split('/').first(4), compared.include?(path)] }
+  end
+
+  # What the script answers for each path if nothing else has changed. There are hundreds, so all in
+  # one shell that starts no other program.
+  def areas_of_each(paths)
+    shell = <<~'BASH'
+      git() { if [ "$1" = diff ]; then printf 'apps/fast-rspec/%s\0' "$path"; fi; }
+      dirname() { echo "${1%/*}"; }
+      mktemp() { echo "$LIST"; }
+      rm() { :; }
+      for path; do (set -- HEAD; . "$0"); done
+    BASH
+    output, status = Tempfile.create('paths') do |list|
+      Open3.capture2e({ 'LIST' => list.path }, 'bash', '-c', shell, SCRIPT, *paths)
+    end
+
+    assert_predicate status, :success?, output
+    answers = output.split(/^(?=code=)/)
+
+    assert_equal paths.size, answers.size
+    paths.zip(answers.map { |answer| answer.scan(/^(\w+)=true$/).flatten + suites_in(answer) })
+  end
+
+  def suites_in(answer) = JSON.parse(answer[/^oracles=(.*)/, 1]).map { |job| job['suite'] }
+
+  def loaded_by_the_command_lines
+    Dir.mktmpdir do |dir|
+      File.write("#{dir}/list.rb", "at_exit { File.write(\"#{dir}/\#{$$}.list\", $LOADED_FEATURES.join(\"\\n\")) }\n")
+      command_lines.each do |script, *args|
+        command = [RbConfig.ruby, "-r#{dir}/list.rb", "#{GEM}/exe/#{script}", *args]
+        Open3.capture2e({ 'FAST_RSPEC_WORKERS' => '2' }, *command, chdir: dir)
+      end
+      files = Dir["#{dir}/*.list"].flat_map { |list| File.readlines(list, chomp: true) }
+      files.uniq.filter_map { |path| path.delete_prefix("#{GEM}/") if path.start_with?("#{GEM}/lib/") }
+    end
+  end
+
+  # With the specs and tests of the comparison, in every format.
+  def command_lines
+    formats = %w[p d j h f].flat_map { |format| ['-f', format, '-o', File::NULL] }
+    [['rspec', *formats, *Dir["#{COMPARISON}/specs/*.rb"]], ['minitest', *Dir["#{COMPARISON}/tests/*.rb"]]]
+  end
+end

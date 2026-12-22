@@ -4,7 +4,7 @@ Everything a worker can collide on is the worker's own, or is named here as shar
 
 | Resource | Fork pool (CRuby) | Thread pool (JRuby, TruffleRuby) |
 |---|---|---|
-| SQL databases | a clone per worker of every database with tasks, across servers and engines; a replica follows its primary | the same, reached through a connection handler per worker; Sequel databases are shared |
+| SQL databases | a clone per worker of every test database, across servers and engines, Sequel's shards included; a replica follows its primary | the same, reached through a connection handler per worker; Sequel databases are shared |
 | Redis | a key prefix per worker, in every database the app uses | the same |
 | Action Cable over Redis | a channel prefix per worker | shared |
 | Active Storage's Disk service | a directory per worker; files from before the fork are copied into it when they are asked for, and stay as they are | shared: keys are random |
@@ -20,15 +20,33 @@ Everything a worker can collide on is the worker's own, or is named here as shar
 **Whoever has done it already keeps it.** A `parallelize_setup` or `after_parallel_fork` block that connects to a database, sets up Redis or moves the storage or the cache is read from its source, and we stay out of that resource. A block that merely reconnects, flushes or clears is no set-up. Names that `database.yml` makes of `TEST_ENV_NUMBER` are used as they are.
 
 ## SQL databases
-- **PostgreSQL**: `CREATE DATABASE … TEMPLATE`, so extensions, types, schemas and rows come along; what `ALTER DATABASE … SET` says is copied after it. It refuses while anyone is connected to the template: the parent disconnects first, and if somebody else is connected the schema file is loaded instead, or the run stops with an explanation if there are rows to copy.
-- **MySQL**: `SHOW CREATE` replayed, rows copied on the server. `GET_LOCK` belongs to the server and is shared by all workers; PostgreSQL's advisory locks and `NOTIFY` belong to a database and are not.
-- MySQL views, triggers and routines may name their own database, and a clone's must name the clone. One that also uses that name for a table, a column, an alias or a parameter is refused, with what to do: telling the two apart takes a full SQL parser, and a wrong guess would let workers write into the template. So is one with the name in a string, even one that is only data: it may be SQL that something prepares, in this database or another. And one with the name and a `/*!80000 … */` comment, which some servers run and others skip. Prepared SQL without the name works on the clone. A name that is computed at run time, encoded (`0x…`) or passed in by the application cannot be recognised.
-- **SQLite**: a copy of the file; an in-memory database is written to disk for the workers.
-- Server clones are kept, and used again while their schema equals the template's. They are emptied, or made anew if the template has rows. SQLite's are deleted.
-- Names are those of `ActiveRecord::TestDatabases` (`app_test_0` since 8.1, `app_test-0` before).
-- `maintain_test_schema!` runs in the parent, before anything is cloned.
+A clone is made of every database that the test environment in `database.yml` names, of those that a model or Sequel is connected to by hand, and of Sequel's shards. Left out, and shared by all workers: one with `database_tasks: false`; and one on a server that a model is connected to by hand while the test environment has databases of its own, unless its name says that it is a test database. That is reference data or another application's: it may be big, and in use. The run says so once.
+
+**Nothing is dropped, emptied or written to that we did not make.** A name proves nothing: `app_test_1` may be a clone of `app_test` or a database that the application calls so. So every clone bears a mark, with its own name and its template's: the comment on the database in PostgreSQL, the comment of a procedure `fast_rspec_copy` in MySQL, where no query for tables or views comes across it, and the application id in a SQLite file. It is looked at again right before anything is dropped. A run that is interrupted leaves no clone without one: PostgreSQL's have a name `fast_rspec_unfinished_…` until they are whole.
+
+- **Rails leaves databases by the same names** (`app_test_0`, …) on every machine where `parallelize` has run. They are test databases, and Rails purges them without asking, but they are not to be told from others. They stay as they are. The clones then get the next set of names, `app_test_run2_0`, …, as a second run at the same time does: nobody has to do anything, and the old ones only take up space. Without them the names are those of `ActiveRecord::TestDatabases` (`app_test_0` since 8.1, `app_test-0` before). `FAST_RSPEC_DEBUG=1` tells which names are taken.
+- **Names made of `TEST_ENV_NUMBER`** in `database.yml` are used as they are, with what is in them. Such a database is made if it is missing, and renewed after a migration if it was us who made it. One that somebody else made (`rake parallel:create`) and that lacks a column or a migration of the template stops the run, with what to do. Dropping it once is enough: from then on it is ours.
+- **Two runs at once**, in two terminals or checkouts, have clones of their own. They know of each other by a lock in the system's temporary directory, under what the server says of itself, so `localhost` and `127.0.0.1` are one. Two containers with one database server do not. Databases named by `TEST_ENV_NUMBER` are the same in every run: the second says that both will see what the other writes.
 - **Rows** in the test database are in every clone, because a serial run would find them. Not in a run that Rails' `parallelize` divides: its workers get the schema only, under Rails' names, whatever `TEST_ENV_NUMBER` does in `database.yml`. If there are rows, even a short run of that kind gets workers.
-- **Two runs at once** of one project, in two terminals or checkouts, have clones of their own: the second one's are called `app_test_run2_0`. They know of each other by a lock in the system's temporary directory, so two containers with one database server do not.
+- A connection that a constant or a library has kept from before the fork opens again on the worker's clone. Threads share the object, which cannot lead to several databases: there it raises.
+- `maintain_test_schema!` runs in the parent, before anything is cloned.
+- **Rights.** PostgreSQL's user needs `CREATEDB` and has to own the test database. MySQL's needs everything on databases of these names, routines included, for the mark is one: ``GRANT ALL ON `app\_test%`.* TO …``. One who may not is told so, and nothing is left behind.
+
+How they are made:
+
+- **PostgreSQL**: `CREATE DATABASE … TEMPLATE`, so extensions, types, schemas and rows come along; settings and rights of the database itself are copied after it. It refuses while anyone is connected to the template: the parent disconnects first, and if somebody else is connected the schema file is loaded instead, or the run stops with an explanation if there are rows to copy.
+- **MySQL**: `SHOW CREATE` replayed, rows copied on the server. `GET_LOCK` belongs to the server and is shared by all workers; PostgreSQL's advisory locks and `NOTIFY` belong to a database and are not. Events are copied as well, and run in every clone.
+- **SQLite**: a copy of the file; an in-memory database is written to disk for the workers. A copy gets its name when it is whole, and is deleted after the worker's last exit handler, or by the parent if the worker was killed.
+
+Clones on a server are kept and used again, emptied. When one is out of date must not be guessed:
+
+- PostgreSQL's mark has a digest of the system catalogs, all of them with all their columns, and of the migrations' tables. Whatever a migration or a test's own DDL changes is in there. What only follows from rows is not: statistics, file numbers, TOAST tables. One that differs is made anew, as is every one if the template has rows.
+- In MySQL a `CREATE TABLE` or `TRUNCATE` waits for the disk more than ten times (8.4). So what `SHOW CREATE` says is compared object by object, and only what differs is dropped and made again. Rows are deleted in one transaction.
+- A session that keeps a transaction open in a clone (a console, a database browser) is ended on PostgreSQL. On MySQL the run stops after 5 seconds and says so.
+
+**MySQL databases that name each other.** Views, triggers, routines, events and foreign keys may name their own database or another of the run, and a clone's must name the clones; so must a model with `table_name = "#{database}.logs"` (refused with threads, which share the model). SQL that also uses such a name for a table, a column, an alias or a parameter is refused, with what to do: telling the two apart takes a full SQL parser, and a wrong guess would let workers write into the template. So is SQL with the name in a string, even one that is only data: it may be SQL that something prepares, in this database or another. And SQL with the name and a `/*!80000 … */` comment, which some servers run and others skip. Prepared SQL without the name works on the clone.
+
+**Not recognised**: a database's name that is computed at run time, encoded (`0x…`), or passed in by the application; and in PostgreSQL the options of a foreign server (`postgres_fdw`) and what `dblink` is given. These lead to the template.
 
 ## Redis
 The keys of a worker carry a prefix, `fast_rspec:<random>:`, on every server and in every database that the app uses. Commands get it underneath the app's clients, in redis-client's middleware or in a hook into the redis gem before 5, and replies lose it again. So `db: 5` and `REDIS_URL` mean what they say, and it is no use to look for a test's keys by hand without it.

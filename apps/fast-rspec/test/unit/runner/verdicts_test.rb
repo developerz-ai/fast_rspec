@@ -112,6 +112,31 @@ class VerdictsTest < Minitest::Test
     assert_equal [%w[3 7 11], 0], [verdicts.clashes.map(&:id), verdicts.unconfirmed]
   end
 
+  # Else each of them would still get a worker, only to have it told to leave.
+  def test_after_an_interrupt_nothing_runs_again
+    verdicts = verdicts_of(3)
+    3.times { |index| verdicts.take(answer(index)) }
+    order = []
+    verdicts.run_again do |index|
+      order << index
+      verdicts.interrupted
+      verdicts.take(answer(index, cut_short: true))
+    end
+
+    assert_equal [[0], 3, []], [order, verdicts.unconfirmed, verdicts.clashes]
+  end
+
+  # What the worker runs after it has nothing to do with it.
+  def test_a_clash_names_what_its_worker_had_run_by_then
+    verdicts = verdicts_of(3)
+    first = answer(1).tap { |answer| answer.worker.history.unshift(0) }
+    verdicts.take(first)
+    first.worker.history << 2
+    verdicts.run_again { |index| verdicts.take(answer(index, failed: false)) }
+
+    assert_equal [[0, 1]], verdicts.clashes.map(&:ran)
+  end
+
   # In a suite with as many known failures as that, a new one may still be a false alarm.
   def test_what_failed_the_last_time_runs_again_last
     verdicts = verdicts_of(8, failed: [*0..5])
@@ -273,9 +298,10 @@ class VerdictsTest < Minitest::Test
     Runner::Verdicts.new(driver, Runner::Scheduler.new(driver, Runner::RuntimeLog.new(nil)))
   end
 
-  def answer(index, failed: true, seconds: 0.0)
+  def answer(index, failed: true, seconds: 0.0, cut_short: false)
     worker = Struct.new(:history).new([index])
     notes = Runner::Notes.new.tap { |note| note.failed! if failed }
+    notes.cut_short! if cut_short
     Runner::Verdicts::Answer.new(index, worker, failed ? :failed : :ok, nil, seconds, notes)
   end
 

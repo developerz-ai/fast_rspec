@@ -14,7 +14,7 @@ module FastRspec
       class Mysql < ServerEngine
         MAX_NAME = 64
         NAME_UNIT = 'characters'
-        NEEDED = 'databases and, for the mark on a copy, procedures'
+        NEEDED = 'databases and routines (the mark of a copy is one)'
         BUSY = /Lock wait timeout exceeded/
         MAINTENANCE = nil # a session does not need a database
         # An id of 0 must be copied as it is.
@@ -34,7 +34,7 @@ module FastRspec
         # Leaves what the clone and the template have in common.
         def provision(id)
           at(id) do |name|
-            create_database(name)
+            uninterrupted { create_database(name) }
             session(name) { |session| @missing = drop_outdated(session, MysqlObjects.read(session), objects(id)) }
           end
         end
@@ -103,13 +103,31 @@ module FastRspec
         # What the template holds, as it has to be in a worker's clone.
         def objects(id)
           clones = @siblings.to_h { |engine| [engine.place, "`#{engine.place(engine.name(id)).gsub('`', '``')}`"] }
-          @items.to_h do |kind, items|
-            strict = !BY_SERVER.include?(kind)
-            [kind, items.map do |item|
-              definition = MysqlDefinition.new(clones, modes: item.modes, folds_case: @folds_case, strict: strict)
-              item.dup.tap { |copy| copy.sql = definition.requalify(item.sql) }
-            end]
+          definitions = Hash.new do |known, (modes, strict)|
+            known[[modes, strict]] = MysqlDefinition.new(clones, modes: modes, folds_case: @folds_case, strict: strict)
           end
+          @items.transform_values do |items|
+            items.map do |item|
+              definition = definitions[[item.modes, !BY_SERVER.include?(item.kind)]]
+              item.dup.tap { |copy| copy.sql = definition.requalify(item.sql) }
+            end
+          end
+        end
+
+        # In a thread, which an interrupt of this one waits for: none must come between a database and its
+        # mark. There may be two, one from the terminal and one from the run that ends.
+        def uninterrupted(&)
+          thread = Thread.new(&)
+          thread.report_on_exception = false
+          thread.value
+        ensure
+          wait_for(thread)
+        end
+
+        def wait_for(thread)
+          thread.join if thread.alive?
+        ensure
+          wait_for(thread) if thread.alive?
         end
 
         def collation(session, database)
@@ -124,8 +142,16 @@ module FastRspec
 
             session.execute("#{exists ? 'ALTER' : 'CREATE'} DATABASE #{session.quote_name(name)} " \
                             "CHARACTER SET #{@collation.first} COLLATE #{@collation.last}")
-            sign(session, name) unless exists
+            sign_new(session, name) unless exists
           end
+        end
+
+        # Without the mark it would be in the way of every later run.
+        def sign_new(session, name)
+          sign(session, name)
+        rescue StandardError
+          session.execute("DROP DATABASE #{session.quote_name(name)}")
+          raise
         end
 
         def sign(session, name)
@@ -135,13 +161,17 @@ module FastRspec
 
         # Returns what the clone lacks then.
         def drop_outdated(session, present, wanted)
-          lasting = present.to_h { |kind, items| [kind, items & wanted[kind]] }
-          lasting['TABLE'] = lasting['TABLE'].reject(&:versioned?) # which would keep their history
-          tables = lasting['TABLE'].map(&:name)
-          @used = row_counts(session, tables)
-          lasting['TRIGGER'] = lasting_triggers(present['TRIGGER'], wanted['TRIGGER'], tables)
+          lasting = lasting(session, present, wanted)
           MysqlObjects::KINDS.reverse_each { |kind| (present[kind] - lasting[kind]).each { |item| item.drop(session) } }
           wanted.flat_map { |kind, items| items - lasting[kind] }
+        end
+
+        def lasting(session, present, wanted)
+          lasting = present.to_h { |kind, items| [kind, items & wanted[kind]] }
+          lasting['TABLE'].reject!(&:versioned?) # which would keep their history
+          tables = lasting['TABLE'].map(&:name)
+          @used = row_counts(session, tables)
+          lasting.merge('TRIGGER' => lasting_triggers(present['TRIGGER'], wanted['TRIGGER'], tables))
         end
 
         # All of a table's or none, because their order counts.

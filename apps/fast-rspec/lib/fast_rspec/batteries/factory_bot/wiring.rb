@@ -33,9 +33,14 @@ module FastRspec
         # later and wins, as it does over an `include` in a spec_helper.
         def include_syntax(frontend)
           require 'fast_rspec/batteries/factory_bot'
-          return ::RSpec.configuration.include(::FactoryBot::Syntax::Methods) if frontend == :rspec
+          helpers = FastRspec::Wiring::OptionalHelpers
+          syntax = ::FactoryBot::Syntax::Methods
+          optional = helpers.of(syntax)
+          # A strategy that the suite registers brings methods of its own.
+          syntax.define_singleton_method(:method_added) { |name| helpers.add(optional, instance_method(name)) }
+          return ::RSpec.configuration.include(optional) if frontend == :rspec
 
-          ::Minitest::Test.include(::FactoryBot::Syntax::Methods)
+          ::Minitest::Test.include(optional)
         end
 
         def load_library

@@ -145,7 +145,7 @@ jobs:
 
   # The upstream projects' own suites, only those whose implementation changed.
   oracle:
-    name: Oracle / ${{ matrix.suite }}
+    name: Oracle / ${{ matrix.suite }}${{ matrix.part && format(' ({0})', matrix.part) }}
     needs: changes
     if: needs.changes.outputs.oracles != '[]'
     runs-on: ubuntu-latest
@@ -153,7 +153,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(needs.changes.outputs.oracles) }}
+        include: ${{ fromJSON(needs.changes.outputs.oracles) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -178,7 +178,7 @@ jobs:
           docker run -d -p 127.0.0.1:80:80 -e ASPNETCORE_URLS=http://+:80 ghcr.io/aaronpowell/httpstatus:f1c763d1f33cd10566f18ec190fc853895bdbdd7
           curl -fsS -o /dev/null --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1/200
           echo 'HTTP_STATUS_SERVICE=http://127.0.0.1' >> "$GITHUB_ENV"
-      - run: bundle exec rake test:oracles ORACLE=${{ matrix.suite }}
+      - run: bundle exec rake test:oracles ORACLE=${{ matrix.suite }} ${{ matrix.part && format('ORACLE_PART={0}', matrix.part) }}
       # VCR's Typhoeus hook is tested where the oracle's bundle has Typhoeus; missing, it fails.
       - if: matrix.suite == 'vcr'
         run: FAST_RSPEC_REQUIRE_TYPHOEUS=1 ../../bin/test test/unit/vcr/typhoeus_hook_test.rb

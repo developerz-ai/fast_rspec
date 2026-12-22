@@ -91,7 +91,7 @@ module RSpec
           group = FastRspec::WorkerGroup.current
           return if group.equal?(ThreadGroup::Default) || group.instance_variable_defined?(:@rspec_mocks)
 
-          attach_to(group, Thread.current)
+          attach_to(group, Thread.__fast_rspec_current)
         end
 
         def attach_to(group, thread = nil)
@@ -104,6 +104,7 @@ module RSpec
       # Threads of one example may get here together.
       def create_space
         CREATION_MUTEX.synchronize do
+          Mocks.load_basics
           outer = ROOT_SPACE
           @spaces.each_index { |index| outer = @spaces[index] ||= outer.new_scope }
           outer

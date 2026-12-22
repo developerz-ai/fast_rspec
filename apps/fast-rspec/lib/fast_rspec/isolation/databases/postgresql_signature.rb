@@ -28,14 +28,18 @@ module FastRspec
         }.freeze
 
         LIST = ->(names) { names.map { |name| "'#{name}'" }.join(', ') }
+        # With the columns to compare, and the one that says whose row it is.
         CATALOGS = <<~SQL.freeze
-          SELECT relname, string_agg(quote_ident(attname), ', ' ORDER BY attnum)
+          SELECT relname, string_agg(quote_ident(attname), ', ' ORDER BY attnum) FILTER (WHERE attname NOT IN (#{LIST.call(VOLATILE)})),
+                 (array_agg(attname ORDER BY attname NOT IN ('oid', 'objid'), attnum) FILTER (WHERE atttypid IN (26, 24)))[1]
           FROM pg_class JOIN pg_attribute ON attrelid = pg_class.oid
           WHERE relnamespace = 'pg_catalog'::regnamespace AND relkind = 'r' AND NOT relisshared AND attnum > 0
-            AND relname NOT IN (#{LIST.call(DATA)}) AND attname NOT IN (#{LIST.call(VOLATILE)})
-            AND has_table_privilege(pg_class.oid, 'SELECT')
+            AND relname NOT IN (#{LIST.call(DATA)}) AND has_table_privilege(pg_class.oid, 'SELECT')
           GROUP BY relname
         SQL
+        # Objects below this number came with the server. There are thousands, which hardly anything ever
+        # changes, and the transaction that wrote a row last tells as much as the row.
+        OWN = 16_384
 
         # What is said of a database elsewhere: its settings, for everybody and for single roles, and
         # who may do what with it.
@@ -50,19 +54,20 @@ module FastRspec
           SQL
         ].freeze
 
-        # `migrations` are tables whose rows count as well.
+        # `migrations` are tables whose rows count as well. Added up on the server, in any order: the
+        # catalogs of a big schema are megabytes.
         def self.of(session, migrations)
-          catalogs = session.rows(CATALOGS).map do |name, columns|
+          catalogs = session.rows(CATALOGS).map do |name, columns, owner|
             condition = " WHERE NOT (#{IGNORED[name]})" if IGNORED.key?(name)
-            [name, "SELECT #{columns} FROM #{name}#{condition}"]
+            content = "hashtextextended(ROW(#{columns})::text, 0)"
+            "SELECT '#{name}', COUNT(*), SUM(CASE WHEN #{owner}::oid >= #{OWN} THEN #{content} " \
+              "ELSE xmin::text::bigint END) FROM #{name}#{condition}"
           end
-          sources = catalogs + migrations.map { |table| [table, "SELECT * FROM #{table}"] }
-          # Added up on the server, in any order: the catalogs of a big schema are megabytes.
-          sums = sources.map do |name, query|
-            "SELECT #{session.quote(name)}, COUNT(*), SUM(hashtextextended(t::text, 0)) FROM (#{query}) t"
+          versions = migrations.map do |table|
+            "SELECT #{session.quote(table)}, COUNT(*), SUM(hashtextextended(t::text, 0)) FROM #{table} t"
           end
-          digests = session.rows(sums.join(' UNION ALL ')).map { |row| row.map(&:to_s) }.sort
-          Digest::SHA256.hexdigest([digests, *OF_DATABASE.map { |query| session.rows(query) }].inspect)
+          sums = session.rows((catalogs + versions).join(' UNION ALL ')).map { |row| row.map(&:to_s) }.sort
+          Digest::SHA256.hexdigest([sums, *OF_DATABASE.map { |query| session.rows(query) }].inspect)
         end
       end
     end

@@ -41,6 +41,35 @@ module FactoryBotTests
       end
     end
 
+    # As in a suite that calls FactoryBot by its name, and has shortcuts of its own.
+    def test_methods_at_the_top_level_win_but_not_over_an_include
+      in_project do |dir|
+        File.write("#{dir}/spec/own_spec.rb", <<~RUBY)
+          def create(*) = :mine
+          def build(name) = [:mine, FactoryBot.build(name).class]
+          RSpec.configure { |config| config.include FactoryBot::Syntax::Methods, :asked }
+          RSpec.describe('factories') do
+            it('are its own') { expect([create(:thing), build(:thing)]).to eq [:mine, [:mine, Object]] }
+            it('are ours', :asked) { expect(build(:thing).class).to eq Object }
+          end
+        RUBY
+
+        assert_includes command('rspec', chdir: dir), '2 examples, 0 failures'
+      end
+    end
+
+    def test_the_methods_of_a_strategy_that_the_suite_registers_are_there
+      in_project do |dir|
+        File.write("#{dir}/spec/own_spec.rb", <<~RUBY)
+          class Named < FactoryBot::Strategy::Build; def result(_) = :named; end
+          FactoryBot.register_strategy(:named, Named)
+          RSpec.describe('strategy') { it('works') { expect([named(:thing), *named_pair(:thing)]).to eq [:named] * 3 } }
+        RUBY
+
+        assert_includes command('rspec', chdir: dir), '1 example, 0 failures'
+      end
+    end
+
     def test_install_twice_registers_definitions_once
       in_project do |dir|
         script = "#{PREAMBLE} 2.times { W.install! }; FactoryBot.build(:thing); p FactoryBot.factories.map(&:name)"

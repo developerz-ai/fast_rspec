@@ -21,6 +21,21 @@ module RailsAppHelper
     end
   end
 
+  # With rspec-rails in place of `rails test`.
+  def in_rspec_app(files = {})
+    in_app(files) do
+      FileUtils.rm_rf(File.join(@app, 'test'))
+      # Rails knows the test framework by the spec directory, or by the gem if it is there.
+      FileUtils.mkdir_p(File.join(@app, 'spec'))
+
+      assert_passes(rails('generate', 'rspec:install'))
+      yield
+    end
+  end
+
+  def empty_spec(subject) = "RSpec.describe(#{subject}) { it('is') { expect(1).to eq(1) } }"
+  def spec(body) = "require 'rails_helper'\n\n#{body}"
+
   def write(path, content)
     target = File.join(@app, path)
     FileUtils.mkdir_p(File.dirname(target))

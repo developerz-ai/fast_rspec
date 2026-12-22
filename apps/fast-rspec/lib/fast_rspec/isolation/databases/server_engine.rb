@@ -36,8 +36,8 @@ module FastRspec
           foreign?(name) ? check_complete(name) : current?(name, id)
         end
 
-        # Clones are kept for the next run. One that a test had Rails make again (`db:test:prepare`, in a
-        # subprocess) has lost its mark, and would be somebody else's then.
+        # Clones are kept for the next run. One that a test has made again, as Rails' `db:test:prepare`
+        # does here or in a subprocess, has lost its mark, and would be somebody else's then.
         def release(id)
           return unless made.delete(id)
 

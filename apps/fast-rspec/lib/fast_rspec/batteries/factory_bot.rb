@@ -9,7 +9,7 @@ autoload :Timeout,         'timeout'
 
 require 'fast_rspec/upstream'
 
-# Our implementation of factory_bot 6.6 under upstream's constant. ActiveSupport is never
+# Our implementation of factory_bot 6.7 under upstream's constant. ActiveSupport is never
 # required: its notifications, inflections and deprecations are used when the app loaded it.
 module FactoryBot
   autoload :Deprecation, 'fast_rspec/batteries/factory_bot/deprecation'
