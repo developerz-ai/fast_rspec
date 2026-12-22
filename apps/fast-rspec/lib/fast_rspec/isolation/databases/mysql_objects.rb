@@ -43,8 +43,11 @@ module FastRspec
         DEFINER = /\A(CREATE (?:\w+=\w+ )*)DEFINER=`(?:[^`]|``)*`(?:@`(?:[^`]|``)*`)?/
         SET_DEFINER = "'SUPER', 'SET_USER_ID', 'SET_ANY_DEFINER', 'SET USER'"
 
-        # Of a trigger, `table` and `event` are what fires it.
-        Item = Struct.new(:kind, :name, :sql, :settings, :table, :event) do
+        # Where ids go on. That is no part of what a table is.
+        NEXT_ID = /^(\) ENGINE=\w+) AUTO_INCREMENT=(\d+)/
+
+        # Of a trigger, `table` and `event` are what fires it. `next_id` is where the ids of a table go on.
+        Item = Struct.new(:kind, :name, :sql, :settings, :table, :event, :next_id) do
           def ==(other) = traits == other.traits
           alias_method :eql?, :==
           def hash = traits.hash
@@ -60,7 +63,7 @@ module FastRspec
               session.execute("SET @previous_#{name} = @@SESSION.#{name}")
               session.execute("SET SESSION #{name} = #{session.quote(value)}")
             end
-            session.execute(sql)
+            session.execute(next_id.to_i > 1 ? sql.sub(/^\) ENGINE=\w+/) { "#{_1} AUTO_INCREMENT=#{next_id}" } : sql)
           ensure
             settings.each_key { |name| session.execute("SET SESSION #{name} = @previous_#{name}") }
           end
@@ -68,8 +71,6 @@ module FastRspec
           def drop(session) = session.execute("DROP #{kind} #{session.quote_name(name)}")
 
           def hand_over(account) = sql.sub!(DEFINER) { "#{Regexp.last_match(1)}DEFINER=#{account}" }
-
-          def counts_ids? = sql.match?(/ AUTO_INCREMENT\b/i)
 
           # MariaDB's, which remember every row they had.
           def versioned? = sql.include?('WITH SYSTEM VERSIONING')
@@ -111,9 +112,9 @@ module FastRspec
               database user is not shown its code. Let the user of the tests load the schema, or give it the right to see
               the code: `GRANT SHOW_ROUTINE ON *.* TO ...`, or `GRANT SELECT ON mysql.proc TO ...` on MariaDB.
             MESSAGE
-            # Where ids go on is no part of what a table is.
-            sql = sql.sub(/^(\) ENGINE=\w+) AUTO_INCREMENT=\d+/, '\1') if kind == 'TABLE'
-            Item.new(kind, name, +sql, SETTINGS.fetch(kind).transform_values { |column| row[column] }, *trigger)
+            item = Item.new(kind, name, +sql, SETTINGS.fetch(kind).transform_values { |column| row[column] }, *trigger)
+            item.next_id = item.sql.sub!(NEXT_ID, '\1') ? Regexp.last_match(2).to_i : 1 if kind == 'TABLE'
+            item
           end
         end
       end

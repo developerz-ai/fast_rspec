@@ -37,6 +37,18 @@ module FastRspec
           check_complete(name, foreign?(name))
         end
 
+        def unlisted? = Runs::UNLISTED.cover?(@run)
+
+        def discard(workers)
+          return unless unlisted?
+
+          session(self.class::MAINTENANCE) do |session|
+            Array.new(workers) { |id| place(name(id)) }.each do |name|
+              drop(session, name) if ours?(name, marks(session, name)[name])
+            end
+          end
+        end
+
         # Servers cut an overlong name short, which could turn it into the template's or another
         # clone's name.
         def place(name = @template)
@@ -57,6 +69,19 @@ module FastRspec
             settle(session)
             yield session
           end
+        end
+
+        # A worker that is told to leave, as another could not start, is thrown out of whatever it is doing.
+        # The server does what it was told all the same, and nobody would know of the result. Signals
+        # reach the main thread, so another one sees this through.
+        def see_through
+          thread = Thread.new do
+            Thread.current.report_on_exception = false
+            yield
+          end
+          thread.value
+        ensure
+          thread&.join
         end
 
         # Another run may just have made them.

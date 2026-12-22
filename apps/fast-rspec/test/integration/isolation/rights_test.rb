@@ -162,8 +162,11 @@ class RightsTest < Minitest::Test
 
   def test_a_mysql_procedure_whose_code_the_user_is_not_shown
     message = in_project do
-      as_mysql_user('frs_hidden_test', 'CREATE PROCEDURE secret() SELECT 1') { refusal { run_workers(workers: 2) } }
+      as_mysql_user('frs_hidden_test', 'CREATE PROCEDURE secret() SELECT 1') do
+        refusal { run_workers(workers: 2) } || (:shown if ActiveRecord::Base.connection.mariadb?)
+      end
     end
+    skip 'all rights on a database include it since MariaDB 11.3' if message == :shown
 
     assert_match(/procedure secret belongs to another user, .*GRANT SHOW_ROUTINE.*GRANT SELECT ON mysql.proc/m, message)
   end
@@ -184,25 +187,84 @@ class RightsTest < Minitest::Test
     assert_match(/only administrators make its triggers.*SET GLOBAL log_bin_trust_function_creators = 1/m, message)
   end
 
-  # Enough for clones without a mark, which nobody could tell from a database of somebody else's.
-  def test_a_mysql_user_who_may_not_create_routines_is_told_and_leaves_nothing
-    config = mysql('frs_rights_test')
-    message, left = in_project do
-      create_database(config)
-      connection = ActiveRecord::Base.connection
-      connection.execute("DROP USER IF EXISTS 'frs_few'@'%'")
-      connection.execute("CREATE USER 'frs_few'@'%' IDENTIFIED BY 'frs_few'")
-      connection.execute('GRANT SELECT, INSERT, DELETE, CREATE, DROP, ALTER, INDEX ' \
-                         "ON `frs\\_rights\\_test%`.* TO 'frs_few'@'%'")
-      connect(config.merge('username' => 'frs_few', 'password' => 'frs_few'))
-      message = refusal { run_workers(workers: 2) }
-      connect(config)
-      ActiveRecord::Base.connection.execute("DROP USER 'frs_few'@'%'")
-      [message, existing(ActiveRecord::Base.connection).grep(/frs_rights/)]
+  # Has a worker wait when it has made its database and has yet to mark it, until another is refused, which
+  # ends the run.
+  module HeldUp
+    class << self
+      attr_accessor :worker
     end
 
-    assert_match(/may not make frs_rights_test.\d. Allow it to create databases and routines/, message)
-    assert_equal(['frs_rights_test'], left)
+    def sign(session, database, *)
+      database.end_with?(HeldUp.worker.to_s) ? HeldUp.wait : HeldUp.follow
+      super
+    end
+
+    def self.wait
+      FileUtils.touch('made')
+      sleep 1
+    end
+
+    def self.follow = 1000.times { File.exist?('made') || sleep(0.01) }
+  end
+
+  # The rights are enough for clones without a mark, which nobody could tell from a database of somebody else's.
+  2.times do |held_up|
+    define_method(:"test_a_mysql_user_who_may_not_create_routines_leaves_nothing_of_worker_#{held_up}") do
+      config = mysql('frs_rights_test')
+      message, left = in_project do
+        create_database(config)
+        execute("DROP USER IF EXISTS 'frs_few'@'%'", "CREATE USER 'frs_few'@'%' IDENTIFIED BY 'frs_few'",
+                'GRANT SELECT, INSERT, DELETE, CREATE, DROP, ALTER, INDEX ' \
+                "ON `frs\\_rights\\_test%`.* TO 'frs_few'@'%'")
+        connect(config.merge('username' => 'frs_few', 'password' => 'frs_few'))
+        HeldUp.worker = held_up
+        FastRspec::Isolation::Databases::Mysql.singleton_class.prepend(HeldUp)
+        message = refusal { run_workers(workers: 2) }
+        connect(config)
+        execute("DROP USER 'frs_few'@'%'")
+        [message, existing(ActiveRecord::Base.connection).grep(/frs_rights/)]
+      end
+
+      assert_match(/may not make frs_rights_test.#{1 - held_up}. Allow it to create databases and routines/, message)
+      assert_equal(['frs_rights_test'], left)
+    end
+  end
+
+  # As above, for engines that need no such right: worker 1 is held up, and worker 0 cannot start.
+  module Refused
+    def provision(id)
+      return super.tap { HeldUp.wait } unless id.zero?
+
+      HeldUp.follow
+      raise FastRspec::Error, 'worker 0 is refused'
+    end
+  end
+
+  def test_a_run_that_stops_leaves_no_unfinished_postgresql_database
+    message, left = in_project do
+      template('postgres', 'frs_stopped_test')
+      unfinished = -> { existing(ActiveRecord::Base.connection).grep(/_unfinished_/) }
+      before = unfinished.call # other tests stop a run as well
+      HeldUp.worker = nil
+      postgresql = FastRspec::Isolation::Databases::Postgresql
+      postgresql.singleton_class.prepend(HeldUp) # of whom every one waits
+      postgresql.prepend(Refused)
+      [refusal { run_workers(workers: 2) }, unfinished.call - before]
+    end
+
+    assert_match(/worker 0 is refused/, message)
+    assert_empty(left)
+  end
+
+  def test_a_run_that_stops_leaves_no_sqlite_file
+    message, left = in_project do
+      template('sqlite', 'frs_stopped_test')
+      FastRspec::Isolation::Databases::SQLite.prepend(Refused)
+      [refusal { run_workers(workers: 2) }, Dir['*sqlite3*']]
+    end
+
+    assert_match(/worker 0 is refused/, message)
+    assert_equal(['frs_stopped_test.sqlite3'], left)
   end
 
   # Left from before a migration. No test can use it, and none may be stopped by it.

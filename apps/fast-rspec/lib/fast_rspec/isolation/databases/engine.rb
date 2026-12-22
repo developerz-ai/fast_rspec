@@ -50,6 +50,10 @@ module FastRspec
           end
         end
 
+        # Whether the clones would be used again, but have names that no later run will ask for. Copies of
+        # files are made for every run anyway.
+        def unlisted? = false
+
         # Once the databases that the user named are there.
         def share = (Runs.share(identity) if user_name(0))
 
@@ -65,6 +69,9 @@ module FastRspec
 
         # What a worker leaves behind.
         def release(_id) = nil
+
+        # In the parent, what an unlisted run leaves behind.
+        def discard(_workers) = nil
 
         # What is left to do once the databases of all templates are there; returns the errors of
         # what may work when the others have had their turn.

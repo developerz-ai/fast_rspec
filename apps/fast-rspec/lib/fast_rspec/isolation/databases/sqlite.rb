@@ -56,6 +56,9 @@ module FastRspec
         TABLES = "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND name NOT LIKE " \
                  "'sqlite\\_%' ESCAPE '\\'"
 
+        # As opposed to those that a module makes up, which are in no such list.
+        VIRTUAL = "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND COALESCE(rootpage, 0) = 0"
+
         # An in-memory database dies with its connection, so it is written to disk for the
         # workers. A file only needs its write-ahead log folded in.
         def prepare
@@ -71,7 +74,9 @@ module FastRspec
         # Of tables that belong to the app.
         def rows?
           @connector.current do |session|
-            tables(session).any? { |table| session.rows("SELECT 1 FROM #{session.quote_name(table)} LIMIT 1").any? }
+            (tables(session) + session.rows(VIRTUAL).map(&:first)).any? do |table|
+              session.rows("SELECT 1 FROM #{session.quote_name(table)} LIMIT 1").any?
+            end
           end
         end
 
@@ -134,7 +139,8 @@ module FastRspec
           end
           delete(target)
           File.rename(unfinished, target)
-          delete(unfinished)
+        ensure
+          delete(unfinished) if unfinished
         end
 
         # An empty file is nobody's data.
@@ -169,14 +175,38 @@ module FastRspec
 
         def tables(session) = all_tables(session) - MIGRATIONS
 
-        # Ids start over as well.
+        # Ids start over as well. Triggers would log what is deleted, or look for it in a search index.
         def empty(name)
           session(name) do |session|
             session.execute('PRAGMA foreign_keys = OFF')
-            tables(session).each { |table| session.execute("DELETE FROM #{session.quote_name(table)}") }
+            session.execute('BEGIN')
+            triggers = session.rows("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' ORDER BY rowid").to_h
+            triggers.each_key { |trigger| session.execute("DROP TRIGGER #{session.quote_name(trigger)}") }
+            renewing_virtual_tables(session) do |kept|
+              emptied = tables(session).reject { |table| table.start_with?(*kept) }
+              emptied.each { |table| session.execute("DELETE FROM #{session.quote_name(table)}") }
+            end
             counted = session.rows("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_sequence'").any?
             session.execute('DELETE FROM sqlite_sequence') if counted
+            triggers.each_value { |sql| session.execute(sql) }
+            session.execute('COMMIT')
           end
+        end
+
+        # A virtual table (FTS, R*Tree) keeps its rows in tables of its own, and many do not let them be
+        # deleted. The block gets to see the others, and how the names begin of what belongs to one that
+        # has to stay, as its module is not there.
+        def renewing_virtual_tables(session)
+          virtual = session.rows(VIRTUAL).to_h
+          dropped = virtual.select do |table, _sql|
+            session.execute("DROP TABLE #{session.quote_name(table)}")
+            true
+          rescue StandardError => e
+            Isolation.debug("#{table} keeps its rows: #{e.message}")
+            false
+          end
+          yield (virtual.keys - dropped.keys).map { |table| "#{table}_" }
+          dropped.each_value { |sql| session.execute(sql) }
         end
 
         def delete(file) = FileUtils.rm_f(SIDE_FILES.map { |suffix| "#{file}#{suffix}" })

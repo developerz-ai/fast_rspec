@@ -11,6 +11,8 @@
   - A restored dump, a copied file, or a database that somebody remakes under the name of a clone is never taken for a clone.
   - Works with PostgreSQL from 9.5 on, with append-only tables, with tables of another role, and with MySQL views of another user. A database that only `PGDATABASE` names is cloned as well.
   - With worker threads, jobs on concurrent-ruby's pools use the database of the worker that queued them.
+  - Ids in a worker's database start where the test database's do, in every run. Under Rails' `parallelize`, which copies no rows, they start at 1, and full-text and R*Tree tables of SQLite are empty, too.
+  - A run that stops because a worker cannot start leaves no databases behind. Two runs at once keep apart even where the system's temporary directory cannot be written to.
 - Parallel runner: forked workers on CRuby, threads on JRuby and TruffleRuby.
   - On threads, a replaced method (`allow`, `stub`) is replaced for its own worker's tests only, and what changes the whole process (`stub_const`, `ENV`, `$stdout`) runs alone afterwards.
   - Workers keep the order of a serial run. Long classes and groups are split by the time they took before, under Rails' `parallelize` too, and what failed last time runs first.

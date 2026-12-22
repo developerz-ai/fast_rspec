@@ -267,6 +267,67 @@ class MarksTest < Minitest::Test
     def sign(...) = File.exist?('ended') ? super : exit!(1)
   end
 
+  # Starts so many runs at once, for none of which the system has a place for temporary files, and returns
+  # what their workers had and the messages. A process for each, which ends as a run does.
+  def runs_without_a_place_for_a_lock(count)
+    File.write('no_directory', '')
+    place = File.expand_path('no_directory')
+    ActiveRecord::Base.connection_handler.clear_all_connections!(:all)
+    runs = Array.new(count) do |run|
+      fork do
+        Etc.define_singleton_method(:systmpdir) { place }
+        $stderr.reopen("said#{run}")
+        srand(1) # `--seed 1` for both
+        work = lambda do |_|
+          User.create!
+          FileUtils.touch("begun#{run}_#{FastRspec::Runner.worker_id}")
+          1000.times { Dir['begun*'].size < count * 2 && sleep(0.01) }
+        end
+        results = run_workers(workers: 2, units: 2, work: work) { [current_database, User.count] }
+        File.binwrite("run#{run}", Marshal.dump(results))
+        exit
+      end
+    end
+    runs.each { |pid| Process.wait(pid) }
+    Array.new(count) do |run|
+      said = File.read("said#{run}")
+      raise "the run has failed: #{said}" unless File.exist?("run#{run}")
+
+      [Marshal.load(File.binread("run#{run}")), said] # rubocop:disable Security/MarshalLoad -- our own child's
+    end
+  end
+
+  ENGINES.each do |engine|
+    define_method(:"test_two_#{engine}_runs_without_a_place_for_a_lock_share_nothing") do
+      runs, left = in_project do
+        template(engine, "frs_placeless_#{engine}_test")
+        runs = runs_without_a_place_for_a_lock(2)
+        there = engine == 'sqlite' ? Dir['*.sqlite3*'] : existing(ActiveRecord::Base.connection)
+        [runs, there.grep(/frs_placeless_#{engine}/)]
+      end
+      results, said = runs.transpose
+      databases, users = results.flat_map(&:values).transpose
+
+      assert_equal(4, databases.uniq.size)
+      assert_equal([1], users.uniq)
+      assert_equal(1, left.size, left)
+      next assert_equal(['', ''], said) if engine == 'sqlite' # whose copies last for one run anyway
+
+      said.each { |message| assert_match(/no place for the lock .*no_directory.* that no other uses, frs_pl/, message) }
+    end
+  end
+
+  def test_a_run_on_databases_named_in_database_yml_without_a_place_for_a_lock_is_told
+    results, said = in_project do
+      template('sqlite', 'frs_told_test')
+      name_by_worker(config, 'frs_told_test')
+      runs_without_a_place_for_a_lock(1).first
+    end
+
+    assert_equal(%w[frs_told_test.sqlite3 frs_told_test2.sqlite3], results.values.map(&:first).sort)
+    assert_match(/no place for the lock .* Should another be using frs_told_test.sqlite3, as TEST_ENV_NUMBER/, said)
+  end
+
   def test_two_runs_on_databases_named_in_database_yml_are_told
     _out, err = capture_subprocess_io do
       in_project do

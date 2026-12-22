@@ -35,17 +35,22 @@ module FastRspec
             connection ? yield(Session.new(connection)) : session(@config.database, &)
           end
 
-          # False when the app keeps no schema file to load.
+          # Into a new database, which the block gets to see before. False when the app keeps no schema file.
           def load_schema(database)
             tasks = ::ActiveRecord::Tasks::DatabaseTasks
             config = renamed(database)
             file = schema_file(tasks, config)
             return false unless file && File.exist?(file)
 
-            # Creates the database if need be. Rails 8.0 dropped the format argument.
-            takes_format = tasks.method(:reconstruct_from_schema).parameters.size > 2
-            arguments = takes_format ? [::ActiveRecord.schema_format, file] : [file]
-            keeping_base_connection { quietly { tasks.reconstruct_from_schema(config, *arguments) } }
+            # Before Rails 8.0 all databases have files of one format.
+            format = config.respond_to?(:schema_format) ? config.schema_format : ::ActiveRecord.schema_format
+            keeping_base_connection do
+              quietly do
+                tasks.create(config)
+                yield if block_given?
+                tasks.with_temporary_connection(config, clobber: true) { tasks.load_schema(config, format, file) }
+              end
+            end
             true
           end
 

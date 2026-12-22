@@ -28,6 +28,7 @@ module FastRspec
         def claim(workers)
           @workers = workers
           engines.sort_by { |engine| engine.identity.inspect }.each { |engine| engine.claim(workers, engines) }
+          mention_obstacle if Runs.obstacle
         end
 
         # Databases the user named: made when missing, renewed when they are ours and outdated. In
@@ -60,6 +61,9 @@ module FastRspec
         # In the parent, when the workers are gone.
         def strangers = engines.flat_map { |engine| engine.strangers(@workers) }
 
+        # Likewise.
+        def discard = engines.each { |engine| engine.discard(@workers) }
+
         # By the worker when it leaves, or for one that could not.
         def release(id)
           @lock.synchronize { engines.each { |engine| engine.release(id) unless engine.user_name(id) } }
@@ -68,6 +72,22 @@ module FastRspec
         private
 
         def engines = @engines.values.uniq
+
+        # Of files there is nothing to say: their copies are made for every run anyway.
+        def mention_obstacle
+          reason = "there is no place for the lock by which runs know of each other (#{Runs.obstacle})."
+          own, named = [:unlisted?.to_proc, ->(engine) { engine.user_name(0) }].map do |kind|
+            engines.select(&kind).map { |engine| engine.name(0) }.join(', ')
+          end
+          unless own.empty?
+            Runner.say("#{reason} This one makes databases that no other uses, #{own} and so on, and drops them at " \
+                       'its end, which takes longer than to use them again.')
+          end
+          return if named.empty?
+
+          Runner.say("#{reason} Should another be using #{named}, as TEST_ENV_NUMBER names it in database.yml, tests " \
+                     'of both see what the other writes.')
+        end
 
         def engine(adapter, connector, template, rows)
           engine_class = Databases.engine_for(adapter)

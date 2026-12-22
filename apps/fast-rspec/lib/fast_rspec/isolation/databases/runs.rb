@@ -10,10 +10,16 @@ module FastRspec
       # Tells runs of one project from each other that go on at the same time, in two terminals or
       # two checkouts: with one set of clones, one run would empty or drop those the other is using.
       module Runs
+        # Numbers for runs that find no place for a lock. No other run counts that far.
+        UNLISTED = (100_000..999_999)
+
         @locks = {}
         @shared = {}
 
         class << self
+          # Why runs cannot be told from each other; nil if they can.
+          attr_reader :obstacle
+
           # 1 for a run that has the clones of this database to itself, 2 for one that started
           # beside it, and so on: the first number the block agrees to that no other run has. Kept
           # for as long as the process lives, however it ends.
@@ -26,8 +32,9 @@ module FastRspec
             number, = @locks[identity] = (1..).lazy.select(&free).filter_map { |run| lock(path, run) }.first
             number
           rescue SystemCallError => e
-            unknown(e)
-            (1..).find(&free)
+            @obstacle = e.message
+            number, = @locks[identity] = [unlisted(&free)]
+            number
           end
 
           # For databases that all runs share. True for a run that has them to itself. Any that starts now
@@ -39,7 +46,7 @@ module FastRspec
             file.flock(File::LOCK_SH)
             false
           rescue SystemCallError => e
-            unknown(e)
+            @obstacle = e.message
             true
           end
 
@@ -47,6 +54,13 @@ module FastRspec
           def share(identity) = @shared[identity]&.flock(File::LOCK_SH)
 
           private
+
+          # Not by Kernel#rand: runs with the same seed would get the same.
+          def unlisted
+            random = Random.new
+            number = random.rand(UNLISTED) until number && yield(number)
+            number
+          end
 
           # The file stays open, which is what holds the lock; workers inherit it.
           def lock(path, run)
@@ -62,10 +76,6 @@ module FastRspec
 
           # Not Dir.tmpdir, which differs between shells.
           def directory = File.join(Etc.systmpdir, "fast_rspec-#{Process.uid}").tap { |path| FileUtils.mkdir_p(path) }
-
-          def unknown(error)
-            Isolation.debug("cannot tell whether another run uses the same databases: #{error.message}")
-          end
         end
       end
     end

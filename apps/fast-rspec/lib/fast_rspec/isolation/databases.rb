@@ -55,7 +55,7 @@ module FastRspec
           # Before anything is cloned: a database with connections cannot be a template.
           disconnect
           @clones.create_user_named(FastRspec.configuration.workers)
-          mention_strangers unless @exit_watched
+          watch_exit unless @exit_watched
         ensure
           @clones.share
         end
@@ -67,13 +67,12 @@ module FastRspec
         def boot(id)
           return unless @active
 
+          # An exit handler of a test may still use the database, and SQLite would make it again. This is there
+          # before the clones are, as the worker is told to leave if another cannot start.
+          Isolation.after_exit_handlers { @clones.release(id) } unless Isolation.threads?
           @clones.provision(id)
           @stores.each { |store| store.boot(id) }
-          return if Isolation.threads?
-
-          Urls.move(@clones.names(id))
-          # An exit handler of a test may still use the database, and SQLite would make it again.
-          Isolation.after_exit_handlers { @clones.release(id) }
+          Urls.move(@clones.names(id)) unless Isolation.threads?
         end
 
         def release(id)
@@ -109,18 +108,23 @@ module FastRspec
         private
 
         # Last of all, as exit handlers of tests may use their database.
-        def mention_strangers
+        def watch_exit
           @exit_watched = true
           Isolation.after_exit_handlers do
-            names = @clones.strangers
-            next if names.empty?
-
-            Runner.say("#{names.join(', ')} had been a worker's copy, and something that is not known here " \
-                       'has made it again while the tests ran. It is left as it is, so the next run takes ' \
-                       'other names. Drop it if nobody needs it.')
+            mention_strangers
+            @clones.discard
           rescue StandardError => e
             Isolation.debug("cannot tell whose the databases are now: #{e.message}")
           end
+        end
+
+        def mention_strangers
+          names = @clones.strangers
+          return if names.empty?
+
+          Runner.say("#{names.join(', ')} had been a worker's copy, and something that is not known here " \
+                     'has made it again while the tests ran. It is left as it is, so the next run takes ' \
+                     'other names. Drop it if nobody needs it.')
         end
 
         def stores

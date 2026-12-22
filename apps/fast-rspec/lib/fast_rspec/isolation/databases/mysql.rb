@@ -60,7 +60,7 @@ module FastRspec
         # Leaves what the clone and the template have in common.
         def provision(id)
           at(id) do |name|
-            create_database(name)
+            see_through { create_database(name) }
             session(name) { |session| @missing = drop_outdated(session, MysqlObjects.read(session), objects(id)) }
           end
         end
@@ -115,7 +115,18 @@ module FastRspec
         def study(session)
           @collation = collation(session, @template)
           @items = MysqlObjects.wanted(session)
+          note_next_ids(session)
           @copied = @seeded + used_tables(session, all_tables & MIGRATION_TABLES)
+        end
+
+        # Where ids go on in the clones: as in a serial run, where the template does. Without its rows they
+        # start at 1, as in the databases that Rails makes.
+        def note_next_ids(session)
+          return @items['TABLE'].each { |item| item.next_id = 1 } unless @rows
+
+          @sequences = @items['SEQUENCE'].to_h do |item|
+            [item.name, session.rows("SELECT next_not_cached_value FROM #{session.quote_name(item.name)}").first.first]
+          end
         end
 
         def all_tables = @items.fetch('TABLE').map(&:name)
@@ -160,9 +171,11 @@ module FastRspec
         def sign_new(session, name)
           self.class.sign(session, name, label(name))
         rescue StandardError
-          session.execute("DROP DATABASE #{session.quote_name(name)}")
+          drop(session, name)
           raise
         end
+
+        def drop(session, name) = session.execute("DROP DATABASE #{session.quote_name(name)}")
 
         def ours?(name, mark) = mark == UNFINISHED || super
 
@@ -176,7 +189,8 @@ module FastRspec
         def lasting(session, present, wanted)
           lasting = present.to_h { |kind, items| [kind, items & wanted[kind]] }
           lasting['TABLE'].reject!(&:versioned?) # which would keep their history
-          tables = lasting['TABLE'].map(&:name)
+          @next_ids = lasting['TABLE'].to_h { |item| [item.name, item.next_id] }
+          tables = @next_ids.keys
           @used = row_counts(session, tables)
           lasting.merge('TRIGGER' => lasting_triggers(present['TRIGGER'], wanted['TRIGGER'], tables))
         end
@@ -216,22 +230,29 @@ module FastRspec
 
         def copy_rows(session)
           few, many = @used.partition { |_table, count| count <= FEW }.map { |tables| tables.map(&:first) }
-          many.each { |table| session.execute("TRUNCATE TABLE #{session.quote_name(table)}") }
+          many.each do |table|
+            session.execute("TRUNCATE TABLE #{session.quote_name(table)}")
+            @next_ids[table] = 1
+          end
           session.execute('START TRANSACTION')
           few.each { |table| session.execute("DELETE FROM #{session.quote_name(table)}") }
           @copied.each { |table| copy_table(session, table) }
           session.execute('COMMIT')
-          restart(session, few)
+          restart(session)
         end
 
-        # Ids go on after the rows that were copied.
-        def restart(session, tables)
+        # A serial run does not get back the ids that transactions used up before they were rolled back,
+        # and it would take a write to disk for every table. So one without rows may be ahead.
+        def restart(session)
           @items['TABLE'].each do |item|
-            next unless item.counts_ids? && tables.include?(item.name)
+            present = @next_ids.fetch(item.name, item.next_id)
+            next if present == item.next_id || (present > item.next_id && !@used.key?(item.name))
 
-            session.execute("ALTER TABLE #{session.quote_name(item.name)} AUTO_INCREMENT = 1")
+            session.execute("ALTER TABLE #{session.quote_name(item.name)} AUTO_INCREMENT = #{item.next_id}")
           end
-          @items['SEQUENCE'].each { |item| session.execute("ALTER SEQUENCE #{session.quote_name(item.name)} RESTART") }
+          @items['SEQUENCE'].each do |item|
+            session.execute("ALTER SEQUENCE #{session.quote_name(item.name)} RESTART #{@sequences&.fetch(item.name)}")
+          end
         end
 
         def copy_table(session, table)

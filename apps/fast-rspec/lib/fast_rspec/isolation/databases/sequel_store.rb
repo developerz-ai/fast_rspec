@@ -8,6 +8,7 @@ module FastRspec
         class Connector
           Session = Struct.new(:database) do
             def execute(sql) = database.run(sql)
+            # Sequel makes a hash of a row, so no two columns may have the same name, or have none.
             def rows(sql) = database.fetch(sql).map(&:values)
             def quote(value) = database.literal(value)
             def quote_name(name) = database.literal(::Sequel.identifier(name))
