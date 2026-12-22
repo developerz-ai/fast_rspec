@@ -3,6 +3,8 @@
 require_relative 'support/runs'
 
 class MinitestRuntimeTest < Minitest::Test
+  parallelize_me! # each test runs its code in a process of its own
+
   include MinitestRuns::Assertions
 
   SUITE = <<~RUBY

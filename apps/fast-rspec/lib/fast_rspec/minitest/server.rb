@@ -20,24 +20,34 @@ module Minitest
       stop
       FileUtils.rm_f(path)
       @socket = UNIXServer.new(path)
-      server = new(client)
-      @thread = Thread.new { server.listen(@socket) }
+      @server = new(client)
+      @thread = Thread.new(@socket, @server) { |socket, server| server.listen(socket) }
     end
 
+    # Not every Ruby wakes a thread waiting in `accept` when the socket closes: a last
+    # connection does.
     def self.stop
-      @socket&.close
-      @thread&.join
+      return unless @thread
+
+      @server.stopping = true
+      UNIXSocket.new(path).close
+      @thread.join
+      @socket.close
       FileUtils.rm_f(path)
-      @socket = @thread = nil
+      @socket = @thread = @server = nil
     end
+
+    attr_writer :stopping
 
     def initialize(client)
       self.client = client
+      @stopping = false
     end
 
     # One run at a time connects, sends its calls and hangs up.
     def listen(socket)
-      while (connection = accept(socket))
+      until @stopping
+        connection = socket.accept
         wire = FastRspec::Runner::Wire.new(connection)
         while (call = wire.read_message)
           public_send(*call)
@@ -53,13 +63,5 @@ module Minitest
     end
 
     def report; end
-
-    private
-
-    def accept(socket)
-      socket.accept
-    rescue IOError, Errno::EBADF # stopped
-      nil
-    end
   end
 end

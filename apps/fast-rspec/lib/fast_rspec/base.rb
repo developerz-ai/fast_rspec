@@ -10,6 +10,7 @@ require_relative 'version'
 module FastRspec
   class Error < StandardError; end
 
+  autoload :Autoloads,     'fast_rspec/autoloads'
   autoload :CLI,           'fast_rspec/cli'
   autoload :Configuration, 'fast_rspec/configuration'
   autoload :Detect,        'fast_rspec/detect'

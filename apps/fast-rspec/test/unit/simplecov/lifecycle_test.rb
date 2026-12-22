@@ -4,6 +4,8 @@ require 'test_helper'
 require_relative 'support/project'
 
 class SimpleCovLifecycleTest < Minitest::Test
+  parallelize_me! # each test runs its code in a process of its own
+
   include CoverageProject
 
   START = "require 'simplecov'; SimpleCov.command_name 'suite'; "

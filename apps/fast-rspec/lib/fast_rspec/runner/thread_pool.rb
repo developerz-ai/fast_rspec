@@ -13,6 +13,7 @@ module FastRspec
       end
 
       def run(driver, scheduler)
+        Autoloads.settle! if Autoloads.needed?
         exclusive, shared = scheduler.order.partition { |index| driver.exclusive?(driver.units[index]) }
         ThreadCrew.new(size, driver, scheduler).run(shared, exclusive)
       end

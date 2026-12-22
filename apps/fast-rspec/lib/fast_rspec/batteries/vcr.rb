@@ -12,18 +12,19 @@ require_relative 'vcr/persisters'
 require_relative 'vcr/cassette'
 require_relative 'vcr/linked_cassette'
 require_relative 'vcr/configuration'
+# What every request goes through loads now: TruffleRuby does not guard autoloads between
+# threads, and requests come from many.
+require_relative 'vcr/normalizers'
+require_relative 'vcr/request'
+require_relative 'vcr/response'
+require_relative 'vcr/http_interaction'
+require_relative 'vcr/request_handler'
 
 # Records HTTP interactions to cassettes and replays them.
 module VCR
   autoload :CucumberTags,       'fast_rspec/batteries/vcr/cucumber_tags'
-  autoload :HTTPInteraction,    'fast_rspec/batteries/vcr/http_interaction'
   autoload :InternetConnection, 'fast_rspec/batteries/vcr/internet_connection'
-  autoload :Normalizers,        'fast_rspec/batteries/vcr/normalizers'
   autoload :Ping,               'fast_rspec/batteries/vcr/internet_connection'
-  autoload :Request,            'fast_rspec/batteries/vcr/request'
-  autoload :RequestHandler,     'fast_rspec/batteries/vcr/request_handler'
-  autoload :Response,           'fast_rspec/batteries/vcr/response'
-  autoload :ResponseStatus,     'fast_rspec/batteries/vcr/response'
   autoload :VersionChecker,     'fast_rspec/batteries/vcr/version_checker'
 
   module RSpec

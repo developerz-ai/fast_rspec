@@ -5,6 +5,8 @@ require_relative 'support/runs'
 # What minitest-reporters, minitest-hooks, test-prof and minitest-parallel_fork need from the
 # pool, checked with the parts of their code that depend on it.
 class MinitestThirdPartyTest < Minitest::Test
+  parallelize_me! # each test runs its code in a process of its own
+
   include MinitestRuns::Assertions
 
   # As minitest-reporters does it.

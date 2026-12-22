@@ -3,6 +3,8 @@
 require_relative 'support/runs'
 
 class MinitestCompatTest < Minitest::Test
+  parallelize_me! # each test runs its code in a process of its own
+
   # Every file of minitest 5.27, minitest-mock, minitest-parallel_fork and minitest 6 that an app or a gem can require
   # (error_on_warning last: it turns the others' warnings into errors).
   # `complete` prints and `sprint` reads the command line, so those two are only looked up.
