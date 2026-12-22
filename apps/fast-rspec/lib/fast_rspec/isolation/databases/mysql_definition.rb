@@ -9,9 +9,9 @@ module FastRspec
       # that name in a view and keeps a routine or trigger as its author wrote it. One that is missed
       # makes a worker write into the template, so the SQL is read token by token.
       class MysqlDefinition
-        SPACE = %r{\s+|/\*.*?\*/|\#[^\n]*|--(?=\s|\z)[^\n]*}m
+        SPACE = %r{\s+|/\*.*?(?:\*/|\z)|\#[^\n]*|--(?=\s|\z)[^\n]*}m
         # What is in `/*!80000 ... */`, or MariaDB's `/*M! ... */`, is code to some servers only.
-        CONDITIONAL = %r{/\*M?!}
+        CONDITIONAL = %r{\A/\*M?!}
         WORD = /(?:[\w$]|[^\x00-\x7F])+/
         VARIABLE = /@+[\w$.]*/
 
@@ -50,7 +50,7 @@ module FastRspec
         # database. That would run against the template, so the name must not be in any, nor in all of
         # them put together.
         def check_text(sql, tokens)
-          conditional = sql.match?(CONDITIONAL) && mentioned?(sql)
+          conditional = tokens.any? { |token| token.text.match?(CONDITIONAL) } && mentioned?(sql)
           refuse('has a /*! comment and names it', 'Take the comment out') if conditional
 
           strings = tokens.select(&:string).map { |token| token.text[1..-2] }

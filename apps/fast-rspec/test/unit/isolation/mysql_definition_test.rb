@@ -53,10 +53,12 @@ class MysqlDefinitionTest < Minitest::Test
   # Which servers run what is in one, its version number says, and the letter for MariaDB.
   def test_the_name_near_a_conditional_comment_is_refused
     ['DELETE FROM app_test/*!80000 .*/users', 'DELETE FROM /*M! other. */ app_test.users',
-     'DELETE FROM /*!99999 # */ app_test.users', "DELETE FROM /*!99999 ' */ app_test.users"].each do |sql|
+     'DELETE FROM /*!99999 # */ app_test.users', "DELETE FROM /*!99999 ' */ app_test.users",
+     'DELETE FROM /*!80000 app_test.*/users', 'DELETE FROM /*M!100500 app_test.*/users'].each do |sql|
       assert_includes refusal(sql), 'has a /*! comment and names it'
     end
     assert_equal 'DELETE FROM /*!80000 users */', requalify('DELETE FROM /*!80000 users */')
+    assert_equal "SELECT '/*!' FROM `clone`.users", requalify("SELECT '/*!' FROM app_test.users")
   end
 
   # `\Z` is a control character, which ends a word. `\z` is a z.
