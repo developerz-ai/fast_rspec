@@ -7,8 +7,8 @@ class IsolationTest < Minitest::Test
   Isolation = FastRspec::Isolation
   SQLite = Isolation::Databases::SQLite
 
-  # A connector and its session in one, for a server that holds nothing.
-  MysqlSession = Struct.new(:lower_case_table_names) do
+  # A connector and its session in one, for a server whose databases are empty.
+  MysqlSession = Struct.new(:lower_case_table_names, :databases) do
     def executed = @executed ||= []
     def session(_database) = yield(self)
     def execute(sql) = executed << sql
@@ -16,9 +16,12 @@ class IsolationTest < Minitest::Test
     def quote_name(name) = "`#{name}`"
 
     def rows(sql)
-      return [[lower_case_table_names]] if sql.include?('@@lower_case_table_names')
-
-      sql.include?('default_character_set_name') ? [%w[utf8mb4 utf8mb4_bin]] : []
+      case sql
+      when /@@lower_case_table_names/ then [[lower_case_table_names]]
+      when /default_character_set_name/ then [%w[utf8mb4 utf8mb4_bin]]
+      when /\ASELECT schema_name FROM/ then databases.each_slice(1).to_a
+      else []
+      end
     end
   end
 
@@ -65,13 +68,23 @@ class IsolationTest < Minitest::Test
   # On Windows and macOS `APP_TEST` is the template `app_test`: creating it anew would drop that.
   def test_a_name_that_differs_from_the_templates_in_case_is_the_template_where_mysql_says_so
     { '1' => [], '0' => ['DROP DATABASE IF EXISTS `APP_TEST`'] }.each do |setting, dropped|
-      session = MysqlSession.new(setting)
+      session = MysqlSession.new(setting, ['app_test'])
       engine = Isolation::Databases::Mysql.new(session, 'app_test')
       engine.prepare
       engine.ensure_named('APP_TEST')
 
       assert_equal(dropped, session.executed.grep(/DROP/))
     end
+  end
+
+  # macOS (2) keeps the case a database was created with, and finds it by any.
+  def test_a_clone_listed_in_another_case_is_used_again
+    session = MysqlSession.new('2', %w[App_Test App_Test_0])
+    engine = Isolation::Databases::Mysql.new(session, 'App_Test')
+    engine.prepare
+
+    assert_equal('app_test_0', engine.provision(0))
+    assert_empty(session.executed.grep(/DROP/))
   end
 
   def test_redis_replies_after_a_discarded_transaction_are_read_as_usual

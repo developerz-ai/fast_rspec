@@ -324,23 +324,24 @@ module Oracles
       FileUtils.rm_f(leaks_path)
       script = File.join(oracle_dir, 'run')
       status = Shell.run(child_env(src, shadow: true), [script], chdir: @root, log: log, timeout: @timeout)
-      counts = result_counts(log)
+      counts, failed, last_line = read_log(log)
       # These fail the run however it ended: a leak is our defect, a failed auxiliary suite too.
       leak = leak_reason
-      gating = leak || (failed_auxiliaries(log) unless @compat_reason)
-      return uncounted_row(log, status, gating) unless counts && status != :timeout
+      auxiliary = "auxiliary suite(s) failed: #{failed.join(', ')}" if failed.any? && !@compat_reason
+      gating = leak || auxiliary
+      return uncounted_row(log, status, last_line, gating) unless counts && status != :timeout
 
       gating ||= unexplained_exit(counts, status) unless @compat_reason
       @compat_reason ||= leak
       counted_row(counts, status, status.exitstatus, gating: gating)
     end
 
-    def uncounted_row(log, status, gating)
+    def uncounted_row(log, status, last_line, gating)
       if status == :timeout
         return unavailable_row('timeout', "run timed out after #{@timeout}s (#{log})", gating: gating)
       end
 
-      unavailable_row('run', "no ORACLE RESULT after #{ending(status)}: #{Shell.tail(log)}",
+      unavailable_row('run', "no ORACLE RESULT after #{ending(status)}: #{Shell.clip(last_line)}",
                       upstream_exit: status.exitstatus, gating: gating)
     end
 
@@ -364,11 +365,6 @@ module Oracles
     def failure_reason(pass, fail, status, gating)
       what = [("#{fail} failure(s)" if fail.positive?), (ending(status) unless status.success?)].compact.join(', ')
       [what, (floor_note(pass) if floor), gating].compact.join('; ')
-    end
-
-    def failed_auxiliaries(log)
-      failed = File.readlines(log, chomp: true).filter_map { |line| line.strip[AUXILIARY_LINE, 1] }
-      "auxiliary suite(s) failed: #{failed.join(', ')}" if failed.any?
     end
 
     # Counted failures below the floor are known ones; a failed exit beyond them is not, and
@@ -400,12 +396,19 @@ module Oracles
       @floor ||= Integer(File.read(path).strip, 10) if File.file?(path)
     end
 
-    def result_counts(log)
-      line = File.readlines(log, chomp: true).reverse.map(&:strip).find { |entry| RESULT_LINE.match?(entry) }
-      match = line&.match(RESULT_LINE)
-      return unless match
-
-      [match[1].to_i, match[2].to_i, match[3].to_i]
+    # The last totals, the auxiliary suites that failed and the last line with text, in one pass
+    # that keeps nothing else: a suite can print a lot before it times out.
+    def read_log(log)
+      counts = nil
+      failed = []
+      last = nil
+      File.foreach(log, chomp: true) do |line|
+        last = line unless line.empty?
+        text = line.strip
+        failed << text[AUXILIARY_LINE, 1] if text.match?(AUXILIARY_LINE)
+        counts = text.match(RESULT_LINE).captures.map(&:to_i) if text.match?(RESULT_LINE)
+      end
+      [counts, failed, last]
     end
 
     def row(counts)

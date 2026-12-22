@@ -106,7 +106,14 @@ module FastRspec
         # Unlike tables, these may spell out the database of everything they mention.
         def create(session, type, object, name)
           sql = ddl(session, type, object, type == 'VIEW' ? 1 : 2)
-          session.execute(sql.gsub("#{session.quote_name(@template)}.", "#{session.quote_name(name)}."))
+          session.execute(sql.gsub(qualifier(session, @template)) { "#{session.quote_name(name)}." })
+        end
+
+        # The database in front of a name: the server writes it quoted into a view, and leaves it in
+        # a routine or trigger as its author wrote it.
+        def qualifier(session, database)
+          name = [session.quote_name(database), database].map { |spelling| Regexp.escape(spelling) }.join('|')
+          Regexp.new("(?<![\\w$`.@])(?:#{name})\\.", @folds_case)
         end
 
         def template_ref(session, name) = "#{session.quote_name(@template)}.#{session.quote_name(name)}"
@@ -159,9 +166,10 @@ module FastRspec
 
         # A view's definition names its database, which is the one thing meant to differ.
         def schema_rows(session, database)
+          qualifier = qualifier(session, database)
           (SCHEMA_QUERIES + optional_queries(session)).map do |query|
             session.rows(format(query, db: session.quote(database)))
-                   .map { |row| row.map { |value| value.to_s.gsub("`#{database}`.", '') } }
+                   .map { |row| row.map { |value| value.to_s.gsub(qualifier, '') } }
           end
         end
 

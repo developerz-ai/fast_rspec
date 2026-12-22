@@ -80,6 +80,13 @@ module FactoryBotTests
       assert_equal %w[a b], yielded
     end
 
+    def test_an_enumerator_that_refuses_to_be_copied_is_drawn_from
+      uncopyable = Class.new(Enumerator) { def initialize_copy(_other) = raise('no copies') }
+      define { sequence(:letter, uncopyable.new { |yielder| %w[a b].each { |letter| yielder << letter } }) }
+
+      assert_equal(%w[a b], Array.new(2) { FactoryBot.generate(:letter) })
+    end
+
     def test_an_enumerator_advanced_beforehand_never_repeats_a_value
       letters = %w[a b c].each
       letters.next

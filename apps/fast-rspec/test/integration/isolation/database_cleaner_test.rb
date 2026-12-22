@@ -141,6 +141,31 @@ class DatabaseCleanerIntegrationTest < Minitest::Test
     assert_equal(0, left)
   end
 
+  # `audit` is not on the search path. A DELETE would cascade into it, where TRUNCATE refuses.
+  def test_postgresql_tables_of_the_same_name_in_two_schemas_are_two_tables
+    refused, kept, cleaned = with_cleaner(:postgres) do |connection|
+      connection.execute(<<~SQL)
+        CREATE TABLE accounts (id serial PRIMARY KEY);
+        CREATE SCHEMA audit;
+        CREATE TABLE audit.accounts (account_id int REFERENCES accounts ON DELETE CASCADE);
+        INSERT INTO accounts DEFAULT VALUES;
+        INSERT INTO audit.accounts VALUES (1);
+      SQL
+      count = -> { connection.select_value('SELECT COUNT(*) FROM audit.accounts') }
+      refused = begin
+        DatabaseCleaner.clean_with(:truncation, only: %w[accounts])
+        nil
+      rescue ActiveRecord::StatementInvalid => e
+        e.message[/cannot truncate a table referenced in a foreign key constraint/]
+      end
+      kept = count.call
+      DatabaseCleaner.clean_with(:truncation, only: %w[audit.accounts])
+      [refused, kept, count.call]
+    end
+
+    assert_equal(['cannot truncate a table referenced in a foreign key constraint', 1, 0], [refused, kept, cleaned])
+  end
+
   # Only the partitions hold rows; naming the parent must still empty them.
   def test_postgresql_cleans_a_partitioned_table_by_its_name
     counts = with_cleaner(:postgres) do |connection|

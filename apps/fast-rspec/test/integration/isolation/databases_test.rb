@@ -141,6 +141,27 @@ class DatabasesIsolationTest < Minitest::Test
     assert_equal([true], results.values.uniq)
   end
 
+  # A routine keeps the database as its author wrote it: without quotes, and in any case the
+  # server takes for the same.
+  def test_mysql_routines_write_to_the_clone_when_they_name_the_template
+    config = mysql('frs_routine_test')
+    results, template = in_project do
+      create_database(config)
+      define_users
+      connection = ActiveRecord::Base.connection
+      folds_case = connection.select_value('SELECT @@lower_case_table_names').to_i.positive?
+      database = folds_case ? 'FRS_Routine_Test' : 'frs_routine_test'
+      connection.execute("CREATE PROCEDURE add_user() INSERT INTO #{database}.users (name) VALUES ('ann')")
+      results = run_workers do
+        ActiveRecord::Base.connection.execute('CALL add_user()')
+        User.count
+      end
+      [results, User.count]
+    end
+
+    assert_equal([[1], 0], [results.values.uniq, template])
+  end
+
   def test_mysql_clones_views_triggers_and_generated_columns
     config = mysql('frs_objects_test')
     results = in_project do

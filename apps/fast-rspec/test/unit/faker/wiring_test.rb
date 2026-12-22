@@ -41,12 +41,12 @@ class FakerWiringTest < Minitest::Test
 
   # What a command that repeats a worker thread's units does, in the main thread.
   def test_every_unit_is_seeded_again
-    values = [1, 2, 1].map do |seed|
+    seeds = [1, 2, 1].map do |seed|
       WIRING.seed_thread(seed)
-      Faker::Name.name
+      Faker::Config.random.seed
     end
 
-    assert_equal values.first, values.last
+    assert_equal [1, 2, 1], seeds
     refute_predicate WIRING, :configured_by_user?
   ensure
     Faker::Config.random = nil
