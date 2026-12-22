@@ -67,9 +67,7 @@ module FastRspec
       end
 
       # Threads share Ruby's own generator, but Faker can have one per thread.
-      def seed_thread(seed)
-        ::Faker::Config.random = Random.new(seed) if defined?(::Faker) && !Faker::Wiring.configured_by_user?
-      end
+      def seed_thread(seed) = defined?(::Faker) && Faker::Wiring.seed_thread(seed)
 
       private
 

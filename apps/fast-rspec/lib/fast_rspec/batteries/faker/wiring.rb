@@ -7,16 +7,27 @@ module FastRspec
       # between workers, and locale data loaded once, before the fork.
       module Wiring
         KEY = :faker
+        # The generator `seed_thread` gave a thread. A reproduction command does that to the main one.
+        OURS = :fast_rspec_faker_random
         # What names, addresses, emails and texts are made of.
         COMMON_MODULES = %w[name internet lorem address company phone_number cell_phone separator].freeze
-        private_constant :KEY, :COMMON_MODULES
+        private_constant :KEY, :OURS, :COMMON_MODULES
 
         module_function
 
         def applies? = !defined?(::Faker).nil?
 
         # Whoever sets a random generator has decided how Faker is seeded.
-        def configured_by_user? = loaded? && !Thread.main[:faker_config_random].nil?
+        def configured_by_user?
+          return false unless loaded?
+
+          random = Thread.main[:faker_config_random]
+          !random.nil? && !random.equal?(Thread.main[OURS])
+        end
+
+        def seed_thread(seed)
+          Thread.current[OURS] = ::Faker::Config.random = Random.new(seed) unless configured_by_user?
+        end
 
         # Call it after the test helpers loaded.
         def install!(seed: FastRspec.configuration.seed || Random.seed)

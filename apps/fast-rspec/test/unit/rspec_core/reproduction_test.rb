@@ -22,9 +22,17 @@ class RSpecCoreReproductionTest < Minitest::Test
     refute_includes run_spec(spec).out, 'Ran in parallel'
   end
 
+  # A worker's second unit fails: each one is seeded, not only the first. Four on three workers
+  # make sure that there is a second one.
   def test_repeats_the_random_values
-    spec = "require 'faker'\n" \
-           "#{groups('it(%q(a)) { v = [Faker::Number.number(digits: 9), rand(10**9)]; raise v.inspect if i == 2 }')}"
+    spec = "require 'faker'\n" + groups(<<~RUBY)
+      it('a') do
+        values = [Faker::Number.number(digits: 9), rand(10**9)]
+        count = Thread.current.thread_variable_get(:count).to_i + 1
+        Thread.current.thread_variable_set(:count, count)
+        raise values.inspect if count == 2
+      end
+    RUBY
     POOLS.each do |pool|
       with_specs('a_spec.rb' => spec) do |dir|
         first = rspec(dir, 'a_spec.rb', env: workers(pool))

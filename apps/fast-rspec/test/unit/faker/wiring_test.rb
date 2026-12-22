@@ -39,6 +39,19 @@ class FakerWiringTest < Minitest::Test
     Faker::Config.random = nil
   end
 
+  # What a command that repeats a worker thread's units does, in the main thread.
+  def test_every_unit_is_seeded_again
+    values = [1, 2, 1].map do |seed|
+      WIRING.seed_thread(seed)
+      Faker::Name.name
+    end
+
+    assert_equal values.first, values.last
+    refute_predicate WIRING, :configured_by_user?
+  ensure
+    Faker::Config.random = nil
+  end
+
   def test_worker_threads_get_copies_of_the_generator_the_user_set_as_it_stands
     random = Faker::Config.random = Random.new(5)
     random.rand
