@@ -25,6 +25,7 @@ Template DB is rebuilt only when `db/schema.rb` / `structure.sql` / migrations d
 - PG refuses `CREATE DATABASE … TEMPLATE` while anyone is connected to the template → parent disconnects first.
 - Reuse `ActiveRecord::TestDatabases.create_and_load_schema` naming (`db_0` on 8.1, `db-0` on 7.2) so user `parallelize_setup` code keeps working.
 - `maintain_test_schema!` runs once in the parent, before cloning.
+- MySQL views, triggers and routines may name their own database, and a clone's must name the clone. One that also uses that name for an alias, a parameter or a column is refused, with what to do: telling the two apart takes a full SQL parser, and a wrong guess would let workers write into the template.
 
 ## Coverage gotchas
 - SimpleCov's at_exit is pid-guarded and skips on non-zero exit → workers need `SimpleCov.at_fork` + explicit result write. Never set `PARALLEL_TEST_GROUPS` (makes SimpleCov require parallel_tests).

@@ -115,16 +115,12 @@ module FastRspec
         # triggers run under the sql_mode they were created with, which the server lists first.
         def create(session, type, object, name)
           _, *modes, sql = show_create(session, type, object).first(type == 'VIEW' ? 2 : 3)
-          sql = requalify(session, sql, modes.join, from: @template, to: session.quote_name(name))
+          sql = requalify(sql, modes.join, from: @template, to: session.quote_name(name))
           modes.empty? ? session.execute(sql) : with_modes(session, modes.first) { session.execute(sql) }
         end
 
-        def requalify(session, sql, modes, from:, to:)
-          @names ||= MysqlDefinition::Names.new(
-            all_tables(session, @template, type: nil), routines(session).map(&:first),
-            names(session, 'SELECT DISTINCT column_name FROM information_schema.columns WHERE table_schema = %<db>s')
-          )
-          MysqlDefinition.new(from, @names, modes: modes, folds_case: @folds_case).requalify(sql, to)
+        def requalify(sql, modes, from:, to:)
+          MysqlDefinition.new(from, modes: modes, folds_case: @folds_case).requalify(sql, to)
         end
 
         def with_modes(session, modes)
@@ -187,7 +183,7 @@ module FastRspec
           rows = ->(query) { session.rows(format(query, db: session.quote(database))).map { |row| row.map(&:to_s) } }
           (SCHEMA_QUERIES + optional_queries(session)).map(&rows) + DEFINITION_QUERIES.map do |query|
             rows.call(query).map do |*attributes, modes, sql|
-              [*attributes, modes, requalify(session, sql, modes, from: database, to: '')]
+              [*attributes, modes, requalify(sql, modes, from: database, to: '')]
             end
           end
         end
@@ -202,12 +198,10 @@ module FastRspec
 
         def tables(session, database = nil) = all_tables(session, database) - MIGRATION_TABLES
 
-        # Views, too, for a type of nil.
-        def all_tables(session, database = nil, type: 'BASE TABLE')
+        def all_tables(session, database = nil)
           session.rows(<<~SQL).flatten
             SELECT table_name FROM information_schema.tables
-            WHERE table_schema = #{database ? session.quote(database) : 'database()'}
-              #{"AND table_type = #{session.quote(type)}" if type}
+            WHERE table_schema = #{database ? session.quote(database) : 'database()'} AND table_type = 'BASE TABLE'
           SQL
         end
 

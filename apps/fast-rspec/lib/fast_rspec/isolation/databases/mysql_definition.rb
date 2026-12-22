@@ -17,17 +17,11 @@ module FastRspec
         Token = Struct.new(:text, :name)
         OUTSIDE = Token.new.freeze
 
-        # The names a database has: of tables and views, of routines, of columns.
-        Names = Struct.new(:tables, :routines, :columns)
-
         # `modes` is the sql_mode the SQL was written under, which decides what quotes and backslashes
-        # mean. A server may fold the case of databases and tables; it always does of the others.
-        def initialize(database, names, modes: '', folds_case: false)
+        # mean.
+        def initialize(database, modes: '', folds_case: false)
           @folds_case = folds_case
           @database = fold(database)
-          @tables = names.tables.map { |name| fold(name) }
-          @routines = names.routines.map(&:downcase)
-          @columns = names.columns.map(&:downcase)
           escapes = !modes.include?('NO_BACKSLASH_ESCAPES')
           name_quotes, string_quotes = modes.include?('ANSI_QUOTES') ? [%w[` "], %w[']] : [%w[`], %w[' "]]
           @quoted_name = Regexp.union(name_quotes.map { |quote| /#{quote}(?:[^#{quote}]|#{quote * 2})*#{quote}/ })
@@ -47,27 +41,21 @@ module FastRspec
 
         def fold(name) = @folds_case ? name.downcase : name
 
-        # An alias, a parameter or a column may be called like the database. Then what follows the
-        # dot has to tell which of them is meant.
+        # An alias, a parameter or a column may be called like the database. Which of them a dot
+        # follows takes a parser to tell, and a wrong guess ends in the template: so none is made.
         def qualifiers(code)
-          mentions = [OUTSIDE, *code, OUTSIDE, OUTSIDE].each_cons(4).select do |before, token|
+          mentions = [OUTSIDE, *code, OUTSIDE].each_cons(3).select do |before, token|
             token.name == @database && before.text != '.'
           end
-          qualified, others = mentions.partition { |_, _, dot| dot.text == '.' }
-          qualified = qualified.select { |*, object| of_the_database?(object) } if others.any?
+          qualified, others = mentions.partition { |*, dot| dot.text == '.' }
+          refuse if qualified.any? && others.any?
           qualified.map { |_, token| token }
         end
 
-        def of_the_database?(object)
-          return false if object.text == '*'
-
-          name = object.name.to_s
-          column = @columns.include?(name.downcase)
-          return !column if column ^ (@tables.include?(name) || @routines.include?(name.downcase))
-
-          raise Error, "cannot clone #{@database}: a view, trigger or routine also calls something else " \
-                       "#{@database}, and #{@database}.#{object.text} could be meant either way. Rename that alias, " \
-                       'parameter or column, or disable the isolation with FAST_RSPEC_DISABLE=databases.'
+        def refuse
+          raise Error, "cannot clone #{@database}: a view, trigger or routine in it also uses the name #{@database} " \
+                       'for an alias, a parameter or a column. Rename that one, or disable the isolation with ' \
+                       'FAST_RSPEC_DISABLE=databases.'
         end
 
         def tokenize(sql)
