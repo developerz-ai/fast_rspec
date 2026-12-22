@@ -11,7 +11,9 @@ class MysqlDefinitionTest < Minitest::Test
       'SELECT * FROM `app_test`.`users`' => 'SELECT * FROM `clone`.`users`',
       "DELETE FROM app_test\n. users" => "DELETE FROM `clone`\n. users",
       'INSERT INTO app_test /* seed */ . users' => 'INSERT INTO `clone` /* seed */ . users',
-      'SELECT app_test.users.id FROM app_test.users' => 'SELECT `clone`.users.id FROM `clone`.users' }
+      'SELECT app_test.users.id FROM app_test.users' => 'SELECT `clone`.users.id FROM `clone`.users',
+      'DELETE FROM app_test/*!80000 .*/users' => 'DELETE FROM `clone`/*!80000 .*/users',
+      'DELETE FROM /*M!100500 app_test.*/users' => 'DELETE FROM /*M!100500 `clone`.*/users' }
       .each { |sql, expected| assert_equal expected, requalify(sql) }
   end
 
@@ -47,6 +49,14 @@ class MysqlDefinitionTest < Minitest::Test
       'app-test' => %q(CALL run('DELETE FROM "app-test".users')) }.each do |database, sql|
       assert_includes refusal(sql, of: database), 'names it in a string'
       assert_includes refusal(sql, of: database, modes: 'NO_BACKSLASH_ESCAPES'), 'names it in a string'
+    end
+  end
+
+  # `\Z` is a control character, which ends a word. `\z` is a z.
+  def test_an_escape_is_read_in_its_own_case
+    [false, true].each do |folds_case|
+      assert_includes refusal("CALL run('DELETE FROM\\Zapp_test.users')", folds_case: folds_case), 'in a string'
+      assert_includes refusal("CALL run('app_\\zest.users')", of: 'app_zest', folds_case: folds_case), 'in a string'
     end
   end
 

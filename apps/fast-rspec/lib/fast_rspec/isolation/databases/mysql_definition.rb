@@ -9,7 +9,8 @@ module FastRspec
       # that name in a view and keeps a routine or trigger as its author wrote it. One that is missed
       # makes a worker write into the template, so the SQL is read token by token.
       class MysqlDefinition
-        SPACE = %r{\s+|/\*(?!!).*?\*/|\#[^\n]*|--(?=\s|\z)[^\n]*}m
+        # What is in `/*!80000 ... */`, or MariaDB's `/*M! ... */`, is run: only the marks are space.
+        SPACE = %r{\s+|/\*M?!\d*|\*/|/\*.*?\*/|\#[^\n]*|--(?=\s|\z)[^\n]*}m
         WORD = /(?:[\w$]|[^\x00-\x7F])+/
         VARIABLE = /@+[\w$.]*/
 
@@ -48,21 +49,22 @@ module FastRspec
         # database. That would run against the template, so the name must not be in any, nor in all of
         # them put together.
         def check_strings(tokens)
-          strings = tokens.select(&:string).map { |token| fold(token.text[1..-2]) }
+          strings = tokens.select(&:string).map { |token| token.text[1..-2] }
           return if [*strings, strings.join].none? { |text| mentioned?(text) }
 
           refuse('names it in a string, which may be SQL to run', 'Leave it out there, or write DATABASE()')
         end
 
         # In any spelling: a string inside a string is escaped twice, and each may have a sql_mode of
-        # its own. So this takes off one layer after the other and looks at all of them.
+        # its own. So this takes off one layer after the other and looks at all of them. Case is for
+        # the end: `\Z` is a control character, `\z` a z.
         def mentioned?(text)
-          return true if text.match?(@mention)
+          return true if fold(text).match?(@mention)
 
           plain = text.gsub(/\\.|(['"`])\1/m) do |pair|
             next pair[0] unless pair.start_with?('\\')
 
-            '0bnrtz'.include?(pair[1].downcase) ? ' ' : pair[1]
+            '0bnrtZ'.include?(pair[1]) ? ' ' : pair[1]
           end
           plain != text && mentioned?(plain)
         end

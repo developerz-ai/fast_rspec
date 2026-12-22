@@ -151,7 +151,9 @@ class DatabasesIsolationTest < Minitest::Test
       connection = ActiveRecord::Base.connection
       folds_case = connection.select_value('SELECT @@lower_case_table_names').to_i.positive?
       database = folds_case ? 'FRS_Routine_Test' : 'frs_routine_test'
-      connection.execute("CREATE PROCEDURE plain() INSERT INTO #{database} /* seed */ . users (name) VALUES ('bob')")
+      # As text, the name of a clone: it must not keep that clone from being used again.
+      connection.execute("CREATE PROCEDURE plain() INSERT INTO #{database} /* seed */ . users (name) " \
+                         "VALUES ('frs_routine_test_0')")
       connection.execute("SET SESSION sql_mode = 'ANSI_QUOTES'")
       connection.execute(%(CREATE PROCEDURE ansi() INSERT INTO "#{database}"."users" ("name") VALUES ('ann')))
       results = Array.new(2) do |run|
@@ -166,7 +168,7 @@ class DatabasesIsolationTest < Minitest::Test
 
     names, = results.flat_map(&:values).transpose
 
-    assert_equal([[%w[bob ann]], 0], [names.uniq, template])
+    assert_equal([[%w[frs_routine_test_0 ann]], 0], [names.uniq, template])
     assert_equal(results[0], results[1], 'an unchanged clone is used again')
   end
 
@@ -185,6 +187,7 @@ class DatabasesIsolationTest < Minitest::Test
         ActiveRecord::Base.connection.execute('CALL add_ann()')
         User.pluck(:name)
       end
+      connection.execute('DROP PROCEDURE run') # one in another database can prepare it, too
       connection.execute(<<~SQL)
         CREATE PROCEDURE add_bob() CALL run('INSERT INTO "frs_pre-pared_test".users (name) VALUES (1)')
       SQL
