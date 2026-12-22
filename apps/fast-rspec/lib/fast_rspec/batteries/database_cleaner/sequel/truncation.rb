@@ -46,7 +46,7 @@ module DatabaseCleaner
         db.run("TRUNCATE TABLE #{tables.map { |table| identifier(table) }.join(',')} RESTART IDENTITY;")
       end
 
-      def identifier(table) = %("#{table}")
+      def identifier(table) = db.literal(::Sequel.identifier(table))
 
       def reset_sqlite_ids(table)
         db[:sqlite_sequence].where(name: table).delete if db.table_exists?(:sqlite_sequence)
@@ -66,7 +66,7 @@ module DatabaseCleaner
 
       def tables_with_rows(tables)
         tables.each_slice(TableUsage::UNION_LIMIT).flat_map do |slice|
-          query = TableUsage.rows_query(slice) { |table| [db.literal(table), db.literal(::Sequel.identifier(table))] }
+          query = TableUsage.rows_query(slice) { |table| [db.literal(table), identifier(table)] }
           db.fetch(query).map(:name)
         end
       end

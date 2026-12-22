@@ -141,8 +141,8 @@ class DatabasesIsolationTest < Minitest::Test
     assert_equal([true], results.values.uniq)
   end
 
-  # A routine keeps the database as its author wrote it: without quotes, and in any case the
-  # server takes for the same.
+  # A routine keeps the database as its author wrote it: without quotes, with spaces, in any case
+  # the server takes for the same, in the quotes its sql_mode allows.
   def test_mysql_routines_write_to_the_clone_when_they_name_the_template
     config = mysql('frs_routine_test')
     results, template = in_project do
@@ -151,15 +151,17 @@ class DatabasesIsolationTest < Minitest::Test
       connection = ActiveRecord::Base.connection
       folds_case = connection.select_value('SELECT @@lower_case_table_names').to_i.positive?
       database = folds_case ? 'FRS_Routine_Test' : 'frs_routine_test'
-      connection.execute("CREATE PROCEDURE add_user() INSERT INTO #{database}.users (name) VALUES ('ann')")
+      connection.execute("CREATE PROCEDURE plain() INSERT INTO #{database} . users (name) VALUES ('#{database}.users')")
+      connection.execute("SET SESSION sql_mode = 'ANSI_QUOTES'")
+      connection.execute(%(CREATE PROCEDURE ansi() INSERT INTO "#{database}"."users" ("name") VALUES ('ann')))
       results = run_workers do
-        ActiveRecord::Base.connection.execute('CALL add_user()')
-        User.count
+        %w[plain ansi].each { |routine| ActiveRecord::Base.connection.execute("CALL #{routine}()") }
+        User.order(:id).pluck(:name).map(&:downcase)
       end
       [results, User.count]
     end
 
-    assert_equal([[1], 0], [results.values.uniq, template])
+    assert_equal([[%w[frs_routine_test.users ann]], 0], [results.values.uniq, template])
   end
 
   def test_mysql_clones_views_triggers_and_generated_columns

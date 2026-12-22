@@ -28,9 +28,9 @@ module DatabaseCleaner
     POSTGRESQL_USED = "SELECT name FROM (#{given}) given WHERE oid IN (#{used})".freeze
     # The used tables among the given ones, plus every table that references them, for TRUNCATE
     # insists on having those named as well; one that was not given has no name here. The last two
-    # columns are the same in every row and describe all that a DELETE from the used ones reaches,
-    # partitions and inheritance children too: its size, and whether row security or triggers
-    # could make it leave rows behind or do more than empty the tables.
+    # columns are the same in every row and describe the used ones together: their size, and
+    # whether a DELETE could leave rows behind or do more than empty them, because of row security,
+    # triggers, or partitions and inheritance children, which have references of their own.
     POSTGRESQL_TRUNCATION_PLAN = <<~SQL.freeze
       WITH RECURSIVE given AS (#{given}),
       direct AS (SELECT oid FROM given WHERE oid IN (#{used})),
@@ -38,15 +38,11 @@ module DatabaseCleaner
         SELECT oid FROM direct
         UNION SELECT conrelid FROM pg_constraint JOIN named ON confrelid = named.oid WHERE contype = 'f'
       ),
-      reached(oid) AS (
-        SELECT oid FROM direct
-        UNION SELECT inhrelid FROM pg_inherits JOIN reached ON inhparent = reached.oid
-      ),
       contents AS (
-        SELECT SUM(pg_relation_size(oid))::bigint AS bytes, BOOL_OR(relrowsecurity OR EXISTS (
+        SELECT SUM(pg_relation_size(oid))::bigint AS bytes, BOOL_OR(relrowsecurity OR relhassubclass OR EXISTS (
           SELECT 1 FROM pg_trigger WHERE tgrelid = pg_class.oid AND NOT tgisinternal
         )) AS guarded
-        FROM reached JOIN pg_class USING (oid)
+        FROM direct JOIN pg_class USING (oid)
       )
       SELECT given.name, named.oid IN (SELECT oid FROM direct), bytes, guarded
       FROM named LEFT JOIN given ON given.oid = named.oid CROSS JOIN contents

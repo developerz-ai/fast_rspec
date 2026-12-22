@@ -147,8 +147,8 @@ module DatabaseCleaner
         TableUsage.postgresql_list(tables.map { |table| quote_table_name(table) }) { |name| quote(name) }
       end
 
-      # A DELETE would fire triggers or skip rows hidden by row security, and resetting ids with
-      # setval outlives a rollback. And when a table outside the list references one of these, it
+      # A DELETE may do more or less than empty a guarded table, and resetting ids with setval
+      # outlives a rollback. And when a table outside the list references one of these, it
       # is for TRUNCATE to refuse, or to cascade to it.
       def deletable?(plan)
         return false if transaction_open? || plan.first.guarded
