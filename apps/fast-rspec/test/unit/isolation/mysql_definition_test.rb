@@ -23,10 +23,24 @@ class MysqlDefinitionTest < Minitest::Test
       .each { |sql| assert_equal sql, requalify(sql) }
   end
 
-  # An alias of the same name is told by what follows it.
-  def test_an_alias_called_like_the_database_stays
-    assert_equal 'SELECT app_test.id FROM `clone`.users AS app_test',
-                 requalify('SELECT app_test.id FROM app_test.users AS app_test')
+  # An alias or a parameter of the same name is told by what follows it.
+  def test_something_else_called_like_the_database_stays
+    { 'SELECT app_test.id, app_test.* FROM app_test.users AS app_test' =>
+        'SELECT app_test.id, app_test.* FROM `clone`.users AS app_test',
+      '(app_test INT) CALL app_test.WRITE_ROW(app_test)' => '(app_test INT) CALL `clone`.WRITE_ROW(app_test)' }
+      .each { |sql, expected| assert_equal expected, requalify(sql) }
+  end
+
+  # `scratch` may be a table the routine creates; `role` is a table and a column.
+  def test_what_could_be_meant_either_way_is_refused
+    %w[scratch role].each do |name|
+      error = assert_raises(FastRspec::Isolation::Error) do
+        requalify("(app_test INT) INSERT INTO app_test.#{name} VALUES (app_test)")
+      end
+
+      assert_includes error.message, "app_test.#{name} could be meant either way"
+    end
+    assert_equal 'CREATE TABLE `clone`.scratch (id INT)', requalify('CREATE TABLE app_test.scratch (id INT)')
   end
 
   def test_the_sql_mode_decides_what_quotes_mean
@@ -45,5 +59,8 @@ class MysqlDefinitionTest < Minitest::Test
 
   private
 
-  def requalify(sql, **) = Definition.new('app_test', %w[users], **).requalify(sql, '`clone`')
+  def requalify(sql, **)
+    names = Definition::Names.new(%w[users role], %w[write_row], %w[id role])
+    Definition.new('app_test', names, **).requalify(sql, '`clone`')
+  end
 end

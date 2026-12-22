@@ -155,7 +155,8 @@ class DatabasesIsolationTest < Minitest::Test
                          "VALUES ('#{database}.users')")
       connection.execute("SET SESSION sql_mode = 'ANSI_QUOTES'")
       connection.execute(%(CREATE PROCEDURE ansi() INSERT INTO "#{database}"."users" ("name") VALUES ('ann')))
-      results = Array.new(2) do
+      results = Array.new(2) do |run|
+        sleep 1 if run == 1 # a clone's identity is the second it was made in
         run_workers do
           %w[plain ansi].each { |routine| ActiveRecord::Base.connection.execute("CALL #{routine}()") }
           [User.order(:id).pluck(:name).map(&:downcase), clone_identity]

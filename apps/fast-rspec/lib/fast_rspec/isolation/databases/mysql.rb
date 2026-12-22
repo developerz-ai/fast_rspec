@@ -120,8 +120,11 @@ module FastRspec
         end
 
         def requalify(session, sql, modes, from:, to:)
-          @objects ||= [all_tables(session, @template, type: nil), routines(session).map(&:first)].flatten
-          MysqlDefinition.new(from, @objects, modes: modes, folds_case: @folds_case).requalify(sql, to)
+          @names ||= MysqlDefinition::Names.new(
+            all_tables(session, @template, type: nil), routines(session).map(&:first),
+            names(session, 'SELECT DISTINCT column_name FROM information_schema.columns WHERE table_schema = %<db>s')
+          )
+          MysqlDefinition.new(from, @names, modes: modes, folds_case: @folds_case).requalify(sql, to)
         end
 
         def with_modes(session, modes)
