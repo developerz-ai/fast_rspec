@@ -16,8 +16,8 @@ class MysqlDefinitionTest < Minitest::Test
   end
 
   def test_what_only_looks_like_it_stays
-    ["SELECT 'app_test.users'", "SELECT 'it''s app_test.users', 'a\\' app_test.users'", 'SELECT "app_test.users"',
-     'SELECT `app_test.users`.id', 'SELECT `a``app_test`.id', 'SELECT my_app_test.users.id', 'SET @app_test.users = 1',
+    ["SELECT 'my_app_test.users'", 'SELECT "app_test2.users"', 'SELECT `app_test.users`.id',
+     'SELECT `a``app_test`.id', 'SELECT my_app_test.users.id', 'SET @app_test.users = 1',
      'SELECT u.app_test.users', 'SELECT 1 -- app_test.users', "SELECT 1 # app_test.users\n",
      'SELECT 1 /* app_test.users */', 'SELECT app_test FROM users']
       .each { |sql| assert_equal sql, requalify(sql) }
@@ -32,25 +32,29 @@ class MysqlDefinitionTest < Minitest::Test
     assert_equal 'SELECT id AS app_test FROM users', requalify('SELECT id AS app_test FROM users')
   end
 
-  # What a procedure prepares is a string here, and would run against the template.
-  def test_the_name_in_a_string_is_refused_where_strings_are_prepared
-    ["PREPARE s FROM 'DELETE FROM app_test.users'", "SET @sql = CONCAT('INSERT INTO `app_test`', '.events')",
-     "CALL run('DELETE FROM app_t\\est.users')", "CALL run('SELECT ''it\\'s'', id FROM app_test.users')",
-     'CALL run("CALL run(\'DELETE FROM app_test.users\')")'].each do |sql|
-      assert_includes refusal(sql, prepares: true), 'names it in a string, which may be SQL to run'
+  # Something may prepare it, and would run it against the template.
+  def test_the_name_in_a_string_is_refused_however_it_is_written
+    ["PREPARE s FROM 'DELETE FROM app_test.users'", "CALL other.run('DELETE FROM app_t\\est.users')",
+     "SET @sql = CONCAT('INSERT INTO app_', 'test.events')", 'CALL run("CALL run(\'DELETE FROM app_t\\\\est.users\')")',
+     "EXECUTE IMMEDIATE 'SELECT ''it\\'s'' FROM\\napp_test.users'", 'SELECT "app_test"'].each do |sql|
+      assert_includes refusal(sql), 'names it in a string, which may be SQL to run', sql
     end
-    assert_includes refusal("CALL run('App_Test.users')", prepares: true, folds_case: true), 'names it in a string'
-    assert_includes refusal("CALL run('DELETE FROM `a``b`.users')", of: 'a`b', prepares: true), 'names it in a string'
+    assert_includes refusal("CALL run('App_Test.users')", folds_case: true), 'names it in a string'
   end
 
-  def test_other_strings_are_free_where_strings_are_prepared
-    ["CALL run('DELETE FROM users')", "SELECT 'my_app_test.users'", "SELECT 'app\\ntest.users'",
-     "CALL run('DELETE FROM `app_test.users`')"].each do |sql|
-      assert_equal sql, requalify(sql, prepares: true)
+  def test_nor_does_a_name_with_quotes_or_signs_get_through
+    { 'a`b' => "CALL run('DELETE FROM `a``b`.users')", "a'b" => "CALL run('DELETE FROM `a''b`.users')",
+      'app-test' => %q(CALL run('DELETE FROM "app-test".users')) }.each do |database, sql|
+      assert_includes refusal(sql, of: database), 'names it in a string'
+      assert_includes refusal(sql, of: database, modes: 'NO_BACKSLASH_ESCAPES'), 'names it in a string'
     end
-    without_escapes = "SELECT 'app_t\\est.users'"
+  end
 
-    assert_equal without_escapes, requalify(without_escapes, prepares: true, modes: 'NO_BACKSLASH_ESCAPES')
+  # They passed as the template's. One may well contain the name that the clone got since.
+  def test_nothing_in_a_clone_is_refused
+    sql = "SELECT 'app_test', app_test.id FROM app_test.users AS app_test"
+
+    assert_equal "SELECT 'app_test', `clone`.id FROM `clone`.users AS app_test", requalify(sql, strict: false)
   end
 
   def test_an_account_of_the_same_name_is_not_the_database

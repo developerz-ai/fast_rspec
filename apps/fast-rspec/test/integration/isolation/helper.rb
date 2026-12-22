@@ -119,7 +119,7 @@ module IsolationHelper
   def create_database(config)
     load_active_record
     name = config.fetch('database')
-    raise ArgumentError, "#{name} is not a name of this suite's" unless name.match?(/\Afrs_\w+_test\z/)
+    raise ArgumentError, "#{name} is not a name of this suite's" unless name.match?(/\Afrs_[\w-]+_test\z/)
 
     maintenance = config['adapter'] == 'postgresql' ? 'postgres' : nil
     ActiveRecord::Base.establish_connection(config.merge('database' => maintenance))

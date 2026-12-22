@@ -151,15 +151,14 @@ class DatabasesIsolationTest < Minitest::Test
       connection = ActiveRecord::Base.connection
       folds_case = connection.select_value('SELECT @@lower_case_table_names').to_i.positive?
       database = folds_case ? 'FRS_Routine_Test' : 'frs_routine_test'
-      connection.execute("CREATE PROCEDURE plain() INSERT INTO #{database} /* seed */ . users (name) " \
-                         "VALUES ('#{database}.users')")
+      connection.execute("CREATE PROCEDURE plain() INSERT INTO #{database} /* seed */ . users (name) VALUES ('bob')")
       connection.execute("SET SESSION sql_mode = 'ANSI_QUOTES'")
       connection.execute(%(CREATE PROCEDURE ansi() INSERT INTO "#{database}"."users" ("name") VALUES ('ann')))
       results = Array.new(2) do |run|
         sleep 1 if run == 1 # a clone's identity is the second it was made in
         run_workers do
           %w[plain ansi].each { |routine| ActiveRecord::Base.connection.execute("CALL #{routine}()") }
-          [User.order(:id).pluck(:name).map(&:downcase), clone_identity]
+          [User.order(:id).pluck(:name), clone_identity]
         end
       end
       [results, User.count]
@@ -167,25 +166,28 @@ class DatabasesIsolationTest < Minitest::Test
 
     names, = results.flat_map(&:values).transpose
 
-    assert_equal([[%w[frs_routine_test.users ann]], 0], [names.uniq, template])
+    assert_equal([[%w[bob ann]], 0], [names.uniq, template])
     assert_equal(results[0], results[1], 'an unchanged clone is used again')
   end
 
   def test_mysql_routines_may_prepare_sql_unless_it_names_the_template
-    config = mysql('frs_prepared_test')
+    config = mysql('frs_pre-pared_test')
     results, message, template = in_project do
       create_database(config)
       define_users
       connection = ActiveRecord::Base.connection
+      connection.execute("SET SESSION sql_mode = 'ANSI_QUOTES'")
       connection.execute('CREATE PROCEDURE run(code TEXT) ' \
                          'BEGIN SET @code = code; PREPARE s FROM @code; EXECUTE s; END')
+      connection.execute("SET SESSION sql_mode = ''")
       connection.execute("CREATE PROCEDURE add_ann() CALL run('INSERT INTO users (name) VALUES (''ann'')')")
       results = run_workers do
         ActiveRecord::Base.connection.execute('CALL add_ann()')
         User.pluck(:name)
       end
-      connection.execute('CREATE PROCEDURE add_bob() ' \
-                         "CALL run('INSERT INTO frs_pre\\pared_test.users (name) VALUES (1)')")
+      connection.execute(<<~SQL)
+        CREATE PROCEDURE add_bob() CALL run('INSERT INTO "frs_pre-pared_test".users (name) VALUES (1)')
+      SQL
       error = assert_raises(FastRspec::Isolation::Error) do
         run_workers { ActiveRecord::Base.connection.execute('CALL add_bob()') }
       end

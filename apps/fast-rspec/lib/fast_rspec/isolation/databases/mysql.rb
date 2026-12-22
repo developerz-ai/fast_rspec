@@ -115,17 +115,12 @@ module FastRspec
         # triggers run under the sql_mode they were created with, which the server lists first.
         def create(session, type, object, name)
           _, *modes, sql = show_create(session, type, object).first(type == 'VIEW' ? 2 : 3)
-          sql = requalify(session, sql, modes.join, from: @template, to: session.quote_name(name))
+          sql = requalify(sql, modes.join, from: @template, to: session.quote_name(name))
           modes.empty? ? session.execute(sql) : with_modes(session, modes.first) { session.execute(sql) }
         end
 
-        def requalify(session, sql, modes, from:, to:)
-          @prepares ||= names(session, <<~SQL)
-            SELECT COUNT(*) FROM information_schema.routines
-            WHERE routine_schema = %<db>s AND UPPER(routine_definition) LIKE '%%PREPARE%%'
-          SQL
-          MysqlDefinition.new(from, modes: modes, folds_case: @folds_case, prepares: @prepares.first.to_i.positive?)
-                         .requalify(sql, to)
+        def requalify(sql, modes, from:, to:)
+          MysqlDefinition.new(from, modes: modes, folds_case: @folds_case, strict: from == @template).requalify(sql, to)
         end
 
         def with_modes(session, modes)
@@ -188,7 +183,7 @@ module FastRspec
           rows = ->(query) { session.rows(format(query, db: session.quote(database))).map { |row| row.map(&:to_s) } }
           (SCHEMA_QUERIES + optional_queries(session)).map(&rows) + DEFINITION_QUERIES.map do |query|
             rows.call(query).map do |*attributes, modes, sql|
-              [*attributes, modes, requalify(session, sql, modes, from: database, to: '')]
+              [*attributes, modes, requalify(sql, modes, from: database, to: '')]
             end
           end
         end
