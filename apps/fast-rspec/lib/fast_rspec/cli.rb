@@ -8,6 +8,7 @@ module FastRspec
   class CLI
     USAGE = <<~TEXT
       Usage: fast_rspec [-n WORKERS] [paths] [rspec or minitest options]
+             fast_rspec doctor   what a run would use here, and what is left of the old stack
 
         -n, --workers N   worker count (1 = serial; default: every core)
         -v, --version     print the version
@@ -38,6 +39,8 @@ module FastRspec
     def run
       return print(USAGE) if @args.intersect?(%w[-h --help])
       return print("fast_rspec #{VERSION}\n") if @args.intersect?(%w[-v --version])
+
+      return Doctor.new(out: @out).run if @args == ['doctor'] && !File.exist?('doctor')
 
       extract_workers
       suites = suites_to_run

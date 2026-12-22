@@ -15,8 +15,22 @@ pure-Ruby twin, RuboCop with the minitest/performance/rake plugins. The gem live
 package smoke; `bin/check full` adds oracles and demo apps): a change that does not pass it
 is not proven, whatever its description says.
 
-The repo is a design-phase scaffold: the engine, frontends, parallel runner and batteries are
-planned (`AGENTS.md` § Stack and status, `docs/idea/11-roadmap.md`).
+Everything `AGENTS.md` § Stack and status lists is implemented and checked against the upstream
+projects' own suites (`docs/compat.md`). Nothing in the tree is a placeholder.
+
+## Upstream is the specification
+
+fast_rspec replaces RSpec, Minitest, WebMock, VCR, Faker, factory_bot, DatabaseCleaner and
+SimpleCov without any change to a project's tests. Its public behaviour is therefore right when
+it equals upstream's, including upstream's bugs, quirks, inefficiencies and unsafe defaults.
+
+- Before reporting that public behaviour of `lib/fast_rspec/{rspec,minitest,batteries}/` or
+  `lib/compat/` is wrong, unsafe or slow, check what the upstream gem does with the same input
+  (versions: `apps/fast-rspec/test/oracles/<gem>/.sha`). Same result upstream: withhold the
+  finding. Different: say what upstream does; that sentence is the finding.
+- "Upstream should have done this better" is never a finding here.
+- Code that has no upstream counterpart (`runner/`, `isolation/`, `rails/`, `wiring/`,
+  `render/`, `ext/`, the parallel drivers, `doctor.rb`, `bin/`) is judged on its own merits.
 
 ## What to reject
 
@@ -29,9 +43,6 @@ planned (`AGENTS.md` § Stack and status, `docs/idea/11-roadmap.md`).
   require paths.
 - Upstream source copied verbatim: behaviour is rebuilt from `docs/target/` and the oracles,
   never from upstream internals.
-- Shadowing installed frameworks before the replacement works: the `lib/compat/` stubs and
-  `exe/rspec` stay out of the gemspec's `require_paths` / `executables` until their
-  milestone (`apps/fast-rspec/fast_rspec.gemspec` comments).
 
 **Zero runtime dependencies**
 - Any `add_dependency` / `add_runtime_dependency` in `apps/fast-rspec/fast_rspec.gemspec`.
@@ -51,13 +62,13 @@ planned (`AGENTS.md` § Stack and status, `docs/idea/11-roadmap.md`).
 - C sources that include `<ruby.h>` without `<stdbool.h>` first: Ruby 3.2 needs it.
 - GC-unsafe C or unchecked buffer sizing in the extension (`.coderabbit.yml` path rule).
 
-**Runner, fork safety, determinism (as the runner lands)**
+**Runner, fork safety, determinism**
 - DB/Redis/HTTP sockets shared across a fork, not closed before fork or not reconnected in
   the child (`.claude/agents/fork-safety-auditor.md`).
-- Per-example IPC or allocation in the scheduler/reporter loop; one IPC message per file,
-  no per-test process spawn (`docs/idea/08-performance.md`).
-- Non-determinism: the same `--seed` must give the same per-worker order and Faker values;
-  a failure must print a one-line reproduction command.
+- Per-example IPC or allocation in the scheduler/reporter loop; at most one IPC message per
+  unit, no per-test process spawn (`docs/idea/08-performance.md`).
+- Non-determinism as `AGENTS.md` § Non-negotiables defines it: which worker takes a unit
+  depends on timing and is no defect; the order inside a unit and Faker's values are fixed.
 
 **Tests**
 - Mocking the database or the Redis isolation layer: integration tests use real Postgres,
@@ -71,7 +82,7 @@ planned (`AGENTS.md` § Stack and status, `docs/idea/11-roadmap.md`).
 **Claims and docs**
 - A "faster than" or "Nx faster" claim in `README.md` or `llms.txt` without numbers in
   `docs/benchmarks.md`.
-- Describing a planned capability (engine, runner, batteries) as shipped.
+- Describing something as shipped that the code does not do.
 - A user-visible change without a `CHANGELOG.md` `## [Unreleased]` entry; a command or
   behaviour change without the `AGENTS.md` / `README.md` / `docs/` update
   (`.github/pull_request_template.md`).
@@ -94,29 +105,22 @@ planned (`AGENTS.md` § Stack and status, `docs/idea/11-roadmap.md`).
 
 ## Gates that matter
 
-- `CI OK` in `.github/workflows/ci.yml` is the one required check; it fails unless `Lint /
-  RuboCop` (plus the public-tree guard), `Test / 3.2`, `Test / 4.0`, `Test / jruby`,
-  `Test / truffleruby`, `Demo / ruby` and `Demo / rails`
-  all succeed. A test or demo job may be skipped only when `Changes` reports that area
-  untouched (`bin/changed`).
-- The demo job gates on upstream runs only; the fast_rspec stack is expected red until the
-  roadmap milestones (comment in `ci.yml`).
-- Serial/parallel parity is proven only by both pasted `FAST_RSPEC_WORKERS=1` and
-  `FAST_RSPEC_WORKERS=4` runs of `demo/ruby/bin/stacks` with identical counts; a green
-  `bin/check full` is not parity evidence (`.github/pull_request_template.md`).
-- A runner, adapter or battery change is proven by `bin/check full`; the plain
-  `bin/check` covers the rest.
+- `CI OK` in `.github/workflows/ci.yml` is the one required check. A job may be skipped only when
+  `Changes` (`bin/changed`) reports its area untouched.
+- Demo apps gate on both stacks (`STRICT=1`). Oracles gate on their `.floor`: fewer passes than
+  before fail, known failures are explained in `docs/idea/parity-divergences.md`.
+- A runner, frontend or battery change is proven by its oracle and the demo apps; `bin/check full`
+  runs all of them.
 
 ## Never flag
 
-- `.github/workflows/canary.yml` runs (Ruby head): outside `CI OK` by design.
-- The plain-Ruby bootstrap harness in `apps/fast-rspec/test/bootstrap/` not being Minitest:
-  it is excluded from the Minitest cops on purpose (`apps/fast-rspec/.rubocop.yml`).
-- `TEST=...` not filtering `bin/rake test`: documented as unsupported in `AGENTS.md`.
-- Oracle skips-with-reason: they never gate (`AGENTS.md` § Commands).
-- The inert placeholders in `apps/fast-rspec/lib/compat/` and `exe/rspec` aborting: planned.
-- `.keep` files in planned directories (`apps/fast-rspec/lib/fast_rspec/engine/` and its
-  siblings), and the build output RuboCop excludes (`apps/fast-rspec/.rubocop.yml`).
+- `.github/workflows/canary.yml` runs (Ruby head, edge gems): outside `CI OK` by design.
+- What a row of `docs/idea/parity-divergences.md` already documents.
+- Oracle skips-with-reason and counted failures at the floor: they never gate.
+- Caches keyed by what a suite's source spells out (override shapes, template strings, call
+  sites): that set is bounded by the suite.
+- Test doubles for a server or connector in `test/unit/isolation/`: the behaviour itself is
+  tested on real servers in `test/integration/isolation/`.
 - Formatting and style RuboCop already enforces.
 - Docs house style (tables, fragments) and emoji headings in existing docs.
 - The `.dz/` directory's own layout: the platform owns it.

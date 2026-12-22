@@ -15,6 +15,7 @@ module FastRspec
   autoload :CLI,           'fast_rspec/cli'
   autoload :Configuration, 'fast_rspec/configuration'
   autoload :Detect,        'fast_rspec/detect'
+  autoload :Doctor,        'fast_rspec/doctor'
   autoload :Isolation,     'fast_rspec/isolation'
   autoload :Render,        'fast_rspec/render'
   autoload :Runner,        'fast_rspec/runner'
