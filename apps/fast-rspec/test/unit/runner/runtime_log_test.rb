@@ -22,6 +22,9 @@ class RuntimeLogTest < Minitest::Test
     end
   end
 
+  # Not `Log.default`, which nobody may write to when this suite is itself divided among machines.
+  def log_in(root) = Log.new(File.join(root, 'tmp/fast_rspec/runtime.log'), root: root)
+
   def write(path, content)
     FileUtils.mkdir_p(File.dirname(path))
     File.binwrite(path, content)
@@ -32,7 +35,7 @@ class RuntimeLogTest < Minitest::Test
   # `units` are [group, tests, seconds], or with the names and times of slow tests.
   def run_of(root, units, filtered: false, failed: false, cut_short: false, clashed: nil)
     sizes = units.each_with_object(Hash.new(0)) { |(group, tests), all| all[group] += tests }
-    ledger = FastRspec::Runner::Ledger.new(Log.default(root), sizes, filtered: filtered)
+    ledger = FastRspec::Runner::Ledger.new(log_in(root), sizes, filtered: filtered)
     units.each do |group, tests, seconds, slow|
       notes = FastRspec::Runner::Notes.new
       slow&.each { |name, time| notes.took(name, time) }
@@ -56,7 +59,7 @@ class RuntimeLogTest < Minitest::Test
   def test_units_add_up_to_their_group_however_it_was_split
     in_project do |root|
       run_of(root, [[A, 3, 1.0, { 'x' => 0.9 }], [A, 2, 0.5], [B, 1, 0.25]])
-      log = Log.default(root)
+      log = log_in(root)
 
       assert_equal entry(1.5, tests: 5, slow: { 'x' => 0.9 }), log[A]
       assert_equal entry(0.25), log[B]
@@ -66,7 +69,7 @@ class RuntimeLogTest < Minitest::Test
   def test_only_what_matters_for_a_split_is_kept_of_single_tests
     in_project do |root|
       run_of(root, [[A, 3, 100.0, { 'long' => 50.0, 'short' => 0.1 }], [B, 2, 1.0, { 'small group' => 0.9 }]])
-      log = Log.default(root)
+      log = log_in(root)
 
       assert_equal [{ 'long' => 50.0 }, {}], [log[A].slow, log[B].slow]
     end
@@ -77,7 +80,7 @@ class RuntimeLogTest < Minitest::Test
       run_of(root, [[A, 10, 5.0], [B, 10, 5.0]])
       run_of(root, [[A, 1, 0.1]], filtered: true)
       run_of(root, [[B, 10, 0.1]], failed: true, cut_short: true)
-      log = Log.default(root)
+      log = log_in(root)
 
       assert_equal [entry(5.0, tests: 10), entry(5.0, tests: 10, failed: true)], [log[A], log[B]]
     end
@@ -88,7 +91,7 @@ class RuntimeLogTest < Minitest::Test
     in_project do |root, path|
       apart = lambda do |**options|
         run_of(root, [[A, 2, 0.1], [B, 2, 0.1]], **options)
-        Log.default(root)[A].apart
+        log_in(root)[A].apart
       end
 
       assert_equal 20, apart.call(clashed: A)
@@ -109,7 +112,7 @@ class RuntimeLogTest < Minitest::Test
       assert_equal before, File.stat(path).ino
       run_of(root, [[A, 10, 7.0]])
 
-      assert_in_delta 7.0, Log.default(root)[A].seconds
+      assert_in_delta 7.0, log_in(root)[A].seconds
     end
   end
 
@@ -129,12 +132,12 @@ class RuntimeLogTest < Minitest::Test
 
   def test_runs_that_overlap_keep_each_others_results
     in_project do |root|
-      mine = Log.default(root)
+      mine = log_in(root)
       mine[A] # has read the file
       run_of(root, [[B, 1, 2.0]])
       mine.record(A, entry(1.0))
       mine.save
-      log = Log.default(root)
+      log = log_in(root)
 
       assert_equal [1.0, 2.0], [log[A], log[B]].map(&:seconds)
     end
@@ -147,13 +150,13 @@ class RuntimeLogTest < Minitest::Test
 
   def test_damage_costs_only_the_damaged_lines
     in_project("1.2500\t1\t-\ta_spec.rb\t1\n\t1.0000\tx\n#{DAMAGE.join}") do |root|
-      log = Log.default(root)
+      log = log_in(root)
 
       assert_equal entry(1.25, slow: { 'x' => 1.0 }), log[A]
       assert_nil log[B]
       run_of(root, [[B, 1, 2.0]])
 
-      assert_equal([1.25, 2.0], [A, B].map { |group| Log.default(root)[group].seconds })
+      assert_equal([1.25, 2.0], [A, B].map { |group| log_in(root)[group].seconds })
     end
   end
 
@@ -162,7 +165,7 @@ class RuntimeLogTest < Minitest::Test
       run_of(root, [[A, 2, 5.0, { "tab\there" => 2.0, 'fine' => 2.0 }], [Group.new(A.file, "two\nlines"), 1, 5.0]])
 
       assert_equal 3, File.foreach(path).count
-      assert_equal ['fine'], Log.default(root)[A].slow.keys
+      assert_equal ['fine'], log_in(root)[A].slow.keys
     end
   end
 
@@ -194,7 +197,7 @@ class RuntimeLogTest < Minitest::Test
     in_project("1.0\t1\t-\ta_spec.rb\t1\n") do |root, path|
       File.chmod(0o000, path)
 
-      silently { assert_nil Log.default(root)[A] }
+      silently { assert_nil log_in(root)[A] }
     end
   end
 

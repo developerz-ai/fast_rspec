@@ -41,7 +41,8 @@ class RSpecCoreFiltersTest < Minitest::Test
     assert_equal "[0, false]\n", out
   end
 
-  # Upstream's webmock is a gem like any other, and its frames are shown.
+  # Upstream's webmock is a gem like any other, and its frames are shown. So are those of the
+  # standard library where it is not in a directory called `ruby`, as in TruffleRuby.
   def test_the_batteries_are_not_in_backtraces
     out = run_spec(<<~RUBY).out
       require 'webmock/rspec'
@@ -49,7 +50,9 @@ class RSpecCoreFiltersTest < Minitest::Test
     RUBY
 
     assert_includes out, 'Real HTTP connections are disabled'
-    assert_equal ['./a_spec.rb:2'], out.scan(/^ +# (\S+:\d+):in/).flatten
+    frames = out.scan(/^ +# (\S+:\d+):in/).flatten
+
+    assert_equal(['./a_spec.rb:2'], frames.reject { |frame| frame.start_with?(RbConfig::CONFIG['rubylibdir']) })
   end
 
   # Only this gem's own lib/compat is hidden, not a project's.

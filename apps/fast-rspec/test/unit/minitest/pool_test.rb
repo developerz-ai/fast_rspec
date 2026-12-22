@@ -123,8 +123,8 @@ class MinitestPoolTest < Minitest::Test
       File.write('tmp/fast_rspec/runtime.log', "10.0\\t9\\t-\\tsuite.rb\\tPar\\n\\t9.2\\ttest_4\\n")
       class Par < Minitest::Test
         parallelize_me!
-        RAN = []
-        9.times { |n| define_method("test_\#{n}") { RAN << n; flunk("ran \#{RAN.join(',')}") if n == 4 } }
+        def ran = Thread.current[:ran] ||= [] # by worker, which may be a thread
+        9.times { |n| define_method("test_\#{n}") { ran << n; flunk("ran \#{ran.join(',')}") if n == 4 } }
       end
     RUBY
     first = MinitestRuns.suite(code, '--seed', '3', workers: 2)

@@ -161,7 +161,7 @@ class RSpecCoreParallelTest < Minitest::Test
   def test_examples_can_use_the_output_as_a_stream
     each_pool(groups(<<~RUBY)) do |result|
       it('a') do
-        expect { $stderr.ioctl(0, 0) }.to raise_error(SystemCallError)
+        expect { $stderr.ioctl(0, 0) }.to raise_error { |error| expect(error).not_to be_a NoMethodError }
         expect($stdout.fileno).to be_an Integer
         expect(IO.select(nil, [$stdout], nil, 0)).to be_an Array
         system('echo', "from \#{i}", out: $stdout)

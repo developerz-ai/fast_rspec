@@ -138,7 +138,7 @@ class RailsTestCommandTest < Minitest::Test
   end
 
   # `rails test` beside `rails test:system`, say, each with databases of its own. Rails adds the
-  # worker's number to whatever name the file gives.
+  # worker's number to whatever name the file gives, before 8.1 with a dash.
   def test_a_suffix_of_the_projects_own_stays_in_the_names_of_the_databases
     in_parallel_app do
       yaml = read('config/database.yml')
@@ -147,7 +147,7 @@ class RailsTestCommandTest < Minitest::Test
 
       assert_passes(outcome)
       assert_equal(['database storage/test_sys.sqlite3_0', 'database storage/test_sys.sqlite3_1'],
-                   log.grep(/\Adatabase/).uniq.sort)
+                   log.grep(/\Adatabase/).uniq.sort.map { |line| line.sub(/-(\d)\z/, '_\1') })
     end
   end
 
