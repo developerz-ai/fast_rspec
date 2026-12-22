@@ -53,6 +53,23 @@ class WebMockStubbingTest < Minitest::Test
     end
   end
 
+  def test_diagnostics_do_not_call_a_uri_matcher_twice
+    with_webmock do
+      calls = 0
+      matcher = lambda do |_uri|
+        calls += 1
+        raise 'matcher called twice' if calls > 1
+
+        false
+      end
+      stub_request(:post, matcher).with(body: 'expected')
+      error = assert_blocked { Net::HTTP.post(URI('http://a.com'), 'actual') }
+
+      assert_includes error.message, 'Unregistered request'
+      assert_equal 1, calls
+    end
+  end
+
   def test_errors_name_the_request_and_suggest_a_stub
     with_webmock do
       stub_request(:post, 'a.com').with(body: '{"a":1,"b":2}')

@@ -48,6 +48,9 @@ module FastRspec
           run = info[/^run_id:(\w+)/, 1] || link
           link.close if @by_run.key?(run)
           @by_run[run] ||= Share.new(link, @urls.databases)
+        rescue StandardError
+          link.close
+          raise
         end
 
         REPLICA = 'workers cannot get databases of their own on a replica of a Redis server, which takes no writes. ' \

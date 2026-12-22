@@ -75,9 +75,6 @@ module FastRspec
         def recreate(name)
           cloned = @connector.session(MAINTENANCE) do |session|
             target = session.quote_name(name)
-            # A killed worker's session may still be on the old clone (FORCE needs PostgreSQL 13).
-            force = server_version(session) >= 130_000 ? ' WITH (FORCE)' : ''
-            session.execute("DROP DATABASE IF EXISTS #{target}#{force}")
             clone(session, target).tap { |done| copy_settings(session, target) if done }
           end
           return load_schema(name) unless cloned

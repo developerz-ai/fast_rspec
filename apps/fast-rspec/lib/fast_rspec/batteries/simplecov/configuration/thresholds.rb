@@ -81,15 +81,16 @@ module SimpleCov
 
       def raise_on_invalid_missed(counts, setting)
         counts.each_key { |criterion| raise_if_criterion_disabled(criterion) }
-        invalid = counts.values.find { |count| !count.is_a?(Integer) || count.negative? }
-        return unless invalid
+        invalid_entry = counts.find { |_criterion, count| !count.is_a?(Integer) || count.negative? }
+        return unless invalid_entry
 
-        raise ConfigurationError, "#{setting} takes a non-negative integer count of misses, got #{invalid.inspect}"
+        raise ConfigurationError, "#{setting} takes a non-negative integer count of misses, " \
+                                  "got #{invalid_entry.last.inspect}"
       end
 
       private
 
-      def by_criterion(limits) = limits.is_a?(Numeric) ? { primary_coverage => limits } : limits
+      def by_criterion(limits) = limits.is_a?(Numeric) ? { primary_coverage => limits } : limits.dup
 
       def percentages(limits, setting)
         by_criterion(limits).tap { |percentages| raise_on_invalid_coverage(percentages, setting) }

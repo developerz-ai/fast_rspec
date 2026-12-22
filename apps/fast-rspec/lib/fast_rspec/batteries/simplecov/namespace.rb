@@ -41,7 +41,7 @@ module SimpleCov
   autoload :UselessResultsRemover,   "#{base}/useless_results_remover"
   autoload :ViewCoverage,            "#{base}/view_coverage"
 
-  %i[Filter StringFilter RegexFilter BlockFilter GlobFilter ArrayFilter].each do |name|
+  %i[Filter StringFilter LegacyStringFilter RegexFilter BlockFilter GlobFilter ArrayFilter].each do |name|
     autoload name, "#{base}/filter"
   end
 

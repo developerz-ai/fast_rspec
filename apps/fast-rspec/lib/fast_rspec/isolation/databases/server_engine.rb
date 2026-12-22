@@ -37,7 +37,9 @@ module FastRspec
 
         def provision(id)
           name = fitting(Databases.clone_name(@template, id, @run))
-          make_copy(name) unless reset(name)
+          raise Error, "refusing to replace existing database #{name}: ownership is unknown" if @existing.include?(name)
+
+          make_copy(name)
           name
         end
 
@@ -45,7 +47,10 @@ module FastRspec
           name = stored(name)
           return if name == @template
 
-          make_copy(name) unless current?(fitting(name))
+          name = fitting(name)
+          return if @existing.include?(name)
+
+          make_copy(name)
         end
 
         # Kept for the next run.
@@ -71,10 +76,6 @@ module FastRspec
         end
 
         def stored(name) = @folds_case ? name.downcase : name
-
-        def current?(name)
-          @existing.include?(name) && @connector.session(name) { |session| signature(session, name) == @signature }
-        end
 
         # Servers cut an overlong name short, which could turn it into the template's or another
         # clone's name, and the database by that name would be dropped.

@@ -63,24 +63,27 @@ module SimpleCov
       # How many workers of this run have stored a result.
       def workers_seen
         entries = read_resultset.select { |_name, data| of_this_run?(data, RunIdentity.current) }
-        entries.map { |name, data| data['worker_id'] || name }.uniq.size
+        entries.flat_map { |name, data| data['worker_ids'] || [data['worker_id'] || name] }.uniq.size
       end
 
       private
 
       # Without a run id, or with one that repeats, the time has to tell.
       def of_this_run?(data, run_id)
-        started = ::SimpleCov.process_start_time
-        recent = started && data['timestamp'] >= started.to_f
-        return recent || (data['run_id'] == run_id && RunIdentity.authoritative?) if data['run_id'] && run_id
+        return data['run_id'] == run_id if data['run_id'] && run_id && RunIdentity.authoritative?
 
-        recent
+        started = ::SimpleCov.process_start_time
+        timestamp = data['timestamp']
+        started && timestamp.is_a?(Numeric) && timestamp >= started.to_f
       end
 
       def joined(known, data)
         tracked = [known, data].flat_map { |entry| entry['tracked_files'] || [] }.uniq
         coverage = Combine::ResultsCombiner.combine(stored(known), data['coverage'])
         joined = data.merge('coverage' => coverage)
+        joined['worker_ids'] = [known, data].flat_map do |entry|
+          entry['worker_ids'] || [entry['worker_id']]
+        end.compact.uniq
         joined['tracked_files'] = tracked if tracked.any?
         joined
       end

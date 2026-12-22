@@ -38,10 +38,18 @@ module FastRspec
                 raise
               end
             end
+            installed = singleton.instance_method(:method_missing)
             yield
           ensure
-            singleton.remove_method(:method_missing) unless singleton.frozen? # or it hides the block's own error
+            remove_fallback(singleton, installed)
           end
+        end
+
+        def remove_fallback(singleton, installed)
+          return if singleton.frozen? || !singleton.method_defined?(:method_missing, false)
+          return unless singleton.instance_method(:method_missing) == installed
+
+          singleton.remove_method(:method_missing)
         end
       end
     end

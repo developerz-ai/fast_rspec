@@ -3,10 +3,6 @@
 module SimpleCov
   # The workers of someone else's parallel runner: one of them reports for all.
   module ParallelCoordination
-    # How long the number of stored results must stand still once the runner says all are done.
-    SETTLED = 0.5
-    private_constant :SETTLED
-
     def final_result_process?
       adapter = ParallelAdapters.current
       adapter ? adapter.first_worker? : !forked_subprocess?
@@ -25,18 +21,16 @@ module SimpleCov
 
     private
 
-    def await_results(expected, runner_done)
+    def await_results(expected, _runner_done)
       return true unless expected > 1
 
-      started = settled_since = now
+      started = now
       seen = 0
       loop do
         count = ResultMerger.workers_seen
         return true if count >= expected
 
-        settled_since = now if count > seen
         seen = count
-        return true if runner_done && seen.positive? && now - settled_since >= SETTLED
         break if now - started > parallel_wait_timeout
 
         sleep 0.1

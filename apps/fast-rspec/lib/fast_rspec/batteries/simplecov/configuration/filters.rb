@@ -17,7 +17,10 @@ module SimpleCov
         example = filter_proc ? 'SimpleCov.skip { ... }' : "SimpleCov.skip #{filter_argument.inspect}"
         Deprecation.replaced('add_filter',
                              "`SimpleCov.skip` (same arguments, same behavior). Example: `#{example}`")
-        skip(filter_argument, &filter_proc)
+        filter = filter_argument || filter_proc
+        raise ArgumentError, 'Please specify either a filter or a block to filter with' unless filter
+
+        filters << Filter.build_filter(filter, string_filter: LegacyStringFilter)
       end
 
       # True when a filter was added with this very argument.
@@ -75,7 +78,12 @@ module SimpleCov
         example = filter_proc ? "#{group_name.inspect} { ... }" : "#{group_name.inspect}, #{filter_argument.inspect}"
         Deprecation.replaced('add_group', '`SimpleCov.group` (same arguments, same behavior). ' \
                                           "Example: `SimpleCov.group #{example}`")
-        group(group_name, filter_argument, &filter_proc)
+        filter = filter_argument || filter_proc
+        raise ArgumentError, 'Please specify either a filter or a block to filter with' unless filter
+
+        parsed = Filter.build_filter(filter, string_filter: LegacyStringFilter)
+        groups.merge!(GroupNames.validate!({ GroupNames.normalize(group_name) => parsed }))
+        parsed
       end
 
       private

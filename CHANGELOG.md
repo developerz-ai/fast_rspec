@@ -7,7 +7,7 @@
 - Our own RSpec (core, expectations, mocks, rails) and Minitest (5 and 6), with upstream's commands, require paths, generators and output, on every core.
 - Batteries: webmock 6, vcr 6.4, faker 3.8, factory_bot 6.7 (+ rails), database_cleaner 2.1 and simplecov 1.3, loaded when first mentioned and configured only where the project has not. Suites written for webmock 3 and simplecov 0.22 run too; where the majors disagree, ours behaves like the newer one, so check `minimum_coverage` once.
 - Rails: `parallelize` on our workers; shoulda, Capybara and Devise set up.
-- Every worker has its own world: a database (PostgreSQL, MySQL, SQLite), Redis databases, Action Cable channels, file caches, uploads, ports and a temporary directory, which `DATABASE_URL` and `REDIS_URL` lead subprocesses to as well. Two runs of one project at the same time do not meet, and Redis databases that hold data are never touched.
+- Forked workers isolate databases, Action Cable channels, file caches, uploads, ports and temporary directories. Thread workers share process-wide resources, including file caches, uploads, ports and subprocess environment variables. Redis isolation currently fails closed because exclusive ownership of a shared server cannot be guaranteed.
 - Parallel runner: forked workers on CRuby, threads on JRuby and TruffleRuby.
   - Workers keep the order of a serial run. Long classes and groups are split by the time they took before, and what failed last time runs first.
   - Only as many workers as the suite is worth, within a container's CPU and memory limits. `parallelize(workers:)` is a maximum.

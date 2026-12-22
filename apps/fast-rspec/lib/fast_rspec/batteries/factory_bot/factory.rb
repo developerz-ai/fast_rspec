@@ -97,7 +97,8 @@ module FactoryBot
     end
 
     def inherit_parent_traits
-      parent.defined_traits.each do |trait|
+      automatic = definition.automatically_define_enum_traits != false
+      parent.definition.inherited_traits(automatic: automatic).each do |trait|
         define_trait(trait.clone) unless defined_traits_names.include?(trait.name)
       end
     end

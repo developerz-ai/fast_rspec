@@ -35,7 +35,7 @@ module SimpleCov
         return [id, true] if id
 
         pid_file = set('PARALLEL_PID_FILE')
-        return ["parallel-tests:#{File.basename(pid_file)}", true] if pid_file
+        return ["parallel-tests:#{File.expand_path(pid_file)}", true] if pid_file
         return ["parallel-parent:#{Process.ppid}", false] if ParallelAdapters.current
 
         require 'securerandom'

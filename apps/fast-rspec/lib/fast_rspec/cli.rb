@@ -91,7 +91,10 @@ module FastRspec
 
     # Returns false if what is given is no part of anything.
     def extract_partition
-      index = @args.index { |arg| arg.match?(/\A--partition(=|\z)/) }
+      end_options = @args.index('--') || @args.length
+      index = (0...end_options).find do |i|
+        (i.zero? || !VALUE_FLAGS.include?(@args[i - 1])) && @args[i].match?(/\A--partition(=|\z)/)
+      end
       return true unless index
 
       flag = @args.delete_at(index)

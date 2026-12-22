@@ -183,6 +183,62 @@ class RedisDatabasesTest < Minitest::Test
     assert_equal({ 0 => ['mine'], 12 => ['precious'], 14 => ['precious'] }, left)
   end
 
+  def test_stale_claim_and_connected_client_do_not_own_their_databases
+    numbers, left = with_redis do |redis|
+      aside do |other|
+        other.select(15)
+        other.sadd('fast_rspec:databases', '14')
+        other.select(14)
+        other.set('precious', 'new owner')
+      end
+      client = Redis.new(db: 13)
+      client.ping
+      numbers = run_workers(workers: 2) { physical(redis) }
+      [numbers, contents]
+    end
+
+    refute_includes(numbers.values, 14)
+    refute_includes(numbers.values, 13)
+    assert_equal(['precious'], left[14])
+  end
+
+  def test_prefixed_key_not_owned_by_a_worker_is_not_reaped
+    left = with_redis do |redis|
+      redis.set('fast_rspec:1:0:invoice', 'precious')
+      run_workers(pool: :thread) { redis.set('worker', 'value') }
+      redis.get('fast_rspec:1:0:invoice')
+    end
+
+    assert_equal('precious', left)
+  end
+
+  def test_discarded_select_does_not_change_the_worker_database
+    values = with_redis do |redis|
+      run_workers(pool: :thread) do
+        redis = Redis.new
+        redis.set('x', 'in zero')
+        command(redis, 'MULTI')
+        command(redis, 'SELECT', '1')
+        command(redis, 'DISCARD')
+        redis.get('x')
+      end
+    end
+
+    assert_equal(['in zero'], values.values.uniq)
+  end
+
+  def test_swapdb_with_an_unmapped_target_is_refused
+    result = with_redis do |redis|
+      run_workers(pool: :thread) do
+        command(redis, 'SWAPDB', '0', '999')
+      rescue FastRspec::Isolation::Error
+        :refused
+      end
+    end
+
+    assert_equal([:refused], result.values.uniq)
+  end
+
   # Of this project or another one: a serial run would have the database its configuration names.
   def test_two_runs_at_once
     runs, left = with_redis do |redis|

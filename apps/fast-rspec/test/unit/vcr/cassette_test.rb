@@ -78,6 +78,20 @@ class VCRCassetteTest < Minitest::Test
     end
   end
 
+  def test_metadata_survives_recording_new_episodes
+    with_vcr do
+      VCR.use_cassette('x') do |cassette|
+        cassette.metadata['ticket'] = 7
+        VCR.record_http_interaction(interaction('http://a.com/1'))
+      end
+      VCR.use_cassette('x', record: :new_episodes) do
+        VCR.record_http_interaction(interaction('http://a.com/2'))
+      end
+
+      assert_equal({ 'ticket' => 7 }, VCR::Cassette.new('x').metadata)
+    end
+  end
+
   def test_filtering_leaves_frozen_and_shared_strings_alone
     url = 'http://a.com/secret'
     shared = +'secret'

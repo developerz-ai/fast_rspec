@@ -30,10 +30,12 @@ module FastRspec
         end
 
         def release(id)
-          names = @lock.synchronize { @provisioned.select { |(_key, worker), _name| worker == id } }
-          names.each do |(key, _worker), name|
-            @engines.fetch(key).release(name)
-            @lock.synchronize { @provisioned.delete([key, id]) }
+          @lock.synchronize do
+            names = @provisioned.select { |(_key, worker), _name| worker == id }
+            names.each do |(key, _worker), name|
+              @engines.fetch(key).release(name)
+              @provisioned.delete([key, id])
+            end
           end
         end
 

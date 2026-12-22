@@ -26,7 +26,10 @@ module SimpleCov
     SKIPPED = :skipped
 
     # The path from SimpleCov.root on: lib/calculator.rb.
-    def project_filename = filename.delete_prefix(::SimpleCov.root).delete_prefix('/')
+    def project_filename
+      root = "#{::SimpleCov.root.to_s.delete_suffix('/')}/"
+      filename.delete_prefix(root)
+    end
 
     def not_loaded? = !@loaded
 

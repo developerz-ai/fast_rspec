@@ -27,13 +27,17 @@ module WebMock
         query = normalized.query.to_s.split('&').map do |pair|
           pair.split('=', 2).map { |part| Percent.encode(Percent.decode(part)) }.join('=')
         end.join('&')
-        [normalized, normalized.omit(:port)].flat_map do |variation|
+        with_default_port_omitted(normalized).flat_map do |variation|
           paths = variation.path == '/' ? ['/', ''] : [variation.path]
           paths.map { |path| "#{variation.site}#{path}?#{query}" }
         end
       end
 
       private
+
+      def with_default_port_omitted(uri)
+        uri.port == uri.default_port ? [uri, uri.omit(:port)] : [uri]
+      end
 
       def schemeless?(uri, only_with_scheme) = uri.scheme == 'http' && !only_with_scheme
     end

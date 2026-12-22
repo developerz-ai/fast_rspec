@@ -39,7 +39,7 @@ Rails 8.1 and 7.2, and isolation on real PostgreSQL, MySQL, SQLite and Redis.
 ## Other projects' suites
 
 On 2026-12-22 the RSpec suites of these projects ran on upstream and on fast_rspec, serially and on
-forked workers. Only the gems in the Gemfile or gemspec changed. Examples, their order, outcomes,
+forked workers. The Gemfile or gemspec changed, and some suites required exclusive markings as noted below. Examples, their order, outcomes,
 messages, and progress, documentation and JSON output were compared one by one, with the same seed.
 "Same" leaves out what differs between any two runs, such as object ids, and WebMock's own lines in
 backtraces, which ours hides. Failures are the project's own, on this machine with Ruby 4.0.10.

@@ -52,8 +52,10 @@ module SimpleCov
     def ratchet(current)
       now = Baseline.generate(current)
       files = entries.keys.group_by { |file| verdict(file, now.entry_for(file)) }
-      kept = entries.keys.select { |file| now.entry_for(file) }
-      Outcome.new(baseline: Baseline.new(kept.to_h { |file| [file, raised(file, now.entry_for(file))] }),
+      kept = entries.keys - files.fetch(:pruned, [])
+      floors = kept.to_h { |file| [file, now.entry_for(file) ? raised(file, now.entry_for(file)) : entries[file]] }
+      files[:tightened] = tightened_files(floors)
+      Outcome.new(baseline: Baseline.new(floors),
                   **%i[tightened pruned regressed unchanged].to_h { |name| [name, files.fetch(name, [])] })
     end
 
@@ -67,20 +69,26 @@ module SimpleCov
 
     private
 
+    def tightened_files(floors)
+      floors.keys.reject { |file| floors[file] == entries[file] }
+    end
+
     def verdict(file, now)
-      return :pruned unless now
-      return :tightened unless raised(file, now) == entries.fetch(file)
+      return File.exist?(File.expand_path(file, ::SimpleCov.root)) ? :unchanged : :pruned unless now
 
       below = entries.fetch(file).any? do |criterion, floor|
         reached = now[criterion] or next
         reached.percent < floor.percent && (floor.missed.nil? || reached.missed > floor.missed)
       end
-      below ? :regressed : :unchanged
+      return :regressed if below
+
+      raised(file, now) == entries.fetch(file) ? :unchanged : :tightened
     end
 
     def raised(file, now)
       entries.fetch(file).merge(now) do |_criterion, floor, reached|
-        Floor.new(percent: [floor.percent, reached.percent].max, missed: [floor.missed, reached.missed].compact.min)
+        missed = floor.missed.nil? ? nil : [floor.missed, reached.missed].compact.min
+        Floor.new(percent: [floor.percent, reached.percent].max, missed: missed)
       end
     end
 

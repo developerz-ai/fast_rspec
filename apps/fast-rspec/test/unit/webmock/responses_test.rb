@@ -6,6 +6,17 @@ require 'zlib'
 class WebMockResponsesTest < Minitest::Test
   include WebMockTestSupport
 
+  def test_array_body_streams_as_individual_pieces
+    with_webmock do
+      stub_request(:get, 'a.com').to_return(body: %w[ab cd])
+      chunks = []
+      Net::HTTP.start('a.com') { |http| http.request_get('/') { |response| response.read_body { |part| chunks << part } } }
+
+      assert_equal %w[ab cd], chunks
+      assert_equal 'abcd', get('http://a.com/').body
+    end
+  end
+
   def test_body_chunks_arrive_one_by_one
     with_webmock do
       stub_request(:get, 'a.com').to_return(body_chunks: %w[ab cd])

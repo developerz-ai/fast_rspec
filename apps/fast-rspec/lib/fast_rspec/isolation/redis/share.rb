@@ -22,15 +22,8 @@ module FastRspec
         NEVER_HANDED_OUT = 2
 
         # `known` are the app's databases known in advance. They come first, in every worker alike.
-        def initialize(link, known)
-          @link = link
-          @count = count
-          own = Isolation.threads? ? 0 : [(@count - NEVER_HANDED_OUT) / FastRspec.configuration.workers, 1].max
-          @reserved = known.first(own)
-          @unreserved = own - @reserved.size
-          @claims = Claims.new(link, @count, known)
-          @slots = {}.freeze
-          @lock = Monitor.new
+        def initialize(_link, _known)
+          raise Error, 'Redis isolation requires an enforced private server; shared servers cannot be safely isolated'
         end
 
         # nil for a database the server does not have.
@@ -79,26 +72,12 @@ module FastRspec
 
         def prefixed(database)
           number = Isolation.threads? ? database : @count - 1
-          remove_leftovers(number) if @slots.each_value.none? { |slot| slot.namespace && slot.number == number }
           Isolation.debug("Redis database #{database} is kept under a prefix in database #{number}")
           Slot.new(number, Namespace.new("#{Namespace::START}#{id}:#{database}:", @link))
         end
 
-        # Unique among the clients of a server for as long as it runs.
-        def id = @id ||= (@link.ask('CLIENT', 'ID') || SecureRandom.hex(8)).to_s
-
-        # Keys whose owner is no client any more: a worker was killed. A client that is newer than
-        # this one may be missing from the list, which was made before it came.
-        def remove_leftovers(number)
-          clients = @link.ask('CLIENT', 'LIST')&.scan(/^id=(\d+)/)&.flatten
-          return unless clients
-
-          keys = @link.ask_in(number, ['KEYS', "#{Namespace::START}*"]).first
-          gone = Array(keys).select { |key| gone?(key[Namespace::OWNER, 1], clients) }
-          @link.ask_in(number, ['DEL', *gone]) if gone.any?
-        end
-
-        def gone?(owner, clients) = owner && (owner == id || (owner.to_i < id.to_i && !clients.include?(owner)))
+        # An unpredictable prefix avoids claiming an application's existing keys.
+        def id = @id ||= SecureRandom.hex(16)
       end
     end
   end

@@ -46,8 +46,17 @@ module SimpleCov
 
   # A directory or file, by whole names: 'lib' matches lib/a.rb and app/lib/a.rb but not library/a.rb.
   # A bare name with a dot is the end of a file name, as in '_helper.rb'.
+  class LegacyStringFilter < Filter
+    def matches?(source_file) = source_file.project_filename.include?(filter_argument)
+    def path_only? = true
+  end
+
   class StringFilter < Filter
-    def matches?(source_file) = pattern.match?(source_file.project_filename)
+    def matches?(source_file)
+      pattern.match?(source_file.project_filename)
+    rescue EncodingError, ArgumentError
+      false
+    end
 
     def path_only? = true
 

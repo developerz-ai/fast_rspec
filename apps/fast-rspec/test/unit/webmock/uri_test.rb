@@ -24,6 +24,10 @@ class WebMockURITest < Minitest::Test
     end
   end
 
+  def test_query_mapper_accepts_an_empty_key
+    assert_equal({ '' => '1' }, WebMock::Util::QueryMapper.query_to_values('=1'))
+  end
+
   def test_joins_several
     assert_equal 'http://a/b/c/d?e', Addressable::URI.join('http://a/b/', 'c/', 'd?e').to_s
   end

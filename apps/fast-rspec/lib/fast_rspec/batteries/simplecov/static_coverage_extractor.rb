@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'coverage'
+require 'ripper'
 require 'fast_rspec/batteries/simplecov/namespace'
 
 module SimpleCov
@@ -9,9 +10,6 @@ module SimpleCov
   # Methods are listed only once defined, so those come from the compiled code.
   module StaticCoverageExtractor
     EMPTY = { 'branches' => {}, 'methods' => {} }.freeze
-    # Would run before the `throw`.
-    RUNS_FIRST = /^\s*BEGIN\s*\{/
-    private_constant :RUNS_FIRST
 
     module_function
 
@@ -21,7 +19,7 @@ module SimpleCov
     # { 'branches' => ..., 'methods' => ... } as Coverage would have it, all uncalled. Empty for
     # source that does not compile.
     def call(source)
-      return EMPTY if !available? || source.match?(RUNS_FIRST)
+      return EMPTY if !available? || begin_block?(source)
 
       quietly { { 'branches' => branches(source), 'methods' => methods(source) } }
     rescue SyntaxError, EncodingError
@@ -87,6 +85,9 @@ module SimpleCov
     ensure
       $VERBOSE = verbose
     end
-    private_class_method :branches, :methods, :collect_methods, :opened, :owner, :quietly
+
+    def begin_block?(source) = Ripper.lex(source).any? { |_, event, text, _| event == :on_kw && text == 'BEGIN' }
+
+    private_class_method :branches, :methods, :collect_methods, :opened, :owner, :quietly, :begin_block?
   end
 end

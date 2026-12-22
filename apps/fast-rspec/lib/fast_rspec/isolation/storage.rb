@@ -15,10 +15,26 @@ module FastRspec
       module Fallback
         attr_accessor :fast_rspec_root
 
+        def download(...) = with_shared_reads { super }
+        def download_chunk(...) = with_shared_reads { super }
+        def exist?(...) = with_shared_reads { super }
+
         def path_for(key)
           own = super
+          return own unless Thread.current[:fast_rspec_storage_read]
+
           shared = own.sub(root, fast_rspec_root)
           File.exist?(own) || !File.exist?(shared) ? own : shared
+        end
+
+        private
+
+        def with_shared_reads
+          previous = Thread.current[:fast_rspec_storage_read]
+          Thread.current[:fast_rspec_storage_read] = true
+          yield
+        ensure
+          Thread.current[:fast_rspec_storage_read] = previous
         end
       end
 

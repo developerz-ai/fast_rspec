@@ -8,6 +8,7 @@ module WebMock
     CONTROL = /[\x00-\x08\x0B-\x1F\x7F]/
     MAX_LINES = 1000
     MAX_CHANGES = 8
+    MAX_BYTES = 65_536
 
     def initialize(expected, actual, content_type)
       @expected = expected
@@ -17,9 +18,12 @@ module WebMock
 
     # Nil when they are no text, differ in nearly everything or not at all.
     def to_s
-      return unless text_type? && [@expected, @actual].all? { |body| text?(body) }
+      return unless text_type?
 
-      expected, actual = [@expected, @actual].map { |body| body.lines(chomp: true) }
+      bodies = [@expected, @actual].map { |body| text(body) }
+      return if bodies.any?(&:nil?)
+
+      expected, actual = bodies.map { |body| body.lines(chomp: true) }
       return if [expected, actual].any? { |lines| lines.size > MAX_LINES } || expected == actual
 
       hunks = hunks(expected, actual)
@@ -33,11 +37,14 @@ module WebMock
       type.empty? || TEXT_TYPES.match?(type)
     end
 
-    def text?(body)
-      return false unless body.is_a?(String) && body.include?("\n")
+    def text(body)
+      return unless body.is_a?(String)
+      return if body.bytesize > MAX_BYTES
 
-      body = body.dup.force_encoding(Encoding::UTF_8)
-      body.valid_encoding? && !body.match?(CONTROL)
+      body = body.encoding == Encoding::BINARY ? body.dup.force_encoding(Encoding::UTF_8) : body.encode(Encoding::UTF_8)
+      body if body.valid_encoding? && body.include?("\n") && !body.match?(CONTROL)
+    rescue EncodingError
+      nil
     end
 
     # The changed lines between each two common ones, nil when there are too many of them.

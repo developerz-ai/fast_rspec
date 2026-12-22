@@ -36,6 +36,111 @@ class SimpleCovConfigurationTest < Minitest::Test
     assert_equal 'mine', settings.command_name
   end
 
+  def test_dsl_preserves_a_method_missing_defined_during_configuration
+    settings = Settings.new
+    settings.configure do
+      define_singleton_method(:method_missing) { |_name, *_args| :custom }
+    end
+
+    assert_equal :custom, settings.unknown_setting
+  end
+
+  def test_dsl_does_not_swallow_a_name_error_from_a_delegated_helper
+    settings = Settings.new
+    error = assert_raises(NameError) do
+      settings.configure { raise NameError, 'missing inside helper' }
+    end
+
+    assert_includes error.message, 'missing inside helper'
+  end
+
+  def test_legacy_string_filters_match_substrings_without_changing_new_rules
+    source = Struct.new(:project_filename).new('lib/generated_client.rb')
+    settings = Settings.new
+    capture_io do
+      settings.add_filter 'generated_'
+      settings.add_group 'Generated', 'generated_'
+    end
+    settings.skip 'generated_'
+    settings.group 'New', 'generated_'
+
+    actual = [settings.filters.first, settings.groups.fetch('Generated'),
+              settings.filters.last, settings.groups.fetch('New')].map { |filter| filter.matches?(source) }
+
+    assert_equal [true, true, false, false], actual
+  end
+
+  def test_string_filter_handles_invalid_path_bytes
+    source = Struct.new(:project_filename).new("lib/\xff.rb".b)
+    filter = SimpleCov::StringFilter.new('é')
+
+    refute filter.matches?(source)
+  end
+
+  def test_formatter_accepts_a_relative_output_directory
+    require 'simplecov'
+    formatter = SimpleCov::Formatter::Base.new(output_dir: 'coverage/custom')
+
+    assert_equal 'coverage/custom', formatter.send(:displayable_output_path)
+  end
+
+  def test_history_rejects_non_object_envelopes
+    require 'simplecov'
+
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, '.history.json')
+      File.write(path, '{"simplecov_history": 42}')
+
+      SimpleCov::History.stub(:history_path, path) do
+        assert_equal [], SimpleCov::History.read
+      end
+    end
+  end
+
+  def test_history_with_a_non_object_json_root_is_empty
+    require 'simplecov'
+    require 'tmpdir'
+
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, '.history.json'), 'null')
+
+      SimpleCov::History.stub(:history_path, File.join(dir, '.history.json')) do
+        assert_equal [], SimpleCov::History.read
+      end
+    end
+  end
+
+  def test_source_file_outside_root_keeps_its_absolute_path
+    require 'simplecov'
+    root = SimpleCov.root
+    SimpleCov.root '/app'
+
+    assert_equal '/appa.rb', SimpleCov::SourceFile.new('/appa.rb', []).project_filename
+    assert_equal 'a.rb', SimpleCov::SourceFile.new('/app/a.rb', []).project_filename
+  ensure
+    SimpleCov.root root
+  end
+
+  def test_expected_coverage_does_not_partially_update_on_invalid_input
+    settings = Settings.new
+    settings.expected_coverage(line: 80)
+
+    assert_raises(SimpleCov::ConfigurationError) { settings.expected_coverage(branch: 70) }
+    assert_equal [{ line: 80 }, { line: 80 }], [settings.minimum_coverage, settings.maximum_coverage]
+  end
+
+  def test_expected_coverage_limits_are_independent
+    settings = Settings.new
+    settings.expected_coverage(line: 80)
+    settings.minimum_coverage[:line] = 70
+
+    assert_equal 80, settings.maximum_coverage[:line]
+  end
+
+  def test_nil_maximum_missed_is_rejected
+    assert_raises(SimpleCov::ConfigurationError) { Settings.new.maximum_missed(line: nil) }
+  end
+
   def test_a_criterion_and_its_limits_in_one_place
     settings = Settings.new
     settings.coverage(:line, minimum: 90, maximum_drop: 5)
@@ -168,6 +273,88 @@ end
 
 # People edit the baseline file by hand.
 class SimpleCovBaselineFileTest < Minitest::Test
+  def test_ratchet_reports_regressions_even_if_another_floor_tightens
+    baseline = SimpleCov::Baseline.new('a.rb' => {
+                                         line: SimpleCov::Baseline::Floor.new(percent: 90, missed: nil),
+                                         branch: SimpleCov::Baseline::Floor.new(percent: 50, missed: nil)
+                                       })
+    outcome = baseline.ratchet('a.rb' => { line: { percent: 80, missed: 2 }, branch: { percent: 70, missed: 1 } })
+
+    assert_equal ['a.rb'], outcome.regressed
+    assert_equal 70, outcome.baseline.floor_for('a.rb', :branch).percent
+  end
+
+  def test_numeric_zero_test_env_number_is_a_parallel_worker
+    require 'simplecov'
+    previous = ENV.fetch('TEST_ENV_NUMBER', nil)
+    ENV['TEST_ENV_NUMBER'] = '0'
+
+    assert_predicate SimpleCov::ParallelAdapters::GenericAdapter, :active?
+  ensure
+    ENV['TEST_ENV_NUMBER'] = previous
+  end
+
+  def test_non_numeric_test_env_number_is_not_a_parallel_worker
+    require 'simplecov'
+    previous = ENV.fetch('TEST_ENV_NUMBER', nil)
+    ENV['TEST_ENV_NUMBER'] = '_sys'
+
+    refute_predicate SimpleCov::ParallelAdapters::GenericAdapter, :active?
+  ensure
+    ENV['TEST_ENV_NUMBER'] = previous
+  end
+
+  def test_legacy_array_coverage_round_trips
+    require 'simplecov'
+    root = SimpleCov.root
+
+    Dir.mktmpdir do |dir|
+      SimpleCov.root dir
+      file = File.join(dir, 'source.rb')
+      File.write(file, "x = 1\n")
+      result = SimpleCov::Result.from_hash('suite' => { 'coverage' => { file => [1, nil, 0] }, 'timestamp' => 1 }).first
+
+      assert_equal({ 'lines' => [1, nil, 0] }, result.to_hash.fetch('suite').fetch('coverage').fetch(file))
+    end
+  ensure
+    SimpleCov.root root
+  end
+
+  def test_ratchet_keeps_unmeasured_files_that_exist
+    require 'simplecov'
+
+    Dir.mktmpdir do |dir|
+      file = File.join(dir, 'filtered.rb')
+      File.write(file, '')
+      baseline = SimpleCov::Baseline.new(file => { line: SimpleCov::Baseline::Floor.new(percent: 90, missed: nil) })
+      outcome = baseline.ratchet({})
+
+      assert_equal baseline.entries, outcome.baseline.entries
+      assert_empty outcome.pruned
+    end
+  end
+
+  def test_ratchet_prunes_only_missing_files
+    require 'simplecov'
+
+    Dir.mktmpdir do |dir|
+      file = File.join(dir, 'gone.rb')
+      baseline = SimpleCov::Baseline.new(file => { line: SimpleCov::Baseline::Floor.new(percent: 90, missed: nil) })
+      outcome = baseline.ratchet({})
+
+      assert_equal [file], outcome.pruned
+      assert_empty outcome.baseline.entries
+    end
+  end
+
+  def test_ratchet_does_not_add_a_missed_allowance_to_a_percent_only_floor
+    baseline = SimpleCov::Baseline.new('a.rb' => { line: SimpleCov::Baseline::Floor.new(percent: 90, missed: nil) })
+    outcome = baseline.ratchet('a.rb' => { line: { percent: 80, missed: 2 } })
+
+    assert_nil outcome.baseline.floor_for('a.rb', :line).missed
+    assert_equal ['a.rb'], outcome.regressed
+  end
+
   def test_a_floor_is_a_number_or_a_percent_with_what_may_be_missed
     entries = read("a.rb: 40\nb.rb:\n  lines: 41.2\n  branches: { percent: 50, missed: 3 }\n").entries
     floors = entries.transform_values { |criteria| criteria.transform_values { |floor| floor.to_h.values } }

@@ -36,6 +36,7 @@ module FastRspec
           @template = template
           @run = run
           @rows = rows
+          @owned = {}
         end
 
         # An in-memory database dies with its connection, so it is written to disk for the
@@ -60,7 +61,14 @@ module FastRspec
         # A URI's query stays at the end, where it does not change which file is meant.
         def provision(id)
           file, query = @name.split('?', 2)
-          name = [Databases.clone_name(file, id, @run), query].compact.join('?')
+          require 'tmpdir'
+          @clone_directory ||= Dir.mktmpdir('fast_rspec-sqlite-')
+          owner = Process.pid
+          directory = @clone_directory
+          at_exit { FileUtils.rm_rf(directory) if Process.pid == owner }
+          clone = File.join(directory, File.basename(Databases.clone_name(file.delete_prefix('file:'), id, @run)))
+          clone = "file:#{clone}" if file.start_with?('file:')
+          name = [clone, query].compact.join('?')
           copy(path(name))
           empty(name) unless @rows
           name
@@ -73,7 +81,10 @@ module FastRspec
           empty(name) unless @rows
         end
 
-        def release(name) = delete(path(name))
+        def release(name)
+          file = path(name)
+          @owned.delete(file)
+        end
 
         private
 
@@ -82,9 +93,27 @@ module FastRspec
         def copy(target)
           raise Error, "#{target} would be #{@source} itself" if target == @source
 
-          delete(target)
-          FileUtils.cp(@source, target)
-          FileUtils.cp("#{@source}-wal", "#{target}-wal") if File.size?("#{@source}-wal")
+          check_side_files(target)
+
+          File.open(target, File::WRONLY | File::CREAT | File::EXCL, 0o600) do |file|
+            @owned[target] = :main
+            File.open(@source, 'rb') { |source| IO.copy_stream(source, file) }
+          end
+          return unless File.size?("#{@source}-wal")
+
+          File.open("#{target}-wal", File::WRONLY | File::CREAT | File::EXCL, 0o600) do |file|
+            File.open("#{@source}-wal", 'rb') { |source| IO.copy_stream(source, file) }
+          end
+          @owned[target] = :with_wal
+        rescue StandardError
+          @owned.delete(target)
+          raise
+        end
+
+        def check_side_files(target)
+          return unless SIDE_FILES.drop(1).any? { |suffix| File.exist?("#{target}#{suffix}") }
+
+          raise Errno::EEXIST, "side file already exists for #{target}"
         end
 
         def tables(session) = session.rows(TABLES).flatten

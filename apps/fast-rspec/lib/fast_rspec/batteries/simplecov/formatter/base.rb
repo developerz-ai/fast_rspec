@@ -41,7 +41,7 @@ module SimpleCov
 
       # Relative inside the working directory.
       def displayable_output_path
-        relative = Pathname.new(output_path).relative_path_from(Pathname.pwd).to_s
+        relative = Pathname.new(File.expand_path(output_path)).relative_path_from(Pathname.pwd).to_s
         File.join(*[relative.start_with?('..') ? output_path : relative, entry_point_filename].compact)
       end
     end

@@ -374,7 +374,7 @@ module Curl # rubocop:disable Style/OneClassPerFile -- upstream's name for it
       block = webmock_callbacks[:body] || return
       @webmock_response[:pieces].each do |piece|
         taken = block.call(piece)
-        next unless @webmock_response[:streamed] && taken.is_a?(Integer) && taken != piece.bytesize
+        next unless taken.is_a?(Integer) && taken != piece.bytesize
 
         return @webmock_response[:result] = WRITE_FAILED
       end

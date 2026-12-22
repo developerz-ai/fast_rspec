@@ -81,6 +81,16 @@ class WebMockMatchingTest < Minitest::Test
     end
   end
 
+  def test_upload_body_uses_declared_length_when_transfer_encoding_is_identity
+    require 'webmock/util/upload_body'
+    stream = StringIO.new('abcdef')
+
+    headers = { 'Content-Length' => '3', 'Transfer-Encoding' => 'identity' }
+
+    assert_equal 'abc', WebMock::Util::UploadBody.sent(stream, headers)
+    assert_equal 'abcdef', stream.read
+  end
+
   def test_multipart_forms_and_streams_are_recorded_as_sent
     with_webmock do
       stub_request(:post, 'a.com')
@@ -103,6 +113,30 @@ class WebMockMatchingTest < Minitest::Test
 
       assert_raises(ArgumentError) { Net::HTTP.start('a.com') { |http| http.request(request, 'two') } }
     end
+  end
+
+  def test_json_comparison_counts_false_and_null_as_array_element_changes
+    require 'webmock/json_body_hint'
+    comparison = WebMock::JsonComparison.new
+
+    assert_equal [], comparison.paired_indexes([{ 'x' => false }], [{ 'x' => nil }])
+  end
+
+  def test_text_diff_limits_very_large_single_lines
+    require 'webmock/text_body_diff'
+    expected = "#{'a' * 100_000}\n"
+    actual = "#{'b' * 100_000}\n"
+
+    assert_nil WebMock::TextBodyDiff.new(expected, actual, 'text/plain').to_s
+  end
+
+  def test_text_diff_accepts_binary_utf8_and_transcodes_utf16
+    require 'webmock/text_body_diff'
+    binary = WebMock::TextBodyDiff.new("é\n", "ø\n".b, 'text/plain').to_s
+    utf16 = WebMock::TextBodyDiff.new("one\n", "two\n".encode('UTF-16LE'), 'text/plain').to_s
+
+    assert_includes binary, '+ø'
+    assert_includes utf16, '+two'
   end
 
   def test_a_failure_shows_the_fields_that_differ

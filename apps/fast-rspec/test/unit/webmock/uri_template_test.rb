@@ -3,6 +3,14 @@
 require_relative 'support'
 
 class WebMockURITemplateTest < Minitest::Test
+  def test_encoded_query_variations_keep_nondefault_ports
+    uri = WebMock::Util::URI.normalize_uri('http://a.com:8080/search?q=1')
+    variations = WebMock::Util::URI.variations_with_encoded_query(uri)
+
+    refute_includes variations, 'http://a.com/search?q=1'
+    assert_includes variations, 'http://a.com:8080/search?q=1'
+  end
+
   def test_a_query_with_a_name_the_template_lacks_does_not_match
     template = WebMock::Util::URITemplate.new('http://a.test/search{?page}')
 

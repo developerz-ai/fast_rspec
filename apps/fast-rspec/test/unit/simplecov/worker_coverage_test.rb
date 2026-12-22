@@ -67,6 +67,63 @@ class SimpleCovWorkerCoverageTest < Minitest::Test
   end
 
   # Every hit count, the printed summary, and the threshold, which is enforced once.
+  def test_authoritative_run_with_undated_previous_entry_is_not_a_sibling
+    require 'simplecov'
+    SimpleCov.stub(:process_start_time, Time.now) do
+      SimpleCov::RunIdentity.stub(:authoritative?, true) do
+        refute SimpleCov::ResultMerger.send(:of_this_run?, { 'run_id' => 'old' }, 'new')
+      end
+    end
+  end
+
+  def test_merged_results_keep_all_worker_ids
+    require 'simplecov'
+    merger = SimpleCov::ResultMerger
+    first = { 'coverage' => {}, 'worker_id' => '1' }
+    second = { 'coverage' => {}, 'worker_id' => '2' }
+    joined = merger.send(:joined, first, second)
+
+    assert_equal %w[1 2], joined['worker_ids']
+  end
+
+  def test_parallel_pid_file_identity_uses_the_complete_path
+    require 'simplecov'
+    identity = SimpleCov::RunIdentity
+    before = ENV.fetch('PARALLEL_PID_FILE', nil)
+    previous_id = ENV.fetch('SIMPLECOV_RUN_ID', nil)
+    ENV.delete('SIMPLECOV_RUN_ID')
+    ENV['PARALLEL_PID_FILE'] = '/one/shared.pid'
+    first = identity.send(:generate).first
+    ENV['PARALLEL_PID_FILE'] = '/two/shared.pid'
+
+    refute_equal first, identity.send(:generate).first
+  ensure
+    ENV['PARALLEL_PID_FILE'] = before
+    ENV['SIMPLECOV_RUN_ID'] = previous_id
+  end
+
+  def test_recent_result_from_another_authoritative_run_is_not_a_sibling
+    require 'simplecov'
+    entry = { 'timestamp' => Time.now.to_f + 1, 'run_id' => 'other' }
+
+    SimpleCov.stub(:process_start_time, Time.now) do
+      SimpleCov::RunIdentity.stub(:authoritative?, true) do
+        refute SimpleCov::ResultMerger.send(:of_this_run?, entry, 'this-run')
+      end
+    end
+  end
+
+  def test_known_worker_count_is_not_satisfied_by_one_settled_result
+    require 'simplecov'
+    coordinator = Object.new.extend(SimpleCov::ParallelCoordination)
+    coordinator.define_singleton_method(:parallel_wait_timeout) { 0.6 }
+    coordinator.define_singleton_method(:print_errors) { false }
+
+    SimpleCov::ResultMerger.stub(:workers_seen, 1) do
+      refute coordinator.send(:await_results, 2, true)
+    end
+  end
+
   def test_parallel_equals_serial
     in_fresh_project do |run|
       serial = outcome(run.call(SUITE, 'POOL' => 'serial'))

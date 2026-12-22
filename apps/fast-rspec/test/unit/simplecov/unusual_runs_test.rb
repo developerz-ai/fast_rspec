@@ -11,6 +11,38 @@ class SimpleCovUnusualRunsTest < Minitest::Test
   START = "require 'simplecov'; SimpleCov.command_name 'suite'; "
 
   # rspec-conductor's workers do that before they exit.
+  def test_oneshot_rejects_incompatible_early_measurement
+    in_project do |run|
+      result = run.call(<<~RUBY)
+        require 'simplecov'
+        measurement = FastRspec::Batteries::SimpleCov::Measurement
+        measurement.start_early
+        begin
+          measurement.start([:oneshot_line])
+        rescue => e
+          puts e.message
+        end
+      RUBY
+
+      assert_includes result.out, 'oneshot_line cannot be enabled after early coverage'
+    end
+  end
+
+  def test_unknown_coverage_criterion_raises_a_clear_error
+    in_project do |run|
+      result = run.call(<<~RUBY)
+        require 'simplecov'
+        begin
+          FastRspec::Batteries::SimpleCov::Measurement.start([:missing])
+        rescue => e
+          puts "\#{e.class}: \#{e.message}"
+        end
+      RUBY
+
+      assert_includes result.out, 'Unknown coverage criterion'
+    end
+  end
+
   def test_a_suite_that_closed_its_output_still_reports_and_is_judged
     in_project do |run|
       result = run.call("#{START} SimpleCov.start { minimum_coverage 90 }; require 'calculator'; " \
@@ -57,6 +89,18 @@ class SimpleCovUnusualRunsTest < Minitest::Test
 
   # One process loads a file, another only lists it. If they name its branches differently, the
   # merged report has each of them twice.
+  def test_static_extraction_does_not_execute_inline_begin_blocks
+    in_project do |run|
+      result = run.call(<<~RUBY)
+        require 'simplecov/no_defaults'
+        SimpleCov::StaticCoverageExtractor.call('1; BEGIN { File.write("executed", "yes") }')
+        puts File.exist?('executed')
+      RUBY
+
+      assert_equal "false\n", result.out
+    end
+  end
+
   def test_a_file_nothing_loads_has_the_branches_ruby_gives_a_loaded_one
     skip 'Coverage has no branches here' unless RUBY_ENGINE == 'ruby'
 

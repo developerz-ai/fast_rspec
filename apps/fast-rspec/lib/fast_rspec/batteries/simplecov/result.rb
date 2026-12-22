@@ -86,7 +86,9 @@ module SimpleCov
 
     # This command's entry in .resultset.json.
     def to_hash
-      coverage = original_result.slice(*filenames).transform_values { |modes| modes.transform_keys(&:to_s) }
+      coverage = original_result.slice(*filenames).transform_values do |modes|
+        modes.is_a?(Array) ? { 'lines' => modes } : modes.transform_keys(&:to_s)
+      end
       data = { 'coverage' => coverage, 'timestamp' => created_at.to_f, 'run_id' => run_id, 'worker_id' => worker_id,
                'tracked_files' => (tracked_files unless tracked_files.empty?) }
       { command_name => data.compact }
@@ -95,9 +97,10 @@ module SimpleCov
     private
 
     def source_files_for(coverage, not_loaded)
+      unloaded = not_loaded.to_h { |path| [path, true] }
       coverage.sort.map do |path, modes|
         modes = modes.transform_keys(&:to_s) if modes.is_a?(Hash)
-        SourceFile.new(path, modes, loaded: !not_loaded.include?(path))
+        SourceFile.new(path, modes, loaded: !unloaded.key?(path))
       end
     end
 

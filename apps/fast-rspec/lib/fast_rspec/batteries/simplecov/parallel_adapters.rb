@@ -85,9 +85,9 @@ module SimpleCov
     # Any runner that numbers its workers the same way.
     class GenericAdapter < Base
       class << self
-        def active? = !forced_off? && ENV.key?('TEST_ENV_NUMBER')
+        def active? = !forced_off? && !!ENV.fetch('TEST_ENV_NUMBER', nil)&.match?(/\A\d*\z/)
 
-        def first_worker? = ['', '1'].include?(ENV.fetch('TEST_ENV_NUMBER', nil))
+        def first_worker? = ['', '0', '1'].include?(ENV.fetch('TEST_ENV_NUMBER', nil))
 
         def expected_worker_count = group_count
       end

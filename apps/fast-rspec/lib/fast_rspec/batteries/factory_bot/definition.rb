@@ -14,6 +14,7 @@ module FactoryBot
       @declarations = DeclarationList.new(name)
       @callbacks = []
       @defined_traits = Set.new
+      @automatic_enum_traits = Set.new
       @registered_enums = []
       @base_traits = base_traits
       @implicit_traits = []
@@ -42,6 +43,7 @@ module FactoryBot
     def append_traits(names) = @additional_traits += names
     def register_enum(enum) = @registered_enums << enum
     def defined_traits_names = @defined_traits.map(&:name)
+    def inherited_traits(automatic: true) = automatic ? defined_traits : defined_traits - @automatic_enum_traits
 
     def define_trait(trait)
       @resolved_traits = {} if @defined_traits.add?(trait)
@@ -147,7 +149,12 @@ module FactoryBot
       automatic = @automatically_define_enum_traits
       automatic = FactoryBot.automatically_define_enum_traits if automatic.nil?
       if automatic && klass.respond_to?(:defined_enums)
-        klass.defined_enums.each_key { |name| register_enum(Enum.new(name)) }
+        klass.defined_enums.each_key do |name|
+          Enum.new(name).build_traits(klass).each do |trait|
+            @automatic_enum_traits << trait
+            define_trait(trait)
+          end
+        end
       end
       registered_enums.each { |enum| enum.build_traits(klass).each { |trait| define_trait(trait) } }
       @enums_expanded = true

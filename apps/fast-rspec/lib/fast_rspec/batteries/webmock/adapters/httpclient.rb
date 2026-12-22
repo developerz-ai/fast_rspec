@@ -26,12 +26,17 @@ module WebMock
 
         # HTTPClient goes through them with one of these, depending on its version.
         def each
+          return enum_for(:each) unless block_given?
           return super unless Thread.current[:webmock_request_filtered]
 
           super { |filter| yield ResponseFilter.new(filter) }
         end
 
-        def collect(&) = [].tap { |results| each { |filter| results << yield(filter) } }
+        def collect(&block)
+          return enum_for(:collect) unless block
+
+          each.map(&block)
+        end
 
         def reject
           filters = super
@@ -50,6 +55,8 @@ module WebMock
         end
 
         def push(response)
+          return @connection.push(response) if response.is_a?(Exception)
+
           @response = response
           pipe = response.content
           pass_on(pipe) if pipe.respond_to?(:read)
@@ -108,6 +115,8 @@ module WebMock
 
           recording = RecordingConnection.new(connection)
           filtered { super(sent || request, proxy, recording) }
+          return unless recording.response
+
           HTTPClientAdapter.performed(signature) do
             HTTPClientAdapter.build_webmock_response(recording.response, recording.received)
           end
@@ -130,10 +139,11 @@ module WebMock
         def webmock_lock = HTTPClientAdapter.lock
 
         def filtered
+          previous = Thread.current[:webmock_request_filtered]
           Thread.current[:webmock_request_filtered] = true
           yield
         ensure
-          Thread.current[:webmock_request_filtered] = nil
+          Thread.current[:webmock_request_filtered] = previous
         end
 
         # The same request with its Date header and what filters add aside.
@@ -141,7 +151,8 @@ module WebMock
           wanted = signature_of(request)
           webmock_lock.synchronize do
             index = @webmock_pending&.index do |signature, _|
-              signature.method == wanted.method && signature.uri == wanted.uri && signature.body == wanted.body
+              signature.method == wanted.method && signature.uri == wanted.uri && signature.body == wanted.body &&
+                signature.headers == wanted.headers
             end
             @webmock_pending.delete_at(index) if index
           end

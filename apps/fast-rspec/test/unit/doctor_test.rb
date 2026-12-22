@@ -90,6 +90,12 @@ class DoctorTest < Minitest::Test
     end
   end
 
+  def test_one_named_plugin_load_does_not_hide_another_plugin
+    report = with_plugin('minitest-ci', 'module Minitest; end', "require 'minitest/autorun'\nMinitest.load :other\n")
+
+    assert_includes report, 'nothing here does it for minitest-ci: add `Minitest.load_plugins`'
+  end
+
   def test_plugins_that_need_no_loading_are_left_out
     helper = "require 'minitest/ci'\n"
 
@@ -197,6 +203,16 @@ class DoctorTest < Minitest::Test
     stubs = %w[rspec minitest].to_h { |name| ["bin/#{name}", "load Gem.bin_path(\"fast_rspec\", \"#{name}\")"] }
 
     assert_equal 0, examine(stubs).first
+  end
+
+  def test_unrelated_spec_file_does_not_prove_a_helper_loads_fast_rspec
+    Tempfile.create do |command|
+      command.write("Gem.activate_and_load_bin_path('rspec-core', 'rspec', version)")
+      command.close
+      files = { 'spec/a_spec.rb' => '', 'spec/unused.rb' => "require 'fast_rspec'" }
+
+      assert_includes examine(files, rspec_command: command.path).last, '`bundle exec rspec` starts the upstream gem'
+    end
   end
 
   def test_an_installed_rspec_command_of_upstream_is_reported

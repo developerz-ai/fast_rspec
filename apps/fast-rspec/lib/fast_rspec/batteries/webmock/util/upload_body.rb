@@ -40,7 +40,8 @@ module WebMock
 
         bytes = peek(body, raw: true)
         named = headers.to_h { |name, value| [name.to_s.downcase, value] }
-        length = named['content-length'] unless named.key?('transfer-encoding')
+        transfer = Array(named['transfer-encoding']).join(',').split(',').map { |value| value.strip.downcase }
+        length = named['content-length'] unless transfer.include?('chunked')
         length ? bytes.byteslice(0, length.to_i) : bytes
       end
 

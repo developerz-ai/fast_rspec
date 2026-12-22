@@ -15,8 +15,15 @@ module FastRspec
 
         class << self
           def start(criteria, eval: false)
+            unknown = criteria - MODES.keys
+            raise ArgumentError, "Unknown coverage criterion: #{unknown.join(', ')}" unless unknown.empty?
+
             WorkerCoverage.install
             if Coverage.running?
+              if @early && criteria.include?(:oneshot_line)
+                raise ArgumentError, 'oneshot_line cannot be enabled after early coverage; disable FAST_RSPEC_COVERAGE'
+              end
+
               warn EVAL_TOO_LATE if eval && @early
               return
             end

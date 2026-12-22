@@ -47,7 +47,7 @@ It reads your Gemfile, helpers and CI files, changes nothing, and names each lin
 | the tests were written for Minitest 5 | keep `gem 'minitest', '~> 5.0', require: false`. fast_rspec behaves like the Minitest version in your bundle, and like Minitest 6 if there is none |
 | you come from simplecov 0.22 and set `minimum_coverage` | check it against the first report: files that no test loads are counted as in simplecov 1 |
 | your own code requires a gem that only the old stack brought along (`diff/lcs`, `addressable`) | add it to the Gemfile |
-| CI calls `parallel_rspec` or sets `PARALLEL_WORKERS=1` | call `rspec` or `rails test`; both use every core |
+| CI calls `parallel_rspec` or sets `PARALLEL_WORKERS=1` | call `rspec` or `rails test` and remove the one-worker override; Rails also needs the suite to call `parallelize` |
 
 ## Run
 
@@ -60,7 +60,7 @@ bundle exec rake test      # plain Ruby + Minitest
 bundle exec fast_rspec     # RSpec, Minitest or both, whichever the project has
 ```
 
-Apart from that one first line, no spec, test, helper or support file has to change. What you configured yourself wins over every default below, and no default changes what a passing test does: nothing cleans your database, blocks requests or swaps a job queue unless the project asks for it.
+Some suites need additional isolation configuration: files or groups that share resources may need `exclusive: true`, as noted in [compatibility results](docs/compat.md). What you configured yourself wins over defaults, and nothing cleans your database, blocks requests or swaps a job queue unless the project asks for it.
 
 ## What's included
 
@@ -73,7 +73,7 @@ Apart from that one first line, no spec, test, helper or support file has to cha
 | 🏭 Factories ✅ | factory_bot, factory_bot_rails 6 | definitions found when first needed, `create`/`build` included |
 | 🎲 Fake data ✅ | faker 3 | same values for the same seed |
 | 📼 HTTP ✅ | vcr 6, webmock 3 to 6 | a loaded but unconfigured VCR finds its cassettes and hooks into WebMock |
-| 🧹 Database ✅ | database_cleaner 2 | a database per worker (PostgreSQL, MySQL, SQLite) and a Redis database |
+| 🧹 Database ✅ | database_cleaner 2 | a database per worker (PostgreSQL, MySQL, SQLite); Redis isolation currently fails closed |
 | 📊 Coverage ✅ | simplecov 0.22 and 1 | results of all workers merged; `FAST_RSPEC_COVERAGE=1` measures without a line of code |
 | 🔍 Matchers 🔌 | shoulda-matchers, -context | integrated with the framework in use |
 | 🌐 Browser 🔌 | capybara, cuprite | headless Chrome, a server port per worker |

@@ -48,6 +48,18 @@ class CLITest < Minitest::Test
     end
   end
 
+  def test_partition_after_option_terminator_is_not_consumed
+    in_project('test/a_test.rb') do
+      assert_equal [nil, ['--', '--partition=2/5']], partition('--', '--partition=2/5')
+    end
+  end
+
+  def test_partition_must_not_consume_a_framework_option_value
+    in_project('test/a_test.rb') do
+      assert_equal [nil, ['--name', '--partition=2/5']], partition('--name', '--partition=2/5')
+    end
+  end
+
   def test_what_is_no_partition_is_a_usage_error
     in_project('test/a_test.rb') do
       [%w[--partition 6/5], %w[--partition=0/5], %w[--partition]].each do |args|

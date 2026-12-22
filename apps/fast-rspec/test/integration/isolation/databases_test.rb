@@ -324,7 +324,9 @@ class DatabasesIsolationTest < Minitest::Test
     results.each do |id, names|
       expected = "main_test.sqlite3#{separator_for}#{id}"
 
-      assert_equal({ 'primary' => expected, 'replica' => expected, 'legacy' => 'legacy.sqlite3' }, names)
+      assert_equal(expected, File.basename(names.fetch('primary')))
+      assert_equal(names.fetch('primary'), names.fetch('replica'))
+      assert_equal('legacy.sqlite3', names.fetch('legacy'))
     end
   end
 
@@ -483,7 +485,7 @@ class DatabasesIsolationTest < Minitest::Test
       end
     end
 
-    results.each { |id, name| assert_equal("app_test.sqlite3#{separator_for}#{id}", name) }
+    results.each { |id, name| assert_equal("app_test.sqlite3#{separator_for}#{id}", File.basename(name)) }
   end
 
   def test_sequel

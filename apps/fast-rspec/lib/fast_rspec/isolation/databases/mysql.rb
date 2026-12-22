@@ -71,7 +71,6 @@ module FastRspec
               SELECT default_character_set_name, default_collation_name
               FROM information_schema.schemata WHERE schema_name = #{session.quote(@template)}
             SQL
-            session.execute("DROP DATABASE IF EXISTS #{target}")
             session.execute("CREATE DATABASE #{target} CHARACTER SET #{charset} COLLATE #{collation}")
           end
           within(name) { |session| replay(session, name) }

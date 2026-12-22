@@ -54,6 +54,8 @@ class RailsIsolationTest < Minitest::Test
       service.upload('own', StringIO.new(self.class.name))
       sleep 0.3
       assert_equal ['seed', self.class.name], [service.download('early'), service.download('own')]
+      service.delete('early')
+      assert_equal 'seed', service.download('early')
       FileUtils.rm_rf(service.root)
       sleep 0.3
       assert_equal 'seed', service.download('early')

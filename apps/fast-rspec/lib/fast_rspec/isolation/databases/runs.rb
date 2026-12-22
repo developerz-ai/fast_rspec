@@ -11,16 +11,18 @@ module FastRspec
       # two checkouts: with one set of clones, one run would empty or drop those the other is using.
       module Runs
         @locks = {}
+        @mutex = Mutex.new
 
         class << self
           # 1 for a run that has the clones of this database to itself, 2 for one that started
           # beside it, and so on. Kept for as long as the process lives, however it ends.
           def number(key)
-            number, = @locks[key] ||= take(File.join(directory, Digest::SHA256.hexdigest(key.inspect)[0, 16]))
+            number, = @mutex.synchronize do
+              @locks[key] ||= take(File.join(directory, Digest::SHA256.hexdigest(key.inspect)[0, 16]))
+            end
             number
           rescue SystemCallError => e
-            Isolation.debug("cannot tell whether another run uses the same databases: #{e.message}")
-            1
+            raise Error, "cannot acquire database isolation lock: #{e.message}"
           end
 
           private
@@ -32,6 +34,9 @@ module FastRspec
               return [number, file] if file.flock(File::LOCK_EX | File::LOCK_NB)
 
               file.close
+            rescue StandardError
+              file&.close
+              raise
             end
           end
 

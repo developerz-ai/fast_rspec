@@ -118,7 +118,6 @@ module WebMock
 
     def leaves(value)
       case value
-      when nil, false then 0
       when Hash then value.each_value.sum { |nested| leaves(nested) }
       when Array then value.sum { |nested| leaves(nested) }
       else 1

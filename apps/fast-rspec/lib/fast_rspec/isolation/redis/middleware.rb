@@ -77,6 +77,12 @@ module FastRspec
           share = fast_rspec_share(config) or return super
           sent = fast_rspec_translate(command, [command], share)
           @fast_rspec_session.receive(sent.first, super)
+        rescue StandardError => e
+          if sent
+            @fast_rspec_session.receive(sent.first, e)
+            @fast_rspec_session.invalidate!
+          end
+          raise
         end
 
         def call_pipelined(commands, config)
@@ -89,6 +95,9 @@ module FastRspec
 
           sent = fast_rspec_translate(commands, commands, share)
           sent.zip(super).map { |command, reply| @fast_rspec_session.receive(command, reply) }
+        rescue StandardError
+          @fast_rspec_session&.invalidate!
+          raise
         end
 
         private

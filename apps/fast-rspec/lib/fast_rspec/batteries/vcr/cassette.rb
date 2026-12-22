@@ -92,7 +92,7 @@ module VCR
     end
 
     # Whatever a suite wants to keep with the recording.
-    def metadata = @metadata ||= recording? ? {} : deserialized_hash['metadata'] || {}
+    def metadata = @metadata ||= raw_cassette_bytes.to_s.empty? ? {} : deserialized_hash['metadata'] || {}
 
     def originally_recorded_at
       @originally_recorded_at ||= previously_recorded_interactions.map(&:recorded_at).min

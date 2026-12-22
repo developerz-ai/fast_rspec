@@ -25,16 +25,7 @@ module FastRspec
 
         # The number of a database, empty; nil when there is none to be had.
         def take
-          while (number = free.first)
-            next unless uncontested?(number)
-
-            @held << number
-            @link.ask_in(@last, ['SADD', LIST, number.to_s])
-            empty(number)
-            return number
-          end
-          @link.ask('CLIENT', 'SETNAME', name) if @contested # which the lost number is still part of
-          nil
+          raise Error, 'Redis databases cannot be exclusively claimed on a shared server'
         end
 
         def release
@@ -52,7 +43,8 @@ module FastRspec
           return [] unless clients && keyspace
 
           filled = keyspace.scan(/^db(\d+):/).map { |(number)| number.to_i }
-          @candidates - @held - claimed(clients) - (filled - listed)
+          selected = clients.scan(/\bdb=(\d+)/).flatten.map(&:to_i)
+          @candidates - @held - claimed(clients) - filled - selected
         end
 
         def claimed(clients)

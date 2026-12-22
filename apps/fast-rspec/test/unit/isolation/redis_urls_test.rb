@@ -24,6 +24,41 @@ class RedisUrlsTest < Minitest::Test
     assert_equal [[nil, 'a.test', 6379]], servers.shared
   end
 
+  def test_shared_server_never_claims_a_database_that_a_later_client_can_use
+    link = Object.new
+    def link.ask_all(*) = ["id=1 db=0 name=\n", '']
+    def link.ask(*) = 'OK'
+    def link.ask_in(*) = ['OK']
+    FastRspec::Runner.stub(:worker_id, 0) do
+      claims = FastRspec::Isolation::Redis::Claims.new(link, 16, [])
+
+      assert_raises(FastRspec::Isolation::Error) { claims.take }
+    end
+  end
+
+  def test_rejected_server_closes_the_connection
+    link = Object.new
+    def link.ask(*) = 'redis_mode:standalone'
+    def link.close = @closed = true
+    def link.closed? = @closed
+    servers = FastRspec::Isolation::Redis::Servers.new(Struct.new(:databases).new([0]))
+
+    assert_raises(FastRspec::Isolation::Error) { servers.share('address') { link } }
+    assert_predicate(link, :closed?)
+  end
+
+  def test_shared_server_is_rejected_before_any_slot_is_assigned
+    later_client_data = { 'important' => 'keep' }
+    link = Object.new
+    link.define_singleton_method(:ask) { |*| later_client_data.clear }
+
+    assert_raises(FastRspec::Isolation::Error) do
+      FastRspec::Isolation::Redis::Share.new(link, [0])
+    end
+
+    assert_equal({ 'important' => 'keep' }, later_client_data)
+  end
+
   private
 
   def with_env(values)

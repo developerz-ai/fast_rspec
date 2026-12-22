@@ -206,7 +206,9 @@ module FastRspec
         'the first line of spec/spec_helper.rb, or use `bundle exec fast_rspec`'
     end
 
-    def helper_loads_ours? = files('spec/*.rb').any? { |file| read(file).match?(LOADS_OURS) }
+    def helper_loads_ours?
+      files(%w[spec/spec_helper.rb spec/rails_helper.rb]).any? { |file| read(file).match?(LOADS_OURS) }
+    end
 
     def minitest_six
       MinitestSix.new(@bundle, files('{test,spec}/**/*.rb').to_h { |file| [file, read(file)] }).findings

@@ -137,6 +137,17 @@ module FactoryBotTests
       def self.statuses = { 'queued' => 0, 'done' => 1 }
     end
 
+    def test_a_child_can_disable_automatic_traits_from_its_parent
+      define do
+        factory :task, class: Task do
+          factory :child_task, automatically_define_enum_traits: false
+        end
+      end
+      FactoryBot.build(:task, :queued)
+
+      assert_raises(KeyError) { FactoryBot.build(:child_task, :queued) }
+    end
+
     def test_a_factory_decides_for_its_children_whether_enums_make_traits
       define do
         factory :task, class: Task, automatically_define_enum_traits: false do

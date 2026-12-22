@@ -73,6 +73,7 @@ module WebMock
 
     # What a streaming client is given one by one.
     def pieces
+      return body if body.is_a?(Array)
       return [body] unless @body_chunks && body == @body_chunks.join # which a callback may have changed
 
       @body_chunks

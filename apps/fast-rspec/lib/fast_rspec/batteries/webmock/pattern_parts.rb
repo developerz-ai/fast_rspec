@@ -21,7 +21,8 @@ module WebMock
 
     def same_endpoint?(parts, signature)
       parts.all? do |part|
-        part.method_pattern.matches?(signature.method) && part.uri_pattern.matches?(signature.uri)
+        !part.uri_pattern.is_a?(URICallablePattern) &&
+          part.method_pattern.matches?(signature.method) && part.uri_pattern.matches?(signature.uri)
       end
     end
 

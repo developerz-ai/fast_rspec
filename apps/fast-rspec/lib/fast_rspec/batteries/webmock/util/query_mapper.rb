@@ -94,6 +94,8 @@ module WebMock
         # runs into a plain value is ignored: `a=1` has no `a[b]`.
         def add_subscript(result, key, value)
           names = subscripts(key)
+          return result[key] = value if names.empty?
+
           node = result
           names[0..-2].each_with_index do |(name, list), depth|
             node = descend(node, name, list, names.drop(depth))
