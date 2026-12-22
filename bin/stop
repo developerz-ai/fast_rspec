@@ -2,6 +2,8 @@
 # one-command stop, run by developerz.ai when a session ends — owned by this repository's maintainers. One command; adjust as the repo grows.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# Nothing detected to stop (no compose file at the repo root). Replace with the command
-# that stops what bin/dev starts: idempotent, exit 0 when nothing runs, never remove data.
-true
+# What a killed bin/integration left: its throwaway servers. They hold nothing but test data.
+command -v docker >/dev/null || exit 0
+docker ps -aq --filter label=fast_rspec.integration | while read -r container; do
+  docker rm -f "$container" >/dev/null
+done

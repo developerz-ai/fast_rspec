@@ -3,11 +3,13 @@
 # active Ruby; CI adds the other Rubies.
 #   bin/check        lint + unit; plus package smoke when code changed
 #   bin/check fast   lint + unit (inner loop)
-#   bin/check full   whatever changed; adds every oracle, the demo apps and the command lines compared
-#                    with upstream's. Not the integration suites: docs/idea/10-testing-ci.md
+#   bin/check full   whatever changed; adds every oracle, the demo apps, the command lines compared
+#                    with upstream's and the integration suites (those on databases need Docker)
 set -euo pipefail
 bin="$(cd "$(dirname "$0")" && pwd)"
 . "$bin/support/env.sh"
+. "$bin/support/stages.sh"
+trap 'rm -rf "$logs"' EXIT
 
 command -v bundle >/dev/null || { echo "bin/check: bundler missing — environment, not a verdict" >&2; exit 75; }
 
@@ -20,39 +22,8 @@ case "$mode" in
 esac
 touches() { [[ $'\n'"$areas"$'\n' == *$'\n'"$1=true"$'\n'* ]]; }
 
-logs="$(mktemp -d)"
-trap 'rm -rf "$logs"' EXIT
-names=() pids=() commands=() failed=()
-
-# Starts a stage in the background; its output is shown only when it fails.
-stage() {
-  local name="$1"; shift
-  names+=("$name") commands+=("$*")
-  (
-    start=$SECONDS status=0
-    "$@" >"$logs/$name" 2>&1 || status=$?
-    echo $((SECONDS - start)) >"$logs/$name.seconds"
-    exit "$status"
-  ) &
-  pids+=("$!")
-}
-
-settle() {
-  local i name
-  for i in "${!pids[@]}"; do
-    name="${names[$i]}"
-    if wait "${pids[$i]}"; then
-      echo "✓ $name ($(<"$logs/$name.seconds")s)"
-    else
-      failed+=("$name")
-      echo "✗ $name ($(<"$logs/$name.seconds")s)"; sed 's/^/    /' "$logs/$name"
-      echo "  again, in apps/fast-rspec: ${commands[$i]}"
-    fi
-  done
-  names=() pids=() commands=()
-}
-
 stage lint bundle exec rubocop --parallel
+stage scripts "$bin/check-scripts"
 stage public-tree "$bin/check-public-tree"
 if [ "$mode" = fast ] || touches code; then stage unit bundle exec rake test; fi
 if touches code; then stage smoke bundle exec rake smoke; fi
@@ -65,7 +36,7 @@ if [ "$mode" = full ]; then
   stage command-line-minitest-5 env MINITEST_VERSION=5.27.0 \
     test/integration/command_line/run test/integration/command_line/minitest_test.rb
   settle
+  stage integration "$bin/integration"; settle
 fi
 
-if [ ${#failed[@]} -gt 0 ]; then echo; echo "✗ failed: ${failed[*]}"; exit 1; fi
-echo; echo "✓ all green in ${SECONDS}s"
+verdict

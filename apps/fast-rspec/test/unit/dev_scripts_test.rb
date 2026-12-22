@@ -199,9 +199,23 @@ class DevAndStopScriptTest < DevScriptFixtureTest
     end
   end
 
-  def test_stop_is_an_idempotent_no_op
+  def test_stop_without_docker_has_nothing_to_do
     with_fixture do
       2.times { assert_equal [0, []], run_script('stop') }
+    end
+  end
+
+  def test_stop_removes_the_servers_of_a_killed_integration_run_and_no_others
+    with_fixture do
+      docker = File.join(@environment.fetch('PATH'), 'docker')
+      File.write(docker, <<~BASH, perm: 0o755)
+        #!/usr/bin/env bash
+        echo "docker $*" >> "$SCRIPT_LOG"
+        [ "$*" != 'ps -aq --filter label=fast_rspec.integration' ] || printf 'a1\nb2\n'
+      BASH
+
+      assert_equal [0, ['docker ps -aq --filter label=fast_rspec.integration', 'docker rm -f a1', 'docker rm -f b2']],
+                   run_script('stop')
     end
   end
 end

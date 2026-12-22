@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Every shell script here through shellcheck: warnings and worse. Skipped where it is missing; CI has it.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if ! command -v shellcheck >/dev/null; then
+  echo "bin/check-scripts: shellcheck is not installed" >&2
+  [ -z "${CI:-}" ] || exit 75
+  exit 0
+fi
+git -c submodule.recurse=false grep -lzE --untracked '^#!.*sh$|^# shellcheck shell=' -- ':!*.rb' ':!*.md' |
+  xargs -0 shellcheck --external-sources --source-path=SCRIPTDIR --severity=warning

@@ -47,6 +47,11 @@ class ChangedTest < Minitest::Test
                  changed("#{LIB}/fast_rspec/batteries/database_cleaner/redis.rb")
   end
 
+  def test_what_starts_the_integration_suites_runs_them
+    assert_equal areas(integration: true), changed('bin/integration')
+    assert_equal areas(integration: true, command_line: true), changed('apps/fast-rspec/test/integration/setup.sh')
+  end
+
   def test_what_the_commands_do_is_compared_with_upstream
     assert_equal areas(demo: true, command_line: true), changed('apps/fast-rspec/exe/minitest')
     assert_equal areas(command_line: true), changed('apps/fast-rspec/test/integration/command_line/helper.rb')

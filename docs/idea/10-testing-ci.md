@@ -59,14 +59,14 @@ Databases and Redis are never mocked.
 - `bin/setup` on a fresh clone: Ruby, the bundle inside `tmp/bundle`, the pre-commit lint hook unless the clone has hooks
   of its own.
 - `bin/check` runs its stages side by side and shows the output of those that fail, with the command to repeat each.
-  `bin/check fast` is lint and unit tests, `bin/check full` adds the oracles, the demo apps and the command-line
-  comparison.
-- `bin/check` never runs the integration suites, `actionlint` or another Ruby. CI does. After a change of the isolation or
-  the Rails integration, in `apps/fast-rspec`:
-  - `test/integration/rails/run`, and with `RAILS_VERSION='~> 7.2.0'`, needs no server;
-  - `test/integration/isolation/run` takes the servers from `FAST_RSPEC_TEST_POSTGRES_URL`, `FAST_RSPEC_TEST_MYSQL_URL`,
-    `FAST_RSPEC_TEST_REDIS_URL` and `FAST_RSPEC_TEST_MEMCACHED_SERVER`, and skips the tests of those that are not set. The
-    `integration` job in `ci.yml` shows how to start them.
+  `bin/check fast` is lint and unit tests, `bin/check full` adds the oracles, the demo apps, the command-line
+  comparison and the integration suites. Another Ruby and `actionlint` are left to CI.
+- `bin/integration` runs the integration suites as CI does, or one of them: `databases`, `rails-8.1`, `rails-7.2`. The
+  first starts PostgreSQL, MySQL, Redis and memcached in Docker, on free ports, and removes them at the end; `bin/stop`
+  removes what a killed run left. One file: `bin/integration databases -- test/integration/isolation/clones_test.rb`.
+  With servers of your own: `test/integration/isolation/run`, which takes them from `FAST_RSPEC_TEST_POSTGRES_URL`,
+  `FAST_RSPEC_TEST_MYSQL_URL`, `FAST_RSPEC_TEST_REDIS_URL` and `FAST_RSPEC_TEST_MEMCACHED_SERVER`, and skips the tests of
+  those that are not set.
 - A part that failed in CI: `bin/test --partition 2/4`, with the numbers of its job.
 - JRuby and TruffleRuby: `RBENV_VERSION=jruby-10.1.3.1 bin/setup`, then `bin/test` with the same variable.
 

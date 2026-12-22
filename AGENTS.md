@@ -36,15 +36,15 @@ Keep this table aligned with `bin/check` and `apps/fast-rspec/Rakefile`. Unsuppo
 | Task | Command and actual behavior |
 |---|---|
 | Install (fresh clone) | `bin/setup`: build-essential if missing, Ruby through mise unless rbenv has it, the bundle in `tmp/bundle`. Then `git config core.hooksPath .githooks` for the rubocop pre-commit hook |
-| Default pre-PR gate | `bin/check`: what your change can break, stages side by side: lint, public-tree guard; when code changed also unit and package smoke. A failed stage prints its output |
+| Default pre-PR gate | `bin/check`: what your change can break, stages side by side: lint, shellcheck where installed, public-tree guard; when code changed also unit and package smoke. A failed stage prints its output |
 | What CI runs | lint always; the unit suite on 3.2, 4.0, JRuby and TruffleRuby plus package smoke when code changed; the oracles, demo apps and integration suites whose code changed. `bin/changed` is the one path map, read by CI and `bin/check`. Monthly canary: 3.3, 3.4 and Ruby head |
 | Fast gate (inner loop) | `bin/check fast`: lint + unit tests |
-| Full gate | `bin/check full`: every stage whatever changed, plus oracles (the pinned upstream suites, where skips-with-reason don't gate), the demo apps (strict) and the command lines compared with upstream's. Not the integration suites, which need servers |
+| Full gate | `bin/check full`: every stage whatever changed, plus oracles (the pinned upstream suites, where skips-with-reason don't gate), the demo apps (strict), the command lines compared with upstream's, and the integration suites (Docker) |
 | Own suite | `bin/rake test`: our own Minitest on every core. Its `test:canary` first checks from outside that failures are still reported |
 | Single files | `bin/test test/unit/cli_test.rb`, `file.rb:12`, `-n NAME`, `--seed N` |
 | Lint | `bundle exec rubocop` (in `apps/fast-rspec/`) |
 | Demo stacks | `demo/rails/bin/stacks`, `demo/ruby/bin/stacks`; `bin/rake test:apps` runs both; `STRICT=1`, as in CI, also fails on fast_rspec failures |
-| Integration | `test/integration/rails/run` (`RAILS_VERSION='~> 7.2.0'`), `test/integration/isolation/run` against the servers named in `FAST_RSPEC_TEST_{POSTGRES,MYSQL,REDIS}_URL` and `FAST_RSPEC_TEST_MEMCACHED_SERVER`; `test/integration/command_line/run` needs none |
+| Integration | `bin/integration`, as in CI: `databases` (worker isolation on PostgreSQL, MySQL, Redis and memcached in throwaway containers), `rails-8.1`, `rails-7.2`; one file with `-- FILE`. Underneath: `test/integration/{isolation,rails,command_line}/run`; on servers of your own, `isolation/run` with `FAST_RSPEC_TEST_{POSTGRES,MYSQL,REDIS}_URL` and `FAST_RSPEC_TEST_MEMCACHED_SERVER` |
 | Build + install smoke | `bin/rake smoke`: builds, installs into a temporary GEM_HOME, runs an RSpec and a Minitest suite with nothing else in the Gemfile |
 | Oracles | `bin/rake test:oracles` (`ORACLE=<name>` for one): the pinned upstream suite per `test/oracles/<gem>/.sha` with `lib/compat` shadowed. Falling below the pass count in `.floor` fails; raise the floor when it rises. `ORACLE_PART=1/2` runs a share of `simplecov-1`, whose `.floor` has a line for each part. A suite that loads upstream's own library is `blocked` |
 | Benchmarks | `bin/rake bench`: generated suites on upstream and on this checkout, as a markdown table for `docs/benchmarks.md`. Idle machine only |

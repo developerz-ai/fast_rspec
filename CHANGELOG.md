@@ -7,9 +7,9 @@
 - Our own RSpec (core, expectations, mocks, rails) and Minitest (5 and 6), with upstream's commands, require paths, generators and output, on every core.
 - Batteries: webmock 6, vcr 6.4, faker 3.8, factory_bot 6.7 (+ rails), database_cleaner 2.1 and simplecov 1.3, loaded when first mentioned and configured only where the project has not. Suites written for webmock 3 and simplecov 0.22 run too; where the majors disagree, ours behaves like the newer one, so check `minimum_coverage` once.
 - Rails: `parallelize` on our workers; shoulda, Capybara and Devise set up.
-- Every worker has its own world: a database (PostgreSQL, MySQL, SQLite), Redis keys, Action Cable channels, caches (files, Redis, memcached), uploads, ports and a temporary directory. `DATABASE_URL` leads subprocesses to the worker's database. Two runs of one project at the same time do not meet, and Redis data that is not a test's own is never touched.
+- Every worker has its own world: a database (PostgreSQL, MySQL, SQLite), Redis keys, Action Cable channels, caches (files, Redis, memcached), uploads, ports and a temporary directory. `DATABASE_URL` leads subprocesses to the worker's database. Two runs of one project at the same time do not meet. Only databases that fast_rspec has made and marked itself are ever dropped or emptied, and only Redis keys with its own prefix are deleted.
 - Parallel runner: forked workers on CRuby, threads on JRuby and TruffleRuby.
-  - Workers keep the order of a serial run. Long classes and groups are split by the time they took before, and what failed last time runs first.
+  - Workers keep the order of a serial run. Long classes and groups are split by the time they took before, under Rails' `parallelize` too, and what failed last time runs first.
   - Only as many workers as the suite is worth, within a container's CPU and memory limits. `parallelize(workers:)` is a maximum, and `FAST_RSPEC_WORKERS` goes before it.
   - What fails in a parallel run runs once more, alone, and has failed if it fails again. The run names what passed only then, and the next runs keep it apart. `FAST_RSPEC_CONFIRM=0` or `confirm_failures = false` switches this off.
   - What a crashed worker was running runs once more, too, and the message says how the worker died. Ctrl-C reports everything that has run.
@@ -24,7 +24,7 @@
 ### Changed
 
 - Pure Ruby: the C extension of 0.1.0, which did nothing yet, is gone. Installing takes no compiler.
-- `bin/changed` maps changed paths to checks for both CI and `bin/check`, which runs its stages side by side. CI runs the oracles and integration suites of what changed.
+- `bin/changed` maps changed paths to checks for both CI and `bin/check`, which runs its stages side by side. CI runs the oracles and integration suites of what changed. `bin/integration` runs the integration suites anywhere, on databases that it starts and removes.
 - The repository's own tests run on fast_rspec.
 
 ## [0.1.0] - 2026-11-12

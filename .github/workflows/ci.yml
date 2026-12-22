@@ -75,6 +75,8 @@ jobs:
           PUBLIC_TREE_PRIVATE_WORDS_REQUIRED: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.actor != 'dependabot[bot]' && '1' || '' }}
         working-directory: .
         run: bash bin/check-public-tree --self-test && bash bin/check-public-tree
+      - name: Scripts / shellcheck
+        run: ../../bin/check-scripts
       # Checks the scripts in the workflows with shellcheck, too.
       - name: Workflows / actionlint
         working-directory: .
@@ -192,34 +194,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [databases, rails 8.1, rails 7.2]
+        suite: [databases, rails-8.1, rails-7.2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with: { ruby-version: .ruby-version, bundler-cache: true, working-directory: apps/fast-rspec }
-      # Not `services:`, which would start them for the Rails suites as well.
-      - if: matrix.suite == 'databases'
-        run: |
-          for image in postgres:18 mysql:8.4 redis:8 memcached:1.6; do docker pull -q "$image" & done; wait
-          docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres --tmpfs /var/lib/postgresql postgres:18 -c fsync=off
-          docker run -d -p 3306:3306 -e MYSQL_ROOT_PASSWORD=mysql --tmpfs /var/lib/mysql --name mysql mysql:8.4
-          docker run -d -p 6379:6379 redis:8
-          docker run -d -p 11211:11211 memcached:1.6
-          for port in 5432 3306 6379 11211; do timeout 90 bash -c "until nc -z 127.0.0.1 $port; do sleep 1; done"; done
-          timeout 90 bash -c 'until docker exec mysql mysqladmin -h127.0.0.1 -uroot -pmysql ping; do sleep 1; done'
-          test/integration/isolation/run
-          # The redis gem before 5 has no redis-client underneath, so another hook.
-          REDIS_VERSION='~> 4.8' test/integration/isolation/run test/integration/isolation/redis*_test.rb
-        env:
-          FAST_RSPEC_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432
-          FAST_RSPEC_TEST_MYSQL_URL: mysql://root:mysql@127.0.0.1:3306
-          FAST_RSPEC_TEST_REDIS_URL: redis://127.0.0.1:6379
-          FAST_RSPEC_TEST_MEMCACHED_SERVER: 127.0.0.1:11211
-      - if: startsWith(matrix.suite, 'rails')
-        run: RAILS_VERSION="~> ${SUITE#rails }.0" test/integration/rails/run
-        env:
-          SUITE: ${{ matrix.suite }}
+      # Starts the servers it needs, here as on a developer's machine.
+      - run: ../../bin/integration ${{ matrix.suite }}
 
   # What `rspec` and `minitest` accept, print, exit with and leave behind, against upstream's.
   command-line:

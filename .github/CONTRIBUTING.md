@@ -11,6 +11,7 @@ test that shows one is the most useful contribution there is.
 bin/setup                             # Ruby and the bundle (inside tmp/)
 bin/test test/unit/cli_test.rb        # one file; also file:line, -n NAME, --seed N
 bin/check                             # before a pull request: what your change can break
+bin/integration databases             # after a change of the isolation: real databases, in Docker
 ```
 
 `bin/check` reads the same map of paths to checks as CI (`bin/changed`), so green here on Ruby 4.0
