@@ -85,7 +85,8 @@ class DoctorTest < Minitest::Test
   end
 
   def test_plugins_that_nobody_loads_under_minitest_6_are_named
-    { '' => true, 'Minitest.load_plugins' => false, 'Minitest.load :ci' => false }.each do |line, silent|
+    { '' => true, 'Minitest.load_plugins' => false, 'Minitest.load :ci' => false, 'Minitest.load(*PLUGINS)' => false,
+      "Minitest.load 'other', 'ci'" => false, 'Minitest.load :other' => true }.each do |line, silent|
       report = with_plugin('minitest-ci', 'module Minitest; end', "require 'minitest/autorun'\n#{line}\n")
 
       assert_equal silent, report.include?('nothing here does it for minitest-ci: add `Minitest.load_plugins`'), line

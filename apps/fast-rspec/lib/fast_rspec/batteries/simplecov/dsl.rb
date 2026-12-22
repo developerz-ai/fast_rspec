@@ -38,10 +38,19 @@ module FastRspec
                 raise
               end
             end
+            fallback = singleton.instance_method(:method_missing)
             yield
           ensure
-            singleton.remove_method(:method_missing) unless singleton.frozen? # or it hides the block's own error
+            remove(fallback, singleton)
           end
+        end
+
+        # Unless the block has defined one of its own since. A frozen class would raise, which would hide the
+        # block's own error.
+        def remove(fallback, singleton)
+          return if singleton.frozen? || !singleton.method_defined?(:method_missing, false)
+
+          singleton.remove_method(:method_missing) if singleton.instance_method(:method_missing) == fallback
         end
       end
     end

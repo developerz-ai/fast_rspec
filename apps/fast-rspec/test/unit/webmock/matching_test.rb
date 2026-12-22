@@ -114,6 +114,37 @@ class WebMockMatchingTest < Minitest::Test
     end
   end
 
+  # Lists of lists that are all alike: each could be the counterpart of each.
+  def test_nested_lists_are_compared_in_reasonable_time
+    asked = 0
+    comparison = WebMock::JsonComparison.new
+    comparison.define_singleton_method(:same?) { |*values| super(*values).tap { asked += 1 } }
+    before, after = Array.new(2) { Array.new(3) { Array.new(5) { Array.new(5) { [1] * 5 } } } }
+    before[0][0][0][0] = 2
+
+    assert_equal [['-', '[0][0][0][0]', 2], ['+', '[0][0][0][4]', 1]], comparison.changes(before, after)
+    assert_operator asked, :<, 10_000
+  end
+
+  def test_a_failure_shows_the_lines_that_differ_whatever_their_encoding
+    expected = "é\nsame\n"
+    actual = "ø\nsame\n"
+    diff = "Body diff (- expected, + actual):\n@@ -1 +1 @@\n-é\n+ø\n"
+
+    [actual.b, actual.encode('UTF-16LE'), actual.encode('ISO-8859-1'), "ø\r\nsame"].each do |body|
+      assert_equal diff, text_diff(expected, body)
+    end
+    [actual.encode('ISO-8859-1').b, "ø\nsame\n\u0085"].each { |body| assert_nil text_diff(expected, body) }
+  end
+
+  def test_a_failure_shows_no_diff_that_is_longer_than_the_message
+    long = 'x' * 1983
+
+    assert_includes text_diff("#{long}\nsame", "a\nsame"), long
+    assert_nil text_diff("#{long}x\nsame", "a\nsame")
+    assert_nil text_diff("#{"same\n" * 13_108}a", "#{"same\n" * 13_108}b")
+  end
+
   def test_a_failure_tells_of_a_slash_at_the_end
     with_webmock do
       stub_request(:get, 'a.com/users')
@@ -131,4 +162,8 @@ class WebMockMatchingTest < Minitest::Test
       refute_includes suggestion, 'User-Agent'
     end
   end
+
+  private
+
+  def text_diff(expected, actual) = WebMock::TextBodyDiff.new(expected, actual, 'text/plain').to_s
 end

@@ -18,6 +18,20 @@ class WebMockResponsesTest < Minitest::Test
     end
   end
 
+  # WebMock takes a list for a body, though only curb makes something of it.
+  def test_net_http_leaves_a_list_as_it_is
+    with_webmock do
+      stub_request(:get, 'a.com').to_return({ body: [] }, { body: %w[ab cd] })
+      read = []
+
+      assert_equal [], get('http://a.com/').body
+      assert_equal %w[ab cd], get('http://a.com/').body
+      Net::HTTP.start('a.com') { |http| http.request_get('/') { |response| response.read_body { |body| read << body } } }
+
+      assert_equal [%w[ab cd]], read
+    end
+  end
+
   # Some clients tell files from text by it.
   def test_net_http_leaves_a_stubbed_body_its_encoding
     with_webmock do

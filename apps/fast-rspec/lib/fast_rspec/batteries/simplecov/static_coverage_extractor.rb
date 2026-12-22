@@ -9,9 +9,6 @@ module SimpleCov
   # Methods are listed only once defined, so those come from the compiled code.
   module StaticCoverageExtractor
     EMPTY = { 'branches' => {}, 'methods' => {} }.freeze
-    # Would run before the `throw`.
-    RUNS_FIRST = /^\s*BEGIN\s*\{/
-    private_constant :RUNS_FIRST
 
     module_function
 
@@ -21,7 +18,7 @@ module SimpleCov
     # { 'branches' => ..., 'methods' => ... } as Coverage would have it, all uncalled. Empty for
     # source that does not compile.
     def call(source)
-      return EMPTY if !available? || source.match?(RUNS_FIRST)
+      return EMPTY if !available? || runs_first?(source)
 
       quietly { { 'branches' => branches(source), 'methods' => methods(source) } }
     rescue SyntaxError, EncodingError
@@ -38,6 +35,15 @@ module SimpleCov
 
       { branches: tables['branches'].keys.to_set { |key| key[2] },
         methods: tables['methods'].keys.to_set { |key| key[1, 2] } }
+    end
+
+    # A `BEGIN { }` would run before the `throw`. Hardly any source has that word.
+    def runs_first?(source)
+      return false unless source.b.include?('BEGIN')
+
+      require 'ripper'
+      tree = Ripper.sexp(source)
+      tree.nil? || tree.flatten.include?(:BEGIN)
     end
 
     # Coverage may be running for someone else, who must not lose what it counted.
@@ -87,6 +93,6 @@ module SimpleCov
     ensure
       $VERBOSE = verbose
     end
-    private_class_method :branches, :methods, :collect_methods, :opened, :owner, :quietly
+    private_class_method :runs_first?, :branches, :methods, :collect_methods, :opened, :owner, :quietly
   end
 end

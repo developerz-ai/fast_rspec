@@ -89,7 +89,7 @@ module WebMock
     # In place of the list of requests, when just one was made to the expected endpoint and its body
     # tells why it did not count.
     def body_diff
-      parts = PatternParts.of(request_pattern) if WebMock.show_body_diff?
+      parts = PatternParts.comparable(request_pattern) if WebMock.show_body_diff?
       declaring = PatternParts.with_body(parts) if parts&.none?(&:with_block)
       return unless declaring
 

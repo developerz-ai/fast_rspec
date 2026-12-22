@@ -47,7 +47,7 @@ module WebMock
 
     # Of stubs for another method or URL the body is not what is wrong. webmock-twirp overrides it.
     def add_body_diff(stub, text)
-      parts = PatternParts.of(stub)
+      parts = PatternParts.comparable(stub)
       return unless parts && PatternParts.with_body(parts) && PatternParts.same_endpoint?(parts, request_signature)
 
       diff = RequestBodyDiff.new(request_signature, stub).formatted

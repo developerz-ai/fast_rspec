@@ -2,7 +2,8 @@
 
 module WebMock
   # What the hints in failure messages need of a stub, a pattern, or several patterns that all have
-  # to match. User code (a `with` block, a lambda) must not run while a message is being built.
+  # to match. User code (a `with` block, a lambda) must not run while a message is being built, but for
+  # one that picks URIs: the hints about JSON ask it again.
   module PatternParts
     module_function
 
@@ -11,6 +12,12 @@ module WebMock
       parts = pattern.respond_to?(:patterns) ? pattern.patterns : [pattern]
       parts = parts.map { |part| part.is_a?(RequestStub) ? part.request_pattern : part }
       parts if parts.all?(RequestPattern)
+    end
+
+    # Those that a diff of the bodies can be about.
+    def comparable(pattern)
+      parts = of(pattern)
+      parts if parts&.none? { |part| part.uri_pattern.is_a?(URICallablePattern) }
     end
 
     # The part that declares a body, if exactly one does.
@@ -23,6 +30,8 @@ module WebMock
       parts.all? do |part|
         part.method_pattern.matches?(signature.method) && part.uri_pattern.matches?(signature.uri)
       end
+    rescue StandardError # of a lambda, which must not take the place of the message
+      false
     end
 
     # A header pattern may not be comparable with the header at all.

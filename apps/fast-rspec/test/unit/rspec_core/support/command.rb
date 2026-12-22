@@ -16,7 +16,8 @@ module RSpecCore
     EXECUTABLE = File.join(ROOT, 'exe/rspec')
     # A tty, CI or user setting must not decide what the tests see.
     ENVIRONMENT = { 'SPEC_OPTS' => nil, 'RUBYOPT' => nil, 'CI' => nil, 'HOME' => '/nonexistent',
-                    'XDG_CONFIG_HOME' => nil, 'FAST_RSPEC_WORKERS' => '1', 'FAST_RSPEC_POOL' => nil }.freeze
+                    'SHELL' => '/bin/bash', 'XDG_CONFIG_HOME' => nil,
+                    'FAST_RSPEC_WORKERS' => '1', 'FAST_RSPEC_POOL' => nil }.freeze
 
     Result = Struct.new(:out, :err, :status) do
       # Without what differs from run to run.

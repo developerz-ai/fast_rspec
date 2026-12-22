@@ -335,7 +335,9 @@ module Curl # rubocop:disable Style/OneClassPerFile -- upstream's name for it
     end
 
     def webmock_parts(signature, stubbed)
-      return { code: 0, header: '', effective_url: url, result: TIMED_OUT } if stubbed.should_timeout
+      if stubbed.should_timeout
+        return { body: '', pieces: [''], code: 0, header: '', effective_url: url, result: TIMED_OUT }
+      end
 
       headers = stubbed.headers || {}
       streamed = stubbed.body_chunks && webmock_callbacks[:body]
@@ -373,7 +375,7 @@ module Curl # rubocop:disable Style/OneClassPerFile -- upstream's name for it
       header_str.lines.each { |line| webmock_callbacks[:header]&.call(line) }
       block = webmock_callbacks[:body] || return
       @webmock_response[:pieces].each do |piece|
-        taken = block.call(piece)
+        taken = block.call(+piece) # which may change it
         next unless @webmock_response[:streamed] && taken.is_a?(Integer) && taken != piece.bytesize
 
         return @webmock_response[:result] = WRITE_FAILED

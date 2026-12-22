@@ -100,6 +100,7 @@ module SimpleCov
     end
 
     def source_files_for(coverage, not_loaded)
+      not_loaded = not_loaded.to_set
       coverage.sort.map do |path, modes|
         modes = modes.transform_keys(&:to_s) if modes.is_a?(Hash)
         SourceFile.new(path, modes, loaded: !not_loaded.include?(path))

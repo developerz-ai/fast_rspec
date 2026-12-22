@@ -47,7 +47,7 @@ It reads your Gemfile, helpers and CI files, changes nothing, and names each lin
 | the tests were written for Minitest 5 | keep `gem 'minitest', '~> 5.0', require: false`. fast_rspec behaves like the Minitest version in your bundle, and like Minitest 6 if there is none |
 | you come from simplecov 0.22 and set `minimum_coverage` | check it against the first report: files that no test loads are counted as in simplecov 1 |
 | your own code requires a gem that only the old stack brought along (`diff/lcs`, `addressable`) | add it to the Gemfile |
-| CI calls `parallel_rspec` or sets `PARALLEL_WORKERS=1` | call `rspec` or `rails test`; both use every core |
+| CI calls `parallel_rspec` or sets `PARALLEL_WORKERS=1` | call `rspec` or `rails test`, without that variable. Both use every core, Rails' own tests once the suite calls `parallelize` |
 
 ## Run
 

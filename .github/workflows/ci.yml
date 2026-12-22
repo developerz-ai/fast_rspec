@@ -184,6 +184,9 @@ jobs:
       # VCR's Typhoeus hook is tested where the oracle's bundle has Typhoeus; missing, it fails.
       - if: matrix.suite == 'vcr'
         run: FAST_RSPEC_REQUIRE_TYPHOEUS=1 ../../bin/test test/unit/vcr/typhoeus_hook_test.rb
+      # The same for what the oracle does not ask of curb and HTTPClient.
+      - if: matrix.suite == 'webmock-6'
+        run: FAST_RSPEC_REQUIRE_CLIENTS=1 ../../bin/test test/unit/webmock/clients_test.rb
 
   integration:
     name: Integration / ${{ matrix.suite }}

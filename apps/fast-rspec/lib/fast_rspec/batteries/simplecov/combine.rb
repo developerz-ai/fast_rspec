@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'fast_rspec/batteries/simplecov/namespace'
+
 module SimpleCov
   # Adds up coverage of the same code from different runs.
   module Combine

@@ -81,10 +81,11 @@ module SimpleCov
 
       def raise_on_invalid_missed(counts, setting)
         counts.each_key { |criterion| raise_if_criterion_disabled(criterion) }
-        invalid = counts.values.find { |count| !count.is_a?(Integer) || count.negative? }
-        return unless invalid
+        counts.each_value do |count|
+          next if count.is_a?(Integer) && !count.negative?
 
-        raise ConfigurationError, "#{setting} takes a non-negative integer count of misses, got #{invalid.inspect}"
+          raise ConfigurationError, "#{setting} takes a non-negative integer count of misses, got #{count.inspect}"
+        end
       end
 
       private

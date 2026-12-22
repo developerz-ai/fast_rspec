@@ -14,6 +14,9 @@ module WebMock
     end
 
     def changes(before, after, path = '')
+      # Or lists of lists that are all alike would be compared each with each, on every level.
+      return [] if before.eql?(after)
+
       if before.is_a?(Hash) && after.is_a?(Hash) then hash_changes(before, after, path)
       elsif before.is_a?(Array) && after.is_a?(Array) then array_changes(before, after, path)
       elsif same?(before, after) then []

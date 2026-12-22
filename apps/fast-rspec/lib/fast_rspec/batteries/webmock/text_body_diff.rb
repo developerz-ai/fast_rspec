@@ -5,9 +5,11 @@ module WebMock
   class TextBodyDiff
     HEADER = 'Body diff (- expected, + actual):'
     TEXT_TYPES = %r{\A(?:text/.+|.+/(?:.+\+)?(?:xml|yaml)|application/(?:x-yaml|javascript|graphql))\z}
-    CONTROL = /[\x00-\x08\x0B-\x1F\x7F]/
+    CONTROL = /[[:cntrl:]&&[^\t]]/
+    MAX_BYTES = 65_536 # of a body
     MAX_LINES = 1000
     MAX_CHANGES = 8
+    MAX_LENGTH = 2000 # of what is shown, in bytes
 
     def initialize(expected, actual, content_type)
       @expected = expected
@@ -17,13 +19,11 @@ module WebMock
 
     # Nil when they are no text, differ in nearly everything or not at all.
     def to_s
-      return unless text_type? && [@expected, @actual].all? { |body| text?(body) }
+      expected, actual = [@expected, @actual].map { |body| lines(body) } if text_type?
+      return unless expected && actual && [expected, actual].any? { |lines| lines.size > 1 }
 
-      expected, actual = [@expected, @actual].map { |body| body.lines(chomp: true) }
-      return if [expected, actual].any? { |lines| lines.size > MAX_LINES } || expected == actual
-
-      hunks = hunks(expected, actual)
-      "#{HEADER}\n#{hunks.join}" if hunks
+      diff = hunks(expected, actual)&.join.to_s
+      "#{HEADER}\n#{diff}" if diff.bytesize.between?(1, MAX_LENGTH)
     end
 
     private
@@ -33,11 +33,19 @@ module WebMock
       type.empty? || TEXT_TYPES.match?(type)
     end
 
-    def text?(body)
-      return false unless body.is_a?(String) && body.include?("\n")
+    def lines(body)
+      lines = text(body)&.lines(chomp: true)
+      lines if lines && lines.size <= MAX_LINES && lines.grep(CONTROL).empty?
+    end
 
-      body = body.dup.force_encoding(Encoding::UTF_8)
-      body.valid_encoding? && !body.match?(CONTROL)
+    # In UTF-8, as the message is. Nil for what is no text: bytes have to be UTF-8 to be some.
+    def text(body)
+      return unless body.is_a?(String) && body.bytesize <= MAX_BYTES
+
+      utf8 = body.encoding == Encoding::BINARY ? body.dup.force_encoding(Encoding::UTF_8) : body.encode(Encoding::UTF_8)
+      utf8 if utf8.valid_encoding?
+    rescue EncodingError
+      nil
     end
 
     # The changed lines between each two common ones, nil when there are too many of them.

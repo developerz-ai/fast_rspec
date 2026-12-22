@@ -30,15 +30,16 @@ module WebMock
         declaring = PatternParts.with_body(parts)
         return false unless declaring && same_json?(declaring.body_pattern.pattern, signature)
 
-        PatternParts.same_endpoint?(parts, signature) && PatternParts.same_headers?(parts, signature)
+        matches_otherwise?(request_pattern, signature)
       end
 
       # Nil unless the body being no valid JSON is what keeps one of the patterns from matching.
       def invalid_json_hint(request_patterns, signature, kind)
-        return unless request_patterns.any? { |pattern| needs_json?(pattern, signature) }
+        request_patterns = request_patterns.select { |pattern| declares_json?(pattern) }
+        error = invalid_json_error(signature) if request_patterns.any?
+        return unless error && request_patterns.any? { |pattern| matches_otherwise?(pattern, signature) }
 
-        error = invalid_json_error(signature)
-        "#{format(INVALID_JSON_HINTS.fetch(kind), error)} #{INVALID_JSON_ADVICE}" if error
+        "#{format(INVALID_JSON_HINTS.fetch(kind), error)} #{INVALID_JSON_ADVICE}"
       end
 
       def expectation_hint(request_pattern, signature)
@@ -61,14 +62,15 @@ module WebMock
         false
       end
 
-      def needs_json?(pattern, signature)
+      def matches_otherwise?(pattern, signature)
         parts = PatternParts.of(pattern)
-        return false unless parts&.none?(&:with_block)
-
-        body = PatternParts.with_body(parts)&.body_pattern
-        return false unless body&.parsed? && !body.matches_everything?
-
         PatternParts.same_endpoint?(parts, signature) && PatternParts.same_headers?(parts, signature)
+      end
+
+      def declares_json?(pattern)
+        parts = PatternParts.of(pattern)
+        body = PatternParts.with_body(parts)&.body_pattern if parts&.none?(&:with_block)
+        body&.parsed? && !body.matches_everything?
       end
 
       # The parser's reason in one short line.

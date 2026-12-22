@@ -150,7 +150,10 @@ module WebMock # rubocop:disable Style/OneClassPerFile -- StubSocket is upstream
 
           stubbed.raise_error_if_any
           response = NetHttpAdapter.net_http_response(stubbed, request.uri)
-          return NetHttpAdapter.assign_body(response, stubbed.body, &) unless response.class.body_permitted?
+          # A list for a body stays one, although no server could send it.
+          if stubbed.body.is_a?(Array) || !response.class.body_permitted?
+            return NetHttpAdapter.assign_body(response, stubbed.body, &)
+          end
 
           response.decode_content = request.decode_content && request.response_body_permitted?
           response.body_encoding = response_body_encoding if respond_to?(:response_body_encoding)

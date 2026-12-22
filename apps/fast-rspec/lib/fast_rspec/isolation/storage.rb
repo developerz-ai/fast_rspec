@@ -68,7 +68,7 @@ module FastRspec
 
         def configured_by_user? = ParallelizeSetup.mentions?(/ActiveStorage|active_storage/)
 
-        def prepare = nil
+        def prepare = @run = Isolation.token
 
         # Runs once the Blob model is loaded, which may well be in the middle of a test.
         def boot(id)
@@ -76,6 +76,7 @@ module FastRspec
 
           @worker = id
           @isolated = {}.compare_by_identity
+          Isolation.after_exit_handlers { FileUtils.rm_rf(@isolated.values) }
           ::ActiveSupport.on_load(:active_storage_blob) do
             Storage.isolate(service)
             services.singleton_class.prepend(Registry) if respond_to?(:services)
@@ -87,9 +88,11 @@ module FastRspec
         # The default service is also in the registry: each service moves once.
         def isolate(service)
           if service.respond_to?(:root=) && !@isolated.key?(service)
-            @isolated[service] = true
+            own = File.join(service.root, "fast_rspec-#{@run}-w#{@worker}")
+            FileUtils.rm_rf(own) # of the worker before it with this number, which may have been killed
+            @isolated[service] = own
             service.extend(Seeds)
-            service.root = File.join(service.root, "w#{@worker}")
+            service.root = own
           end
           service
         end

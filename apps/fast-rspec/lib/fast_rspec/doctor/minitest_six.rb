@@ -16,7 +16,9 @@ module FastRspec
         .*\.(?:(?:must|wont)_(?:be|equal|include|match|output|raise|respond_to|throw)|path_(?:must|wont)_exist)
       /x
 
-      LOADS_PLUGINS = /\bMinitest\.load(?:_plugins)?\b/
+      # Or those in a variable or a list, whatever is in it.
+      LOADS_PLUGINS = /\bMinitest\.load(?:_plugins\b|[ (]+[^ (:'"])/
+      LOADS_BY_NAME = /\bMinitest\.load\b(.*)/
       REGISTERS = /\bMinitest\.(?:register_plugin|load)\b/
       # Rails loads its own.
       KNOWN = [*BUILT_IN, 'fast_rspec', 'railties'].freeze
@@ -52,7 +54,8 @@ module FastRspec
       def silent_plugins
         return if @sources.each_value.any? { |text| text.match?(LOADS_PLUGINS) }
 
-        gems = plugins.map(&:first).uniq - KNOWN
+        loaded = @sources.each_value.flat_map { |text| text.scan(LOADS_BY_NAME).join(' ').scan(/\w+/) }
+        gems = plugins.reject { |_, path| (plugin_names(path) - loaded).empty? }.map(&:first).uniq - KNOWN
         gems.reject! { |gem| registers_itself?(gem) }
         return if gems.empty?
 
@@ -60,7 +63,11 @@ module FastRspec
           'add `Minitest.load_plugins` to test/test_helper.rb'
       end
 
-      def plugins = @bundle.load_path.select { |_, path| Dir.glob('minitest/*_plugin.rb', base: path).any? }
+      def plugins = @bundle.load_path.select { |_, path| plugin_names(path).any? }
+
+      def plugin_names(path)
+        Dir.glob('minitest/*_plugin.rb', base: path).map { |file| File.basename(file, '_plugin.rb') }
+      end
 
       # As minitest-reporters does since 1.8, once the suite requires it.
       def registers_itself?(gem)

@@ -167,4 +167,32 @@ class SimpleCovUnusualRunsTest < Minitest::Test
       assert_equal "8\ntrue\n", result.out, result.err
     end
   end
+
+  # A `BEGIN` block runs before anything else, wherever it stands.
+  def test_listing_the_branches_of_a_file_runs_none_of_it
+    skip 'Coverage has no branches here' unless RUBY_ENGINE == 'ruby'
+
+    in_project do |run|
+      result = run.call(<<~'RUBY')
+        require 'simplecov/no_defaults'
+        ["BEGIN { puts :ran }", "1; BEGIN { puts :ran }", ":BEGIN; def a = 1", "=begin\nBEGIN {\n=end\ndef a = 1"].each do |source|
+          p SimpleCov::StaticCoverageExtractor.call(source)['methods'].size
+        end
+      RUBY
+
+      assert_equal "0\n0\n1\n1\n", result.out, result.err
+    end
+  end
+
+  def test_a_combiner_that_is_required_alone
+    in_project do |run|
+      result = run.call(<<~RUBY)
+        require 'simplecov/combine/methods_combiner'
+        method = '["Calculator", :sign, 2, 2, 8, 5]'
+        p SimpleCov::Combine::MethodsCombiner.combine({ method => 1 }, { method => 2 }).values
+      RUBY
+
+      assert_equal "[3]\n", result.out, result.err
+    end
+  end
 end

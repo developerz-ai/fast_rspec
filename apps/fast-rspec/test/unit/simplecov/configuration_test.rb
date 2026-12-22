@@ -36,6 +36,14 @@ class SimpleCovConfigurationTest < Minitest::Test
     assert_equal 'mine', settings.command_name
   end
 
+  # Which finds the methods around the block with one of its own, for as long as the block runs.
+  def test_a_method_missing_that_a_block_defines_stays
+    settings = Settings.new
+    settings.configure { define_singleton_method(:method_missing) { |name, *| name } }
+
+    assert_equal :anything, settings.anything
+  end
+
   def test_a_criterion_and_its_limits_in_one_place
     settings = Settings.new
     settings.coverage(:line, minimum: 90, maximum_drop: 5)
@@ -58,10 +66,11 @@ class SimpleCovConfigurationTest < Minitest::Test
     settings = Settings.new
 
     wrong = [-> { settings.coverage(:branch) { minimum 5, per: 7 } }, -> { settings.coverage(:line, smallest: 5) },
-             -> { settings.minimum_coverage(method: 5) }]
+             -> { settings.minimum_coverage(method: 5) }, -> { settings.maximum_missed(line: nil) }]
 
     wrong.each { |setting| assert_raises(SimpleCov::ConfigurationError, &setting) }
-    assert_equal [{}, {}], [settings.minimum_coverage, settings.minimum_coverage_by_file]
+    assert_equal [{}, {}, {}],
+                 [settings.minimum_coverage, settings.minimum_coverage_by_file, settings.maximum_missed]
   end
 
   # Each once per place that uses it.

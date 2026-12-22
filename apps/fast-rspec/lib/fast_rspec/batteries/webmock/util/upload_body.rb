@@ -39,8 +39,7 @@ module WebMock
         return unless body.respond_to?(:read) && rewindable?(body, raw: true)
 
         bytes = peek(body, raw: true)
-        named = headers.to_h { |name, value| [name.to_s.downcase, value] }
-        length = named['content-length'] unless named.key?('transfer-encoding')
+        _name, length = headers.find { |name, _| name.to_s.casecmp?('content-length') }
         length ? bytes.byteslice(0, length.to_i) : bytes
       end
 

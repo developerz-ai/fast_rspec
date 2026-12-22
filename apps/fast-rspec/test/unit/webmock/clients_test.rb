@@ -1,0 +1,143 @@
+# frozen_string_literal: true
+
+require 'open3'
+require 'rbconfig'
+
+# These clients are not in our bundle: this runs where the oracle of WebMock 6 installed them. CI sets
+# FAST_RSPEC_REQUIRE_CLIENTS=1 there, so a missing one fails rather than skips.
+class WebMockClientsTest < Minitest::Test
+  parallelize_me!
+
+  LIB = File.expand_path('../../../lib', __dir__)
+  ORACLE_GEMS = File.expand_path("../../../../../tmp/bundle/oracle-webmock-6/lib/#{RUBY_ENGINE}/" \
+                                 "#{RbConfig::CONFIG['ruby_version']}", __dir__)
+
+  # Answers with the request's X-Id header.
+  SERVER = <<~RUBY
+    server = TCPServer.new('127.0.0.1', 0)
+    URL = "http://127.0.0.1:\#{server.addr[1]}/"
+    Thread.new do
+      loop do
+        Thread.new(server.accept) do |socket|
+          id = socket.gets("\\r\\n\\r\\n")[/^X-Id: (.*)\\r$/, 1].to_s
+          socket.write("HTTP/1.1 200 OK\\r\\nConnection: close\\r\\nContent-Length: \#{id.size}\\r\\n\\r\\n\#{id}")
+          socket.close
+        end
+      end
+    end
+    WebMock.allow_net_connect!
+  RUBY
+
+  # The thread of the first request comes last.
+  def test_async_requests_of_httpclient_that_differ_in_a_header_alone
+    out = run_with('httpclient', <<~RUBY)
+      #{SERVER}
+      late = nil
+      HTTPClient.prepend(Module.new do
+        define_method(:do_request_async) { |*arguments| super(*arguments).tap { |sent| late ||= sent.async_thread } }
+        define_method(:do_get_stream) { |*arguments| sleep(Thread.current == late ? 0.3 : 0.1); super(*arguments) }
+      end)
+      client = HTTPClient.new
+      sent = %w[one two].map { |id| client.get_async(URL, nil, 'X-Id' => id) }
+      print(sent.map { |connection| connection.pop.content.read })
+    RUBY
+
+    assert_equal '["one", "two"]', out
+  end
+
+  def test_the_body_of_an_async_request_of_httpclient_that_is_a_file
+    out = run_with('httpclient', <<~RUBY)
+      #{SERVER}
+      WebMock.after_request { |signature, _| print signature.body }
+      Tempfile.create do |file|
+        file.write('content')
+        file.rewind
+        HTTPClient.new.post_async(URL, file).async_thread.join
+      end
+    RUBY
+
+    assert_equal 'content', out
+  end
+
+  # One that fetches a token, for example. Each request goes through all filters once.
+  def test_a_filter_of_httpclient_that_sends_a_request_itself
+    out = run_with('httpclient', <<~RUBY)
+      WebMock.stub_request(:get, /a.com/)
+      client = HTTPClient.new
+      seen = []
+      nested = Object.new
+      nested.define_singleton_method(:filter_request) { |request| seen << request.header.request_uri.path }
+      nested.define_singleton_method(:filter_response) do |request, _response|
+        client.get('http://a.com/token') if request.header.request_uri.path == '/page'
+        nil
+      end
+      client.request_filter << nested
+      WebMock.allow_net_connect!
+      client.get('http://a.com/page')
+      print seen, client.request_filter.collect.class
+    RUBY
+
+    assert_equal '["/page", "/token"]Enumerator', out
+  end
+
+  def test_a_curl_multi_whose_request_times_out
+    out = run_with('curb', <<~RUBY)
+      WebMock.stub_request(:get, 'a.com').to_timeout
+      seen = []
+      easy = Curl::Easy.new('http://a.com')
+      easy.on_body { |data| seen << data; data.bytesize }
+      easy.on_failure { |_easy, (error, _message)| seen << error }
+      Curl::Multi.new.tap { |multi| multi.add(easy) }.perform
+      print seen
+    RUBY
+
+    assert_equal '["", Curl::Err::TimeoutError]', out
+  end
+
+  def test_what_curb_hands_out_may_be_changed
+    out = run_with('curb', <<~RUBY)
+      WebMock.stub_request(:get, 'a.com').to_return(body_chunks: %w[ab cd])
+      seen = []
+      easy = Curl::Easy.new('http://a.com')
+      easy.on_body { |data| seen << data.force_encoding('UTF-8'); data.bytesize }
+      2.times { easy.perform }
+      print seen
+    RUBY
+
+    assert_equal '["ab", "cd", "ab", "cd"]', out
+  end
+
+  # A client that finds no length of its own says that it sends chunks; curb looks for `Content-Length`.
+  def test_the_declared_length_of_an_upload_counts
+    out = run_with('curb', <<~RUBY)
+      WebMock.stub_request(:put, 'a.com').with(body: 'abc')
+      easy = Curl::Easy.new('http://a.com')
+      easy.headers['content-length'] = '3'
+      easy.http_put(StringIO.new('abcdef'))
+      print easy.response_code, easy.headers['Transfer-Encoding']
+    RUBY
+
+    assert_equal '200chunked', out
+  end
+
+  private
+
+  def run_with(client, code)
+    out, status = Bundler.with_unbundled_env do
+      Open3.capture2e({ 'GEM_HOME' => ORACLE_GEMS, 'GEM_PATH' => ORACLE_GEMS }, RbConfig.ruby, '-W0', "-I#{LIB}/compat",
+                      "-I#{LIB}", '-rsocket', '-rtempfile', '-e', <<~RUBY)
+                        begin; require '#{client}'; rescue LoadError; print 'skip'; exit; end
+                        require 'webmock'
+                        WebMock.enable!
+                        #{code}
+                      RUBY
+    end
+    if out == 'skip'
+      flunk "#{client} is not installed in #{ORACLE_GEMS}" if ENV['FAST_RSPEC_REQUIRE_CLIENTS'] == '1'
+      skip "#{client} is not installed"
+    end
+
+    assert_predicate status, :success?, out
+    out
+  end
+end
