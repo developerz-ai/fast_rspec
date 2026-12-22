@@ -14,6 +14,7 @@ class SwitchesTest < Minitest::Test
   # What the actions were called with, and the arguments that are left.
   def define(parser, seen)
     parser.banner = 'Usage'
+    parser.on('-h', '--help', 'Prints the parser.') { seen << [:help, parser] }
     parser.on('-r', '--require PATH', 'Required.') { |value| seen << [:require, value] }
     parser.on('-s', '--seed SEED', Integer, 'A number.') { |value| seen << [:seed, value] }
     parser.separator('')
@@ -47,7 +48,8 @@ class SwitchesTest < Minitest::Test
   end
 
   def test_the_rest_is_left_alone
-    [%w[-qv], %w[--req lib], %w[--seed x], %w[-q --unknown], %w[-r], %w[--quiet=1]].each do |args|
+    [%w[-h], %w[-q --help], %w[-qv], %w[--req lib], %w[--seed x], %w[-q --unknown], %w[-r],
+     %w[--quiet=1]].each do |args|
       assert_equal [[], nil], quick(args), args.join(' ')
     end
   end

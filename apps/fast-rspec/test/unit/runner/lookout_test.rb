@@ -20,7 +20,7 @@ class LookoutTest < Minitest::Test
       200.times { File.read('err').include?(what) ? return : sleep(0.05) }
       raise "nothing about \#{what}"
     end
-    def wait_for_trace(test) = wait_for("\#{test}. This is no failure, the test goes on. It is at")
+    def wait_for_trace(test) = wait_for("\#{test}. This is no failure, the run goes on. It is at")
   RUBY
 
   RSPEC = <<~RUBY.freeze
@@ -48,7 +48,7 @@ class LookoutTest < Minitest::Test
       status, err = run_in_files('a_spec.rb', RSPEC, pool, EXECUTABLE)
 
       assert_equal 0, status, err
-      assert_equal %w[1 2], err.scan(/^fast_rspec: \S+\[(\d)\] has been running for \d s in worker \d/).flatten.sort
+      assert_equal %w[1 2], err.scan(/^fast_rspec: \S+\[(\d)\](?: \(2 tests\))? has been running for \d s in worker \d/).flatten.sort
       assert_traced(err, 'a_spec.rb')
     end
   end

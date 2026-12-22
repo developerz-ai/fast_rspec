@@ -41,6 +41,8 @@ module FastRspec
     end
 
     def on(*definition, &action)
+      return if definition.include?('--help') # prints the parser
+
       names = definition.grep(String).filter_map { |text| DEFINITION.match(text)&.captures }
       style = names.map { |_dashes, _name, argument| style_of(argument) }.find { |kind| kind != :none } || :none
       type = definition.find { |part| part == Integer }

@@ -10,7 +10,7 @@ module FastRspec
       AFTER = [60, 240].freeze
 
       # A backtrace in a log is taken for a failure otherwise.
-      NO_FAILURE = 'This is no failure, the test goes on.'
+      NO_FAILURE = 'This is no failure, the run goes on.'
 
       # What a backtrace has below the test: the framework, and below that the runner.
       OURS = File.expand_path('..', __dir__)
@@ -44,7 +44,11 @@ module FastRspec
 
       private
 
-      def name(index) = @driver.id(@driver.units[index])
+      def name(index)
+        unit = @driver.units[index]
+        tests = @driver.weight(unit)
+        tests > 1 ? "#{@driver.id(unit)} (#{tests} tests)" : @driver.id(unit)
+      end
     end
   end
 end

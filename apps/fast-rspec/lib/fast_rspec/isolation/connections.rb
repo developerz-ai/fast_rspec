@@ -86,6 +86,8 @@ module FastRspec
 
         # What tells the connection from others, its number and the other end; nil if there is none.
         def look_at(descriptor)
+          return unless File.socket?("/dev/fd/#{descriptor}") # `ruby -d` would show the exception below
+
           socket = ::BasicSocket.for_fd(descriptor)
           socket.autoclose = false
           other = address(socket) || unix_path(socket)
