@@ -11,9 +11,7 @@ class MysqlDefinitionTest < Minitest::Test
       'SELECT * FROM `app_test`.`users`' => 'SELECT * FROM `clone`.`users`',
       "DELETE FROM app_test\n. users" => "DELETE FROM `clone`\n. users",
       'INSERT INTO app_test /* seed */ . users' => 'INSERT INTO `clone` /* seed */ . users',
-      'SELECT app_test.users.id FROM app_test.users' => 'SELECT `clone`.users.id FROM `clone`.users',
-      'DELETE FROM app_test/*!80000 .*/users' => 'DELETE FROM `clone`/*!80000 .*/users',
-      'DELETE FROM /*M!100500 app_test.*/users' => 'DELETE FROM /*M!100500 `clone`.*/users' }
+      'SELECT app_test.users.id FROM app_test.users' => 'SELECT `clone`.users.id FROM `clone`.users' }
       .each { |sql, expected| assert_equal expected, requalify(sql) }
   end
 
@@ -50,6 +48,15 @@ class MysqlDefinitionTest < Minitest::Test
       assert_includes refusal(sql, of: database), 'names it in a string'
       assert_includes refusal(sql, of: database, modes: 'NO_BACKSLASH_ESCAPES'), 'names it in a string'
     end
+  end
+
+  # Which servers run what is in one, its version number says, and the letter for MariaDB.
+  def test_the_name_near_a_conditional_comment_is_refused
+    ['DELETE FROM app_test/*!80000 .*/users', 'DELETE FROM /*M! other. */ app_test.users',
+     'DELETE FROM /*!99999 # */ app_test.users', "DELETE FROM /*!99999 ' */ app_test.users"].each do |sql|
+      assert_includes refusal(sql), 'has a /*! comment and names it'
+    end
+    assert_equal 'DELETE FROM /*!80000 users */', requalify('DELETE FROM /*!80000 users */')
   end
 
   # `\Z` is a control character, which ends a word. `\z` is a z.

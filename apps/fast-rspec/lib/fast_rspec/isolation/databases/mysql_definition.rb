@@ -9,8 +9,9 @@ module FastRspec
       # that name in a view and keeps a routine or trigger as its author wrote it. One that is missed
       # makes a worker write into the template, so the SQL is read token by token.
       class MysqlDefinition
-        # What is in `/*!80000 ... */`, or MariaDB's `/*M! ... */`, is run: only the marks are space.
-        SPACE = %r{\s+|/\*M?!\d*|\*/|/\*.*?\*/|\#[^\n]*|--(?=\s|\z)[^\n]*}m
+        SPACE = %r{\s+|/\*.*?\*/|\#[^\n]*|--(?=\s|\z)[^\n]*}m
+        # What is in `/*!80000 ... */`, or MariaDB's `/*M! ... */`, is code to some servers only.
+        CONDITIONAL = %r{/\*M?!}
         WORD = /(?:[\w$]|[^\x00-\x7F])+/
         VARIABLE = /@+[\w$.]*/
 
@@ -36,7 +37,7 @@ module FastRspec
         # The SQL with another database, quoted, in place of its own.
         def requalify(sql, name)
           tokens = tokenize(sql)
-          check_strings(tokens) if @strict
+          check_text(sql, tokens) if @strict
           qualifiers(tokens.reject { |token| token.text.match?(/\A#{SPACE}/o) }).each { |token| token.text = name }
           tokens.map(&:text).join
         end
@@ -48,7 +49,10 @@ module FastRspec
         # A string may be SQL that something prepares: this routine, one that it calls, or one in another
         # database. That would run against the template, so the name must not be in any, nor in all of
         # them put together.
-        def check_strings(tokens)
+        def check_text(sql, tokens)
+          conditional = sql.match?(CONDITIONAL) && mentioned?(sql)
+          refuse('has a /*! comment and names it', 'Take the comment out') if conditional
+
           strings = tokens.select(&:string).map { |token| token.text[1..-2] }
           return if [*strings, strings.join].none? { |text| mentioned?(text) }
 
