@@ -58,6 +58,15 @@ class CheckTest < Minitest::Test
     assert_includes output.gsub(/\(\d+s\)/, '(0s)'), "✓ unit (0s): #{TALLY}\n"
   end
 
+  # Slow, or stuck? Until then a stage has shown nothing.
+  def test_a_long_stage_says_what_it_is_doing
+    _commands, output, status = run_check('fast', slow: 'exec rake test')
+
+    assert_match(/^… unit, \d+s so far: #{TALLY}\n(?:… .*\n)*✓ /o, output)
+    refute_includes output, 'Terminated'
+    assert_equal 0, status.exitstatus
+  end
+
   def test_unknown_mode_is_a_usage_error
     commands, _output, status = run_check('ful')
 
@@ -75,12 +84,13 @@ class CheckTest < Minitest::Test
     assert_includes output, '✓ all green'
   end
 
-  def run_check(mode = nil, failure: '', code: true)
+  def run_check(mode = nil, failure: '', slow: '', code: true)
     Dir.mktmpdir('check-test-') do |root|
       fixture(root)
       log = File.join(root, 'commands.log')
       env = { 'PATH' => "#{root}/stubs:/usr/bin:/bin", 'HOME' => root, 'TMPDIR' => root, 'CHECK_LOG' => log,
-              'CHECK_FAIL' => failure, 'CHECK_CODE' => code.to_s, 'FAST_RSPEC_DEV_LIMITS' => 'off' }
+              'CHECK_FAIL' => failure, 'CHECK_CODE' => code.to_s, 'CHECK_SLOW' => slow,
+              'STAGES_REPORT_SECONDS' => '0.5', 'FAST_RSPEC_DEV_LIMITS' => 'off' }
       output, status = Open3.capture2e(env, 'bash', "#{root}/bin/check", *mode, chdir: root, unsetenv_others: true)
       [File.exist?(log) ? File.readlines(log, chomp: true) : [], output, status]
     end
@@ -94,6 +104,7 @@ class CheckTest < Minitest::Test
     logged = <<~SH
       echo "$command" >> "$CHECK_LOG"
       printf 'output of %s\n#{TALLY}\n' "$command"
+      [ "$command" != "$CHECK_SLOW" ] || sleep 2
       [ "$command" != "$CHECK_FAIL" ]
     SH
     script(root, 'stubs/bundle', "command=\"${STRICT:+STRICT=$STRICT }$*\"\n#{logged}")

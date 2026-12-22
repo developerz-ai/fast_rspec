@@ -59,6 +59,7 @@ Databases and Redis are never mocked.
 - `bin/setup` on a fresh clone: Ruby, the bundle inside `tmp/bundle`, the pre-commit lint hook unless the clone has hooks
   of its own.
 - `bin/check` runs its stages side by side and shows the output of those that fail, with the command to repeat each.
+  Every minute it says what is still running, and the last line of that.
   `bin/check fast` is lint and unit tests, `bin/check full` adds the oracles, the demo apps, the command-line
   comparison and the integration suites. Another Ruby and `actionlint` are left to CI.
 - **A run costs time and nothing else** (`bin/support/limits.sh`, for `bin/test`, `bin/check`, `bin/integration` and

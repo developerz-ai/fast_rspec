@@ -16,8 +16,21 @@ stage() {
   pids+=("$!")
 }
 
+# Every minute, what is still running and the last it has said: a stage that is slow, or one that hangs.
+report_progress() {
+  local name
+  while sleep "${STAGES_REPORT_SECONDS:-60}"; do
+    for name in "${names[@]}"; do
+      [ -e "$logs/$name.seconds" ] || echo "… $name, ${SECONDS}s so far: $(tail -c 300 "$logs/$name" 2>/dev/null | tail -n 1 | tail -c 100)"
+    done
+  done
+}
+
 settle() {
-  local i name tally
+  local i name tally reporter
+  [ ${#pids[@]} -gt 0 ] || return 0
+  report_progress 2>/dev/null &
+  reporter=$!
   for i in "${!pids[@]}"; do
     name="${names[$i]}"
     if wait "${pids[$i]}"; then
@@ -30,6 +43,10 @@ settle() {
       echo "  again, in apps/fast-rspec: ${commands[$i]}"
     fi
   done
+  # With the `sleep` it is in, which would otherwise hold on to our output for up to a minute.
+  pkill -P "$reporter" 2>/dev/null || true
+  kill "$reporter" 2>/dev/null || true
+  wait "$reporter" 2>/dev/null || true
   names=() pids=() commands=()
 }
 
