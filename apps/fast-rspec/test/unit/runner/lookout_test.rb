@@ -75,6 +75,17 @@ class LookoutTest < Minitest::Test
     assert_equal [1, 0], [err.scan('has been running').size, err.scan('still running').size]
   end
 
+  def test_a_notice_does_not_stick_to_a_row_of_dots
+    lookout = Runner::Lookout.new(PoolFixtures::Driver.new([1]), nil)
+    out = StringIO.new
+    out.print('..')
+    lookout.mention(0, 60, 'worker 0', nil, out)
+    out.print('.')
+    lookout.trace(0, 'worker 0', nil, ['a_test.rb:1'], out)
+
+    assert_equal(%w[.. fast_rspec: . fast_rspec:], out.string.lines.grep_v(/^ /).map { |line| line.split.first })
+  end
+
   def test_what_usually_takes_long_is_not_mentioned_before_it_takes_twice_that
     driver = PoolFixtures::Driver.new([1, 2])
     log = Runner::RuntimeLog.new(nil)

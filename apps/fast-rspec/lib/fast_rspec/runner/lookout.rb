@@ -31,7 +31,7 @@ module FastRspec
       # `test` is the one that is running, if known.
       def mention(index, seconds, place, test = nil, stream = $stderr)
         place = "#{place}, now #{test}" if test
-        Runner.say("#{name(index)} has been running for #{seconds.round} s in #{place}. #{NO_FAILURE}", stream)
+        Runner.interject("#{name(index)} has been running for #{seconds.round} s in #{place}. #{NO_FAILURE}", stream)
       end
 
       def trace(index, place, test, backtrace, stream = $stderr)
@@ -39,7 +39,7 @@ module FastRspec
         lines.pop while lines.last&.start_with?(OURS)
         place = "#{place}, now #{test}" if test
         title = "#{name(index)} is still running in #{place}. #{NO_FAILURE} It is at"
-        Runner.say([title, *lines].join("\n    "), stream)
+        Runner.interject([title, *lines].join("\n    "), stream)
       end
 
       private

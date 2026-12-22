@@ -34,7 +34,7 @@ class SimpleCovUnusualRunsTest < Minitest::Test
           end
         end)
         SimpleCov.start { add_filter('generated'); cover('lib/**/*.rb') }
-        %w[calculator generated ../other].each { |file| require_relative "lib/\#{file}" }
+        %w[calculator generated ./other].each { |file| require file }
       RUBY
 
       assert_includes result.out, 'true ["lib/generated.rb"]'

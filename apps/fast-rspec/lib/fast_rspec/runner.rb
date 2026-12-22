@@ -98,10 +98,13 @@ module FastRspec
       # says nothing under -W0.
       def say(message, stream = $stderr) = stream.puts("fast_rspec: #{message}")
 
+      # While tests run, when a row of dots may be waiting for its end.
+      def interject(message, stream = $stderr) = stream.puts("\nfast_rspec: #{message}")
+
       # After Ctrl-C, if it takes a while. The second one does not wait.
       def mention_waiting_for(units, driver)
         names = units.map { |unit| driver.id(unit) }.join(', ')
-        say "waiting for #{names}. Interrupt again to stop at once." unless units.empty?
+        interject "waiting for #{names}. Interrupt again to stop at once." unless units.empty?
       end
 
       # `pool` is what `pool_for` returned, for a frontend that had to know beforehand.

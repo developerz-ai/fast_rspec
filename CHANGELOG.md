@@ -25,7 +25,7 @@
 - Redis: a run's keys survive `travel_to`, a wrong clock and a night in a debugger, and those of a killed worker are deleted at once. Where a server or user does not allow dividing the keys (Dragonfly, missing rights), the run says so once.
 - `--partition I/N` and `FAST_RSPEC_PARTITION` split a suite among CI machines; `auto` takes the part from GitLab CI, CircleCI, Buildkite, Semaphore, Azure Pipelines, Bitbucket and Heroku CI. `docs/ci.md` has snippets, for GitHub Actions too.
 - `fast_rspec timings` writes `.fast_rspec_timings`. Commit it, and the machines get parts that take equally long. Suites that only ever run in parts make it from the logs of the parts.
-- `fast_rspec doctor` says what is left to do after adding the gem: lines to remove, a helper that needs `require 'fast_rspec'` first, differences of Minitest 6, CI that runs serially, lines that Datadog CI and the Ruby LSP need.
+- `fast_rspec doctor` says what is left to do after adding the gem: lines to remove, a helper that needs `require 'fast_rspec'` first, differences of Minitest 6, CI that runs serially, lines that Datadog CI and the Ruby LSP need, libraries that only the old gems brought along, and a `.simplecov` that nothing loads any more. It leaves alone what the app may use outside its tests, such as faker for seeds.
 - Where a Rakefile, `m`, a test file or upstream's `rspec` loads upstream's framework first, the process starts over with ours and the same command line. Where it cannot, it says what to change.
 - Methods that a project defines at the top level (`sign_in`, `travel_to`, `create`) win over helpers we include.
 - Small runs stay in one process, also in a large Rails app: what it takes to warm up a worker no longer counts as the time of its first test.
