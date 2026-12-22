@@ -82,7 +82,8 @@ class FakerI18nBridgeTest < Minitest::Test
     require 'tmpdir'
     Dir.mktmpdir do |dir|
       output, status = Open3.capture2e(RbConfig.ruby, "-I#{LIB}/compat", "-I#{LIB}", '-ryaml', '-e', code, chdir: dir)
-      skip if output.include?('cannot load such file -- i18n (LoadError)')
+      # Only i18n itself missing, as each Ruby words it; a file of the bridge missing is a failure.
+      skip if output.match?(/cannot load such file -- i18n(?: \(LoadError\))?$/)
 
       assert_predicate status, :success?, output
       output.lines(chomp: true)

@@ -820,7 +820,7 @@ class OracleResultsTest < OracleFixtureTest
     assert_equal 'minitest', lines.fetch('ORACLE_NAME')
     assert_equal File.expand_path(root), lines.fetch('FAST_RSPEC_ROOT')
     assert_equal File.join(root, 'test', 'oracles', 'minitest', 'Gemfile'), lines.fetch('BUNDLE_GEMFILE')
-    assert_equal File.expand_path('../../tmp/bundle/oracles/minitest/lib', root), lines.fetch('BUNDLE_PATH')
+    assert_equal File.expand_path('../../tmp/bundle/oracle-minitest/lib', root), lines.fetch('BUNDLE_PATH')
     assert_equal '', lines.fetch('BUNDLER_SETUP')
   end
 

@@ -445,7 +445,7 @@ module Oracles
       # A bundle of its own: in the machine's gems, the dev bundle or another oracle's bundle, our
       # `rspec` command would replace upstream's. The path keeps `/lib/ruby/` in it, which rspec's
       # backtrace filter looks for.
-      env['BUNDLE_PATH'] = File.expand_path("../../tmp/bundle/oracles/#{@name}/lib", @root)
+      env['BUNDLE_PATH'] = File.expand_path("../../tmp/bundle/oracle-#{@name}/lib", @root)
       env
     end
 

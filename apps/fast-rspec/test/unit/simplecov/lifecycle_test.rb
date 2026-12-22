@@ -123,7 +123,7 @@ class SimpleCovLifecycleTest < Minitest::Test
     in_project('home/.simplecov' => "SimpleCov.command_name 'home'\nraise ArgumentError, 'bad setting'") do |run, dir|
       result = run.call("require 'simplecov'", 'HOME' => "#{dir}/home")
 
-      assert_includes result.err, 'bad setting (ArgumentError)'
+      assert_match(/bad setting \(ArgumentError\)|ArgumentError: bad setting/, result.err) # CRuby | JRuby
       refute_predicate result.status, :success?
     end
   end

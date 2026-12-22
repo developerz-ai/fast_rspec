@@ -6,7 +6,7 @@ require 'rbconfig'
 # Typhoeus is not in our bundle: this runs where the oracles installed it.
 class VCRTyphoeusHookTest < Minitest::Test
   LIB = File.expand_path('../../../lib', __dir__)
-  ORACLE_GEMS = File.expand_path("../../../../../tmp/bundle/oracles/vcr/lib/ruby/#{RbConfig::CONFIG['ruby_version']}",
+  ORACLE_GEMS = File.expand_path("../../../../../tmp/bundle/oracle-vcr/lib/ruby/#{RbConfig::CONFIG['ruby_version']}",
                                  __dir__)
 
   def test_replays_a_recompressed_response
