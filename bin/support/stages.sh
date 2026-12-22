@@ -16,12 +16,15 @@ stage() {
   pids+=("$!")
 }
 
+# The last line that is not indented, as a backtrace is.
+last_words() { tail -n 50 "$1" 2>/dev/null | grep -v '^    ' | tail -n 1 | cut -c 1-150; }
+
 # Every minute, what is still running and the last it has said: a stage that is slow, or one that hangs.
 report_progress() {
   local name
   while sleep "${STAGES_REPORT_SECONDS:-60}"; do
     for name in "${names[@]}"; do
-      [ -e "$logs/$name.seconds" ] || echo "… $name, ${SECONDS}s so far: $(tail -c 300 "$logs/$name" 2>/dev/null | tail -n 1 | tail -c 100)"
+      [ -e "$logs/$name.seconds" ] || echo "… $name, ${SECONDS}s so far: $(last_words "$logs/$name")"
     done
   done
 }

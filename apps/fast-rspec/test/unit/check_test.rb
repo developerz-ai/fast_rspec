@@ -58,7 +58,7 @@ class CheckTest < Minitest::Test
     assert_includes output.gsub(/\(\d+s\)/, '(0s)'), "✓ unit (0s): #{TALLY}\n"
   end
 
-  # Slow, or stuck? Until then a stage has shown nothing.
+  # Slow, or stuck? Until then a stage has shown nothing. A backtrace would look like a failure.
   def test_a_long_stage_says_what_it_is_doing
     _commands, output, status = run_check('fast', slow: 'exec rake test')
 
@@ -104,7 +104,7 @@ class CheckTest < Minitest::Test
     logged = <<~SH
       echo "$command" >> "$CHECK_LOG"
       printf 'output of %s\n#{TALLY}\n' "$command"
-      [ "$command" != "$CHECK_SLOW" ] || sleep 2
+      [ "$command" != "$CHECK_SLOW" ] || { echo "    a_test.rb:1:in 'block'"; sleep 2; }
       [ "$command" != "$CHECK_FAIL" ]
     SH
     script(root, 'stubs/bundle', "command=\"${STRICT:+STRICT=$STRICT }$*\"\n#{logged}")
