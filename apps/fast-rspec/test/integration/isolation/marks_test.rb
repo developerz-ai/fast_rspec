@@ -157,9 +157,9 @@ class MarksTest < Minitest::Test
     when 'PostgreSQL'
       User.connection.select_value('SELECT oid FROM pg_database WHERE datname = current_database()')
     when 'SQLite' then File.stat(config['database']).ino
-    else
+    else # of a table that is not written to, as letting ids start over counts as well
       User.connection.select_value('SELECT create_time FROM information_schema.tables ' \
-                                   "WHERE table_schema = database() AND table_name = 'users'").to_s
+                                   "WHERE table_schema = database() AND table_name = 'ar_internal_metadata'").to_s
     end
   end
 
