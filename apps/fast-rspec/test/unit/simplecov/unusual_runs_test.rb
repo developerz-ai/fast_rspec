@@ -21,6 +21,36 @@ class SimpleCovUnusualRunsTest < Minitest::Test
     end
   end
 
+  # As undercover does, to list the files that filters leave out, but not those outside of `cover`.
+  def test_a_tool_may_watch_what_the_filters_leave_out
+    in_project('lib/generated.rb' => "class Generated; end\n", 'other.rb' => "class Other; end\n") do |run|
+      result = run.call(<<~RUBY)
+        #{START}
+        SimpleCov::Result.prepend(Module.new do
+          def apply_filters!(filters)
+            before = @files.to_a
+            super
+            puts "\#{filters.include?(SimpleCov.filters.last)} \#{(before - @files.to_a).map(&:project_filename)}"
+          end
+        end)
+        SimpleCov.start { add_filter('generated'); cover('lib/**/*.rb') }
+        %w[calculator generated ../other].each { |file| require_relative "lib/\#{file}" }
+      RUBY
+
+      assert_includes result.out, 'true ["lib/generated.rb"]'
+    end
+  end
+
+  # undercover wants these of the gem simplecov_json_formatter, which it brings along.
+  def test_the_files_of_the_json_formatters_gem_are_not_hidden
+    in_project('gem/simplecov_json_formatter/result_exporter.rb' => 'puts :theirs') do |run|
+      result = run.call("$LOAD_PATH.push(File.expand_path('gem')); require 'simplecov'; " \
+                        "require 'simplecov_json_formatter/result_exporter'")
+
+      assert_includes result.out, 'theirs'
+    end
+  end
+
   def test_storing_no_result_leaves_the_stored_ones_alone
     in_project do |run|
       stored = run.call("#{START} SimpleCov.start; require 'calculator'").resultset

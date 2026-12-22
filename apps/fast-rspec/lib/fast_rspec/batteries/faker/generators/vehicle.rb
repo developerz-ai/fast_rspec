@@ -77,9 +77,10 @@ module Faker
         remainder == 10 ? 'X' : remainder
       end
 
-      # Letters count from A = 1, padded in front with "-"; digits are zero-padded.
+      # Letters count from A = 1, padded in front with "-"; digits are zero-padded. Some locales have
+      # plates without letters.
       def singapore_checksum(plate_number)
-        letters = plate_number[/^[A-Z]+/].rjust(3, '-').each_char.map { |letter| letter.ord - 64 }
+        letters = plate_number[/^[A-Z]+/].to_s.rjust(3, '-').each_char.map { |letter| letter.ord - 64 }
         digits = Checksums.digits(plate_number[/\d+/].rjust(4, '0'))
         SG_CHECKSUM_CHARS[Checksums.weighted_sum(letters + digits, SG_CHECKSUM_WEIGHTS) % 19]
       end

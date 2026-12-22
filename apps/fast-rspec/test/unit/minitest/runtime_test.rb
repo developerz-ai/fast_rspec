@@ -39,10 +39,12 @@ class MinitestRuntimeTest < Minitest::Test
 
   # Either takes longer to load than all of Minitest.
   def test_optparse_and_tmpdir_are_not_loaded_for_nothing
-    suite = "#{SUITE}\nMinitest.after_run { puts \"loaded: \#{$LOADED_FEATURES.join[/optparse|tmpdir|fileutils/]}.\" }"
+    ruby = '$LOADED_FEATURES.grep_v(%r{/lib/fast_rspec/}).join[/optparse|tmpdir|fileutils/]'
+    suite = "#{SUITE}\nMinitest.after_run { puts \"loaded: \#{#{ruby}}.\" }"
 
     assert_includes MinitestRuns.suite(suite).out, 'loaded: .'
-    assert_includes MinitestRuns.suite(suite, '-v').out, 'loaded: optparse.'
+    assert_includes MinitestRuns.suite(suite, '-v', '--seed', '3').out, 'loaded: .'
+    assert_includes MinitestRuns.suite(suite, '--verb').out, 'loaded: optparse.' # only it knows abbreviations
   end
 
   # Upstream loads them, and suites count on that.

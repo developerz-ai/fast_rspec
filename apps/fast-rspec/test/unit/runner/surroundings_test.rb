@@ -39,6 +39,16 @@ class SurroundingsTest < Minitest::Test
     assert_equal 'by a library', ENV.fetch('SURROUNDINGS_ADDED')
   end
 
+  def test_leaves_a_directory_that_was_removed
+    surroundings = FastRspec::Runner::Surroundings.new
+    before = Dir.pwd
+    Dir.chdir(gone = Dir.mktmpdir)
+    Dir.rmdir(gone)
+    surroundings.restore
+
+    assert_equal before, Dir.pwd
+  end
+
   def test_a_directory_that_is_gone_does_not_end_the_run
     Dir.mktmpdir do |dir|
       gone = File.join(dir, 'gone')

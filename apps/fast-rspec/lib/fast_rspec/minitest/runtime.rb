@@ -24,8 +24,10 @@ module Minitest
     @@after_run << block
   end
 
-  def self.run_after_run_hooks = @@after_run.reverse_each(&:call)
-  private_class_method :run_after_run_hooks
+  # A worker process runs those registered in it, by a test say, and leaves the ones it has inherited to its parent.
+  def self.run_after_run_hooks(inherited: 0) = @@after_run.drop(inherited).reverse_each(&:call)
+  def self.count_after_run_hooks = @@after_run.size
+  private_class_method :run_after_run_hooks, :count_after_run_hooks
   # rubocop:enable Style/ClassVars
 
   class << self
@@ -76,7 +78,7 @@ module Minitest
     # parallel ones share.
     def __run(reporter, options)
       suites = Runnable.runnables.shuffle
-      suites = partitioned(suites, options) if @partition
+      suites = partitioned(suites, reporter, options) if @partition
       parallel, serial = suites.partition { |suite| suite.run_order == :parallel }
       suites = serial + parallel
       return parallel_executor.run_suites(suites, reporter, options) if @pooled
@@ -96,10 +98,13 @@ module Minitest
     private
 
     # The classes that are for this machine, if several divide the suite among them.
-    def partitioned(suites, options)
+    def partitioned(suites, reporter, options)
       require_relative 'pool/planner'
+      require_relative 'pool/part_times'
       units = FastRspec::MinitestPool::Planner.new(options).whole_units(suites)
-      @partition.select(units) { |unit| [unit.group, unit.names] }.map(&:klass)
+      units = @partition.select(units) { |unit| [unit.group, unit.names] }
+      reporter << FastRspec::MinitestPool::PartTimes.new(@partition, units, options)
+      units.map(&:klass)
     end
 
     def run_at_exit

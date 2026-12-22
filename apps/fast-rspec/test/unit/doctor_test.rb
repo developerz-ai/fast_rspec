@@ -260,6 +260,16 @@ class DoctorTest < Minitest::Test
     assert_includes report, '.github/workflows/ci.yml:2 calls parallel_rspec'
   end
 
+  # That goes on working, so it is no reason for the exit code to say that something is left to do.
+  def test_what_divides_the_suite_among_machines_has_a_replacement
+    status, report = examine({ '.circleci/config.yml' => "a: circleci tests split\nb: circleci tests split\n",
+                               '.gitlab-ci.yml' => 'rake knapsack:rspec', 'bin/ci' => 'rspec --only-groups' })
+    lines = report.scan(/^  (\S+) divides the suite with ([\w ]+): `fast_rspec --partition` can do that/)
+
+    assert_equal [['.circleci/config.yml:1', 'circleci tests split'], ['.gitlab-ci.yml:1', 'knapsack']], lines
+    assert_equal 0, status
+  end
+
   def test_a_rails_suite_that_never_asks_for_workers_is_said_to_run_serially
     serial, parallel = ['', '  parallelize(workers: 4)'].map do |line|
       examine({ 'bin/rails' => '', 'test/a_test.rb' => '', 'test/test_helper.rb' => line }).last

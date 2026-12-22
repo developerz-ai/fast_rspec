@@ -26,6 +26,13 @@ module Net
       dest << @body.dup
       @body = dest
     end
+
+    private
+
+    # Net::HTTP collects the body in this, if the caller has nothing to put it in.
+    def procdest(dest, block)
+      dest || block || !(::WebMock::NetHTTPBody === @socket) ? super : @socket.empty_string
+    end
   end
 end
 
@@ -36,6 +43,7 @@ module WebMock # rubocop:disable Style/OneClassPerFile -- both only make sense t
     # `pieces` are what a block given to `read_body` gets, one by one.
     def initialize(response, pieces)
       @response = response
+      @encoding = pieces.first&.encoding
       @pieces = pieces.reject(&:empty?)
       @encoded = !response['content-encoding'].nil?
       @chunk = nil
@@ -43,6 +51,10 @@ module WebMock # rubocop:disable Style/OneClassPerFile -- both only make sense t
     end
 
     def closed? = false
+
+    # An empty string takes on the encoding of what is appended only if that is not all ASCII.
+    # A stub's body is to have its own in any case, unless it comes out of a decoder.
+    def empty_string = @encoded || @encoding.nil? ? +'' : String.new(encoding: @encoding)
 
     def read_all(dest = +'')
       raise EOFError, 'end of file reached' if @spent

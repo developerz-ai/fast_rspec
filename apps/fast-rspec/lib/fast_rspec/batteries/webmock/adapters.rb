@@ -18,7 +18,8 @@ module WebMock
         response = StubRegistry.instance.response_for_request(signature)
         return response if response || WebMock.net_connect_allowed_for_request?(signature)
 
-        raise NetConnectNotAllowedError, signature
+        # webmock-twirp has a `new` of its own there, which `raise` with two arguments does not call.
+        raise NetConnectNotAllowedError.new(signature) # rubocop:disable Style/RaiseArgs
       end
 
       def stubbed(signature, response)

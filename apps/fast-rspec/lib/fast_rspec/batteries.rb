@@ -21,8 +21,8 @@ module FastRspec
 
     REQUIRE_PATHS = { Faker: 'faker', FactoryBot: 'factory_bot', WebMock: 'webmock', VCR: 'vcr',
                       DatabaseCleaner: 'database_cleaner', SimpleCov: 'simplecov' }.freeze
-    RAILS_REQUIRE_PATHS = REQUIRE_PATHS.merge(FactoryBot: 'factory_bot_rails',
-                                              DatabaseCleaner: 'database_cleaner/active_record').freeze
+    # Of a project that has it, factory_bot_rails is there from the start: see RailsBatteries.
+    RAILS_REQUIRE_PATHS = REQUIRE_PATHS.merge(DatabaseCleaner: 'database_cleaner/active_record').freeze
 
     # With the upstream gems Bundler.require loads each of them, so test helpers mention `FactoryBot`
     # or `VCR` without requiring it. Not `autoload`: with that `defined?(VCR)` would hold for

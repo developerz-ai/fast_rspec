@@ -43,6 +43,32 @@ class RedisScriptsTest < Minitest::Test
     assert_equal([[['job:1'], %w[a b], 3, 1], 'OK', [], nil], seen)
   end
 
+  # They are no keys, though the server lists them as such.
+  def test_channels
+    uri = URI.parse(redis_url)
+    reached = TCPSocket.open(uri.host, uri.port) do |listener|
+      listener.puts('SSUBSCRIBE news')
+      next if listener.gets.start_with?('-')
+
+      in_workers { |redis| redis.eval("return redis.call('SPUBLISH', 'news', 'hi')") }
+    end
+    skip 'this server has no such channels' unless reached
+
+    assert_equal(1, reached)
+  end
+
+  def test_commands_that_lack_a_key
+    errors = in_workers do |redis|
+      [%w[GET], %w[RENAME a], %w[KEYS], %w[SCAN]].map do |command|
+        redis.eval('return redis.call(unpack(ARGV))', argv: command)
+      rescue Redis::CommandError => e
+        e.message[/wrong number of arg/i].to_s.downcase
+      end
+    end
+
+    assert_equal(['wrong number of arg'] * 4, errors)
+  end
+
   def test_scripts_by_their_digest
     script = "return redis.call('INCR', 'made_up')"
     digest = Digest::SHA1.hexdigest(script)

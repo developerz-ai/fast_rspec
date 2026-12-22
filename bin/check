@@ -7,6 +7,7 @@
 #                    with upstream's and the integration suites (those on databases need Docker)
 set -euo pipefail
 bin="$(cd "$(dirname "$0")" && pwd)"
+. "$bin/support/limits.sh"
 . "$bin/support/env.sh"
 . "$bin/support/stages.sh"
 trap 'rm -rf "$logs"' EXIT

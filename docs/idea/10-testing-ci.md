@@ -61,9 +61,15 @@ Databases and Redis are never mocked.
 - `bin/check` runs its stages side by side and shows the output of those that fail, with the command to repeat each.
   `bin/check fast` is lint and unit tests, `bin/check full` adds the oracles, the demo apps, the command-line
   comparison and the integration suites. Another Ruby and `actionlint` are left to CI.
+- **A run costs time and nothing else** (`bin/support/limits.sh`, for `bin/test`, `bin/check`, `bin/integration` and
+  `bin/rake`): it has a lower priority than your editor, goes first when memory runs out, and, where systemd has a
+  session, can take four fifths of the free memory at most. A test that runs away ends its own worker, and the run names
+  it. `systemctl --user status 'fast_rspec-*'` shows what a run uses. `FAST_RSPEC_DEV_LIMITS=off` goes without.
+- `bin/rake test` gives the unit suite a temporary directory of its own and fails if anything is left in it: that is
+  either a test that forgets to clean up or a clean-up hook of ours that did not run.
 - `bin/integration` runs the integration suites as CI does, or one of them: `databases`, `rails-8.1`, `rails-7.2`. The
   first starts PostgreSQL, MySQL, Redis and memcached in Docker, on free ports, and removes them at the end; `bin/stop`
-  removes what a killed run left. One file: `bin/integration databases -- test/integration/isolation/clones_test.rb`.
+  removes what killed runs left, containers and processes, and leaves alone what is still running. One file: `bin/integration databases -- test/integration/isolation/clones_test.rb`.
   With servers of your own: `test/integration/isolation/run`, which takes them from `FAST_RSPEC_TEST_POSTGRES_URL`,
   `FAST_RSPEC_TEST_MYSQL_URL`, `FAST_RSPEC_TEST_REDIS_URL` and `FAST_RSPEC_TEST_MEMCACHED_SERVER`, and skips the tests of
   those that are not set.

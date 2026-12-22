@@ -24,10 +24,11 @@ module FastRspec
 
         # On what basis the first failure is one. `otherwise` is what to say if it had no second run.
         def hint(verdicts, unit, otherwise)
-          return otherwise unless verdicts&.confirmed?(unit)
-          return CONFIRMED if verdicts.unconfirmed.zero?
+          confirmed = verdicts&.confirmed?(unit)
+          text = confirmed ? CONFIRMED : otherwise
+          return text if verdicts.nil? || verdicts.unconfirmed.zero?
 
-          "#{CONFIRMED} #{verdicts.unconfirmed} more groups or classes failed and did not run again."
+          "#{text} #{verdicts.unconfirmed} #{'more ' if confirmed}groups or classes failed and did not run again."
         end
 
         # As much of a message as fits in a line.

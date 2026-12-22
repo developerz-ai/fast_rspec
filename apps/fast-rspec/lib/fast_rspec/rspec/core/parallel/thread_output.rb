@@ -35,11 +35,26 @@ module RSpec
 
         def method_missing(name, ...) = receiver_of(name).public_send(name, ...)
 
+        def initialize_copy(_original)
+          super
+          @output = @output.clone
+          @buffer = buffer
+        end
+
+        # Tests do this to see what child processes print, which is the stream's business. The thread's own
+        # output goes there too, until the stream is reopened with a copy made before.
+        def reopen(target, *)
+          copy = target if ThreadOutput === target
+          @output.reopen(copy ? copy.stream : target, *)
+          self.buffer = copy&.buffer_then
+          self
+        end
+
         def capture
-          Thread.current.thread_variable_set(@variable, StringIO.new)
+          self.buffer = StringIO.new
           yield
         ensure
-          Thread.current.thread_variable_set(@variable, nil)
+          self.buffer = nil
         end
 
         # What the thread has printed since the last call, or nil.
@@ -52,6 +67,11 @@ module RSpec
           end
         end
 
+        protected
+
+        def stream = @output
+        def buffer_then = @buffer
+
         private
 
         # The stream itself for what only a stream can do: `ioctl`, or be handed to a child process.
@@ -60,6 +80,10 @@ module RSpec
         end
 
         def buffer = Thread.current.thread_variable_get(@variable)
+
+        def buffer=(value)
+          Thread.current.thread_variable_set(@variable, value)
+        end
       end
 
       # The two routers, used like CapturedOutput.

@@ -30,6 +30,17 @@ class WorkerGroupTest < Minitest::Test
     assert_same outer, Group.current
   end
 
+  def test_a_shared_thread_can_work_for_one_worker_after_the_other
+    others = in_worker(&:itself)
+    seen = in_worker do |own|
+      WAYS.each { |name, start| Group.within(others) { assert_same others, start.call(-> { Group.current }), name } }
+      assert_raises(IOError) { Group.within(others) { raise IOError } }
+      [own, Group.current, Thread.current.group, Fiber.new { Group.current }.resume]
+    end
+
+    assert_equal 1, seen.uniq.size
+  end
+
   def test_fibers_know_the_worker_and_see_its_stubs
     in_worker do |group|
       group.instance_variable_set(:@fast_rspec_worker_id, 7)

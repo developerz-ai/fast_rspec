@@ -187,19 +187,24 @@ module RSpec
         end
 
         @configuration.with_suite_hooks do
-          next Parallel.run_serially(example_groups, reporter) if parallel?
+          next Parallel.run_serially(example_groups, reporter) if parallel? || (@partition && measurable?)
 
           example_groups.map { |group| group.run(reporter) }.all?
         end
       end
 
-      # A bisect depends on everything running here, in order.
       def parallel?
-        return false if !@parallel || @configuration.dry_run? || bisecting?
-        return false if FastRspec.configuration.workers < 2 || FastRspec::Detect.measuring?
+        return false if FastRspec.configuration.workers < 2 || !measurable?
 
         require 'fast_rspec/rspec/core/parallel'
         true
+      end
+
+      # Whether this run says how long the groups take. The timings of a divided suite are made from all of
+      # its parts, so each has to, even one with a single worker. A bisect depends on everything running
+      # here, in order.
+      def measurable?
+        @parallel && !@configuration.dry_run? && !bisecting? && !FastRspec::Detect.measuring?
       end
 
       # Not loaded means there cannot be one.

@@ -17,7 +17,7 @@ module FastRspec
           session(@template) do |session|
             @folds_case = folds_case?(session)
             @template = place
-            @identity = [self.class.name, *server_id(session), @template]
+            @identity = [self.class.name, *self.class.server_id(session), @template]
             @marks = marks(session)
             @seeded = @rows ? used_tables(session, tables(session)) : []
             study(session)
@@ -31,22 +31,10 @@ module FastRspec
         def ready?(id)
           name = place(user_name(id))
           return true if name == @template
-          return false unless @marks.key?(name)
+          return @alone ? false : missing_beside_another_run(name) unless @marks.key?(name)
+          return current?(name, id) if @alone && !foreign?(name)
 
-          foreign?(name) ? check_complete(name) : current?(name, id)
-        end
-
-        # Clones are kept for the next run. One that a test has made again, as Rails' `db:test:prepare`
-        # does here or in a subprocess, has lost its mark, and would be somebody else's then.
-        def release(id)
-          return unless made.delete(id)
-
-          name = place(name(id))
-          session(self.class::MAINTENANCE) do |session|
-            sign(session, name) if marks(session, name).any? { |_name, mark| mark.nil? }
-          end
-        rescue StandardError => e
-          Isolation.debug("#{name} may be without its mark: #{e.message}")
+          check_complete(name, foreign?(name))
         end
 
         # Servers cut an overlong name short, which could turn it into the template's or another
@@ -71,7 +59,16 @@ module FastRspec
           end
         end
 
-        def label(name) = "#{name}: fast_rspec's copy of #{@template}"
+        # Another run may just have made them.
+        def join(...)
+          super
+          session(self.class::MAINTENANCE) { |session| @marks = marks(session) } unless @alone
+        end
+
+        def foreign(names)
+          @marks = session(self.class::MAINTENANCE) { |session| marks(session) }
+          names.select { |name| foreign?(name) }
+        end
 
         def ours?(name, mark) = mark.to_s.lines(chomp: true).first == label(name)
 
@@ -85,22 +82,30 @@ module FastRspec
 
         def explaining(name)
           yield
+        rescue Error
+          raise
         rescue StandardError => e
-          raise unless (reason = reason_for(e.message, name))
+          raise explained(e, name)
+        end
 
-          raise Error, "#{reason}\n  #{e.message.lines.first.chomp}"
+        def explained(error, name)
+          reason = reason_for(error.message, name) or return error
+
+          Error.new("#{reason}\n  #{error.message.lines.first.chomp}")
         end
 
         def reason_for(message, name)
-          case message
-          when FORBIDDEN
-            "Every worker needs a copy of #{@template}, and your database user may not make #{name}. Allow it to " \
-            "create #{self.class::NEEDED}, or set FAST_RSPEC_WORKERS=1 to run in one process on #{@template}. Tests " \
-            'that can share a database need no copies: FAST_RSPEC_DISABLE=databases.'
-          when self.class::BUSY
-            "Another session is busy in #{name}, fast_rspec's copy of #{@template} for a worker: a console or a " \
+          return unless message.match?(self.class::BUSY)
+
+          "Another session is busy in #{name}, fast_rspec's copy of #{@template} for a worker: a console or a " \
             'database browser with an open transaction, or a process that a test left behind. Close it and run again.'
-          end
+        end
+
+        # Of a user who may not create databases.
+        def forbidden(name)
+          "Every worker needs a copy of #{@template}, and your database user may not make #{name}. Allow it to " \
+            "create #{self.class::NEEDED}, or set FAST_RSPEC_WORKERS=1 to run in one process on #{@template}. " \
+            'Tests that can share a database need no copies: FAST_RSPEC_DISABLE=databases.'
         end
 
         def used_tables(session, candidates)

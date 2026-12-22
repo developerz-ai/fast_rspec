@@ -23,6 +23,8 @@ module FastRspec
         @all = all
       end
 
+      def kind = :fork
+
       def run(driver, scheduler)
         begun = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         Hooks.run(:before_fork, size)
@@ -103,9 +105,10 @@ module FastRspec
         # Several workers cannot share a prompt and would wait forever. A file or pipe stays.
         $stdin.reopen(File::NULL) if $stdin.tty?
         @parents.each(&:close)
-        leave_parents_handlers_alone
+        wire = Wire.new(socket)
+        leave_parents_handlers_alone(wire)
         streams = [$stdout, $stderr].map(&:dup)
-        Worker.new(id, driver, Wire.new(socket)).run
+        Worker.new(id, driver, wire).run
       rescue Exception => e # rubocop:disable Lint/RescueException -- raised again
         @uncaught = e unless e.is_a?(SystemExit)
         raise
@@ -123,7 +126,7 @@ module FastRspec
 
       # Handlers run last in, first out: those that tests register come before this one, which
       # ends the process before the parent's (its reporter among them) get their turn.
-      def leave_parents_handlers_alone
+      def leave_parents_handlers_alone(wire)
         worker = Process.pid
         parents_files = temporary_files
         at_exit do
@@ -134,9 +137,17 @@ module FastRspec
           # not be reached.
           $stderr.puts(@uncaught.full_message) if @uncaught # rubocop:disable Style/StderrPuts
           (temporary_files - parents_files).each(&:close!) # `exit!` skips finalizers
+          say_goodbye(wire)
           [$stdout, $stderr].each(&:flush)
           exit!(error.is_a?(SystemExit) ? error.status : error.nil?)
         end
+      end
+
+      # All other handlers have run, those that clean up after the worker among them.
+      def say_goodbye(wire)
+        wire.send_message([:left])
+      rescue Wire::Closed, Wire::Broken
+        nil # so the parent does it once more
       end
 
       def temporary_files

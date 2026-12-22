@@ -4,6 +4,7 @@
 require 'json'
 require 'time'
 autoload :Digest,        'digest'
+autoload :PP,            'pp'
 autoload :Psych,         'psych'
 autoload :Resolv,        'resolv'
 autoload :SecureRandom,  'securerandom'
@@ -17,6 +18,10 @@ require 'singleton'
 require 'stringio'
 
 require_relative '../upstream'
+require_relative '../stdlib/late_methods'
+FastRspec::LateMethods.add(Kernel, 'pp', :pretty_inspect)
+FastRspec::LateMethods.add(Object, 'yaml', :to_yaml)
+
 require_relative 'webmock/version'
 require_relative 'webmock/errors'
 require_relative 'webmock/scope'

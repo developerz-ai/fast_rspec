@@ -38,7 +38,7 @@ module FactoryBot
     end
 
     def compile
-      @blueprint || COMPILE_LOCK.synchronize { @blueprint ||= build_blueprint }
+      @compiled || COMPILE_LOCK.synchronize { @compiled ||= build_compiled }
     end
 
     def run(build_strategy, overrides)
@@ -62,7 +62,7 @@ module FactoryBot
       COMPILE_LOCK.synchronize do
         definition.recompile
         @variants = {}
-        @blueprint = nil
+        @compiled = nil
       end
     end
 
@@ -82,18 +82,18 @@ module FactoryBot
     def initialize_copy(source)
       super
       @definition = definition.clone
-      @blueprint = nil
+      @compiled = nil
       @variants = {}
     end
 
     def parent = @parent_name ? Internal.factory_by_name(@parent_name) : NullFactory.new
 
-    def build_blueprint
-      parent_blueprint = parent.compile
+    def build_compiled
+      compiled_parent = parent.compile
       inherit_parent_traits
       definition.inherit_enum_setting(parent.definition)
       definition.compile(build_class)
-      Blueprint.new(definition, build_class, parent_blueprint)
+      CompiledFactory.new(definition, build_class, compiled_parent)
     end
 
     def inherit_parent_traits
@@ -102,11 +102,11 @@ module FactoryBot
       end
     end
 
-    # Copy-on-write, and compiled before it is published to other threads.
+    # Copy-on-write. It compiles when it runs, so that a trait that is not there is a failure of the run,
+    # as those who listen to `factory_bot.run_factory` get to hear.
     def add_variant(key, traits)
       variant = clone
       variant.definition.append_traits(traits)
-      variant.compile
       @variants = @variants.merge(key => variant)
       variant
     end

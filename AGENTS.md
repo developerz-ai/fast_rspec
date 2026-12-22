@@ -39,8 +39,9 @@ Keep this table aligned with `bin/check` and `apps/fast-rspec/Rakefile`. Unsuppo
 | Default pre-PR gate | `bin/check`: what your change can break, stages side by side: lint, shellcheck where installed, public-tree guard; when code changed also unit and package smoke. A failed stage prints its output |
 | What CI runs | lint always; the unit suite on 3.2, 4.0, JRuby and TruffleRuby plus package smoke when code changed; the oracles, demo apps and integration suites whose code changed. `bin/changed` is the one path map, read by CI and `bin/check`. Monthly canary: 3.3, 3.4 and Ruby head |
 | Fast gate (inner loop) | `bin/check fast`: lint + unit tests |
+| Resources | These scripts run at a low priority, go first when memory runs out and take at most four fifths of what is free (`bin/support/limits.sh`; `FAST_RSPEC_DEV_LIMITS=off`). `bin/stop` clears up after killed runs only |
 | Full gate | `bin/check full`: every stage whatever changed, plus oracles (the pinned upstream suites, where skips-with-reason don't gate), the demo apps (strict), the command lines compared with upstream's, and the integration suites (Docker) |
-| Own suite | `bin/rake test`: our own Minitest on every core. Its `test:canary` first checks from outside that failures are still reported |
+| Own suite | `bin/rake test`: our own Minitest on every core. Its `test:canary` first checks from outside that failures are still reported. Fails if the suite leaves anything in the temporary directory |
 | Single files | `bin/test test/unit/cli_test.rb`, `file.rb:12`, `-n NAME`, `--seed N` |
 | Lint | `bundle exec rubocop` (in `apps/fast-rspec/`) |
 | Demo stacks | `demo/rails/bin/stacks`, `demo/ruby/bin/stacks`; `bin/rake test:apps` runs both; `STRICT=1`, as in CI, also fails on fast_rspec failures |

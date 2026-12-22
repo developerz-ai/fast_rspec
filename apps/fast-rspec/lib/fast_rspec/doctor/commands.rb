@@ -14,6 +14,8 @@ module FastRspec
       PARALLEL_RUNNER = /\b(?:parallel_(?:rspec|test)|turbo_tests|parallel:(?:spec|test|rake|setup|create|prepare))\b/
       # What Rails' `parallelize` puts above its argument.
       ONE_WORKER = /\bPARALLEL_WORKERS['"]?\s*[:=]\s*['"]?[01]\b/
+      # What gives one of several CI machines its part of the suite.
+      DIVIDER = /(?<=\s)--only-group\b|\bknapsack(?:_pro)?\b|\bcircleci tests (?:split|run)\b/
 
       def initialize(root)
         @root = Pathname(root).expand_path
@@ -21,6 +23,7 @@ module FastRspec
 
       def parallel_runners = grep(PARALLEL_RUNNER)
       def one_worker = grep(ONE_WORKER).map(&:first)
+      def dividers = grep(DIVIDER)
 
       private
 

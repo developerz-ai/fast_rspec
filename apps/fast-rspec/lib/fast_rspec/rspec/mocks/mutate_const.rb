@@ -54,7 +54,7 @@ module RSpec
           raise ArgumentError, "`stub_const` requires a String, but you provided a #{constant_name.class.name}"
         end
 
-        WorkerState.current.claim_what_is_shared
+        WorkerState.current.claim
         defined = recursive_const_defined?(constant_name) do |parent, name|
           raise "Cannot stub constant #{name} on #{parent} since #{parent} is not a module."
         end
@@ -64,7 +64,7 @@ module RSpec
       end
 
       def self.hide(constant_name)
-        WorkerState.current.claim_what_is_shared
+        WorkerState.current.claim
         mutate(ConstantHider.new(constant_name))
         nil
       end

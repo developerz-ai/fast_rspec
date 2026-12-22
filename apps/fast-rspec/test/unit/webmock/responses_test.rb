@@ -18,6 +18,17 @@ class WebMockResponsesTest < Minitest::Test
     end
   end
 
+  # Some clients tell files from text by it.
+  def test_net_http_leaves_a_stubbed_body_its_encoding
+    with_webmock do
+      [String.new('ascii', encoding: 'BINARY'), 'ascii', "\xFF".b, ''.b, 'é'.encode('ISO-8859-1')].each do |body|
+        stub_request(:get, 'a.com').to_return(body: body)
+
+        assert_equal [body, body.encoding], [get('http://a.com/').body, get('http://a.com/').body.encoding]
+      end
+    end
+  end
+
   # Net::HTTP asks for it by itself, and unpacks it by itself.
   def test_net_http_unpacks_a_stubbed_gzip_body
     body = Zlib.gzip('plain') # once: it contains the time

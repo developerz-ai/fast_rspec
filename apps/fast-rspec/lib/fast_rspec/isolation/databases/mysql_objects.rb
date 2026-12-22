@@ -38,6 +38,11 @@ module FastRspec
           'EVENT' => { 'sql_mode' => 1, 'collation_connection' => 5, 'time_zone' => 2 }
         }.freeze
 
+        # In whose name a view or a routine works, and the rights that it takes to make one in the name of
+        # somebody else.
+        DEFINER = /\A(CREATE (?:\w+=\w+ )*)DEFINER=`(?:[^`]|``)*`(?:@`(?:[^`]|``)*`)?/
+        SET_DEFINER = "'SUPER', 'SET_USER_ID', 'SET_ANY_DEFINER', 'SET USER'"
+
         # Of a trigger, `table` and `event` are what fires it.
         Item = Struct.new(:kind, :name, :sql, :settings, :table, :event) do
           def ==(other) = traits == other.traits
@@ -62,6 +67,8 @@ module FastRspec
 
           def drop(session) = session.execute("DROP #{kind} #{session.quote_name(name)}")
 
+          def hand_over(account) = sql.sub!(DEFINER) { "#{Regexp.last_match(1)}DEFINER=#{account}" }
+
           def counts_ids? = sql.match?(/ AUTO_INCREMENT\b/i)
 
           # MariaDB's, which remember every row they had.
@@ -76,15 +83,37 @@ module FastRspec
             end
           end
 
+          # Of the template, as its user can make them. The copy of what another user has made, an
+          # administrator who loaded the schema say, is their own if they have no right to more.
+          def wanted(session)
+            items = read(session)
+            account = own_account(session) if items.values.flatten.any? { |item| item.sql.match?(DEFINER) }
+            items.each_value { |of_kind| of_kind.each { |item| item.hand_over(account) } } if account
+            items
+          end
+
           private
+
+          # Nil for a user who may make them in any name.
+          def own_account(session)
+            user, _, host = session.rows('SELECT CURRENT_USER()').first.first.rpartition('@')
+            rights = session.rows(<<~SQL)
+              SELECT 1 FROM information_schema.user_privileges
+              WHERE privilege_type IN (#{SET_DEFINER}) AND grantee = #{session.quote("'#{user}'@'#{host}'")}
+            SQL
+            [user, host].map { |part| session.quote_name(part) }.join('@') if rights.empty?
+          end
 
           def item(session, kind, name, trigger)
             row = session.rows("SHOW CREATE #{kind} #{session.quote_name(name)}").first
-            sql = row[SQL.fetch(kind)] or
-              raise Error, "your database user may not see how #{kind.downcase} #{name} is made, so it cannot be cloned"
+            sql = row[SQL.fetch(kind)] or raise Error, <<~MESSAGE
+              Every worker needs a copy of the test database, and #{kind.downcase} #{name} belongs to another user, so your
+              database user is not shown its code. Let the user of the tests load the schema, or give it the right to see
+              the code: `GRANT SHOW_ROUTINE ON *.* TO ...`, or `GRANT SELECT ON mysql.proc TO ...` on MariaDB.
+            MESSAGE
             # Where ids go on is no part of what a table is.
             sql = sql.sub(/^(\) ENGINE=\w+) AUTO_INCREMENT=\d+/, '\1') if kind == 'TABLE'
-            Item.new(kind, name, sql, SETTINGS.fetch(kind).transform_values { |column| row[column] }, *trigger)
+            Item.new(kind, name, +sql, SETTINGS.fetch(kind).transform_values { |column| row[column] }, *trigger)
           end
         end
       end

@@ -40,16 +40,18 @@ module WebMock
 
     private
 
-    def declared_body = @request_stub.request_pattern&.body_pattern&.pattern
+    attr_reader :request_signature, :request_stub # webmock-twirp reads them
+
+    def declared_body = request_stub.request_pattern&.body_pattern&.pattern
 
     # What a string declares has to match to the byte, so 1 and 1.0 differ there.
     def comparison = JsonComparison.new(exact: declared_body.is_a?(String))
 
     def json_bodies
       body = declared_body
-      return [UNREADABLE] * 2 unless @request_signature.json_headers?
+      return [UNREADABLE] * 2 unless request_signature.json_headers?
 
-      bodies = [parse(@request_signature.serialized_body),
+      bodies = [parse(request_signature.serialized_body),
                 body.is_a?(Hash) || body.is_a?(Array) ? body : parse(body)]
       bodies.any? { |json| json.equal?(UNREADABLE) } ? [UNREADABLE] * 2 : bodies
     end
@@ -61,9 +63,9 @@ module WebMock
     end
 
     def text_diff
-      return if @request_signature.json_headers?
+      return if request_signature.json_headers?
 
-      TextBodyDiff.new(declared_body, @request_signature.serialized_body, @request_signature.content_type).to_s
+      TextBodyDiff.new(declared_body, request_signature.serialized_body, request_signature.content_type).to_s
     end
 
     def values_in(json)

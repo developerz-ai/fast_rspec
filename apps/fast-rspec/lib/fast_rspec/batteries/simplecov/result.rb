@@ -16,11 +16,7 @@ module SimpleCov
         super(filters, cover_filters, groups)
       end
 
-      def reports?(file)
-        return false if filters.any? { |filter| filter.matches?(file) }
-
-        cover_filters.empty? || cover_filters.any? { |filter| filter.matches?(file) }
-      end
+      def covers?(file) = cover_filters.empty? || cover_filters.any? { |filter| filter.matches?(file) }
     end
 
     # Path => coverage, before filters.
@@ -56,7 +52,8 @@ module SimpleCov
       # Test suites load files they delete again; there is no source to show for those.
       existing, gone = original_result.partition { |path, _coverage| File.file?(path) }
       files = source_files_for(existing, details[:not_loaded_files] || [])
-      @files = FileList.new(files.select { |file| @filter_config.reports?(file) })
+      @files = FileList.new(files.select { |file| @filter_config.covers?(file) })
+      apply_filters!(@filter_config.filters)
       warn_about_missing(gone.map(&:first), none_left: existing.empty?) if report && gone.any?
     end
 
@@ -96,6 +93,11 @@ module SimpleCov
     end
 
     private
+
+    # undercover wraps it and compares `@files` from before with that from after, so both go by these names.
+    def apply_filters!(filters)
+      @files = FileList.new(@files.reject { |file| filters.any? { |filter| filter.matches?(file) } })
+    end
 
     def source_files_for(coverage, not_loaded)
       coverage.sort.map do |path, modes|

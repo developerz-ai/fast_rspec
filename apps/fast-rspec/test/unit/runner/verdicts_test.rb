@@ -147,12 +147,32 @@ class VerdictsTest < Minitest::Test
     assert_equal [6, 7, 0, 1, 2, 3, 4], order
   end
 
+  # Or one that takes long, and fails again, would leave no patience for any of them.
+  def test_quick_ones_run_again_first
+    verdicts = verdicts_of(4)
+    now = 100.0
+    verdicts.define_singleton_method(:clock) { now }
+    4.times { |index| verdicts.take(answer(index, seconds: index.zero? ? 60.0 : 1.0 / (index + 1))) }
+    order = []
+    verdicts.run_again do |index|
+      order << index
+      now += index.zero? ? 60 : 1
+      verdicts.take(answer(index, failed: index.zero?))
+    end
+
+    assert_equal [[1, 2, 3, 0], %w[1 2 3], 0], [order, verdicts.clashes.map(&:id), verdicts.unconfirmed]
+  end
+
   def test_long_failures_are_given_up_sooner
     verdicts = verdicts_of(4)
     4.times { |index| verdicts.take(answer(index, seconds: Runner::Verdicts::GRACE * 2)) }
     verdicts.run_again { |index| verdicts.take(answer(index)) }
 
+    hints = [0, 1].map { |unit| Runner::Aftermath.hint(verdicts, unit, 'Serially?')[/\S+ 3 .*/] }
+
     assert_equal([[0], 3], [4.times.select { |unit| verdicts.confirmed?(unit) }, verdicts.unconfirmed])
+    assert_equal ['behind. 3 more groups or classes failed and did not run again.',
+                  'Serially? 3 groups or classes failed and did not run again.'], hints
   end
 
   def test_switched_off_the_first_result_counts

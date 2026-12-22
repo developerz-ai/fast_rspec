@@ -36,6 +36,40 @@ Also run against fast_rspec, outside the oracle runner: the demo apps' RSpec and
 (Rails 8.1 and plain Ruby, with coverage equal to upstream's), the Rails integration suite on
 Rails 8.1 and 7.2, and isolation on real PostgreSQL, MySQL, SQLite and Redis.
 
+## JRuby and TruffleRuby
+
+2026-12-22, JRuby 10.1.3.1 and TruffleRuby 34.0.1 on x86_64-linux, each suite on upstream's library and on ours on the same
+Ruby. Some of upstream's specs fail there on upstream's own code, so only the last column is about us.
+
+| Suite | Engine | Upstream: pass / fail / skip | Ours | Failing on ours only |
+|---|---|---|---|---|
+| minitest 5.27.0 | JRuby | 439 / 4 / 13 | 439 / 4 / 13 | 0 |
+| | TruffleRuby | 438 / 5 / 13 | 438 / 5 / 13 | 0 |
+| rspec-expectations | JRuby | 2431 / 5 / 5 | 2431 / 5 / 5 | 0 |
+| | TruffleRuby | 2405 / 6 / 4 | 2406 / 5 / 4 | 0 |
+| rspec-mocks | JRuby | 1832 / 0 / 15 | 1832 / 0 / 15 | 0 |
+| | TruffleRuby | 1834 / 0 / 13 | 1834 / 0 / 13 | 0 |
+| rspec-core | JRuby | 2190 / 10 / 59 | 2188 / 12 / 59 | 3: they expect `--bisect` to call `Open3.popen3` there; ours calls `capture2e`, and `--bisect` works |
+| | TruffleRuby | 2182 / 10 / 67 | 2186 / 6 / 67 | 0 |
+
+`RBENV_VERSION=jruby-10.1.3.1 bin/rake test:oracles ORACLE=minitest` runs a suite there, after `bin/setup` with the same
+variable. Each engine has a floor of its own, `.floor.jruby` and `.floor.truffleruby`; CI does not run these yet.
+
+rspec-core's suite does not load on TruffleRuby as it is: its helper turns on a warning category that this Ruby does not
+know. For both runs a file loaded before it ignores that.
+
+These gems' suites ran there too, on upstream and on ours with one worker and with four threads, the same seed, outcomes
+compared one by one:
+
+| Suite | Engine | Tests | One worker | Four threads |
+|---|---|---|---|---|
+| money, tty-prompt | JRuby | 514, 494 | same | same, also with `FAST_RSPEC_CONFIRM=0` |
+| hanami-utils | JRuby | 623 | same but for two that depend on which of them runs first | as with one worker; 13 failures with `FAST_RSPEC_CONFIRM=0` |
+| rack, i18n (Minitest) | JRuby | 1309, 1607 | same | same |
+| connection_pool (Minitest) | JRuby | 87 | same | same but for one by timing, which fails on upstream |
+| money, jwt, tty-prompt, hanami-utils, thor, httparty, mail | TruffleRuby | 514 to 1837 | same number of failures | same number of failures; up to 23 with `FAST_RSPEC_CONFIRM=0` |
+| gitlab | TruffleRuby | 1368 | same 7 failures | same 7 failures |
+
 ## Other projects' suites
 
 On 2026-12-22 the RSpec suites of these projects ran on upstream and on fast_rspec, serially and on
@@ -105,4 +139,5 @@ printed the same 11,000 failures on both.
   `track_tests` and `production_coverage` print a warning and the suite runs on.
 - rspec-rails' cucumber features and smoke tests, which build Rails apps; the Rails integration
   suite stands in for them.
-- The oracles on JRuby and TruffleRuby. The unit suite runs there in CI.
+- On JRuby and TruffleRuby: the suites of vcr, webmock, database_cleaner and simplecov, and Rails. CI runs only the unit
+  suite there.

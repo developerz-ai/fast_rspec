@@ -43,23 +43,38 @@ class RedisIsolationTest < Minitest::Test
     assert_equal({ 0 => ['mine'], 5 => ['precious'] }, survivors)
   end
 
-  # Keys the namespace cannot find would go out unprefixed, into the database threads share.
-  def test_a_command_whose_keys_cannot_be_found_is_refused
-    user = "frs_limited_#{SecureRandom.hex(4)}"
-    password = SecureRandom.hex(16)
-    refused = with_redis do |redis|
-      command(redis, 'ACL', 'SETUSER', user, 'on', ">#{password}", '~*', '+@all', '-command|getkeys')
-      limited = Redis.new(username: user, password: password)
-      run_workers(pool: :thread) do
-        limited.zunionstore('out', %w[a b])
-      rescue FastRspec::Isolation::Error => e
-        e.message[/cannot tell/]
+  # What a serial run says of commands that lack something.
+  def test_errors
+    commands = [%w[GET], %w[RENAME mine], %w[MSET mine], %w[KEYS], %w[SCAN], %w[EVAL], %w[EVAL x], %w[EVALSHA x],
+                %w[SCRIPT LOAD], %w[MOVE mine], %w[COPY mine], %w[SWAPDB 1], %w[ZUNIONSTORE x], %w[SORT],
+                %w[FCALL f 3 mine], %w[XREADGROUP GROUP g c STREAMS events >]]
+    serial, results = with_redis do |redis|
+      messages = lambda do
+        commands.map do |words|
+          command(redis, *words).inspect
+        rescue Redis::CommandError => e
+          [e.class.name, e.message]
+        end
       end
-    ensure
-      command(redis, 'ACL', 'DELUSER', user)
+      [messages.call, run_workers(&messages)]
     end
 
-    assert_equal(['cannot tell'], refused.values.uniq)
+    assert_equal(commands.zip(serial), commands.zip(results.values.first))
+    assert_equal(1, results.values.uniq.size)
+  end
+
+  # As helpers do for all tests, so that tokens are known.
+  def test_a_secure_random_that_is_none
+    results = with_redis do |redis|
+      SecureRandom.define_singleton_method(:hex) { |size = 16| 'ab' * size }
+      run_workers do
+        redis.set('x', FastRspec::Runner.worker_id)
+        sleep 0.3 # while the others do the same
+        redis.get('x').to_i
+      end
+    end
+
+    assert_equal({ 0 => 0, 1 => 1, 2 => 2 }, results)
   end
 
   def test_a_client_the_workers_load_themselves_is_confined_too

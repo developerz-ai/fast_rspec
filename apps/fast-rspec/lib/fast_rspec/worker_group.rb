@@ -14,7 +14,9 @@ module FastRspec # rubocop:disable Style/OneClassPerFile -- the alias is for thi
   # its own, which joins none. There a fiber's storage tells: fibers and threads inherit it.
   module WorkerGroup
     KEY = :fast_rspec_worker_group
-    private_constant :KEY
+    # Tests, and servers that they start, make groups too.
+    class Own < ThreadGroup; end
+    private_constant :KEY, :Own
 
     class << self
       if RUBY_ENGINE == 'jruby'
@@ -24,7 +26,24 @@ module FastRspec # rubocop:disable Style/OneClassPerFile -- the alias is for thi
       end
 
       # Gives the calling thread, and what it starts from now on, a group.
-      def enter = Fiber[KEY] = ThreadGroup.new.add(Thread.__fast_rspec_current)
+      def enter = Fiber[KEY] = Own.new.add(Thread.__fast_rspec_current)
+
+      # For a thread that workers share, a library's, while it does something for one of them.
+      def within(group)
+        thread = Thread.__fast_rspec_current
+        before = [thread.group, Fiber[KEY]]
+        Fiber[KEY] = group.add(thread)
+        yield
+      ensure
+        before.first.add(thread)
+        Fiber[KEY] = before.last
+      end
+
+      # Whether the calling thread belongs to a worker other than the one with this group.
+      def stranger_to?(group)
+        caller = current
+        !caller.equal?(group) && Own === caller
+      end
     end
   end
 end

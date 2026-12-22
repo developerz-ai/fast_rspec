@@ -65,6 +65,17 @@ class IsolationConnectionsTest < Minitest::Test
     end
   end
 
+  # That is all there is to see of one that a C extension has made: a descriptor, and with pg an object
+  # that leaves it open.
+  def test_connections_of_c_extensions_are_mentioned_before_the_workers_start
+    with_servers do |port, tls|
+      result = run_against(port, tls, "#{PLAIN}SOCKET.autoclose = false\n", "#{ASKING.sub('40', '0')}#{PARENT}")
+
+      assert_equal 1, result.err.scan(/^fast_rspec: a C extension, .* connection to 127\.0\.0\.1:#{port} open\. /).size
+      assert_includes result.out, '/parent'
+    end
+  end
+
   # What only the parent uses, as a reporter does, is no worker's business.
   def test_a_connection_of_the_parents_is_not_mentioned
     with_servers do |port, tls|

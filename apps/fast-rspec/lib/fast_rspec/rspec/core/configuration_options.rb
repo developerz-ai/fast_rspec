@@ -93,6 +93,8 @@ module RSpec
       end
 
       def split(line)
+        return line.split unless line.match?(/["'\\]/)
+
         require 'shellwords'
         Shellwords.split(line)
       end

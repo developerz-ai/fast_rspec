@@ -117,14 +117,16 @@ class DatabaseCleanerIntegrationTest < Minitest::Test
       db.create_table(:posts) { foreign_key :user_id, :users }
       require_battery('sequel')
       add = -> { db[:posts].insert(user_id: db[:users].insert) }
-      %i[transaction truncation deletion].map do |strategy|
+      # Sequel's users name tables by symbols, upstream's options take either.
+      tables = [:truncation, { only: %i[users posts] }], [:deletion, { only: %i[posts] }]
+      [:transaction, :truncation, :deletion, *tables].map do |strategy|
         DatabaseCleaner[:sequel].strategy = strategy
         DatabaseCleaner.cleaning(&add)
         [db[:users].count, db[:posts].count]
       end
     end
 
-    assert_equal([[0, 0]] * 3, result)
+    assert_equal([*[[0, 0]] * 4, [1, 0]], result)
   end
 
   def test_no_upstream_file_is_loaded

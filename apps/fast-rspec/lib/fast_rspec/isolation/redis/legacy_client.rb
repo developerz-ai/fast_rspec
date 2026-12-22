@@ -16,7 +16,14 @@ module FastRspec
 
           # Connecting has replaced the name a sentinel knows a server by with its address.
           def namespace(worker, client)
-            worker.namespace([client.path, client.host, client.port]) { link(client) }
+            worker.namespace([client.path, client.host, client.port]) { [:LegacyClient, options_of(client)] }
+          end
+
+          def link(options)
+            Link.new(::Redis::Client.new(options), :call) do |bare, commands|
+              replies = bare.process(commands) { commands.map { bare.read } }
+              replies.each { |reply| raise reply if reply.is_a?(::Redis::CommandError) }
+            end
           end
 
           private
@@ -26,13 +33,8 @@ module FastRspec
             defined?(::Redis::Connection::Memory) && client.options[:driver] == ::Redis::Connection::Memory
           end
 
-          def link(client)
-            options = client.options.merge(BARE => true, db: 0, id: nil, logger: nil, sentinels: nil,
-                                           reconnect_attempts: 1)
-            Link.new(::Redis::Client.new(options), :call) do |bare, commands|
-              replies = bare.process(commands) { commands.map { bare.read } }
-              replies.each { |reply| raise reply if reply.is_a?(::Redis::CommandError) }
-            end
+          def options_of(client)
+            client.options.merge(BARE => true, db: 0, id: nil, logger: nil, sentinels: nil, reconnect_attempts: 1)
           end
         end
 

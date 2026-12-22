@@ -152,6 +152,21 @@ class RedisDatabasesTest < Minitest::Test
     assert_equal([[%w[job entry entry entry], 'job', 'entry']], results.values.uniq)
   end
 
+  # They get there in ways that no connection of the app goes.
+  def test_keys_in_databases_that_nobody_has_selected
+    left = with_redis do |redis|
+      run_workers do
+        redis.mset('a', 1, 'b', 1)
+        command(redis, 'COPY', 'a', 'b', 'REPLACE', 'DB', '6')
+        redis.eval("redis.call('SELECT', 7) redis.call('SET', 'in 7', 1)")
+        redis.eval("redis.call('MOVE', 'a', 8)")
+      end
+      contents
+    end
+
+    assert_equal({ 0 => ['mine'] }, left)
+  end
+
   def test_a_process_that_a_test_forks
     results, left = with_redis do |_|
       results = run_workers do

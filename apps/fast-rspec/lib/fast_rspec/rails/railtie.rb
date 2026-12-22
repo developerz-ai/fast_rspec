@@ -26,6 +26,9 @@ module FastRspec
       SpecDirectories.new(app).register
     end
 
+    # In a subprocess of a test, `rails db:test:prepare` say.
+    Isolation::Databases::Remade.resume if ENV.key?('FAST_RSPEC_CLONES')
+
     ::ActiveSupport.on_load(:active_support_test_case) do
       require 'fast_rspec/rails/test_case'
       RailsTestCase.prepare(self)

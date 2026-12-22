@@ -11,6 +11,7 @@ module FastRspec
       # two checkouts: with one set of clones, one run would empty or drop those the other is using.
       module Runs
         @locks = {}
+        @shared = {}
 
         class << self
           # 1 for a run that has the clones of this database to itself, 2 for one that started
@@ -21,26 +22,50 @@ module FastRspec
             return held if held && yield(held)
 
             file&.close
-            path = File.join(directory, Digest::SHA256.hexdigest(identity.inspect)[0, 16])
+            path = path(identity)
             number, = @locks[identity] = (1..).lazy.select(&free).filter_map { |run| lock(path, run) }.first
             number
           rescue SystemCallError => e
-            Isolation.debug("cannot tell whether another run uses the same databases: #{e.message}")
+            unknown(e)
             (1..).find(&free)
           end
+
+          # For databases that all runs share. True for a run that has them to itself. Any that starts now
+          # waits here until that says that they are ready.
+          def alone?(identity)
+            file = @shared[identity] ||= lock_file("#{path(identity)}.named")
+            return true if file.flock(File::LOCK_EX | File::LOCK_NB)
+
+            file.flock(File::LOCK_SH)
+            false
+          rescue SystemCallError => e
+            unknown(e)
+            true
+          end
+
+          # From now on, and for as long as the process lives, no other run has them to itself.
+          def share(identity) = @shared[identity]&.flock(File::LOCK_SH)
 
           private
 
           # The file stays open, which is what holds the lock; workers inherit it.
           def lock(path, run)
-            file = File.new("#{path}.#{run}", File::RDWR | File::CREAT, 0o600)
+            file = lock_file("#{path}.#{run}")
             return [run, file] if file.flock(File::LOCK_EX | File::LOCK_NB)
 
             file.close
           end
 
+          def lock_file(path) = File.new(path, File::RDWR | File::CREAT, 0o600)
+
+          def path(identity) = File.join(directory, Digest::SHA256.hexdigest(identity.inspect)[0, 16])
+
           # Not Dir.tmpdir, which differs between shells.
           def directory = File.join(Etc.systmpdir, "fast_rspec-#{Process.uid}").tap { |path| FileUtils.mkdir_p(path) }
+
+          def unknown(error)
+            Isolation.debug("cannot tell whether another run uses the same databases: #{error.message}")
+          end
         end
       end
     end

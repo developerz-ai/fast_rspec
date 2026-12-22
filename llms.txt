@@ -22,7 +22,7 @@ Install: not released yet (RubyGems' 0.1.0 is an early scaffold). Until then, in
 | Serial | `FAST_RSPEC_WORKERS=1` or `fast_rspec -n 1` |
 | Kind of workers | `FAST_RSPEC_POOL=fork` or `thread` (default: fork on CRuby, thread elsewhere) |
 | What is left to do after adding the gem | `bundle exec fast_rspec doctor` |
-| Share a suite among CI machines | `FAST_RSPEC_PARTITION=2/5` or `fast_rspec --partition 2/5` |
+| Share a suite among CI machines | `FAST_RSPEC_PARTITION=2/5` or `fast_rspec --partition 2/5`; `auto` on GitLab CI, CircleCI, Buildkite; `fast_rspec timings` for parts that take equally long. Snippets: `docs/ci.md` |
 | Turn parts off | `FAST_RSPEC_DISABLE=vcr,capybara` |
 | See what was set up | `FAST_RSPEC_DEBUG=1` |
 

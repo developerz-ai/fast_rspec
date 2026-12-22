@@ -34,7 +34,7 @@ module RSpec
           driver = Driver.new(plan, configuration)
           scheduler = FastRspec::Runner::Scheduler.new(driver, @log, confirm: FastRspec.configuration.confirm_failures)
           pool = FastRspec::Runner.pool_for(driver, scheduler)
-          return if pool.is_a?(FastRspec::Runner::SerialPool)
+          return if pool.kind == :serial
 
           # Here, or every worker would do it.
           FOR_WORKERS.each { |name| require_relative "parallel/#{name}" }
@@ -46,21 +46,26 @@ module RSpec
           @last_replay.passed?
         end
 
-        # What `run` has declined: runs the groups here, remembering how long they take. That tells
-        # the next run whether starting workers is worth it.
+        # Runs the groups here, remembering how long they take: what `run` has declined, so that the next run
+        # knows whether starting workers is worth it, or a part of a divided suite on a single core.
         def run_serially(example_groups, reporter)
-          sizes = example_groups.to_h { |group| [log_group(group), group.descendant_filtered_examples.size] }
-          ledger = FastRspec::Runner::Ledger.new(@log, sizes, filtered: filtered?(RSpec.configuration))
+          ledger = ledger_for(example_groups)
           stopwatch = FastRspec::Runner::Stopwatch.new
-          passed = example_groups.map do |group|
-            notes = FastRspec::Runner::Notes.new
+          passed = example_groups.each_with_index.map do |group, index|
+            notes = FastRspec::Runner::Notes.new(first: index.zero?)
             examples = group.descendant_filtered_examples
             passed, seconds = stopwatch.time { take_notes(examples, notes) { group.run(reporter) } }
             ledger.add(log_group(group), examples.size, seconds, notes) if examples.any?
             passed
-          end.all?
+          end
           ledger.save
-          passed
+          passed.all?
+        end
+
+        def ledger_for(example_groups)
+          sizes = example_groups.to_h { |group| [log_group(group), group.descendant_filtered_examples.size] }
+          log = @log || FastRspec::Runner::RuntimeLog.default
+          FastRspec::Runner::Ledger.new(log, sizes, filtered: filtered?(RSpec.configuration))
         end
 
         # What the runtime log files the group's examples under.
@@ -80,10 +85,9 @@ module RSpec
             notes.cut_short! if RSpec.world.wants_to_quit
             next if Process.clock_gettime(Process::CLOCK_MONOTONIC) - started < FastRspec::Runner::Notes::SLOW
 
-            examples.each do |example|
-              seconds = example.execution_result.run_time
-              notes.took(example.id, seconds) if seconds
-            end
+            examples = examples.select { |example| example.execution_result.run_time }
+            examples = examples.sort_by { |example| example.execution_result.started_at } if notes.opening
+            examples.each { |example| notes.took(example.id, example.execution_result.run_time) }
           end
         end
 

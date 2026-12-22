@@ -103,15 +103,16 @@ module RSpec
       def inherited_recorder(_klass) = nil
 
       def build_recorder(klass)
-        WorkerState.current.claim_what_is_shared
+        WorkerState.current.claim
         AnyInstance::Recorder.new(klass)
       end
 
       def build_proxy(object)
-        WorkerState.current.claim_what_is_shared if shared?(object)
+        return object.__build_mock_proxy_unless_expired(@expectation_ordering) if TestDouble === object
+
+        claim(object)
         case object
         when nil then ProxyForNil.new(@expectation_ordering)
-        when TestDouble then object.__build_mock_proxy_unless_expired(@expectation_ordering)
         when Class then build_class_proxy(object, VERIFYING_DOUBLE_CALLBACKS)
         else
           type = Mocks.configuration.verify_partial_doubles? ? VerifyingPartialDoubleProxy : PartialDoubleProxy
@@ -119,11 +120,9 @@ module RSpec
         end
       end
 
-      # Whether other workers use it for certain. Most stubs are on objects of the example's own.
-      def shared?(object)
-        return !(TestDouble === object) if Module === object # a class_double is a module
-
-        nil.equal?(object) || ENV.equal?(object)
+      def claim(object)
+        worker = WorkerState.current
+        Module === object || nil.equal?(object) || ENV.equal?(object) ? worker.claim : worker.claim(object)
       end
 
       def build_class_proxy(klass, callbacks)

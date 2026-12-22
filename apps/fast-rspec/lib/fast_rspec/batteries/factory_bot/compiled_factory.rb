@@ -3,7 +3,7 @@
 module FactoryBot
   # A compiled factory: everything a run needs, resolved once. Behavior no factory in the
   # chain defines is read from the configuration at run time, where it may still change.
-  class Blueprint
+  class CompiledFactory
     NO_CALLBACKS = [].freeze
 
     attr_reader :build_class, :evaluator_class, :attribute_list

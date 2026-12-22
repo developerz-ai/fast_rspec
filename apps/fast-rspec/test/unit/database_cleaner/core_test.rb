@@ -36,6 +36,18 @@ class DatabaseCleanerCoreTest < Minitest::Test
     assert_equal([%i[start two], %i[start one], %i[clean one], %i[clean two], :raised], log)
   end
 
+  def test_nil_is_for_no_cleaning
+    log = []
+    cleaner = DatabaseCleaner::Cleaner.new(:toy_orm)
+    cleaner.strategy = [:sweep, { log: log }]
+    cleaner.strategy = nil
+    cleaner.cleaning { log << :test }
+
+    assert_equal [[:test], DatabaseCleaner::NullStrategy], [log, cleaner.strategy.class]
+    assert_includes error_of(ArgumentError) { DatabaseCleaner::Cleaner.new(:toy_orm, db: :two).strategy = nil },
+                    'You must provide a strategy object that supports non default databases'
+  end
+
   def test_an_unknown_strategy_lists_the_known_ones
     message = error_of(DatabaseCleaner::UnknownStrategySpecified) do
       DatabaseCleaner::Cleaner.new(:toy_orm).strategy = :mop

@@ -54,7 +54,7 @@ while IFS= read -r -d '' path; do
   # The comparison is about all that `rspec` and `minitest` load where there is no Rails, database or
   # battery in use. So a new file is compared unless it is one of those.
   case "$rel" in
-    lib/fast_rspec/batteries/*/wiring.rb) command_line=true ;;
+    lib/fast_rspec/batteries/*/wiring.rb | lib/fast_rspec/batteries/factory_bot/project.rb) command_line=true ;;
     lib/fast_rspec/batteries/* | lib/fast_rspec/isolation/*/* | lib/fast_rspec/wiring/* | lib/fast_rspec/doctor* | \
       lib/fast_rspec/rails/* | lib/fast_rspec/rspec/rails* | lib/compat/rspec/rails* | lib/compat/rspec-rails*) ;;
     lib/fast_rspec* | lib/compat/rspec* | lib/compat/minitest* | exe/* | test/integration/command_line/* | \

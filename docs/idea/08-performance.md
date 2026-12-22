@@ -6,7 +6,7 @@ Claim nothing without numbers in `docs/benchmarks.md`.
 |---|---|
 | Preload once, fork | boot is often > 50% of a small run; parallel_tests pays it N times |
 | One shared queue in serial order, long units ahead | no idle tail waiting on one slow file, and nothing runs before what a serial run has before it |
-| Runtime log | stable plan across runs |
+| Runtime log | stable plan across runs; timings in the repository do the same for a fresh CI container |
 | Template DB clone | seconds → ms per worker vs schema load |
 | As many workers as the work is worth, none for tiny runs | a suite is never noticeably slower than serially, and `rspec file:line` stays as fast as stock (agents' inner loop) |
 | One message per unit | IPC cost independent of example count |
@@ -15,7 +15,9 @@ Claim nothing without numbers in `docs/benchmarks.md`.
 | YJIT in workers: left to the user | Measured 2026-12-22 (Ruby 4.0.10, busy machine). Each worker compiles for itself: enabled at boot, a suite of 3 s CPU took 10 s (liquid, 1,094 tests, 8 workers), one of 58 s took 78 s (RuboCop's layout cops, 8 workers). A single process with 92 s of the same kind of work took 76 s. It pays from about half a minute of CPU per worker, at the price of memory in each. `RUBY_YJIT_ENABLE=1` turns it on for parent and workers; Rails apps decide with `config.yjit` |
 | GC in workers: Ruby's defaults | Measured 2026-12-21 (Ruby 4.0.10, forked worker, ~600k-object parent heap, 200 units, median of 3, busy machine): deferring major GCs to unit boundaries changed CPU by < 2% (noise) and raised private memory from 46 to 158 MB; disabling GC inside units halved private memory (19 MB) at +3% CPU but lets one long unit grow without bound. Neither earns its complexity |
 | GC while spec files load: Ruby's defaults | Measured 2026-12-22 (Ruby 4.0.10, 1 worker, 25 pairs of runs, busy machine), median difference with GC off while loading: 10,000 trivial examples in one file −0.03 s of 0.83 s CPU (faster in 17 of 25 pairs) and +1 MB; 10,000 in 100 files −0.06 s of 1.24 s (16 of 25) and +2 MB; 6,000 fuller examples −0.01 s of 2.19 s (13 of 25, so nothing) and +3 MB. Too little for a heap without a bound while an app loads |
-| Load on first use | A passing run without options loads no mocks, OptionParser, StringIO, tmpdir or failure output. Forked workers get the mocks from the parent rather than each loading them |
+| `fast_rspec` runs a suite in its own process | Measured 2026-12-22 (Ruby 4.0.10, busy machine, least CPU time of 9 runs, without Bundler): one example 383 → 232 ms, one test 296 → 199 ms. With Bundler, and on JRuby, a second process costs more. Two suites are forked from it |
+| Options are read without OptionParser | `FastRspec::Switches` takes the definitions made for OptionParser and reads exact names and plain values; whatever else there is (abbreviations, mistakes, `--help`) goes to OptionParser. For one example the options took 43 of 126 ms, loading and all, now 0.3 (paths only) to 11 (a usual `.rspec`). Checked against OptionParser on 37,000 command lines |
+| Load on first use | A passing run loads no OptionParser, StringIO, tmpdir, sockets or failure output. Forked workers get the mocks from the parent rather than each loading them |
 | `minitest/spec` loads at once | It registers a class, and the seed shuffles the list of classes: loaded on the first `describe`, a seed would no longer give upstream's order. Costs about 1 ms |
 
 Bench suites: `rake bench` (vs our past self, regression >5% flagged) · `rake bench:vs_stock` (vs `rspec`, `rails test`, parallel_tests, turbo_tests on demo apps). Report wall clock, CPU, peak RSS, per Ruby engine.
@@ -50,7 +52,7 @@ Every trick ships behind a benchmark. ✅ = default on · ⚙️ = opt-in · �
 | Several tiny units at a time | ✅ | up to 5 ms of work known to be short waits in the worker, which hides the parent's latency |
 | Run last-failed first | ✅ | by the runtime log or `example_status_persistence_file_path`; reported in the usual order |
 | Hire workers as the queue proves long | ✅ | the first runs alone until a unit is done or takes 30 ms; see [03-runner.md](03-runner.md#how-many-workers) |
-| Serial fallback for tiny runs | ✅ | no fork tax on `rspec file:line`; the log knows how long the suite and the start of a worker take |
+| Serial fallback for tiny runs | ✅ | no fork tax on `rspec file:line`; the log knows how long the suite and the start of a worker take, and has an idea of new files |
 | Affinity: same worker for files sharing heavy `before(:context)` | 🔬 | |
 
 ### Boot
@@ -83,7 +85,7 @@ Every trick ships behind a benchmark. ✅ = default on · ⚙️ = opt-in · �
 |---|---|---|
 | `--failed` / `--next-failure` | ✅ | upstream semantics |
 | `--stale` test impact analysis (coverage map → changed files) | 🔬 | ExUnit `--stale`, Crystalball |
-| `--partition i/n` for CI | ✅ | balanced by the runtime log if every machine has the same; see [03-runner.md](03-runner.md#partitions) |
+| `--partition i/n` for CI | ✅ | balanced by timings in the repository; `auto` takes the numbers of the CI system; see [03-runner.md](03-runner.md#partitions) |
 
 ## 🧮 Data structures & algorithms
 
@@ -95,7 +97,7 @@ Hot loops are the parent's dispatch loop and the result path. Pick structures fo
 | Worker readiness | `IO.select` over worker sockets; threads: `Queue` | O(workers) | one syscall wakes on any worker |
 | Units on the wire | their index, 4 bytes | O(1) | both sides have the same list |
 | Runtime log | flat text file, loaded into a Hash by file and group | O(n) load, O(1) lookup | the last time counts; small differences are ignored, which keeps the file and the order stable |
-| Unknown durations | average per test of the known groups × number of tests | O(1) | better than "0" (which sorts slow new files last) |
+| Unknown durations | average per test in the same directory, or the nearest above that is known, × number of tests | O(n) once, only in runs with new groups | better than "0" (which sorts slow new files last), and a system test says nothing about a model |
 | Ordered output | results wait until everything before them has been reported | O(1) amortized | the output of a serial run |
 | Seeding | `seed ⊕ crc32(unit id)` | O(1) | the same random numbers whichever worker runs the unit |
 | Sequence offsets (shared-DB mode only) | worker_id × 1_000_000 base | O(1) | disjoint ranges, no coordination |

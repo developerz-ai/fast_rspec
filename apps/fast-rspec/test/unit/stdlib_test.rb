@@ -17,9 +17,10 @@ class StdlibTest < Minitest::Test
                      'StringScanner', "Shellwords.split('')", "''.shellescape", "''.shellsplit", '[].shelljoin'],
     'rspec/core/rake_task' => ["Shellwords.split('')", "''.shellescape", '[].shelljoin'],
     'minitest/autorun' => %w[Dir.mktmpdir{} Dir.tmpdir Etc FileUtils OptionParser SimpleDelegator StringIO Tempfile],
-    'simplecov' => %w[CGI.escape('') Date DateTime Digest::SHA1 Etc Forwardable JSON Time.parse('0:00') 1.to_json],
-    'webmock' => %w[Date DateTime Digest::SHA1 JSON Net::HTTP Resolv SecureRandom StringScanner Time.parse('0:00')
-                    URI YAML 1.to_json],
+    'simplecov' => %w[CGI.escape('') Date DateTime Digest::SHA1 Dir.mktmpdir{} Etc Forwardable JSON Open3 Ripper
+                      SecureRandom SimpleDelegator Tempfile Time.parse('0:00') YAML 1.to_json 1.to_yaml],
+    'webmock' => %w[Date DateTime Digest::SHA1 JSON Net::HTTP PP Resolv SecureRandom StringScanner Time.parse('0:00')
+                    URI YAML 1.pretty_inspect 1.to_json 1.to_yaml],
     'vcr' => %w[CGI.escape('') ERB JSON StringIO Zlib 1.to_json],
     'faker' => %w[Date DateTime Digest::SHA1 JSON OpenSSL SecureRandom Time.parse('0:00') YAML 1.to_json],
     'factory_bot' => %w[SecureRandom SimpleDelegator Singleton Timeout]
@@ -36,12 +37,30 @@ class StdlibTest < Minitest::Test
 
   # Ruby warns about an autoload that leads back to a file that is being loaded.
   def test_requiring_it_by_hand_is_as_quiet_as_without_us
-    files = %w[cgi/escape erb optparse shellwords stringio strscan].map { |file| "require '#{file}'" }.join('; ')
+    files = %w[cgi/escape erb open3 optparse pp shellwords stringio strscan tmpdir yaml]
+            .map { |file| "require '#{file}'" }.join('; ')
     alone, = ruby(files, '-w')
 
-    %w[rspec/core minitest/autorun simplecov vcr].each do |path|
+    %w[rspec/core minitest/autorun simplecov webmock vcr].each do |path|
       assert_equal alone, ruby("require '#{path}'; #{files}; $stdout.flush; exit!(true)", '-w').first, path
     end
+  end
+
+  def test_late_methods_take_what_the_librarys_own_do
+    use = <<~RUBY
+      p({ 'a' => [1] }.to_yaml(indentation: 4), { 'a' => 1 }.to_yaml({ header: true }), [1].pretty_inspect)
+      p 1.method(:to_yaml).owner, 1.method(:pretty_inspect).owner
+    RUBY
+
+    assert_equal ruby("require 'yaml'; require 'pp'; #{use}").first, ruby("require 'webmock'; #{use}").first
+  end
+
+  # rspec-core's suite has a spec for that: the ancestors of an example group tell where things come from.
+  def test_nothing_anonymous_among_the_ancestors
+    out, = ruby('%w[simplecov webmock rspec/core].each { |path| require path }; puts String.ancestors, Array.ancestors')
+
+    assert_includes out, 'LateMethods yaml'
+    refute_match(/#<(Module|Class):/, out)
   end
 
   # erb/escape is an extension that opens the class, and so asks for the autoload in the middle of

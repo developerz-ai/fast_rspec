@@ -22,6 +22,9 @@ module FastRspec
       # each one gets a database.
       SETUP = Group.new('.', 'starting workers').freeze
 
+      # Filed under it like a test, see WarmUp.
+      WARM_UP = 'warming up'
+
       # `sizes` has the number of tests by group; `filtered` says whether these are only some of
       # each group's, picked for this run.
       def initialize(log, sizes, filtered:)
@@ -31,16 +34,19 @@ module FastRspec
         @entries = {}
         @incomplete = {}
         @clashed = {}
+        @warm_up = WarmUp.new(log[SETUP]&.slow.to_h[WARM_UP])
       end
 
       # `count` tests of the group have run.
       def add(group, count, seconds, notes)
         entry = @entries[group] ||= RuntimeLog::Entry.new(0.0, 0, false, {})
         @incomplete[group] = true if notes.cut_short?
+        notes.correct(seconds)
         entry.seconds += seconds
         entry.tests += count
         entry.failed ||= notes.failed?
         entry.slow.update(notes.slow)
+        @warm_up.add(entry, notes.opening)
       end
 
       # Tests of the group have no result, as their worker died.
@@ -53,9 +59,7 @@ module FastRspec
 
       def clashed(group) = @clashed[group] = true
 
-      def record_setup(seconds)
-        @log.record(SETUP, RuntimeLog::Entry.new(seconds, 1, false, {}))
-      end
+      def record_setup(seconds) = @setup = seconds
 
       # Each time the workers are not worth that long a wait the number counts a little less, or one
       # taken on a bad day would never be taken again.
@@ -66,6 +70,8 @@ module FastRspec
       end
 
       def save
+        @warm_up.deduct(@entries.values)
+        save_setup
         total = @entries.sum { |_group, entry| entry.seconds }
         @entries.each do |group, entry|
           whole = !@filtered && !@incomplete[group] && entry.tests == @sizes.fetch(group)
@@ -73,9 +79,18 @@ module FastRspec
         end
         drop_missing unless @filtered
         @log.save
+        Partition.taken&.review(@log) unless @filtered
       end
 
       private
+
+      def save_setup
+        known = @log[SETUP]
+        return unless @setup
+
+        slow = @warm_up.seconds ? { WARM_UP => @warm_up.seconds } : known&.slow.to_h
+        @log.record(SETUP, RuntimeLog::Entry.new(@setup, 1, false, slow))
+      end
 
       def enter(group, entry, total)
         notable = entry.seconds > total / WORKERS ? entry.seconds * NOTABLE : Float::INFINITY

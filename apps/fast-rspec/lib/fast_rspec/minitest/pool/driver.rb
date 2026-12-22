@@ -30,8 +30,11 @@ module FastRspec
       def run(config, log)
         scheduler = Runner::Scheduler.new(self, log, confirm: config.confirm_failures)
         @pool = Runner.pool_for(self, scheduler, config)
-        @threads = @pool.is_a?(Runner::ThreadPool)
-        @beside_tests = @pool.is_a?(Runner::ForkPool) ? ThirdParty.move_to_workers(@reporter) : []
+        @threads = @pool.kind == :thread
+        @beside_tests = @pool.kind == :fork ? ThirdParty.move_to_workers(@reporter) : []
+        Runner::Hooks.on(:each_fork, :minitest) do
+          @inherited = ::Minitest.send(:count_after_run_hooks) unless Runner.worker_id
+        end
         Runner.run(self, scheduler, @pool)
       ensure
         @test_hooks&.restore
@@ -76,7 +79,7 @@ module FastRspec
 
       def call(unit, notes)
         # Slices only make sense between workers.
-        return run_here(unit) if @serial
+        return run_here(unit, notes) if @serial
 
         collector = @collecting = Collector.new(@reporter)
         Thread.current.thread_variable_set(:fast_rspec_collector, collector)
@@ -100,8 +103,10 @@ module FastRspec
       # The handler that `autorun` has registered before them comes last, and has its own.
       def heeds_exit_status? = false
 
+      # Threads leave the hooks to the process they are in.
       def shutdown
         @beside_tests.each(&:report)
+        ::Minitest.send(:run_after_run_hooks, inherited: @inherited) if @inherited
         nil
       end
 
@@ -165,9 +170,15 @@ module FastRspec
 
       def failed?(result) = !result.passed? && !result.skipped?
 
-      def run_here(unit)
+      def run_here(unit, notes)
+        notes.cut_short! if queued?(unit.klass) # nobody can tell yet how long it will take
         unit.klass.run_suite(@reporter, @options) if unit.leading
         nil
+      end
+
+      # Whether its tests only wait for Minitest's threads when the class has run. Rails' executor has none.
+      def queued?(klass)
+        klass <= ::Minitest::Parallel::Test && ::Minitest.parallel_executor.is_a?(::Minitest::Parallel::Executor)
       end
 
       # Upstream lets SystemExit, signals and errors outside of tests end the run. Here that

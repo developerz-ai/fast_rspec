@@ -5,10 +5,13 @@ module FastRspec
     # One SQL database per worker, cloned from the one the suite was prepared on.
     module Databases
       autoload :ActiveRecordStore, 'fast_rspec/isolation/databases/active_record_store'
+      autoload :Adapters,          'fast_rspec/isolation/databases/adapters'
       autoload :Clones,            'fast_rspec/isolation/databases/clones'
       autoload :KeptConnections,   'fast_rspec/isolation/databases/kept_connections'
       autoload :Mysql,             'fast_rspec/isolation/databases/mysql'
+      autoload :Newcomers,         'fast_rspec/isolation/databases/newcomers'
       autoload :Postgresql,        'fast_rspec/isolation/databases/postgresql'
+      autoload :Remade,            'fast_rspec/isolation/databases/remade'
       autoload :Runs,              'fast_rspec/isolation/databases/runs'
       autoload :SequelStore,       'fast_rspec/isolation/databases/sequel_store'
       autoload :SQLite,            'fast_rspec/isolation/databases/sqlite'
@@ -52,6 +55,9 @@ module FastRspec
           # Before anything is cloned: a database with connections cannot be a template.
           disconnect
           @clones.create_user_named(FastRspec.configuration.workers)
+          mention_strangers unless @exit_watched
+        ensure
+          @clones.share
         end
 
         # Also when nothing is isolated: a socket shared by two processes corrupts both. The
@@ -101,6 +107,21 @@ module FastRspec
         end
 
         private
+
+        # Last of all, as exit handlers of tests may use their database.
+        def mention_strangers
+          @exit_watched = true
+          Isolation.after_exit_handlers do
+            names = @clones.strangers
+            next if names.empty?
+
+            Runner.say("#{names.join(', ')} had been a worker's copy, and something that is not known here " \
+                       'has made it again while the tests ran. It is left as it is, so the next run takes ' \
+                       'other names. Drop it if nobody needs it.')
+          rescue StandardError => e
+            Isolation.debug("cannot tell whose the databases are now: #{e.message}")
+          end
+        end
 
         def stores
           found = []

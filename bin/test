@@ -3,6 +3,7 @@
 # Paths are as seen from apps/fast-rspec or from the repository; without any, the whole unit
 # suite runs.
 set -euo pipefail
+. "$(dirname "$0")/support/limits.sh"
 . "$(dirname "$0")/support/env.sh"
 args=() files=false value=false partition=false
 for arg in "$@"; do

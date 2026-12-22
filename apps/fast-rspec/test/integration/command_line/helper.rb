@@ -25,7 +25,7 @@ module CommandLineHelper
     'FAST_RSPEC_WORKERS' => nil, **ENV.keys.grep(/\AFAST_RSPEC_/).to_h { |name| [name, nil] },
     'BUNDLE_BIN_PATH' => nil, 'CI' => nil, 'NO_COLOR' => nil, 'RUBYLIB' => nil, 'RUBYOPT' => '-rbundler/setup',
     'SEED' => nil, 'SPEC_OPTS' => nil, 'TERM' => 'xterm', 'TESTOPTS' => nil, 'TEST_ENV_NUMBER' => nil,
-    'XDG_CONFIG_HOME' => nil
+    'XDG_CACHE_HOME' => nil, 'XDG_CONFIG_HOME' => nil
   }.freeze
 
   LIBRARIES = Regexp.union(ROOT, Gem.dir, *RbConfig::CONFIG.values_at('rubylibdir', 'sitedir'))

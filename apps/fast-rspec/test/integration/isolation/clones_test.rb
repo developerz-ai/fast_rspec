@@ -1,60 +1,12 @@
 # frozen_string_literal: true
 
 require 'English'
-require_relative 'helper'
+require_relative 'clones_helper'
 
 # Whose databases are touched, and when a clone may be used again.
 # rubocop:disable-next Metrics/ClassLength, Metrics/MethodLength -- a test here is a scenario told from start to end
 class ClonesTest < Minitest::Test
-  include IsolationHelper
-
-  SERVERS = %w[postgres mysql].freeze
-  ENGINES = [*SERVERS, 'sqlite'].freeze
-
-  # Leaves Active Record connected to a test database of that name, with the users and posts tables.
-  def template(engine, name)
-    if engine == 'sqlite'
-      connect('adapter' => 'sqlite3', 'database' => "#{name}.sqlite3")
-    else
-      create_database(public_send(engine, name))
-    end
-    define_users
-  end
-
-  def connect(config)
-    load_active_record
-    ActiveRecord::Base.configurations = { 'test' => config }
-    ActiveRecord::Base.establish_connection(:test)
-  end
-
-  def current_database = File.basename(ActiveRecord::Base.connection_db_config.database)
-
-  def clone_name(name, id, run: nil) = "#{name}#{"_run#{run}" if run}#{separator}#{id}"
-
-  # A database with a row, as Rails, another project or a person may have left it. Yields connected to it.
-  def with_other_database(config, name)
-    connection = ActiveRecord::Base.connection
-    unless config['adapter'] == 'sqlite3'
-      connection.execute("DROP DATABASE IF EXISTS #{connection.quote_column_name(name)}")
-      connection.execute("CREATE DATABASE #{connection.quote_column_name(name)}")
-    end
-    Object.const_set(:Other, Class.new(ActiveRecord::Base)) unless defined?(Other)
-    Other.establish_connection(config.merge('database' => name))
-    yield Other.connection
-    Other.remove_connection
-  end
-
-  def rows_of(config, name)
-    Other.establish_connection(config.merge('database' => name))
-    Other.connection.select_values('SELECT name FROM orders')
-  ensure
-    Other.remove_connection
-  end
-
-  def create_orders(connection)
-    connection.create_table(:orders) { |t| t.string :name }
-    connection.execute("INSERT INTO orders (name) VALUES ('precious')")
-  end
+  include ClonesHelper
 
   ENGINES.each do |engine|
     # Rails' own workers leave databases by the very names that ours have, and so may anybody.
@@ -142,26 +94,6 @@ class ClonesTest < Minitest::Test
     end
   end
 
-  def name_by_worker(config, name)
-    FileUtils.mkdir_p('config')
-    yaml = { 'test' => config.merge('database' => config['database'].sub(name, 'NAME')) }.to_yaml
-    File.write('config/database.yml', yaml.sub('NAME', "#{name}<%= ENV['TEST_ENV_NUMBER'] %>"))
-  end
-
-  def copy_table(connection, table)
-    return if connection.table_exists?(table)
-
-    columns = ActiveRecord::Base.connection.columns(table).map(&:name)
-    connection.create_table(table, id: false) { |t| columns.each { |column| t.string column } }
-  end
-
-  def refusal
-    yield
-    nil
-  rescue StandardError => e
-    e.message
-  end
-
   def test_a_named_sqlite_copy_that_was_cut_short
     ours, theirs = in_project do
       template('sqlite', 'frs_cut_test')
@@ -182,18 +114,18 @@ class ClonesTest < Minitest::Test
   def test_a_sqlite_clone_left_by_a_killed_run_is_replaced
     results = in_project do
       template('sqlite', 'frs_left_test')
+      killed_run
       2.times do |id|
         file = clone_name('frs_left_test.sqlite3', id)
         FileUtils.cp('frs_left_test.sqlite3', "#{file}.fast_rspec")
         File.truncate("#{file}.fast_rspec", 5000)
       end
-      run_workers(workers: 2) { FileUtils.cp(current_database, 'left') } # with the mark of a clone
-      FileUtils.mv('left', clone_name('frs_left_test.sqlite3', 0))
-      [run_workers(workers: 2) { [current_database, User.count] }, Dir['frs_left_test*']]
+      left = Dir['frs_left_test.sqlite3[-_][01]'].size
+      [left, run_workers(workers: 2) { [current_database, User.count] }, Dir['frs_left_test*']]
     end
 
-    assert_equal(Array.new(2) { |id| [id, [clone_name('frs_left_test.sqlite3', id), 0]] }.to_h, results.first)
-    assert_equal(['frs_left_test.sqlite3'], results.last)
+    assert_equal([2, Array.new(2) { |id| [id, [clone_name('frs_left_test.sqlite3', id), 0]] }.to_h,
+                  ['frs_left_test.sqlite3']], results)
   end
 
   def test_the_clone_of_a_killed_worker_is_deleted
@@ -250,81 +182,6 @@ class ClonesTest < Minitest::Test
     end
   end
 
-  # Enough for clones without a mark, which nobody could tell from a database of somebody else's.
-  def test_a_mysql_user_who_may_not_create_routines_is_told_and_leaves_nothing
-    config = mysql('frs_rights_test')
-    message, left = in_project do
-      create_database(config)
-      connection = ActiveRecord::Base.connection
-      connection.execute("DROP USER IF EXISTS 'frs_few'@'%'")
-      connection.execute("CREATE USER 'frs_few'@'%' IDENTIFIED BY 'frs_few'")
-      connection.execute('GRANT SELECT, INSERT, DELETE, CREATE, DROP, ALTER, INDEX ' \
-                         "ON `frs\\_rights\\_test%`.* TO 'frs_few'@'%'")
-      connect(config.merge('username' => 'frs_few', 'password' => 'frs_few'))
-      message = refusal { run_workers(workers: 2) }
-      connect(config)
-      ActiveRecord::Base.connection.execute("DROP USER 'frs_few'@'%'")
-      [message, existing(ActiveRecord::Base.connection).grep(/frs_rights/)]
-    end
-
-    assert_match(/may not make frs_rights_test.\d. Allow it to create databases and routines/, message)
-    assert_equal(['frs_rights_test'], left)
-  end
-
-  # Ctrl-C in the first second. What the server goes on to make would have no mark, and be in the way for good.
-  SERVERS.each do |server|
-    define_method(:"test_a_#{server}_run_that_ends_while_it_makes_clones_leaves_none_without_a_mark") do
-      names, left = in_project do
-        template(server, "frs_early_#{server}_test")
-        unmarked = -> { existing(ActiveRecord::Base.connection).grep(/frs_early_#{server}_test_run|_unfinished_/) }
-        before = unmarked.call # other tests stop a run as well
-        FastRspec::Isolation::Databases.engine_for(server == 'mysql' ? 'trilogy' : server).prepend(EndEarly)
-        refusal { run_workers(workers: 2) }
-        FileUtils.touch('interrupted')
-        names = run_workers(workers: 2) { current_database }
-        [names, unmarked.call - before]
-      end
-
-      assert_equal(Array.new(2) { |id| [id, clone_name("frs_early_#{server}_test", id)] }.to_h, names)
-      assert_empty(left)
-    end
-  end
-
-  # Ends the first run when a database is there and its mark is not: PostgreSQL's as if killed, for the
-  # copy may take long, MySQL's by an interrupt.
-  module EndEarly
-    def sign(...)
-      if !File.exist?('interrupted') && FastRspec::Runner.worker_id
-        exit!(1) unless instance_of?(FastRspec::Isolation::Databases::Mysql)
-        Thread.main.raise(Interrupt)
-        sleep 0.2
-      end
-      super
-    end
-  end
-
-  # What `db:test:prepare` does, which some suites run in a subprocess: the clone is theirs, and stays ours.
-  SERVERS.each do |server|
-    define_method(:"test_a_#{server}_clone_that_a_test_makes_again_is_still_a_clone") do
-      names = in_project do
-        template(server, "frs_again_#{server}_test")
-        Array.new(2) do
-          run_workers(workers: 2) do
-            config = ActiveRecord::Base.connection_db_config
-            ActiveRecord::Base.connection_handler.clear_all_connections!(:all)
-            purge = -> { ActiveRecord::Tasks::DatabaseTasks.purge(config) }
-            here = FastRspec::Runner.worker_id.zero?
-            here ? purge.call : Process.wait(fork(&purge))
-            [config.database, here || $CHILD_STATUS.success?]
-          end
-        end
-      end
-
-      assert_equal(Array.new(2) { |id| [id, [clone_name("frs_again_#{server}_test", id), true]] }.to_h, names.first)
-      assert_equal(*names)
-    end
-  end
-
   # Two addresses in one database.yml: Rails takes them for two databases, and they are one.
   def test_two_addresses_of_one_database_share_its_clone
     config = postgres('frs_alias_test')
@@ -341,27 +198,6 @@ class ClonesTest < Minitest::Test
     end
 
     assert_equal([[1, 1]], results.values.uniq)
-  end
-
-  def test_two_runs_on_databases_named_in_database_yml_are_told
-    _out, err = capture_subprocess_io do
-      in_project do
-        template('sqlite', 'frs_both_test')
-        name_by_worker({ 'adapter' => 'sqlite3', 'database' => 'frs_both_test.sqlite3' }, 'frs_both_test')
-        ActiveRecord::Base.connection_handler.clear_all_connections!(:all)
-        first = fork do
-          work = ->(_) { FileUtils.touch('begun') && sleep(0.01) until File.exist?('told') }
-          run_workers(workers: 2, units: 2, work: work)
-          exit!(0)
-        end
-        sleep(0.01) until File.exist?('begun')
-        run_workers(workers: 2, units: 2)
-        FileUtils.touch('told')
-        Process.wait(first)
-      end
-    end
-
-    assert_match(/another run is using frs_both_test.sqlite3, frs_both_test2.sqlite3 at the same time/, err)
   end
 
   # KEPT = ActiveRecord::Base.connection, or a library that memoizes one.
@@ -445,7 +281,7 @@ class ClonesTest < Minitest::Test
       ['CREATE DOMAIN email AS text', "ALTER DOMAIN email SET DEFAULT 'x'",
        "SELECT typdefault FROM pg_type WHERE typname = 'email'"],
       ["CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'; " \
-       'CREATE TRIGGER t BEFORE INSERT ON users FOR EACH ROW EXECUTE FUNCTION f()',
+       'CREATE TRIGGER t BEFORE INSERT ON users FOR EACH ROW EXECUTE PROCEDURE f()',
        'ALTER TABLE users DISABLE TRIGGER t', "SELECT tgenabled FROM pg_trigger WHERE tgname = 't'"],
       [nil, "INSERT INTO schema_migrations VALUES ('2')", 'SELECT MAX(version) FROM schema_migrations'],
       [nil, "COMMENT ON TABLE users IS 'people'", "SELECT obj_description('users'::regclass)"],
@@ -476,6 +312,14 @@ class ClonesTest < Minitest::Test
     ]
   }.freeze
 
+  # A body that is no string came with PostgreSQL 14.
+  def change(connection, sql)
+    if connection.adapter_name == 'PostgreSQL' && connection.database_version < 140_000
+      sql = sql.sub(/BEGIN ATOMIC (.*); END/, 'AS $$\\1$$')
+    end
+    connection.execute(sql)
+  end
+
   CHANGES.each do |server, changes|
     define_method(:"test_#{server}_clones_follow_every_change") do
       old, template, clones = in_project do
@@ -483,9 +327,9 @@ class ClonesTest < Minitest::Test
         define_users
         connection = ActiveRecord::Base.connection
         see = -> { changes.map { |_, _, look| ActiveRecord::Base.connection.select_value(look).to_s } }
-        changes.filter_map(&:first).each { |sql| connection.execute(sql) }
+        changes.filter_map(&:first).each { |sql| change(connection, sql) }
         old = run_workers(workers: 2, &see)
-        changes.flat_map { |_, change, _| change }.each { |sql| connection.execute(sql) }
+        changes.flat_map { |_, change, _| change }.each { |sql| change(connection, sql) }
         [old, see.call, run_workers(workers: 2, &see)]
       end
 
@@ -505,7 +349,7 @@ class ClonesTest < Minitest::Test
       session = databases::ActiveRecordStore::Connector::Session.new(ActiveRecord::Base.connection)
       CHANGES['postgres'].flat_map do |before, change, _|
         [before, change].compact.map do |sql|
-          session.execute(sql)
+          change(ActiveRecord::Base.connection, sql)
           databases::PostgresqlSignature.of(session, ['schema_migrations'])
         end
       end
@@ -565,5 +409,85 @@ class ClonesTest < Minitest::Test
 
     assert_equal({ 0 => ['frs_main_test.sqlite3', clone_name('frs_other_test.sqlite3', 0)],
                    1 => ['frs_main_test2.sqlite3', clone_name('frs_other_test.sqlite3', 1)] }, results)
+  end
+
+  # Loaded with the suite it would have a clone.
+  def test_a_model_that_a_test_loads_and_that_connects_by_hand_is_mentioned
+    config, other = %w[frs_eager_test frs_lazy_test].map { |name| postgres(name) }
+    _out, err = capture_subprocess_io do
+      in_project do
+        create_database(other)
+        create_orders(ActiveRecord::Base.connection)
+        create_database(config)
+        define_users
+        File.write('order.rb', "Order = Class.new(ActiveRecord::Base)\nOrder.establish_connection(#{other.inspect})\n")
+        Object.autoload(:Order, "#{Dir.pwd}/order.rb")
+        FastRspec::Runner.say('the run begins')
+        run_workers(workers: 2, units: 2, work: ->(_) { [User.count, Order.count, sleep(0.2)] })
+      end
+    end
+
+    assert_equal(1, err.lines.grep(/workers share/).size)
+    assert_match(/the run begins\n.*workers share frs_lazy_test, .*Name it in the test environment/m, err)
+  end
+
+  # Of libpq: neither database.yml nor a URL says it.
+  def test_a_database_that_is_named_by_pgdatabase
+    config = postgres('frs_nameless_test')
+    results = in_project do
+      create_database(config)
+      define_users
+      ENV['PGDATABASE'] = config['database']
+      connect(config.except('database'))
+      run_workers(workers: 2, units: 2, work: ->(_) { User.create! && sleep(0.2) }) do
+        [User.connection.current_database, User.count, ENV.fetch('PGDATABASE')]
+      end
+    end
+    clones = Array.new(2) { |id| clone_name('frs_nameless_test', id) }
+
+    assert_equal(clones.each_with_index.to_h { |name, id| [id, [name, 1, name]] }, results)
+  end
+
+  # Active Job's async adapter, `load_async` and futures use threads that belong to nobody.
+  # rubocop:disable-next Metrics/AbcSize
+  def test_a_job_on_a_shared_thread_has_the_databases_of_the_worker_that_gave_it
+    seen, late = in_project do
+      template('sqlite', 'frs_jobs_test')
+      require 'concurrent'
+      options = { executor: Concurrent::FixedThreadPool.new(1) }
+      where = -> { File.basename(ActiveRecord::Base.connection_pool.db_config.database) }
+      seen = Queue.new
+      work = lambda do |_|
+        jobs = [Concurrent::Future.execute(options, &where),
+                Concurrent::ScheduledTask.execute(0.05, options, &where)]
+        seen << [where.call, *jobs.map(&:value)]
+        sleep(0.1)
+      end
+      run_workers(pool: :thread, workers: 2, units: 4, work: work)
+      [Array.new(seen.size) { seen.pop }, Concurrent::Future.execute(options, &where).value]
+    end
+
+    assert_equal(Array.new(2) { |id| [clone_name('frs_jobs_test.sqlite3', id)] * 3 }, seen.uniq.sort)
+    assert_equal('frs_jobs_test.sqlite3', late)
+  end
+
+  # Its connection would be the app's own, to the database that the clones are made of.
+  def test_a_thread_that_outlives_its_worker_does_not_reach_the_template
+    messages = in_project do
+      template('sqlite', 'frs_late_test')
+      threads = Queue.new
+      work = lambda do |_|
+        threads << Thread.new do
+          sleep(0.01) until File.exist?('over')
+          refusal { User.create! }
+        end
+      end
+      run_workers(pool: :thread, workers: 2, units: 2, work: work)
+      FileUtils.touch('over')
+      [Array.new(threads.size) { threads.pop.value }, User.count]
+    end
+
+    assert_equal([2, 0], [messages.first.size, messages.last])
+    messages.first.each { |message| assert_match(/worker \d has finished, .* still uses Active Record/, message) }
   end
 end

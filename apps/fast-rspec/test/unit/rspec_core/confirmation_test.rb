@@ -12,7 +12,7 @@ class RSpecCoreConfirmationTest < Minitest::Test
   POOLS = FORK ? %w[fork thread] : %w[thread]
 
   # True only for the first process or thread that asks for this name.
-  FIRST = "def first?(name) = File.write(name.to_s, '', mode: 'wx') && true rescue false\n"
+  FIRST = "def first?(name); Dir.mkdir(name.to_s) && true; rescue Errno::EEXIST; false; end\n"
 
   # `g1`, `g3` want the same file for a while; `i` is the number of the group.
   SHARING = <<~RUBY

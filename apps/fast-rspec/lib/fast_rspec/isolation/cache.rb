@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require 'fileutils'
-require 'securerandom'
 
 module FastRspec
   module Isolation
@@ -14,16 +13,21 @@ module FastRspec
       # Memcached can only be cleared as a whole. So a store that is cleared goes on under another
       # prefix, and memcached drops the entries nobody asks for any more when it needs the room.
       module Namespace
-        def self.extended(store) = store.clear
+        def self.extended(store)
+          store.instance_exec do
+            @fast_rspec_prefix = "fast_rspec:#{Isolation.token}"
+            @fast_rspec_cleared = 0
+          end
+        end
 
         def clear(_options = nil)
-          @fast_rspec_prefix = "fast_rspec:#{SecureRandom.hex(6)}:"
+          @fast_rspec_cleared += 1
           true
         end
 
         private
 
-        def namespace_key(...) = "#{@fast_rspec_prefix}#{super}"
+        def namespace_key(...) = "#{@fast_rspec_prefix}:#{@fast_rspec_cleared}:#{super}"
       end
 
       class << self
@@ -35,7 +39,7 @@ module FastRspec
 
         # Those that a worker makes by itself later on are not known.
         def prepare
-          @run = SecureRandom.hex(6) # process ids repeat themselves in containers
+          @run = Isolation.token
           forking = FastRspec.configuration.pool == :fork
           @stores = forking ? kinds.flat_map { |kind| ObjectSpace.each_object(kind).to_a } : []
           @directories = @stores.filter_map { |store| store.cache_path if store.respond_to?(:cache_path) }.uniq

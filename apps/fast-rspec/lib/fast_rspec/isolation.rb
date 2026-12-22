@@ -5,13 +5,14 @@ module FastRspec
   # frontends know nothing of it: everything happens in the runner's lifecycle hooks.
   #
   # Each resource has an off switch, `FastRspec.configuration.disable(:databases)`:
-  # connections, databases, redis, storage, cache, generators; `:isolation` turns them all off.
+  # connections, databases, redis, storage, cache, generators, executors; `:isolation` turns them all off.
   module Isolation
     class Error < FastRspec::Error; end
 
     autoload :Cache,            'fast_rspec/isolation/cache'
     autoload :Connections,      'fast_rspec/isolation/connections'
     autoload :Databases,        'fast_rspec/isolation/databases'
+    autoload :Executors,        'fast_rspec/isolation/executors'
     autoload :Generators,       'fast_rspec/isolation/generators'
     autoload :ParallelizeSetup, 'fast_rspec/isolation/parallelize_setup'
     autoload :Redis,            'fast_rspec/isolation/redis'
@@ -27,9 +28,9 @@ module FastRspec
 
         @home_pid = Process.pid
         Runner::Hooks.on(:before_fork, :isolation) { prepare }
-        Runner::Hooks.on(:each_fork, :isolation) { Databases.disconnect }
+        Runner::Hooks.on(:each_fork, :isolation) { before_fork }
         Runner::Hooks.on(:worker_boot, :isolation) { |id| boot(id) }
-        Runner::Hooks.on(:unit_end, :isolation) { Generators.release }
+        Runner::Hooks.on(:unit_end, :isolation) { end_unit }
         Runner::Hooks.on(:worker_exit, :isolation) { |id| release(id) }
         Runner::Hooks.on(:worker_lost, :isolation) { |id| lose(id) }
       end
@@ -56,6 +57,10 @@ module FastRspec
       # Makes a name (index, bucket prefix, queue) the worker's own; unchanged in serial runs.
       def name(base, worker = Runner.worker_id) = worker ? "#{base}_#{worker}" : base
 
+      # Tells workers and runs apart. Process ids repeat themselves in containers, and SecureRandom is
+      # what tests stub, or a helper for all of them.
+      def token = Random.urandom(6).unpack1('H*')
+
       # For what a forked worker does last of all: exit handlers run in the reverse order, and those
       # of its tests come after this. A process that a test forks inherits it.
       def after_exit_handlers
@@ -71,7 +76,13 @@ module FastRspec
 
       def prepare
         @workers = 0
-        @resources = [Connections, Databases, Redis, Storage, Cache, Generators].select(&:applies?).each(&:prepare)
+        @resources = [Connections, Databases, Redis, Storage, Cache, Generators, Executors].select(&:applies?)
+        @resources.each(&:prepare)
+      end
+
+      def before_fork
+        Databases.disconnect
+        Connections.mention_foreign
       end
 
       def boot(id)
@@ -79,6 +90,11 @@ module FastRspec
         prepare if threads? && @workers.to_i.zero?
         @workers += 1
         @resources.each { |resource| resource.boot(id) }
+      end
+
+      def end_unit
+        Generators.release
+        Redis.renew if @resources.include?(Redis)
       end
 
       def release(id)

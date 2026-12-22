@@ -10,9 +10,14 @@ module FastRspec
       JAVA_MAIN = /\Aorg\.jruby\.(?:main\.)?Main\z/
 
       class << self
+        # What would start this suite by itself, if `fast_rspec` has started it in its own process. The command line of
+        # that one may stand for other suites as well.
+        attr_accessor :given
+
         # nil if it cannot be told or repeated, as with a program that came from a pipe. Also in a
         # fork, which would start over what its parent does.
         def current
+          return given.dup if given
           return unless $PROGRAM_NAME == '-e' || File.file?($PROGRAM_NAME)
 
           own = read(Process.pid)

@@ -8,52 +8,60 @@ module FastRspec
       # a forked worker they are exchanged for those of its clone. Threads share the object, which
       # cannot lead to several databases: there it says so.
       module KeptConnections
-        @adapters = []
-
         class << self
-          def install(adapters, clones)
+          def install(clones)
             @clones = clones
-            (adapters - @adapters).each do |adapter|
-              @adapters << adapter
-              client = ::ActiveRecord::ConnectionAdapters.resolve(adapter)
-              client.singleton_class.prepend(reopening(adapter)) if client.respond_to?(:new_client)
-            end
+            return if @installed
+
+            @installed = true
+            Adapters.each { |adapter, engine| adapter.singleton_class.prepend(reopening(engine)) }
           end
 
           # The parameters to connect with, those of Active Record or of the pg gem.
-          def lead(adapter, parameters)
-            return parameters unless Isolation.threads? ? WorkerHandler.current : Runner.worker_id
+          def lead(engine, parameters)
+            return parameters unless booted?
 
-            option = parameters.key?(:dbname) ? :dbname : :database
-            key, name = @clones.names(Runner.worker_id).find { |known, _| same?(known, adapter, parameters, option) }
+            key, name = @clones.names(Runner.worker_id).find { |known, _name| leads_to?(known, engine, parameters) }
             return parameters if key.nil? || name == key.last
-            return parameters.merge(option => sqlite?(adapter) ? SQLite.path(name) : name) unless Isolation.threads?
+            unless Isolation.threads?
+              return parameters.merge(option(engine) => engine == SQLite ? SQLite.path(name) : name)
+            end
 
             raise Error, "a connection from before the workers started leads to #{key.last} itself, not to the copy " \
                          'of this worker. Worker threads share the object that it is kept in: ask ' \
                          '`ActiveRecord::Base.connection` for one each time.'
           end
 
-          private
+          # Whether the parameters are of the database with this key.
+          def leads_to?(key, engine, parameters)
+            adapter, host, port, socket, name = key
+            return false unless Databases.engine_for(adapter) == engine
 
-          def reopening(adapter)
-            Module.new do
-              define_method(:new_client) { |parameters| super(KeptConnections.lead(adapter, parameters)) }
-            end
-          end
-
-          def same?(key, adapter, parameters, option)
-            kind, host, port, socket, name = key
-            return false unless kind == adapter
-            return SQLite.path(name) == SQLite.path(parameters[option]) if sqlite?(adapter)
+            given = parameters[option(engine)]
+            return SQLite.path(name) == SQLite.path(given) if engine == SQLite
+            return false if given.to_s != name.to_s
 
             # The adapter for Trilogy drops a host when there is a socket.
-            return false if parameters[option] != name
-
             socket ? parameters[:socket] == socket : [parameters[:host], parameters[:port]&.to_i] == [host, port]
           end
 
-          def sqlite?(adapter) = Databases.engine_for(adapter) == SQLite
+          # Until then the connections are ours, for making the worker's clones.
+          def booted? = Isolation.threads? ? WorkerHandler.current : Runner.worker_id
+
+          def option(engine) = engine == Postgresql ? :dbname : :database
+
+          private
+
+          def reopening(engine)
+            Module.new do
+              define_method(:new_client) do |parameters|
+                known = !KeptConnections.booted? || Newcomers.known?(engine, parameters)
+                client = super(KeptConnections.lead(engine, parameters))
+                Newcomers.report(parameters[KeptConnections.option(engine)]) unless known
+                client
+              end
+            end
+          end
         end
       end
     end

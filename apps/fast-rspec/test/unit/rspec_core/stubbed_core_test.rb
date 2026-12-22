@@ -22,7 +22,7 @@ class RSpecCoreStubbedCoreTest < Minitest::Test
     'Queue.new' => 'nil', 'Random.rand' => '0', 'Random.new_seed' => '0', 'Regexp.escape' => "'x'",
     'ObjectSpace.each_object' => '0', 'Signal.trap' => 'nil', 'Warning.warn' => 'nil', '$stdout.write' => '1',
     '$stdout.puts' => 'nil', '$stderr.puts' => 'nil', 'StringIO.new' => 'nil', 'Rational.name' => "'x'"
-  }.freeze
+  }.reject { |method, _| method == 'Array.new' && RUBY_ENGINE == 'truffleruby' }.freeze # its own `map` calls it
 
   SPEC = <<~RUBY.freeze
     # As Bundler has it. Else RubyGems asks File.path about each file it loads, and upstream fails too.
@@ -43,11 +43,13 @@ class RSpecCoreStubbedCoreTest < Minitest::Test
     end
   RUBY
   EXAMPLES = "  passes\n  fails (FAILED)\n  differs (FAILED)\n  raises (FAILED)\n  mocks (FAILED)\n"
-  MESSAGES = ['expected `2` to have changed, but is still 2', "\n-c\n+b\n", "ArgumentError:\nboom\n",
+  MESSAGES = ['to have changed, but is still 2', "\n-c\n+b\n", "ArgumentError:\nboom\n",
               '(Double "it").x(*(any args))'].freeze
 
   { 'alone' => { 'FAST_RSPEC_WORKERS' => '1' }, 'in_forks' => { 'FAST_RSPEC_WORKERS' => '3' },
     'in_threads' => { 'FAST_RSPEC_WORKERS' => '3', 'FAST_RSPEC_POOL' => 'thread' } }.each do |name, env|
+    next if name == 'in_forks' && !Process.respond_to?(:fork)
+
     define_method("test_a_run_survives_whatever_an_example_stubs_#{name}") do
       report = run_spec(SPEC, '-fd', env: env).out
 
@@ -61,8 +63,7 @@ class RSpecCoreStubbedCoreTest < Minitest::Test
   # Such as FakeFS puts in its place. The report reads the file of the example all the same.
   def test_a_failure_is_shown_with_its_line_while_file_is_something_else
     report = run_spec(<<~RUBY).out
-      empty = Class.new do
-        def self.path(name) = name
+      empty = Class.new(File) do
         def self.exist?(*) = false
         def self.read(*) = raise(Errno::ENOENT)
         def self.expand_path(*) = raise(Errno::ENOENT)

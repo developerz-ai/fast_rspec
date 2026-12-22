@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'fast_rspec/rspec/mocks/claims'
 require 'fast_rspec/rspec/support/mutex'
 require 'fast_rspec/worker_group'
 
@@ -9,45 +10,15 @@ module RSpec
     # worker needs its own, while threads started by an example have to see that example's. So
     # the state hangs on the worker's group.
     class WorkerState
-      # Classes, constants, ENV and nil belong to all workers. Two that replace the same method at the
-      # same time would restore it in the wrong order, and one replacement would stay for good. So
-      # only one worker at a time may replace anything of theirs, until its example is over. There
-      # is one claim for all of them: with one for each, two workers could wait for each other.
-      class Claim
-        # Seconds between looks at whether the holder still lives. One whose thread was ended
-        # in the middle of an example cannot give anything back.
-        PATIENCE = 0.5
-
-        def initialize
-          @mutex = Support::Mutex.new
-          @given_back = Thread::ConditionVariable.new
-        end
-
-        def take(worker)
-          @mutex.synchronize do
-            @given_back.wait(@mutex, PATIENCE) while @holder&.alive? && !@holder.equal?(worker)
-            @holder = worker
-          end
-        end
-
-        def give_back(worker)
-          @mutex.synchronize do
-            next unless @holder.equal?(worker)
-
-            @holder = nil
-            @given_back.signal
-          end
-        end
-      end
-
       CREATION_MUTEX = Support::Mutex.new
-      CLAIM = Claim.new
-      private_constant :Claim, :CREATION_MUTEX, :CLAIM
+      CLAIMS = Claims.new
+      private_constant :CREATION_MUTEX, :CLAIMS
 
       attr_accessor :partial_double_verification_suppressed
 
       # `thread` is the worker's own, if it is one of several.
-      def initialize(thread = nil)
+      def initialize(group, thread)
+        @group = group
         @thread = thread
         @spaces = [] # one per open scope; nil until something is mocked in it
         @partial_double_verification_suppressed = false
@@ -55,6 +26,7 @@ module RSpec
 
       # Most examples mock nothing, so a scope gets its space on first use.
       def enter_scope
+        CLAIMS.clean_up_after_the_dead if @spaces.empty?
         @spaces.push(nil)
       end
 
@@ -63,18 +35,25 @@ module RSpec
         return unless @claimed && @spaces.empty?
 
         @claimed = false
-        CLAIM.give_back(self)
+        CLAIMS.give_back(self)
       end
 
-      # Before something is replaced that other workers use as well.
-      def claim_what_is_shared
-        return if @claimed || @thread.nil? || @spaces.empty?
+      # Before methods of an object, or a constant, are replaced: other workers may be about to do so as well.
+      # Classes, constants and other `things` that all use are one, as most examples that need two
+      # of them would otherwise have to wait for each other.
+      def claim(thing = Module)
+        return if @thread.nil? || @spaces.empty?
 
-        CLAIM.take(self)
+        CLAIMS.take(thing, self)
         @claimed = true
       end
 
+      # Whether the calling thread runs an example of another worker, for which nothing is replaced.
+      def stranger_calls? = !@thread.nil? && FastRspec::WorkerGroup.stranger_to?(@group)
+
       def alive? = @thread.alive?
+
+      def restore_everything = @spaces.compact.reverse_each(&:reset_all)
 
       def used_space = @spaces.last
 
@@ -95,7 +74,7 @@ module RSpec
         end
 
         def attach_to(group, thread = nil)
-          group.instance_variable_set(:@rspec_mocks, new(thread))
+          group.instance_variable_set(:@rspec_mocks, new(group, thread))
         end
       end
 

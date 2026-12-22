@@ -23,8 +23,12 @@ module FastRspec
 
         def known?(key) = @engines.key?(key)
 
-        # In the parent, with all templates registered: their names are not for clones.
-        def claim(workers) = engines.each { |engine| engine.claim(workers, engines) }
+        # In the parent, with all templates registered: their names are not for clones. In the same order
+        # in every run, as one may have to wait for another.
+        def claim(workers)
+          @workers = workers
+          engines.sort_by { |engine| engine.identity.inspect }.each { |engine| engine.claim(workers, engines) }
+        end
 
         # Databases the user named: made when missing, renewed when they are ours and outdated. In
         # the parent, because the first worker's database may be the template itself, which cannot be
@@ -35,11 +39,26 @@ module FastRspec
           end
         end
 
+        # Lets other runs go on that wait for those.
+        def share = engines.each(&:share)
+
         # In the worker: clean copies of the templates.
         def provision(id) = @lock.synchronize { make(engines.reject { |engine| engine.user_name(id) }, id) }
 
         # The names of a worker's databases, by key.
         def names(id) = @names[id] ||= @engines.transform_values { |engine| engine.name(id) }
+
+        # What tells whether a database is one of a worker's clones, and what to sign it with if a test
+        # has made it again: engine, server, name and label.
+        def signatures(id)
+          engines.filter_map do |engine|
+            name = engine.place(engine.name(id))
+            [engine.class.name, engine.server.drop(1), name, engine.label(name)] unless name == engine.place
+          end
+        end
+
+        # In the parent, when the workers are gone.
+        def strangers = engines.flat_map { |engine| engine.strangers(@workers) }
 
         # By the worker when it leaves, or for one that could not.
         def release(id)
@@ -53,7 +72,9 @@ module FastRspec
         def engine(adapter, connector, template, rows)
           engine_class = Databases.engine_for(adapter)
           return Isolation.debug("#{adapter} databases are shared by all workers") unless engine_class
-          return Isolation.debug("a #{adapter} database without a name is shared") if engine_class.nameless?(template)
+
+          template = engine_class.default_name(connector) if template.empty?
+          return Isolation.debug("#{adapter} connections without a database are shared") unless template
 
           engine = engine_class.new(connector, template, rows: rows).tap(&:prepare)
           @engines.each_value.find { |known| known.identity == engine.identity } || engine
@@ -61,10 +82,7 @@ module FastRspec
 
         # One database may need another: a view of MySQL can read from several, over and over.
         def make(engines, id)
-          engines.each do |engine|
-            engine.provision(id)
-            engine.made << id
-          end
+          engines.each { |engine| engine.provision(id) }
           failures = nil
           until (left = engines.flat_map { |engine| engine.finish(id) }).empty?
             raise left.first if failures == left.size

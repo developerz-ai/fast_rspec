@@ -113,4 +113,22 @@ class RailsIsolationTest < Minitest::Test
       assert_raises(WebMock::NetConnectNotAllowedError) { Net::HTTP.get(URI('http://127.0.0.1:9000/')) }
     RUBY
   end
+
+  # A database that a subprocess makes again is still the worker's, which tells it by the environment.
+  def test_a_subprocess_that_prepares_the_database
+    in_app('test/models/three_test.rb' => three_times(<<~RUBY)) do
+      assert_equal true, system('bin/rails', 'db:test:prepare')
+      Post.connection.reconnect!
+      Post.create!(title: name)
+      assert_equal 1, Post.count
+    RUBY
+      write('test/test_helper.rb', "#{read('test/test_helper.rb')}\n" \
+                                   "ActiveSupport::TestCase.parallelize(workers: 3, threshold: 0)\n")
+      outcome = rails('test', env: { 'DATABASE_URL' => 'sqlite3:storage/test.sqlite3' })
+
+      assert_passes(outcome)
+      refute_output(outcome, "had been a worker's copy")
+      assert_empty(Dir["#{@app}/storage/test.sqlite3[-_][0-9]*"])
+    end
+  end
 end

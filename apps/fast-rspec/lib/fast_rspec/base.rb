@@ -16,6 +16,7 @@ module FastRspec
   autoload :Doctor,        'fast_rspec/doctor'
   autoload :Isolation,     'fast_rspec/isolation'
   autoload :Runner,        'fast_rspec/runner'
+  autoload :Switches,      'fast_rspec/switches'
   autoload :Wiring,        'fast_rspec/wiring/registry'
   autoload :WorkerGroup,   'fast_rspec/worker_group'
 

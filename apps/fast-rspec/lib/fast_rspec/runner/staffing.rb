@@ -45,10 +45,11 @@ module FastRspec
       end
 
       # Whether that much work is better divided than done right here. `setup` is how long it takes
-      # until the workers can begin.
+      # until the workers can begin. Where that is long, each worker also warms up a large app, and what they
+      # save should be more than what they cost.
       def worth_dividing?(seconds, tests, setup = 0)
         divided = setup + (seconds / wanted(seconds, tests)) + (tests * REPORTING)
-        seconds - divided > WORTH_DIVIDING
+        seconds - divided > [WORTH_DIVIDING, setup].max
       end
 
       # Seconds per test in this run so far; 0 if it is too early to tell. `running` has, for each

@@ -2,7 +2,6 @@
 
 require_relative 'driver'
 require_relative 'planner'
-require_relative 'reproduction'
 require_relative 'settings'
 require_relative 'third_party'
 
@@ -10,6 +9,8 @@ module FastRspec
   # The bridge between Minitest and FastRspec::Runner. (Not FastRspec::Minitest: inside
   # FastRspec that would hide the real one.)
   module MinitestPool
+    autoload :Reproduction, 'fast_rspec/minitest/pool/reproduction'
+
     # One whole `Minitest.run` on the worker pool.
     class Run
       # See Minitest::Parallel::Test.
@@ -30,8 +31,7 @@ module FastRspec
         # Benchmarks measure; neighbours on every core would measure the neighbours.
         benchmarks, suites = @suites.partition { |suite| benchmark?(suite) }
         planner = Planner.new(@options)
-        sequence = Reproduction.requested
-        return replay(planner.named(sequence, suites)) if sequence
+        return replay(planner.named(Reproduction.requested, suites)) if ENV['FAST_RSPEC_SEQUENCE']
 
         run_here(benchmarks)
         log = Runner::RuntimeLog.default

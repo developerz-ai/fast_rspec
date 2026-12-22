@@ -39,7 +39,9 @@ module FastRspec
 
       # Linux remembers the exact command, ruby's own flags and `-e` script included.
       def original_command
-        words = File.binread('/proc/self/cmdline').force_encoding(Encoding.default_external).split("\0")
+        given = Upstream::CommandLine.given
+        words = [RbConfig.ruby, *given] if given
+        words ||= File.binread('/proc/self/cmdline').force_encoding(Encoding.default_external).split("\0")
         words.map { |word| quote(word) }.join(' ')
       rescue SystemCallError
         "ruby #{quote($PROGRAM_NAME)} #{@options[:args]}"

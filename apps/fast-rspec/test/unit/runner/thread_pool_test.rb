@@ -125,6 +125,24 @@ class ThreadPoolTest < Minitest::Test
     assert_equal %i[a b c], run_pool(FastRspec::Runner::ThreadPool.new(2), driver).results.keys
   end
 
+  # So that a suite which takes less than that stays serial from then on.
+  def test_the_log_learns_how_long_it_takes_to_get_ready_for_threads
+    log = FastRspec::Runner::RuntimeLog.new(nil)
+    scheduler = -> { FastRspec::Runner::Scheduler.new(Driver.new([1, 2]) { |n| n }, log) }
+    FastRspec::Autoloads.stub(:settle!, -> { sleep 0.2 }) do
+      FastRspec::Runner::ThreadPool.new(2).run(Driver.new([1, 2]) { |n| n }, scheduler.call)
+    end
+
+    assert_includes 0.2..5.0, scheduler.call.setup
+  end
+
+  # As with most Minitest suites: only a class that says `parallelize_me!` shares the process.
+  def test_does_not_get_ready_for_threads_that_have_nothing_to_do
+    FastRspec::Autoloads.stub(:settle!, -> { flunk }) do
+      assert_equal({ alone: 1 }, run_pool(FastRspec::Runner::ThreadPool.new(2), Driver.new([:alone]) { 1 }).results)
+    end
+  end
+
   # Neither blocked units nor a blocking shutdown may keep the run, or a thread, alive.
   def test_a_second_interrupt_stops_threads_at_once
     [1, :alone].each do |unit|

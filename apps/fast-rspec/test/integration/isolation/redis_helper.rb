@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'securerandom'
+require 'socket'
 require_relative 'helper'
 
 module RedisHelper
@@ -59,6 +61,29 @@ module RedisHelper
         [name.delete_prefix('db').to_i, redis.keys.sort]
       end
     end
+  end
+
+  # What the block returns, and what the workers it runs have to tell the user.
+  def listen
+    STDERR.reopen('said', 'w+') # rubocop:disable Style/GlobalStdStream -- they write to that one
+    [yield, File.readlines('said', chomp: true).grep(/\Afast_rspec: /)]
+  end
+
+  # Makes a user with these rights, by which the clients in the block connect.
+  def with_user(redis, *rights)
+    name = "frs_#{SecureRandom.hex(4)}"
+    command(redis, 'ACL', 'SETUSER', name, 'on', '>pw', '~*', '&*', '+@all', *rights)
+    ENV['REDIS_URL'] = "#{redis_url.sub('://', "://#{name}:pw@")}/2"
+    yield
+  ensure
+    ENV['REDIS_URL'] = "#{redis_url}/0"
+    command(redis, 'ACL', 'DELUSER', name)
+  end
+
+  # Sends a command over a connection that no client library has to do with, and returns the reply.
+  def plainly(line)
+    uri = URI.parse(redis_url)
+    TCPSocket.open(uri.host, uri.port) { |socket| socket.puts(line) && socket.gets.chomp }
   end
 
   # Blocks until as many lines have come out of the pipe as were asked for.

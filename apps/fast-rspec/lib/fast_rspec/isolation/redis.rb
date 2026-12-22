@@ -11,6 +11,7 @@ module FastRspec
     # Shared by all workers: pub/sub channels, but for Action Cable's, and a Redis Cluster, where
     # the name of a key decides which server has it.
     module Redis
+      autoload :Belongings,   'fast_rspec/isolation/redis/belongings'
       autoload :KeyPositions, 'fast_rspec/isolation/redis/key_positions'
       autoload :LegacyClient, 'fast_rspec/isolation/redis/legacy_client'
       autoload :Link,         'fast_rspec/isolation/redis/link'
@@ -27,6 +28,9 @@ module FastRspec
                     (?<![=!<>])=(?![=~]).*(?<!k)redis/ix
 
       GEMS = { 'redis-client' => 'redis_client', 'redis' => 'redis' }.freeze
+
+      # What a worker may have to tell the user.
+      TOPICS = %i[shared indexes flushed left].freeze
       @lock = Mutex.new
 
       class << self
@@ -36,6 +40,8 @@ module FastRspec
 
         def prepare
           @workers = {}.freeze
+          @turns = TOPICS.to_h { |topic| [topic, turn] }
+          @belongings = Belongings.new
           load_clients
           clients.each(&:install)
           return unless defined?(::RedisClient::Cluster)
@@ -62,8 +68,41 @@ module FastRspec
           worker&.clear
         end
 
+        # In the parent, for a worker that is dead and could not do it. Over connections that are there
+        # for as long as that takes, so no worker inherits them.
+        def lost(id)
+          @belongings.take(id).each do |prefix, client, options|
+            Namespace.new(prefix, link(client, options)).clear
+          rescue *errors => e
+            Isolation.debug("keys of worker #{id} are left to a later run: #{e.message}")
+          end
+        end
+
+        # A connection of ours to where a client of the app has one, told in a way that can be written
+        # down.
+        def link(client, options) = const_get(client).link(options)
+
         # nil outside of workers.
         def worker = @workers && @workers[Runner.worker_id]
+
+        # At the end of each unit, for tests may do without Redis for hours.
+        def renew = worker&.renew
+
+        def write_down(...) = (@belongings.add(...) unless Isolation.threads?)
+
+        # Once per run and topic: one of the workers takes the turn. Always nil. Not to $stderr, which
+        # may be what the test looks at.
+        def mention(topic, text)
+          Runner.say(text, STDERR) if @turns[topic].read_nonblock(1, exception: false) == '.' # rubocop:disable Style/GlobalStdStream
+        rescue IOError, SystemCallError
+          nil # it is taken, or a test has closed our pipe
+        end
+
+        def mention_left(whose, error)
+          return if error.to_s.start_with?('READONLY') # a replica loses them along with its primary
+
+          mention(:left, "keys of #{whose} stay in Redis, which says: #{error}")
+        end
 
         # ReadOnlyError is what a replica answers.
         def command_errors = @command_errors ||= errors_named(:CommandError, :ReadOnlyError)
@@ -71,6 +110,13 @@ module FastRspec
         def errors = @errors ||= errors_named(:Error, :BaseError)
 
         private
+
+        def turn
+          reader, writer = IO.pipe
+          writer.write('.')
+          writer.close
+          reader
+        end
 
         def in_use? = clients.any? || GEMS.keys.any? { |name| Detect.gem?(name) } || ENV.key?('REDIS_URL')
 

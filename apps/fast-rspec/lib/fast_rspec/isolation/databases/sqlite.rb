@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'digest'
 require 'fileutils'
 require 'fast_rspec/isolation/databases/engine'
 
@@ -10,10 +11,11 @@ module FastRspec
       # run and to delete afterwards.
       class SQLite < Engine
         SIDE_FILES = ['', '-wal', '-shm', '-journal'].freeze
-        # The mark of a copy is the id that an application may give the files it makes, in the file's
-        # header. Hardly any does; the copy of a file that has one keeps it, and passes for foreign.
-        MARK = 'fRsp'
+        # Where a file's header has the id that an application may give the files it makes. Hardly any
+        # does, so that is the place for the mark of a copy. The copy of a file that has one keeps it,
+        # and passes for foreign.
         MARK_AT = 68
+        NO_MARK = "\0\0\0\0".b.freeze
 
         def self.memory?(database)
           database.to_s.empty? || database.to_s.match?(/:memory:|mode=memory/)
@@ -32,7 +34,22 @@ module FastRspec
         end
 
         # That is one in memory.
-        def self.nameless?(_template) = false
+        def self.default_name(_connector) = ''
+
+        # Good for this file by this name: another gets another number from the file system, and one that
+        # got the number of a deleted file was born later. JRuby and TruffleRuby cannot tell when that was.
+        def self.mark(file, name = file)
+          born = begin
+            File.birthtime(file).to_r
+          rescue NotImplementedError, NoMethodError
+            nil
+          end
+          Digest::SHA256.digest(['fast_rspec', File.basename(name), File.stat(file).ino, born].inspect)[0, 4]
+        end
+
+        def self.sign(session, file)
+          session.execute("PRAGMA application_id = #{mark(file).unpack1('l>')}")
+        end
 
         MIGRATIONS = %w[schema_migrations ar_internal_metadata schema_info].freeze
         # Those of a schema, as Rails sees it: none that belong to a virtual table.
@@ -60,12 +77,13 @@ module FastRspec
 
         def ready?(id)
           name = user_name(id)
-          return true if place(name) == @source
-          return false unless File.exist?(place(name))
-          return current?(name) unless foreign?(place(name))
+          file = place(name)
+          return true if file == @source
+          return @alone ? false : missing_beside_another_run(name) unless File.exist?(file)
+          return current?(name) if @alone && !foreign?(file)
 
           begin
-            check_complete(name)
+            check_complete(name, foreign?(file))
           rescue ::ActiveRecord::StatementInvalid => e
             raise Error, <<~MESSAGE
               #{name}, which TEST_ENV_NUMBER names in database.yml, cannot be read: #{e.message.lines.first.chomp.chomp(':')}
@@ -74,12 +92,17 @@ module FastRspec
           end
         end
 
-        def provision(id) = copy(place(name(id)))
+        def provision(id)
+          file = place(name(id))
+          copy(file)
+          (@made ||= {})[file] = self.class.mark(file)
+        end
 
-        # One that the parent deletes for a worker that is dead has only its mark to go by.
+        # The mark in the file is all that the parent has to go by, which deletes those of dead workers.
+        # The worker also knows its own copy of a file with an id.
         def release(id)
           file = place(name(id))
-          delete(file) if made.delete(id) || !foreign?(file)
+          delete(file) if File.exist?(file) && (!foreign?(file) || @made&.fetch(file, nil) == self.class.mark(file))
         end
 
         def place(name = @template) = path(name)
@@ -106,14 +129,18 @@ module FastRspec
             session(unfinished) { |session| session.rows('PRAGMA wal_checkpoint(TRUNCATE)') }
           end
           empty(unfinished) unless @rows
-          File.binwrite(unfinished, MARK, MARK_AT) if File.binread(unfinished, 4, MARK_AT) == "\0\0\0\0"
+          if File.binread(unfinished, 4, MARK_AT) == NO_MARK
+            File.binwrite(unfinished, self.class.mark(unfinished, target), MARK_AT)
+          end
           delete(target)
           File.rename(unfinished, target)
           delete(unfinished)
         end
 
         # An empty file is nobody's data.
-        def foreign?(file) = File.size?(file) ? File.binread(file, 4, MARK_AT) != MARK : false
+        def foreign?(file) = File.size?(file) ? File.binread(file, 4, MARK_AT) != self.class.mark(file) : false
+
+        def foreign(files) = files.select { |file| foreign?(file) }
 
         def current?(name)
           contents = [@template, name].map { |database| session(database) { |session| contents(session) } }
@@ -129,12 +156,13 @@ module FastRspec
             .map { |query| session.rows(query) }
         end
 
-        def shape(session)
-          tables = all_tables(session)
-          queries = ["SELECT t.name, c.name FROM sqlite_master t, pragma_table_info(t.name) c WHERE t.type = 'table'"]
-          versions = (MIGRATIONS - ['ar_internal_metadata']) & tables
-          queries.concat(versions.map { |table| "SELECT '#{table}', t.* FROM #{table} t" })
-          queries.flat_map { |query| session.rows(query) }
+        def versions(session)
+          tables = (MIGRATIONS - ['ar_internal_metadata']) & all_tables(session)
+          tables.flat_map { |table| session.rows("SELECT '#{table}', t.* FROM #{table} t") }
+        end
+
+        def columns(session)
+          session.rows("SELECT t.name, c.name FROM sqlite_master t, pragma_table_info(t.name) c WHERE t.type = 'table'")
         end
 
         def all_tables(session) = session.rows(TABLES).flatten

@@ -15,12 +15,15 @@ module FastRspec
         ].to_h { |name| [name, true] }.freeze
         # The number of keys is an argument, the keys follow it. Scripts are renamed from within.
         COUNTED = %w[FCALL FCALL_RO].freeze
+        # They belong to the server, and find keys by the beginning of their names. Suggestions are keys.
+        INDEXES = /\A(?:FT\.(?!SUG)|TS\.(?:MGET|MRANGE|MREVRANGE|QUERYINDEX)\z)/
 
         Spec = Struct.new(:from, :to, :every, :movable) do
           def positions(size)
             return [] if from.zero?
 
-            from.step(to.negative? ? size + to : to, every).to_a
+            # No further than there are arguments: the server says which are missing.
+            from.step(to.negative? ? size + to : [to, size - 1].min, every).to_a
           end
         end
 
@@ -32,7 +35,7 @@ module FastRspec
         class << self
           def of(command, link)
             name = command.first.upcase
-            return (3...(3 + command[2].to_i)).to_a if COUNTED.include?(name)
+            return (3...[3 + command[2].to_i, command.size].min).to_a if COUNTED.include?(name)
 
             spec = spec_for(name, command, link)
             return [] unless spec
@@ -52,7 +55,16 @@ module FastRspec
           def learn(name, link)
             specs = { name => nil }
             Array(link.call('COMMAND', 'INFO', name)).compact.each { |entry| add_spec(specs, entry) }
+            mention_indexes(name) if specs[name] && INDEXES.match?(name)
             @lock.synchronize { @specs = @specs.merge(specs).freeze }
+          end
+
+          def mention_indexes(name)
+            Redis.mention(:indexes, <<~TEXT.tr("\n", ' ').strip)
+              #{name}: all workers share the indexes of Redis' search and time series, and the keys in them have a
+              prefix, so an index over `user:*` finds nothing. Tests that need them pass with FAST_RSPEC_WORKERS=1,
+              or with FAST_RSPEC_DISABLE=redis if the names of indexes and keys contain TEST_ENV_NUMBER.
+            TEXT
           end
 
           def add_spec(specs, entry)

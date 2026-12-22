@@ -8,10 +8,12 @@ module FastRspec
   class CLI
     USAGE = <<~TEXT
       Usage: fast_rspec [-n WORKERS] [paths] [rspec or minitest options]
-             fast_rspec doctor   what a run would use here, and what is left of the old stack
+             fast_rspec doctor           what a run would use here, and what is left of the old stack
+             fast_rspec timings [LOGS]   write .fast_rspec_timings, by which machines divide a suite
 
         -n, --workers N   worker count (1 = serial; default: every core)
-        --partition I/N   run only part I of N, for a suite that N machines share
+        --partition I/N   run only part I of N, for a suite that N machines share; `auto` on CI
+                          systems that number parallel jobs
         -v, --version     print the version
         -h, --help        this text
 
@@ -38,18 +40,16 @@ module FastRspec
     end
 
     def run
-      return print(USAGE) if @args.intersect?(%w[-h --help])
-      return print("fast_rspec #{VERSION}\n") if @args.intersect?(%w[-v --version])
+      options = @args.values_at(*places_of_options)
+      return print(USAGE) if options.intersect?(%w[-h --help])
+      return print("fast_rspec #{VERSION}\n") if options.intersect?(%w[-v --version])
 
       return Doctor.new(out: @out).run if @args == ['doctor'] && !File.exist?('doctor')
+      return Runner::Timings.new(out: @out).update(@args.drop(1)) if @args.first == 'timings' && !File.exist?('timings')
 
       extract_workers
-      return bad_partition unless extract_partition
-
-      suites = suites_to_run
-      return usage_error if suites.empty?
-
-      suites.size == 1 ? replace_process(suites.first) : run_all(suites)
+      problem = extract_partition
+      problem ? bad_partition(problem) : run_suites
     end
 
     # [framework, arguments] pairs, RSpec first. Each gets the options and its own paths, in the
@@ -64,6 +64,13 @@ module FastRspec
 
     private
 
+    def run_suites
+      suites = suites_to_run
+      return usage_error if suites.empty?
+
+      suites.size == 1 ? start(suites.first) : run_all(suites)
+    end
+
     def print(text)
       @out.print(text)
       0
@@ -74,30 +81,44 @@ module FastRspec
       64
     end
 
-    def bad_partition
-      warn "fast_rspec: --partition takes a part such as 2/5\n\n#{USAGE}"
+    def bad_partition(problem)
+      warn "fast_rspec: --partition: #{problem}"
       64
     end
 
-    # Minitest's own `-n NAME` stays Minitest's: only a number makes it a worker count.
+    # Where an option can be: at no place where another takes its value from, and before a `--`.
+    def places_of_options
+      places = []
+      place = 0
+      while place < @args.size && @args[place] != '--'
+        places << place
+        place += VALUE_FLAGS.include?(@args[place]) ? 2 : 1
+      end
+      places
+    end
+
     def extract_workers
-      index = @args.index { |arg| arg.match?(/\A(-n|--workers=?)\d+\z/) } ||
-              @args.each_cons(2).find_index { |flag, value| WORKER_FLAGS.include?(flag) && value.match?(/\A\d+\z/) }
+      index = places_of_options.find { |place| workers?(@args[place], @args[place + 1]) }
       return unless index
 
       flag = @args.delete_at(index)
       ENV['FAST_RSPEC_WORKERS'] = flag[/\d+\z/] || @args.delete_at(index)
     end
 
-    # Returns false if what is given is no part of anything.
+    # Minitest's own `-n NAME` stays Minitest's: only a number makes it a worker count.
+    def workers?(flag, value)
+      flag.match?(/\A(-n|--workers=?)\d+\z/) || (WORKER_FLAGS.include?(flag) && value.to_s.match?(/\A\d+\z/))
+    end
+
+    # Returns what is wrong with it, if anything.
     def extract_partition
-      index = @args.index { |arg| arg.match?(/\A--partition(=|\z)/) }
-      return true unless index
+      index = places_of_options.find { |place| @args[place].match?(/\A--partition(=|\z)/) }
+      return unless index
 
       flag = @args.delete_at(index)
       value = flag.include?('=') ? flag.split('=', 2).last : @args.delete_at(index)
-      ENV[Runner::Partition::VARIABLE] = value
-      Runner::Partition.valid?(value.to_s)
+      ENV[Runner::Partition::VARIABLE] = Runner::Partition.resolve(value.to_s) { |problem| return problem }
+      nil
     end
 
     def default_suites
@@ -116,18 +137,48 @@ module FastRspec
 
     def spec?(path) = path.include?('_spec.rb') || path.split(File::SEPARATOR).include?('spec')
 
-    def replace_process(suite) = exec(*command(suite))
-
-    # Each framework owns its process state and exit code, so two suites are two processes.
-    def run_all(suites)
-      suites.map { |suite| system(*command(suite)) }.all? ? 0 : 1
+    # In this process: another would have to load Ruby and the bundle once more, which takes longer than many a suite.
+    def start(suite)
+      directories, script, args = command(suite)
+      Upstream::CommandLine.given = [*directories.map { |directory| "-I#{directory}" }, script, *args]
+      $LOAD_PATH.unshift(*directories.map { |directory| File.expand_path(directory) })
+      ARGV.replace(args)
+      $PROGRAM_NAME = script
+      Process.setproctitle("ruby #{Upstream::CommandLine.given.join(' ')}")
+      Batteries.start_coverage if ENV.key?('FAST_RSPEC_COVERAGE')
+      load(File.expand_path(script))
+      0
     end
 
-    def command((framework, args))
-      return [RbConfig.ruby, script('rspec'), *args] if framework == :rspec
-      return [RbConfig.ruby, 'bin/rails', 'test', *args] if File.exist?('bin/rails')
+    # Each framework owns its process state and exit code, so two suites are two processes.
+    def run_all(suites) = suites.map { |suite| run_apart(suite) }.all? ? 0 : 1
 
-      [RbConfig.ruby, '-Ilib', '-Itest', script('minitest'), *args]
+    def run_apart(suite)
+      unless Process.respond_to?(:fork)
+        directories, script, args = command(suite)
+        return system(RbConfig.ruby, *directories.map { |directory| "-I#{directory}" }, script, *args)
+      end
+
+      wait_for(Process.fork { exit start(suite) })
+    end
+
+    # Ctrl-C reaches the suite as well, which then says what has run.
+    def wait_for(suite)
+      interrupted = false
+      previous = trap('INT') { interrupted = true }
+      status = Process.wait2(suite).last
+      exit 130 if interrupted
+      status.success?
+    ensure
+      trap('INT', previous)
+    end
+
+    # Directories for the load path, the program and its arguments.
+    def command((framework, args))
+      return [[], script('rspec'), args] if framework == :rspec
+      return [[], 'bin/rails', ['test', *args]] if File.exist?('bin/rails')
+
+      [%w[lib test], script('minitest'), args]
     end
 
     def script(name) = File.expand_path("../../exe/#{name}", __dir__)

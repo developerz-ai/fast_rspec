@@ -17,7 +17,7 @@ module FastRspec
       end
 
       # A unit of which something failed at first and passed alone, and what.
-      Clash = Struct.new(:id, :failure, :worker, :position) do
+      Clash = Struct.new(:index, :id, :failure, :worker, :position) do
         # The units its worker had run by then, this one the last.
         def ran = worker.history.take(position)
       end
@@ -36,7 +36,7 @@ module FastRspec
       attr_reader :driver, :scheduler
 
       # `unconfirmed` is the number of failures that count without a second run.
-      attr_reader :clashes, :unconfirmed
+      attr_reader :unconfirmed
 
       def initialize(driver, scheduler)
         @driver = driver
@@ -49,6 +49,9 @@ module FastRspec
         @ended = @paused = @interrupted = false
         forgive
       end
+
+      # In the order of a serial run.
+      def clashes = @clashes.sort_by(&:index)
 
       # In a signal handler: what comes in from now on may have been cut off by the user.
       def interrupted
@@ -80,11 +83,14 @@ module FastRspec
         hold(answer)
       end
 
-      # Yields the index of one unit after the other that has to run again, alone. Those that failed
-      # the last time, too, come last: they are the ones most likely to use up the patience for all.
+      # Yields the index of one unit after the other that has to run again, alone, those that take long
+      # after the others. Last come those that failed the last time, too: they are the ones most likely to
+      # use up the patience for all.
       def run_again(&)
         @paused = false
-        @held.sort_by! { |answer| [@scheduler.failed?(answer.index) ? 1 : 0, answer.index] }
+        @held.sort_by! do |answer|
+          [@scheduler.failed?(answer.index) ? 1 : 0, expected(answer) > GRACE ? 1 : 0, answer.index]
+        end
         announce
         run_first_again(&) until @held.empty? || ended? || @interrupted || hopeless?(@held.first)
         release
@@ -146,7 +152,7 @@ module FastRspec
 
       def clash(first, failure)
         forgive
-        @clashes << Clash.new(@driver.id(unit(first)), failure, first.worker, first.position)
+        @clashes << Clash.new(first.index, @driver.id(unit(first)), failure, first.worker, first.position)
         @scheduler.clashed(first.index)
       end
 
@@ -159,9 +165,11 @@ module FastRspec
       def hopeless?(answer)
         return false if @in_a_row.zero?
 
-        seconds = answer.partly || answer.seconds
-        @in_a_row >= ENOUGH || @wasted + seconds > [(clock - @begun) * SHARE, GRACE].max
+        @in_a_row >= ENOUGH || @wasted + expected(answer) > [(clock - @begun) * SHARE, GRACE].max
       end
+
+      # Seconds that its second run should take.
+      def expected(answer) = answer.partly || answer.seconds
 
       def give_up(answer)
         @unconfirmed += 1

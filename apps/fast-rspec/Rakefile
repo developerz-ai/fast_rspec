@@ -2,10 +2,16 @@
 
 require 'bundler/gem_tasks'
 require 'English'
+require 'tmpdir'
 
 desc 'Own suite, on our own Minitest and every core (bin/test runs single files)'
 task test: 'test:canary' do
-  ruby 'exe/minitest', *Dir['test/unit/**/*_test.rb']
+  # Under the system's own, as the names of sockets must be short.
+  Dir.mktmpdir('frs') do |directory|
+    sh({ 'TMPDIR' => directory }, RbConfig.ruby, 'exe/minitest', *Dir['test/unit/**/*_test.rb'], verbose: false)
+    left = Dir.children(directory).sort
+    abort "The suite left behind, in its temporary directory: #{left.first(10).join(', ')}" if left.any?
+  end
 end
 
 namespace :test do

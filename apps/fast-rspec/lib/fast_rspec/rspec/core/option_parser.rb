@@ -25,34 +25,40 @@ module RSpec
       def parse(source = nil)
         return { files_or_directories_to_run: [] } if original_args.empty?
 
-        require 'optparse' unless defined?(::OptionParser) # specs may have replaced $LOAD_PATH
         args = original_args.dup
         options = args.delete('--tty') ? { tty: true } : {}
-        begin
-          parser(options).parse!(args)
-        rescue OptionParser::InvalidOption => e
-          abort "#{e.message}#{" (defined in #{source})" if source}\n\n" \
-                'Please use --help for a listing of valid options'
-        end
+        if args.any? { |arg| arg.start_with?('-') }
+          extend Sections # not loaded for a run without any options
 
+          args = quickly(args, options) || fully(args, options, source)
+        end
         options[:files_or_directories_to_run] = args
         options
       end
 
       private
 
-      def parser(options)
-        extend Sections # not loaded for a run without any options
+      def quickly(args, options) = FastRspec::Switches.new { |parser| define(parser, options) }.read(args)
 
-        OptionParser.new do |parser|
+      def fully(args, options, source)
+        require 'optparse' unless defined?(::OptionParser) # specs may have replaced $LOAD_PATH
+        parser = OptionParser.new do |parser|
           parser.summary_width = 34
           parser.banner = BANNER
-          define_run_options(parser, options)
-          define_output_options(parser, options)
-          define_filter_options(parser, options)
-          define_utility_options(parser, options)
+          define(parser, options)
           define_help(parser, options)
         end
+        parser.parse(args)
+      rescue OptionParser::InvalidOption => e
+        abort "#{e.message}#{" (defined in #{source})" if source}\n\n" \
+              'Please use --help for a listing of valid options'
+      end
+
+      def define(parser, options)
+        define_run_options(parser, options)
+        define_output_options(parser, options)
+        define_filter_options(parser, options)
+        define_utility_options(parser, options)
       end
 
       def define_help(parser, options)

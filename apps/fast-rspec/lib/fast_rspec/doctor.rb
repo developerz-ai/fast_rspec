@@ -38,6 +38,7 @@ module FastRspec
     HANDED_OVER = %w[minitest rspec rspec-core].freeze
 
     COVERAGE_FILES = %w[.simplecov test/test_helper.rb spec/spec_helper.rb spec/rails_helper.rb].freeze
+    COVERAGE_LOADERS = %w[.rspec Rakefile bin/* config/**/*.rb {features,spec,test}/**/*.rb].freeze
 
     # The last call decides for every class, also when it is made in a single one.
     PARALLELIZE = /^\s*parallelize\b/
@@ -64,9 +65,9 @@ module FastRspec
     end
 
     def run
-      todo = [*gems_to_change, coverage_threshold, upstream_binstubs, upstream_command, *misled_files, minitest_task,
-              *minitest_six, *parallel_commands].compact
-      @out.puts(environment, '', *suites, *serial_ci, *deciders, *kept_gems, *unused_gems, *tools.hints, '')
+      todo = [*gems_to_change, coverage_threshold, coverage_never_started, upstream_binstubs, upstream_command,
+              *misled_files, minitest_task, *minitest_six, *parallel_commands].compact
+      @out.puts(environment, '', *suites, *ci, *deciders, *kept_gems, *unused_gems, *tools.hints, '')
       @out.puts(todo.empty? ? 'Nothing left to do.' : ['To do:', *todo.map { |item| "  - #{item}" }])
       todo.empty? ? 0 : 1
     end
@@ -112,10 +113,19 @@ module FastRspec
       ", one at a time: `parallelize(workers: 1)` in #{line} holds for the whole run, not for one class" if line
     end
 
+    def ci = serial_ci + divided_ci
+
     def serial_ci
       return [] unless rails?
 
       @commands.one_worker.map { |line| "  #{line} sets PARALLEL_WORKERS to 1: Rails tests run one at a time there" }
+    end
+
+    # Nothing is wrong with it.
+    def divided_ci
+      @commands.dividers.uniq(&:last).map do |line, tool|
+        "  #{line} divides the suite with #{tool}: `fast_rspec --partition` can do that, see #{Runner::Timings::GUIDE}"
+      end
     end
 
     def rails? = File.exist?(path('bin/rails'))
@@ -209,9 +219,24 @@ module FastRspec
     # They load whatever Bundler put first, and still do without the gems that are to be removed.
     def lost_gems
       sources = files('{app,config,features,lib,spec,test}/**/*.rb').to_h { |file| [file, read(file)] }
-      LostGems.new(@bundle.without(replaced), sources).findings.map do |gem, origin, files|
-        "add `gem '#{gem}'` to the Gemfile: #{some(files)} requires it, and only #{origin} brought it along"
+      LostGems.new(@bundle.without(replaced), sources).findings.map do |gem, origin, files, feature|
+        line = "add `gem '#{gem}'` to the Gemfile"
+        if feature
+          "#{line} and `require '#{feature}'` to #{some(files)}: only #{origin} brought and loaded it"
+        else
+          "#{line}: #{some(files)} requires it, and only #{origin} brought it along"
+        end
       end
+    end
+
+    # Upstream's gem reads .simplecov when Bundler.require loads it. Ours loads with the first mention.
+    def coverage_never_started
+      return unless files('.simplecov').any? { |file| read(file).match?(/^[^#\n]*\bstart\b/) }
+      return if files(COVERAGE_LOADERS).any? { |file| read(file).match?(/^[^#\n]*simplecov/i) }
+
+      helper = files(%w[spec/spec_helper.rb test/test_helper.rb]).join(' and ')
+      "make `require 'simplecov'` the first line of #{helper.empty? ? 'the test helper' : helper}: .simplecov starts " \
+        'the coverage, and nothing loads it where Bundler.require did'
     end
 
     def misled_files

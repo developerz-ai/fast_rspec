@@ -8,6 +8,7 @@ module FastRspec
       Slot = Struct.new(:id, :history)
 
       def size = 1
+      def kind = :serial
 
       # Nothing has run beside or before a unit that would not have upstream.
       def verdicts = nil
@@ -18,7 +19,7 @@ module FastRspec
         driver.boot(nil)
         driver.units.each_with_index do |unit, index|
           slot.history << unit
-          notes = Notes.new
+          notes = Notes.new(first: index.zero?)
           payload, seconds = stopwatch.time { driver.call(unit, notes) }
           scheduler.record(index, seconds, notes)
           break if driver.result(unit, payload, slot) == :stop

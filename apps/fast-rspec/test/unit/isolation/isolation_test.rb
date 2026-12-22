@@ -20,7 +20,7 @@ class IsolationTest < Minitest::Test
       case sql
       when /@@lower_case_table_names/ then [[lower_case_table_names]]
       when /default_character_set_name/ then [%w[utf8mb4 utf8mb4_bin]]
-      when /\ASELECT schema_name, routine_comment/ then databases.to_a
+      when /\ASELECT schema_name, CASE/ then databases.to_a
       else []
       end
     end

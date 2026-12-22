@@ -10,7 +10,11 @@ class MinitestConfirmationTest < Minitest::Test
 
   # True only for the first process or thread that asks for this name.
   FIRST = <<~RUBY
-    def first?(name) = File.write(name.to_s, '', mode: 'wx') && true rescue false
+    def first?(name)
+      Dir.mkdir(name.to_s) && true
+    rescue Errno::EEXIST
+      false
+    end
     def suite(name, &) = Object.const_set(name, Class.new(Minitest::Test) { parallelize_me! unless ENV['PLAIN']; class_eval(&) })
   RUBY
 

@@ -33,7 +33,7 @@ module FastRspec
 
       def units(suites, workers, log)
         wholes = whole_units(suites)
-        @estimates = Runner::Estimates.new(log, wholes.map(&:group))
+        @estimates = Runner::Estimates.new(log)
         fair_share = wholes.sum { |unit| cost(unit) } / workers.to_f
         wholes.flat_map { |unit| cut(unit, workers, fair_share) }
       end

@@ -80,7 +80,7 @@ class CheckTest < Minitest::Test
       fixture(root)
       log = File.join(root, 'commands.log')
       env = { 'PATH' => "#{root}/stubs:/usr/bin:/bin", 'HOME' => root, 'TMPDIR' => root, 'CHECK_LOG' => log,
-              'CHECK_FAIL' => failure, 'CHECK_CODE' => code.to_s }
+              'CHECK_FAIL' => failure, 'CHECK_CODE' => code.to_s, 'FAST_RSPEC_DEV_LIMITS' => 'off' }
       output, status = Open3.capture2e(env, 'bash', "#{root}/bin/check", *mode, chdir: root, unsetenv_others: true)
       [File.exist?(log) ? File.readlines(log, chomp: true) : [], output, status]
     end
@@ -90,7 +90,7 @@ class CheckTest < Minitest::Test
     directories = %w[bin/support stubs apps/fast-rspec/test/integration/command_line]
     FileUtils.mkdir_p(directories.map { |dir| File.join(root, dir) })
     FileUtils.cp(File.join(BIN, 'check'), File.join(root, 'bin'))
-    FileUtils.cp(%w[env.sh stages.sh].map { |name| File.join(BIN, 'support', name) }, File.join(root, 'bin/support'))
+    FileUtils.cp(Dir[File.join(BIN, 'support/*.sh')], File.join(root, 'bin/support'))
     logged = <<~SH
       echo "$command" >> "$CHECK_LOG"
       printf 'output of %s\n#{TALLY}\n' "$command"

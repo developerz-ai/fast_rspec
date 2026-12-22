@@ -69,7 +69,7 @@ module RSpec
         end
 
         def example_started(example)
-          @metadata_before = example.metadata.dup if example.metadata_touched?
+          @metadata_before = (example.metadata.dup if example.metadata_touched?)
           @started[example] = @metadata_before unless @transfer
           # Nobody can have printed anything since the example before it finished.
           take_output unless @between_examples

@@ -9,7 +9,7 @@ module FastRspec
         # Looked up by worker rather than per thread, so that any thread that enters a worker
         # (the runner's own wind-down, a Capybara server) reaches that worker's databases.
         module Lookup
-          def connection_handler = WorkerHandler.current || super
+          def connection_handler = WorkerHandler.current || WorkerHandler.refuse_finished || super
         end
 
         # What an establish_connection asked for, before the worker's database was put in.
@@ -20,6 +20,9 @@ module FastRspec
         @lock = Mutex.new
 
         class << self
+          # For a new run in the same process.
+          def reset = @lock.synchronize { @handlers = {}.freeze }
+
           def install(id, names)
             shared_pools = ::ActiveRecord::Base.connection_handler.connection_pool_list(:all)
             handler = handler_class.new(names)
@@ -33,11 +36,19 @@ module FastRspec
 
           def uninstall(id)
             handler = @handlers[id]
-            @lock.synchronize { @handlers = @handlers.except(id).freeze }
+            @lock.synchronize { @handlers = @handlers.merge(id => nil).freeze }
             handler&.clear_all_connections!(:all)
           end
 
           def current = @handlers[Runner.worker_id]
+
+          # The next handler would be the app's own, and its database the one that the clones are made of.
+          def refuse_finished
+            return unless @handlers.key?(id = Runner.worker_id)
+
+            raise Error, "worker #{id} has finished, and with it its databases, but something that a test has " \
+                         'started still uses Active Record: a job, or a thread. Let the test wait for it.'
+          end
 
           def remember(pool, config)
             owner = owner(pool)

@@ -111,16 +111,14 @@ module FastRspec
         end
 
         def prepare(clones)
+          WorkerHandler.reset
           @clones = clones
           # Rails appends the worker's number to what database.yml says without a TEST_ENV_NUMBER.
           @names = UserNames.new(env) unless schema_only?
-          elsewhere = pools.map(&:db_config).select { |config| somebody_elses?(config) }.map(&:database).uniq
-          if elsewhere.any?
-            warn("fast_rspec: workers share #{elsewhere.join(', ')}, which a model connects to and the test " \
-                 'environment in database.yml does not name.')
-          end
+          mention_somebody_elses
           @configs = isolated.each { |config| register(config) }
           @configs.select! { |config| clones.known?(self.class.key(config)) }
+          Newcomers.prepare((pools.map(&:db_config) + named).map { |config| self.class.key(config) }.uniq)
           guard_rails_setup
         end
 
@@ -136,7 +134,10 @@ module FastRspec
 
         def boot(id)
           names = @clones.names(id)
-          KeptConnections.install(@configs.map(&:adapter).uniq, @clones)
+          signatures = @clones.signatures(id)
+          Remade.install(signatures)
+          Newcomers.install(names.values + signatures.map { |_engine, _server, name, _label| name })
+          KeptConnections.install(@clones)
           lead_models(names)
           return WorkerHandler.install(id, names) if Isolation.threads?
 
@@ -185,6 +186,14 @@ module FastRspec
             !config.database.to_s.match?(test) && (config.env_name == env || !config.env_name.match?(test))
         end
 
+        def mention_somebody_elses
+          names = pools.map(&:db_config).select { |config| somebody_elses?(config) }.map(&:database).uniq
+          return if names.empty?
+
+          warn("fast_rspec: workers share #{names.join(', ')}, which a model connects to and the test " \
+               'environment in database.yml does not name.')
+        end
+
         # On a machine that never ran the suite there may be nothing to clone yet.
         def register(config, created: false)
           connector = Connector.new(config, pool_of(config))
@@ -197,7 +206,7 @@ module FastRspec
 
           Isolation.debug("#{config.database} does not exist and has no schema file to create it from")
         rescue ::ActiveRecord::ConnectionNotEstablished => e
-          Databases.report_unreachable(config.database, e)
+          Databases.report_unreachable(config.database || 'the default database', e)
         end
 
         # What Rails would do is in a file that is loaded for its own tests.

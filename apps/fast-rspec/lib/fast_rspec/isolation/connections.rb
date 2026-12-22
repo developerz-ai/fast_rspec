@@ -12,6 +12,10 @@ module FastRspec
     # closed, so there a worker closes its copy. Many others notice by themselves that they are in
     # another process. What is left is mentioned once a worker writes to it. Not before that: it may
     # be the parent's alone, as that of a reporter to an editor is.
+    #
+    # Those of C extensions (pg, trilogy, curl) are only descriptors here, and nothing tells when a worker
+    # uses one. They are mentioned before the first fork, if they are still open once Active Record's and
+    # Sequel's have been closed.
     module Connections
       # For an inherited socket, or the TLS session on top of it. All other ways to write use these.
       module Reported
@@ -22,7 +26,12 @@ module FastRspec
 
       class << self
         def applies?
-          Isolation.enabled?(:connections) && FastRspec.configuration.pool == :fork && (@open = open_sockets).any?
+          return false unless Isolation.enabled?(:connections) && FastRspec.configuration.pool == :fork
+
+          sockets = ObjectSpace.each_object(::BasicSocket).select { |socket| !socket.closed? && socket.autoclose? }
+          @open = sockets.select { |socket| address(socket) }
+          @foreign = foreign(sockets.map(&:fileno))
+          @open.any? || @foreign.any?
         end
 
         # In the parent, which goes on using them.
@@ -42,6 +51,18 @@ module FastRspec
 
         def release(_id) = nil
 
+        # In the parent, before a fork.
+        def mention_foreign
+          left = @foreign.to_h.select { |descriptor, connection| look_at(descriptor) == connection }
+          @foreign = nil
+          return if left.empty?
+
+          others = left.values.map(&:last).uniq.join(' and one to ')
+          Runner.say "a C extension, pg say, has a connection to #{others} open. If tests use it, all workers do " \
+                     'so at once: each may get answers meant for another, or wait for ever. Open it when a test ' \
+                     'first needs it, or close it once the suite has loaded.'
+        end
+
         # Always nil. Not to $stderr, which may be what the test looks at.
         def report(socket)
           return unless @turn.read_nonblock(1, exception: false) == '.'
@@ -56,7 +77,27 @@ module FastRspec
 
         private
 
-        def open_sockets = ObjectSpace.each_object(::BasicSocket).select { |socket| address(socket) }
+        # By descriptor. The object that pg makes for its own does not close it, and so is none of `ours`.
+        def foreign(ours)
+          (Dir.children('/dev/fd').map(&:to_i) - ours).to_h { |descriptor| [descriptor, look_at(descriptor)] }.compact
+        rescue SystemCallError
+          {} # no such directory here
+        end
+
+        # What tells the connection from others, its number and the other end; nil if there is none.
+        def look_at(descriptor)
+          socket = ::BasicSocket.for_fd(descriptor)
+          socket.autoclose = false
+          other = address(socket) || unix_path(socket)
+          [socket.stat.ino, other] if other
+        rescue SystemCallError
+          nil
+        end
+
+        def unix_path(socket)
+          other = socket.remote_address
+          other.unix_path if other.unix? && other.socktype == ::Socket::SOCK_STREAM && !other.unix_path.empty?
+        end
 
         # Of the other end; nil for what is no TCP connection, or none any more.
         def address(socket)

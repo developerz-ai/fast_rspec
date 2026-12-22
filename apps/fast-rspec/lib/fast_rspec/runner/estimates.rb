@@ -4,24 +4,20 @@ module FastRspec
   module Runner
     # How long tests will take, going by the runtime log.
     class Estimates
-      # `groups` are those of this run. What the log knows about some of them is what a test of the
-      # others is expected to take.
-      def initialize(log, groups)
+      def initialize(log)
         @log = log
-        known = groups.uniq { |group| [group.file, group.name] }.filter_map { |group| log[group] }
-        tests = known.sum(&:tests)
-        @per_test = known.sum(&:seconds) / tests if tests.positive?
+        @guesses = {}
       end
 
-      # Without any measurement `seconds` counts tests.
-      def measured? = !@per_test.nil?
+      # Whether there is anything to go by. If not, `seconds` counts tests.
+      def measured? = !@log.empty?
 
       def known?(group) = !@log[group].nil?
 
       # Of `count` tests of the group. The block returns their names, should it matter which.
       def seconds(group, count)
         entry = @log[group]
-        return count * (@per_test || 1.0) unless entry
+        return count * guess(group) unless entry
         return count * entry.average if entry.slow.empty? || count == entry.tests
 
         yield.sum(&costs(group))
@@ -46,10 +42,35 @@ module FastRspec
 
       private
 
+      # What a test of a new group is expected to take: as long as the others in its directory do, or else
+      # in the nearest one above of which something is known. A system test says nothing about a model.
+      def guess(group)
+        return 1.0 unless measured?
+
+        @guesses[File.dirname(group.file)] ||= nearest(File.dirname(group.file))
+      end
+
+      def nearest(directory)
+        parent = File.dirname(directory)
+        top = parent == directory
+        seconds, tests = sums { |other| top || other == directory || other.start_with?("#{directory}/") }
+        return seconds / tests if tests.positive?
+
+        top ? 1.0 : nearest(parent)
+      end
+
+      def sums
+        chosen = @log.directories.select { |directory, _| yield directory }.values
+        [chosen.sum(0.0, &:first), chosen.sum(&:last)]
+      end
+
       # What a test of the group takes, by its name.
       def costs(group)
         entry = @log[group]
-        return ->(_name) { @per_test || 1.0 } unless entry
+        unless entry
+          guess = guess(group)
+          return ->(_name) { guess }
+        end
 
         usual = entry.usual
         ->(name) { entry.slow.fetch(name, usual) }

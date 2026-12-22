@@ -16,20 +16,24 @@ module FastRspec
 
           # A sentinel's configuration has found out by now where the server is.
           def namespace(worker, config)
-            worker.namespace([config.path, config.host, config.port]) { link(config) }
+            worker.namespace([config.path, config.host, config.port]) { [:Middleware, options_of(config)] }
           end
 
-          private
-
-          def link(config)
-            options = %i[path host port username password ssl ssl_params driver protocol
-                         connect_timeout read_timeout write_timeout].to_h { |name| [name, config.public_send(name)] }
-            # With a name, version 2 of the protocol sends an AUTH that Redis before 6 does not know.
-            options.delete(:username) if options[:username] == ::RedisClient::Config::DEFAULT_USERNAME
+          def link(options)
             bare = ::RedisClient.config(**options, reconnect_attempts: 1).extend(Bare)
             Link.new(::RedisClient.new(bare), :call_v) do |client, commands|
               client.pipelined { |pipeline| commands.each { |command| pipeline.call_v(command) } }
             end
+          end
+
+          private
+
+          def options_of(config)
+            options = %i[path host port username password ssl ssl_params driver protocol
+                         connect_timeout read_timeout write_timeout].to_h { |name| [name, config.public_send(name)] }
+            # With a name, version 2 of the protocol sends an AUTH that Redis before 6 does not know.
+            options.delete(:username) if options[:username] == ::RedisClient::Config::DEFAULT_USERNAME
+            options
           end
         end
 
@@ -45,12 +49,16 @@ module FastRspec
           worker = Redis.worker or return super
           sent = fast_rspec_translate(command, [command], worker, config)
           @fast_rspec_session.receive(sent.first, super)
+        rescue ::RedisClient::CommandError => e
+          raise fast_rspec_error(e), cause: e.cause
         end
 
         def call_pipelined(commands, config)
           worker = Redis.worker or return super
           sent = fast_rspec_translate(commands, commands, worker, config)
           sent.zip(super).map { |command, reply| @fast_rspec_session.receive(command, reply) }
+        rescue ::RedisClient::CommandError => e
+          raise fast_rspec_error(e), cause: e.cause
         end
 
         private
@@ -73,6 +81,9 @@ module FastRspec
           end
           sent
         end
+
+        # Names keys as the app does.
+        def fast_rspec_error(error) = @fast_rspec_namespace ? @fast_rspec_namespace.strip_error(error) : error
 
         def fast_rspec_namespace(worker, config)
           unless @fast_rspec_worker.equal?(worker)

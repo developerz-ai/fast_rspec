@@ -39,18 +39,19 @@ module WebMock
     end
 
     def describe(stub)
-      notes = [body_diff(stub), slash_hint(stub), json_hint(stub)].compact
-      "\n#{StubRequestSnippet.new(stub).to_s(false)}#{notes.map { |note| "\n\n#{note}" }.join}"
+      text = "\n#{StubRequestSnippet.new(stub).to_s(false)}"
+      add_body_diff(stub, text) if WebMock.show_body_diff?
+      [slash_hint(stub), json_hint(stub)].compact.each { |note| text << "\n\n#{note}" }
+      text
     end
 
-    # Of stubs for another method or URL the body is not what is wrong.
-    def body_diff(stub)
-      return unless WebMock.show_body_diff?
-
+    # Of stubs for another method or URL the body is not what is wrong. webmock-twirp overrides it.
+    def add_body_diff(stub, text)
       parts = PatternParts.of(stub)
       return unless parts && PatternParts.with_body(parts) && PatternParts.same_endpoint?(parts, request_signature)
 
-      RequestBodyDiff.new(request_signature, stub).formatted
+      diff = RequestBodyDiff.new(request_signature, stub).formatted
+      text << "\n\n#{diff}" if diff
     end
 
     def slash_hint(stub)

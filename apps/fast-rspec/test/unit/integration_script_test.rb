@@ -70,7 +70,7 @@ class IntegrationScriptTest < Minitest::Test
       fixture(root)
       log = File.join(root, 'log')
       env = { 'PATH' => "#{root}/stubs:/usr/bin:/bin", 'HOME' => root, 'TMPDIR' => root, 'LOG' => log,
-              'NO_DOCKER' => '', 'FAIL' => 'nothing', **env }
+              'NO_DOCKER' => '', 'FAIL' => 'nothing', 'FAST_RSPEC_DEV_LIMITS' => 'off', **env }
       output, status = Open3.capture2e(env, 'bash', "#{root}/bin/integration", *arguments, chdir: root,
                                                                                            unsetenv_others: true)
       [File.exist?(log) ? File.readlines(log, chomp: true) : [], output, status]
@@ -80,7 +80,7 @@ class IntegrationScriptTest < Minitest::Test
   def fixture(root)
     FileUtils.mkdir_p(%W[bin/support stubs #{SUITES}/isolation #{SUITES}/rails].map { |dir| File.join(root, dir) })
     FileUtils.cp(File.join(BIN, 'integration'), File.join(root, 'bin'))
-    FileUtils.cp(%w[env.sh stages.sh].map { |name| File.join(BIN, 'support', name) }, File.join(root, 'bin/support'))
+    FileUtils.cp(Dir[File.join(BIN, 'support/*.sh')], File.join(root, 'bin/support'))
     %w[clones redis cache].each { |name| File.write("#{root}/#{SUITES}/isolation/#{name}_test.rb", '') }
     script(root, 'stubs/docker', DOCKER)
     script(root, "#{SUITES}/rails/run", 'echo "rails $RAILS_VERSION" >> "$LOG"')

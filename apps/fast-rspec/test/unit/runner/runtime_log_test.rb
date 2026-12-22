@@ -234,11 +234,30 @@ class RuntimeLogTest < Minitest::Test
     end
   end
 
-  def test_no_tmp_directory_means_no_log_file
-    Dir.mktmpdir do |root|
+  # The timings in the repository are for what this machine has not measured. What it has goes into its log
+  # even if it takes as long as they say, or nobody could make new ones from that.
+  def test_what_the_log_does_not_know_the_timings_do
+    in_project do |root, path|
+      write(File.join(root, Log::TIMINGS), "9.0\t1\t-\ta_spec.rb\t1\n2.0\t1\t-\tb_spec.rb\t1\n")
       run_of(root, [[A, 1, 1.0]])
+      log = Log.local(root)
 
-      assert_equal [], Dir.children(root)
+      assert_equal([1.0, 2.0, nil], [A, B, Group.new('c_spec.rb', '1')].map { |group| log[group]&.seconds })
+      log.record(B, entry(2.0))
+      log.save
+
+      assert_equal(%w[a_spec.rb b_spec.rb], File.foreach(path).drop(1).map { |line| line.split("\t")[3] })
+    end
+  end
+
+  # The same commit gives the same plan everywhere, whatever a machine has measured itself.
+  def test_a_divided_suite_goes_by_the_timings_alone_if_there_are_any
+    in_project("1.0\t1\t-\ta_spec.rb\t1\n1.0\t1\t-\tb_spec.rb\t1\n") do |root, _path|
+      shared = [Log.shared(root)]
+      write(File.join(root, Log::TIMINGS), "9.0\t1\t-\ta_spec.rb\t1\n")
+      shared << Log.shared(root)
+
+      assert_equal([[1.0, 1.0], [9.0, nil]], shared.map { |log| [A, B].map { |group| log[group]&.seconds } })
     end
   end
 end

@@ -10,8 +10,8 @@ module FastRspec
     class Supervisor
       # `backlog` is what the worker has been given and not answered yet, the unit it runs first.
       # `since` is when that one began, or the worker was started, and `said` the number of messages about
-      # that. `last` is the last unit it was given.
-      Slot = Struct.new(:id, :pid, :wire, :backlog, :since, :history, :last, :state, :status, :said, :answers) do
+      # that. `last` is the last unit it was given, and `left` says that its exit handlers have all run.
+      Slot = Struct.new(:id, :pid, :wire, :backlog, :since, :history, :last, :state, :status, :said, :answers, :left) do
         def staying? = state != :leaving && state != :gone
       end
 
@@ -150,6 +150,7 @@ module FastRspec
         when :bye
           slot.state = :gone # soon: nobody has to wait for its exit handlers but the end of the run
           @driver.finished(*body, slot)
+        when :left then slot.left = true
         when :fatal then raise BootError, "worker #{slot.id} failed to start: #{body.first}"
         else bury(slot)
         end
@@ -240,8 +241,16 @@ module FastRspec
         signal('KILL')
         @slots.each_value do |slot|
           slot.status ||= Process.wait2(slot.pid).last
-          Hooks.run(:worker_lost, slot.id) unless slot.status.success?
+          Hooks.run(:worker_lost, slot.id) unless slot.status.success? && left?(slot)
         end
+      end
+
+      # From what is still to be read. A handler of a test may have cut off the others, by `exit!` say.
+      def left?(slot)
+        while !slot.left && slot.wire.io.wait_readable(0) && (type, = slot.wire.read_message)
+          slot.left = type == :left
+        end
+        slot.left
       end
 
       # The signal has them look at what is on the wire.
@@ -280,6 +289,7 @@ module FastRspec
 
       # All its tests have been reported. What then runs are handlers they have registered.
       def check_exit(slot)
+        Hooks.run(:worker_lost, slot.id) unless slot.left
         return if @interrupts > 1 || slot.status.success? || (slot.status.exited? && !@driver.heeds_exit_status?)
 
         @driver.crashed(nil, "an exit handler has ended worker #{slot.id} (#{slot.status})", slot)

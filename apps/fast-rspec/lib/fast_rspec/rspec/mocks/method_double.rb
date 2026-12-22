@@ -59,6 +59,17 @@ module RSpec
         @proxy.message_received(method_name, *, &)
       end
 
+      def stranger_calls? = @proxy.stranger_calls?
+
+      # For a caller that the replacement does not concern. It can be another object if this is
+      # a class: its subclasses get the replacement too.
+      ruby2_keywords def call_original(receiver, *, &)
+        original = original_implementation_callable
+        return original.call(*, &) if receiver.equal?(object) || !(Method === original)
+
+        original.unbind.bind_call(receiver, *, &)
+      end
+
       def restore_original_method
         return unless @method_is_proxied
 
@@ -154,6 +165,7 @@ module RSpec
         target.__send__(:define_method, method_name) do |*args, &block|
           # Since Ruby 4.0 Kernel#inspect asks this, which is not a call the example made.
           next super(*args, &block) if asked && args.first == asked
+          next method_double.call_original(self, *args, &block) if method_double.stranger_calls?
 
           method_double.proxy_method_invoked(self, *args, &block)
         end

@@ -50,7 +50,7 @@ module DatabaseCleaner
     def strategy = @strategy ||= NullStrategy.new
 
     # Accepts a strategy object, or a name with optional options: `:truncation`,
-    # `[:truncation, { only: %w[users] }]`.
+    # `[:truncation, { only: %w[users] }]`. nil is for no cleaning.
     def strategy=(args)
       FastRspec::Batteries::DatabaseCleaner.used_by_user!
       assign_strategy(*args)
@@ -89,7 +89,7 @@ module DatabaseCleaner
 
     private
 
-    def assign_strategy(strategy, *options)
+    def assign_strategy(strategy = nil, *options)
       if strategy.is_a?(Symbol)
         @strategy = build(strategy, *options)
       elsif options.empty?

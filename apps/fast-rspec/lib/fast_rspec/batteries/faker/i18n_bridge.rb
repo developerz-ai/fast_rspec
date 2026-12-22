@@ -12,9 +12,13 @@ module FastRspec
         class << self
           def attached? = @attached || (loaded? && attach_before_loaded_files)
 
-          # At `require 'faker'`, like upstream: files the app adds later override ours.
-          def attach_after_loaded_files
-            attach { ::I18n.load_path += files } if loaded?
+          # At `require 'faker'`. Files that are on the load path by then lose against upstream's, later
+          # ones win. Those of a Rails app are later, as it is Bundler.require that loads upstream's. Ours
+          # may load long after, at the first mention.
+          def attach_at_require
+            return unless loaded?
+
+            defined?(::Rails::Railtie) ? attach_before_loaded_files : attach { ::I18n.load_path += files }
           end
 
           def translate(*, **options)

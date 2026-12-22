@@ -70,6 +70,22 @@ module FactoryBotTests
       end
     end
 
+    # Threads load the definitions before their first test.
+    def test_factories_of_another_kind_are_not_ours_to_load
+      in_project do |dir|
+        File.write("#{dir}/spec/factories.rb", "OWN = defined?(OWN) ? raise('loaded twice') : 1\n")
+        2.times do |index|
+          File.write("#{dir}/spec/own#{index}_spec.rb", <<~RUBY)
+            require_relative 'factories'
+            RSpec.describe('own') { it('works') { expect(OWN).to eq 1 } }
+          RUBY
+        end
+        env = { 'FAST_RSPEC_POOL' => 'thread', 'FAST_RSPEC_WORKERS' => '2' }
+
+        assert_includes command('rspec', chdir: dir, env: env), '2 examples, 0 failures'
+      end
+    end
+
     def test_install_twice_registers_definitions_once
       in_project do |dir|
         script = "#{PREAMBLE} 2.times { W.install! }; FactoryBot.build(:thing); p FactoryBot.factories.map(&:name)"
@@ -113,7 +129,7 @@ module FactoryBotTests
           W.install!
           FactoryBot.find_definitions
           compiled = []
-          FactoryBot::Blueprint.singleton_class.prepend(Module.new { define_method(:new) { |*a| compiled << a[1]; super(*a) } })
+          FactoryBot::CompiledFactory.singleton_class.prepend(Module.new { define_method(:new) { |*a| compiled << a[1]; super(*a) } })
           FastRspec::Runner::Hooks.run(:before_fork)
           FactoryBot.build(:thing)
           p compiled, (FactoryBot.build(:broken) rescue $!.class)
@@ -125,9 +141,9 @@ module FactoryBotTests
 
     private
 
-    def command(name, *, chdir:)
+    def command(name, *, chdir:, env: {})
       paths = %w[lib/compat lib].map { |dir| "-I#{File.join(ROOT, dir)}" }
-      Open3.capture2e(RbConfig.ruby, *paths, File.join(ROOT, 'exe', name), *, chdir: chdir).first
+      Open3.capture2e(env, RbConfig.ruby, *paths, File.join(ROOT, 'exe', name), *, chdir: chdir).first
     end
 
     def in_project

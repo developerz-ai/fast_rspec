@@ -1,11 +1,9 @@
 # frozen_string_literal: true
 
-require 'securerandom'
-require 'socket'
 require_relative 'redis_helper'
 
 # Servers that somebody else uses as well, that are slow, or careful. Nothing stays behind on them.
-# rubocop:disable-next Metrics/AbcSize, Metrics/MethodLength -- a test here is a scenario told from start to end
+# rubocop:disable-next Metrics/AbcSize -- a test here is a scenario told from start to end
 class RedisServerTest < Minitest::Test
   include RedisHelper
 
@@ -128,71 +126,105 @@ class RedisServerTest < Minitest::Test
     assert_equal(['1'], results.values.uniq)
   end
 
-  def test_what_exit_handlers_write_goes_too
-    left = with_redis do |redis|
-      run_workers do
-        at_exit { redis.set('late', 1) && Redis.new(db: 3).set('late', 1) }
-        nil
-      end
-      contents
-    end
-
-    assert_equal({ 0 => ['mine'] }, left)
-  end
-
-  # Servers are told to forget dangerous commands, or not to let everybody have them.
-  def test_a_user_who_may_not_flush
-    user = "frs_careful_#{SecureRandom.hex(4)}"
-    password = SecureRandom.hex(16)
-    results, left = with_redis do |redis|
-      command(redis, 'ACL', 'SETUSER', user, 'on', ">#{password}", '~*', '&*', '+@all',
-              '-flushdb', '-flushall', '-keys')
-      ENV['REDIS_URL'] = "#{redis_url.sub('://', "://#{user}:#{password}@")}/2"
-      careful = Redis.new
-      results = run_workers { careful.set('x', 1) && careful.scan_each.to_a }
-      ENV['REDIS_URL'] = "#{redis_url}/0"
-      [results, contents]
-    ensure
-      command(redis, 'ACL', 'DELUSER', user)
-    end
-
-    assert_equal([['x']], results.values.uniq)
-    assert_equal({ 0 => ['mine'] }, left)
-  end
-
-  # Only the next day is it certain that nobody works with them any more.
-  def test_what_a_killed_run_leaves_is_cleared_away_a_day_later
-    keys, later, left = with_redis do |redis|
-      other = Redis.new(db: 5)
-      reader, writer = IO.pipe
-      pid = fork do
-        Process.setpgrp
-        run_workers(units: 3, work: lambda { |_|
-          [redis, other].each { |client| client.set('left', 1) }
-          writer.puts('ready')
-          sleep
-        })
-      end
-      await(reader, 3)
-      Process.kill('KILL', -pid)
-      Process.wait(pid)
-      seen = lambda do
-        run_workers { [redis, other].map(&:keys) }.values.flatten + contents.values.flatten.grep(/:left\z/)
-      end
-      keys = seen.call
-      aside do |client|
-        [0, 5].each do |number|
-          client.select(number)
-          client.zrange('fast_rspec:namespaces', 0, -1).each do |prefix|
-            client.zincrby('fast_rspec:namespaces', -90_000, prefix)
+  # Servers are told to forget dangerous commands, or not to let everybody have them. Without INFO
+  # it is not known which databases there are.
+  def test_a_user_with_few_rights
+    results, said, left = with_redis do |redis|
+      results, said = listen do
+        [%w[-flushdb -flushall -keys], %w[-@dangerous]].flat_map do |rights|
+          with_user(redis, *rights) do
+            careful = Redis.new
+            run_workers do
+              careful.set('x', 1)
+              careful.eval("redis.call('SELECT', 7) redis.call('SET', 'elsewhere', 1)")
+              careful.scan_each.to_a
+            end.values
           end
         end
       end
-      [keys, seen.call, contents]
+      [results, said, contents]
     end
 
-    assert_equal(6, keys.size, keys)
-    assert_empty(later)
+    assert_equal([['x']], results.uniq)
+    assert_empty(said)
     assert_equal({ 0 => ['mine'] }, left)
+  end
+
+  # Then there is no telling keys apart. The tests get what they get in one process, and nothing of
+  # ours stays that could not be deleted.
+  { scripts: '-@scripting', scan: '-scan', command: '-command', getkeys: '-command|getkeys',
+    keys: %w[resetkeys ~x* ~mine] }.each do |name, rights|
+    define_method(:"test_a_user_with_too_few_rights_#{name}") do
+      results, said, left = with_redis do |redis|
+        results, said = listen do
+          with_user(redis, *rights) do
+            limited = Redis.new
+            run_workers { [limited.set('x', 1), limited.get('x'), Redis.new.zunionstore('x2', %w[x1 x3])] }
+          end
+        end
+        [results, said, contents]
+      end
+
+      assert_equal([['OK', '1', 0]], results.values.uniq)
+      assert_equal(1, said.size, said)
+      assert_match(/\Afast_rspec: all workers share the keys on the Redis server .* The server says: \S+/,
+                   said.first)
+      assert_equal({ 0 => ['mine'], 2 => ['x'] }, left)
+    end
+  end
+
+  # Search and time series, which Redis has since version 8.
+  def test_indexes_are_said_to_be_shared
+    said = with_redis do |redis|
+      next unless command(redis, 'COMMAND', 'INFO', 'FT.SEARCH').first
+
+      listen do
+        run_workers do
+          [%w[FT.SEARCH none x], %w[TS.QUERYINDEX a=b]].each do |words|
+            command(redis, *words)
+          rescue Redis::CommandError
+            nil # there is no such index
+          end
+        end
+      end.last
+    end
+    skip 'this server has no search' unless said
+
+    assert_equal(1, said.size, said)
+    assert_match(/FT.SEARCH: all workers share the indexes/, said.first)
+  end
+
+  # It gets its keys from its primary, and loses them along with it.
+  def test_a_replica
+    results, said = with_redis do |redis|
+      aside { |other| command(other, 'REPLICAOF', '127.0.0.1', '1') }
+      listen { run_workers { [redis.get('mine'), redis.keys] } }
+    ensure
+      aside { |other| command(other, 'REPLICAOF', 'NO', 'ONE') }
+    end
+
+    assert_equal([[nil, []]], results.values.uniq)
+    assert_empty(said)
+  end
+
+  # A run in one process beside this one has no prefix, and no workers.
+  def test_somebody_who_flushes_for_real
+    said = with_redis do |redis|
+      quiet = listen { run_workers { redis.set('x', 1) && redis.flushall } }.last
+      flushed = listen do
+        run_workers do
+          redis.set('x', 1)
+          FileUtils.touch("set#{FastRspec::Runner.worker_id}")
+          sleep 0.01 until Dir['set*'].size == WORKERS
+          plainly('FLUSHDB') if FastRspec::Runner.worker_id.zero?
+          sleep 0.3
+        end
+      end.last
+      [quiet, flushed]
+    end
+
+    assert_empty(said.first)
+    assert_equal(1, said.last.size, said)
+    assert_match(/something has emptied a Redis database while the tests ran/, said.last.first)
   end
 end

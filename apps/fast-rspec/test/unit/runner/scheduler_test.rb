@@ -75,7 +75,7 @@ class SchedulerTest < Minitest::Test
     entry.define_singleton_method(:usual) { super().tap { looks += 1 } }
     group = Runner::Group.new('f.rb', '1')
     log = Runner::RuntimeLog.new(nil).tap { |all| all.record(group, entry) }
-    ranges = Runner::Estimates.new(log, [group]).cut(group, names, 15.0)
+    ranges = Runner::Estimates.new(log).cut(group, names, 15.0)
 
     assert_equal [0..9, 10..19, 20..29, 30..39, 40..49, 50..79, 80..99], ranges
     assert_equal 1, looks
@@ -85,9 +85,39 @@ class SchedulerTest < Minitest::Test
     a = unit('a', 1)
     plan = scheduler([a, unit('b', 2)], log(a => 2.0))
 
-    refute_predicate plan, :measured?
     assert_equal [2.0, nil], [plan.seconds(0), plan.seconds(1)]
     assert_in_delta 6.0, plan.total
+  end
+
+  KNOWN = { 'spec/models/a.rb' => 0.1, 'spec/models/x/b.rb' => 0.2, 'spec/system/c.rb' => 9.0,
+            'lib/d.rb' => 5.0 }.freeze
+
+  # A system test says nothing about a model. In ones, as each unit has a single test.
+  def test_a_new_group_is_expected_to_take_as_long_as_its_neighbours
+    known = log(KNOWN.to_h { |file, seconds| [unit(file, 1, file: file), seconds] })
+    new = %w[spec/system/n.rb spec/models/x/n.rb spec/models/n.rb spec/models/y/z/n.rb spec/modelsn/n.rb /gem/n.rb]
+    plan = scheduler(new.map { |file| unit(file, 1, file: file) }, known)
+
+    [9.0, 0.2, 0.15, 0.15, 3.1, 3.575].each_with_index { |cost, index| assert_in_delta cost, plan.cost(index) }
+  end
+
+  # The everyday case in development: a new file, run alone. The start of workers is no neighbour.
+  def test_a_new_group_is_worth_workers_only_by_what_is_known_of_others
+    new = Array.new(4) { |n| unit(n.to_s, 1, file: "spec/new#{n}.rb") }
+    setup = { Unit.new('setup', %w[x], '.') => 0.01 }
+    pools = [{}, setup, { unit('a', 1) => 0.01 }, { unit('a', 1) => 1.0 }].map do |known|
+      Runner.pool_for(Driver.new(new), scheduler(new, log(known)), configuration).class
+    end
+
+    assert_equal [Runner::ThreadPool, Runner::ThreadPool, Runner::SerialPool, Runner::ThreadPool], pools
+  end
+
+  # A look at the neighbours goes through all there is, which can be 10,000 files.
+  def test_nobody_looks_at_the_neighbours_of_what_is_known
+    known = log(unit('a', 2) => 1.0)
+    known.define_singleton_method(:directories) { raise 'not needed' }
+
+    assert_in_delta 1.0, scheduler([unit('a', 2)], known).cost(0)
   end
 
   # Otherwise one that was measured on a busy machine would keep it so for good.
@@ -95,7 +125,7 @@ class SchedulerTest < Minitest::Test
     units = Array.new(10) { |n| unit(n.to_s, 1) }
     known = log(units.to_h { |unit| [unit, 0.1] })
     known.replace(Runner::Ledger::SETUP, Runner::RuntimeLog::Entry.new(1.0, 1, false, {}))
-    pools = Array.new(12) { Runner.pool_for(Driver.new(units), scheduler(units, known), configuration).class }
+    pools = Array.new(20) { Runner.pool_for(Driver.new(units), scheduler(units, known), configuration).class }
 
     assert_equal Runner::SerialPool, pools.first
     refute_equal Runner::SerialPool, pools.last
@@ -105,7 +135,7 @@ class SchedulerTest < Minitest::Test
 
   def test_cuts_by_time_and_leaves_a_long_test_alone
     whole = unit('whole', 6)
-    estimates = Runner::Estimates.new(log(whole => [14.0, false, { 'test_2' => 10.0 }]), [whole.group])
+    estimates = Runner::Estimates.new(log(whole => [14.0, false, { 'test_2' => 10.0 }]))
 
     assert_equal [0..1, 2..2, 3..4, 5..5], estimates.cut(whole.group, whole.tests, 2.0)
   end

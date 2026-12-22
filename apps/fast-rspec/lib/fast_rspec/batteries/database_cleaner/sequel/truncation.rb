@@ -99,7 +99,9 @@ module DatabaseCleaner
       end
 
       def tables_to_clean
-        (@only.any? ? @only : db.tables.map(&:to_s)) - @except - MIGRATION_TABLES
+        tables = @only.any? ? @only : db.tables.map(&:to_s)
+        # `only` may be symbols. What the lists leave out is compared before that, as upstream does it.
+        (tables - @except - MIGRATION_TABLES).map(&:to_s)
       end
     end
   end

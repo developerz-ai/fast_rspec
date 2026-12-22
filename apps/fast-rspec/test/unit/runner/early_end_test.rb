@@ -47,11 +47,13 @@ class EarlyEndTest < Minitest::Test
     skip unless FORK
 
     with_events do |dir, lost|
-      error = assert_raises(RuntimeError) { run_pool(workers(4), obstinate_driver(dir)) }
+      error = assert_raises(RuntimeError) { run_pool(workers(5), obstinate_driver(dir)) }
       killed = %w[ignores exits].map { |name| File.read(File.join(dir, name)) }
+      cut_off = File.read(File.join(dir, 'slams'))
 
       assert_equal 'broken formatter', error.message
-      assert_equal [killed.sort, %w[0 1 2 3] - killed], [lost.map(&:to_s).sort, Dir.children(dir).grep(/^\d/).sort]
+      assert_equal [[*killed, cut_off].sort, %w[0 1 2 3 4] - killed],
+                   [lost.map(&:to_s).sort, Dir.children(dir).grep(/^\d/).sort]
     end
   end
 
@@ -66,6 +68,20 @@ class EarlyEndTest < Minitest::Test
       run_pool(workers(2), Driver.new([1, 2]) { |n| n == 1 ? exit!(3) : sleep(0.2) })
 
       assert_equal [2, 0], [lost.size, lost.last] # its second run, too, which is always in worker 0
+    end
+  end
+
+  # What cleans up after a worker are exit handlers, too, and come after those of the tests.
+  def test_the_parent_hears_of_workers_that_do_not_get_through_their_exit_handlers
+    skip unless FORK
+
+    [-> { exit!(true) }, -> { Process.kill('KILL', Process.pid) && sleep }].each do |ending|
+      with_events do |_dir, lost|
+        driver = Driver.new([1, 2]) { |n| n == 1 ? at_exit(&ending) && FastRspec::Runner.worker_id : sleep(0.2) }
+        run_pool(workers(2), driver)
+
+        assert_equal [driver.results[1]], lost
+      end
     end
   end
 
@@ -92,10 +108,11 @@ class EarlyEndTest < Minitest::Test
   # Its first result cannot be reported, and comes when all units are running. The files are named after
   # what units do when they are to leave, and say in which worker.
   def obstinate_driver(dir)
-    driver = Driver.new(%w[leaves ignores exits ends]) do |unit|
+    driver = Driver.new(%w[leaves ignores exits slams ends]) do |unit|
       trap('INT', 'IGNORE') if unit == 'ignores'
+      at_exit { exit!(true) } if unit == 'slams'
       File.write(File.join(dir, unit), FastRspec::Runner.worker_id)
-      unit == 'ends' ? (sleep(0.01) until Dir.children(dir).size == 4) : sleep(60)
+      unit == 'ends' ? (sleep(0.01) until Dir.children(dir).size == 5) : sleep(60)
     ensure
       exit!(3) if unit == 'exits'
     end

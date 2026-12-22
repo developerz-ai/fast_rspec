@@ -75,7 +75,7 @@ module IsolationHelper
     pid = Process.fork do
       reader.close
       value = begin
-        [:ok, Dir.mktmpdir { |dir| Dir.chdir(File.realpath(dir), &block) }]
+        [:ok, in_directory(&block)]
       rescue Exception => e # rubocop:disable Lint/RescueException -- re-raised in the test
         [:error, "#{e.class}: #{e.message}\n#{e.backtrace.first(6).join("\n")}"]
       end
@@ -88,6 +88,15 @@ module IsolationHelper
     status == :ok ? value : raise(value)
   ensure
     Process.wait(pid) if pid
+  end
+
+  # `exit!` skips the handlers that would delete other temporary files, so they go with the project.
+  def in_directory(&)
+    Dir.mktmpdir do |dir|
+      ENV['TMPDIR'] = dir
+      Dir.mkdir(project = File.join(File.realpath(dir), 'project'))
+      Dir.chdir(project, &)
+    end
   end
 
   # Every worker runs `work` for its share of the units, then `report`; returns the reports by
@@ -164,5 +173,8 @@ module IsolationHelper
     Object.const_set(:Post, Class.new(ActiveRecord::Base))
   end
 
-  def separator = ActiveRecord.gem_version >= Gem::Version.new('8.1') ? '_' : '-'
+  def separator
+    load_active_record
+    ActiveRecord.gem_version >= Gem::Version.new('8.1') ? '_' : '-'
+  end
 end

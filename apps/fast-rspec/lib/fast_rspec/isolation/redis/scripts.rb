@@ -47,6 +47,7 @@ module FastRspec
                 found = {first = info[4], last = info[5], step = info[6], parts = parts}
                 for _, flag in ipairs(info[3]) do
                   if (flag.ok or flag) == 'movablekeys' then found.movable = true end
+                  if (flag.ok or flag) == 'pubsub' then found.first = 0 end
                 end
               end
               return found
@@ -76,7 +77,7 @@ module FastRspec
               if found.movable then
                 for i, key in ipairs(asked(args)) do if key then args[i] = prefix .. args[i] end end
               elseif found.first > 0 then
-                local last = found.last < 0 and #args + found.last + 1 or found.last + 1
+                local last = found.last < 0 and #args + found.last + 1 or math.min(found.last + 1, #args)
                 for i = found.first + 1, last, found.step do args[i] = prefix .. args[i] end
               end
               if name == 'SORT' or name == 'SORT_RO' then
@@ -89,7 +90,10 @@ module FastRspec
               end
             end
             local keyspace = {
-              KEYS = function(_, args) return bares(own(args[2])) end,
+              KEYS = function(how, args)
+                if #args ~= 2 then return how(unpack(args)) end
+                return bares(own(args[2]))
+              end,
               DBSIZE = function() return #own('*') end,
               RANDOMKEY = function()
                 local keys = own('*')
@@ -101,7 +105,8 @@ module FastRspec
               end,
               SCAN = function(how, args)
                 local match
-                for i = 3, #args do if string.upper(args[i]) == 'MATCH' then match = i + 1 end end
+                if #args < 2 then return how(unpack(args)) end
+                for i = 3, #args - 1 do if string.upper(args[i]) == 'MATCH' then match = i + 1 end end
                 if match then
                   args[match] = prefix .. args[match]
                 else
@@ -136,17 +141,26 @@ module FastRspec
 
         RUN = 'return redis.call(unpack(ARGV))'
 
-        # Goes by the entries as well, for a process that a test forked may have been the first to use
-        # a database; and not by them alone, for somebody else may have flushed them away.
+        # What it takes to keep the keys of workers apart, given the name of one.
+        REQUIREMENTS = <<~LUA
+          redis.call('EXISTS', ARGV[1])
+          redis.call('SCAN', '0', 'COUNT', 1)
+          redis.call('TIME')
+          if #redis.call('COMMAND', 'GETKEYS', 'ZUNIONSTORE', 'a', '2', 'b', 'c') ~= 3 then
+            return redis.error_reply('ERR it does not know which arguments of a command are keys')
+          end
+        LUA
+
+        # For FLUSHALL. Goes by the entries as well, for a process that a test forked may have been the
+        # first to use a database; and not by them alone, for somebody else may have flushed them away.
         EMPTY = <<~LUA.freeze
           #{MATCHING}
           local prefix, list, known = ARGV[1], ARGV[2], {}
-          for i = 4, #ARGV do known[ARGV[i]] = true end
+          for i = 3, #ARGV do known[ARGV[i]] = true end
           for database in string.gmatch(redis.call('INFO', 'keyspace'), 'db(%d+):') do
             redis.call('SELECT', database)
             if known[database] or redis.call('ZSCORE', list, prefix) then
               for _, key in ipairs(matching(redis, prefix .. '*')) do redis.call('DEL', key) end
-              if ARGV[3] == 'leave' then redis.call('ZREM', list, prefix) end
             end
           end
           return redis.status_reply('OK')
@@ -180,11 +194,7 @@ module FastRspec
         @lock = Mutex.new
 
         class << self
-          # Deletes all keys with this prefix, and none else. With `leave` it is struck out as well,
-          # if everything went well.
-          def emptying(prefix, databases = [], leave: false)
-            ['EVAL', EMPTY, '0', prefix, Namespace::LIST, leave ? 'leave' : 'stay', *databases.map(&:to_s)]
-          end
+          def emptying(prefix, databases) = ['EVAL', EMPTY, '0', prefix, Namespace::LIST, *databases.map(&:to_s)]
 
           def swapping(prefix, one, other) = ['EVAL', SWAP, '0', prefix, one, other]
 
@@ -212,6 +222,7 @@ module FastRspec
         # Returns the reply that the app expects instead of the server's, if there is one.
         def apply(name, command)
           return manage(command) if name == 'SCRIPT'
+          return if command.size < 3 # as the server will say
 
           command[1] = name.start_with?('EVALSHA') ? Scripts.digest(command[1]) : Scripts.wrap(command[1])
           command << @prefix
@@ -223,7 +234,7 @@ module FastRspec
         def manage(command)
           case command[1]
           when /\Aload\z/i
-            script = command[2]
+            script = command[2] or return
             command[2] = Scripts.wrap(script)
             Digest::SHA1.hexdigest(script)
           when /\Aexists\z/i

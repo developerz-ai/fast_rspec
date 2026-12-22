@@ -19,9 +19,17 @@ module FastRspec
         @environment.each { |name, value| ENV[name] = value unless ENV[name] == value }
         $VERBOSE = @verbose
         $stdout, $stderr = @streams
-        Dir.chdir(@directory) unless Dir.pwd == @directory
+        Dir.chdir(@directory) unless directory_now == @directory
       rescue SystemCallError
-        nil # the directory is gone, or was the one we are in; the unit will tell if it needs one
+        nil # it is gone; the unit will tell if it needs one
+      end
+
+      private
+
+      def directory_now
+        Dir.pwd
+      rescue SystemCallError
+        nil # a test has removed the one that it was in
       end
     end
   end

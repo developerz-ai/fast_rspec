@@ -54,6 +54,30 @@ class DatabaseUrlsTest < Minitest::Test
     assert_nil lead('postgres://localhost', POSTGRES, POSTGRES.dup.tap { |key| key[4] = 'queue_test' })
   end
 
+  def lead_libpq(to:, host: nil, port: nil, database: nil)
+    FastRspec::Isolation::Databases::Urls.lead_libpq({ 'PGHOST' => host, 'PGPORT' => port, 'PGDATABASE' => database },
+                                                     { ['postgresql', *to] => 'app_test_0' })
+  end
+
+  # Those missing are the same for everybody who leaves them out, database.yml included.
+  def test_the_variables_of_libpq
+    [[{ host: 'db', port: '5433' }, ['db', 5433, nil, 'app_test']],
+     [{ host: 'db', port: '5433' }, [nil, nil, nil, 'app_test']],
+     [{}, ['127.0.0.1', nil, nil, 'app_test']],
+     [{}, ['db', 5433, nil, nil]]].each do |variables, key|
+      assert_equal 'app_test_0', lead_libpq(database: 'app_test', to: key, **variables), key.inspect
+    end
+  end
+
+  def test_the_variables_of_libpq_may_mean_another_database
+    [[{ database: 'app_test' }, ['db', nil, nil, 'app_test']],
+     [{ database: 'app_test' }, ['localhost', 5433, nil, 'app_test']],
+     [{ database: 'app' }, [nil, nil, nil, 'app_test']],
+     [{ host: 'db' }, ['db', nil, nil, 'app_test']]].each do |variables, key|
+      assert_nil lead_libpq(to: key, **variables), key.inspect
+    end
+  end
+
   def test_urls_of_other_databases_stay
     ['postgres://localhost:5433/app_test', 'postgres://example.com/app_test', 'postgres://localhost/app_test2',
      'mysql2://localhost/app_test', 'https://localhost/app_test', "postgres://localhost/app_test%\xFF"].each do |url|

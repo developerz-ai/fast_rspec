@@ -74,4 +74,4 @@ end
 # Upstream defines it at the top level, where user-written generators reach for it.
 autoload :PositionalGenerator, "#{__dir__}/faker/positional_generator.rb"
 
-FastRspec::Batteries::Faker::I18nBridge.attach_after_loaded_files
+FastRspec::Batteries::Faker::I18nBridge.attach_at_require

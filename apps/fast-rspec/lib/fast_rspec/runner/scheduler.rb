@@ -12,7 +12,7 @@ module FastRspec
         @confirm = confirm
         @groups = driver.units.map { |unit| driver.group(unit) }
         @tests = driver.units.map { |unit| driver.weight(unit) }
-        @estimates = Estimates.new(log, @groups)
+        @estimates = Estimates.new(log)
         @costs = driver.units.each_index.map { |index| estimate(index) }
         @ledger = Ledger.new(log, sizes, filtered: driver.filtered?)
       end
@@ -40,8 +40,8 @@ module FastRspec
 
       def tests(index) = @tests[index]
 
-      # Whether it has been measured before how long each unit takes.
-      def measured? = @groups.all? { |group| @estimates.known?(group) }
+      # Whether there is anything to tell from how long the units will take: earlier runs, if only of others.
+      def measured? = @estimates.measured?
 
       # How long the units take that need not run alone, with `guess` for each test if nothing at all
       # has been measured.

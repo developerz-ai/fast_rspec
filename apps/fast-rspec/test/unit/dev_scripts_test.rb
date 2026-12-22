@@ -56,7 +56,7 @@ class DevScriptFixtureTest < Minitest::Test
 
   def copy_scripts(root)
     FileUtils.mkdir_p("#{root}/bin/support")
-    %w[setup dev stop rake test support/env.sh].each do |name|
+    %w[setup dev stop rake test support/env.sh support/limits.sh].each do |name|
       FileUtils.cp(File.expand_path("../../../../bin/#{name}", __dir__), "#{root}/bin/#{File.dirname(name)}")
     end
   end
@@ -205,17 +205,82 @@ class DevAndStopScriptTest < DevScriptFixtureTest
     end
   end
 
-  def test_stop_removes_the_servers_of_a_killed_integration_run_and_no_others
+  # Both are named after the script that started them. This process is one that is still there.
+  def test_stop_clears_up_after_killed_runs_and_no_others
     with_fixture do
-      docker = File.join(@environment.fetch('PATH'), 'docker')
-      File.write(docker, <<~BASH, perm: 0o755)
-        #!/usr/bin/env bash
-        echo "docker $*" >> "$SCRIPT_LOG"
-        [ "$*" != 'ps -aq --filter label=fast_rspec.integration' ] || printf 'a1\nb2\n'
-      BASH
+      dead = Process.wait2(spawn('true')).first
+      list('docker', 'ps', "a1 #{dead}", "b2 #{Process.pid}")
+      list('systemctl', '--user list-units', *[Process.pid, dead].map { |script| "fast_rspec-#{script}.scope loaded" })
+      status, log = run_script('stop')
 
-      assert_equal [0, ['docker ps -aq --filter label=fast_rspec.integration', 'docker rm -f a1', 'docker rm -f b2']],
-                   run_script('stop')
+      assert_equal 0, status
+      assert_equal ["systemctl --user stop fast_rspec-#{dead}.scope", 'docker rm -f a1'], log.grep(/ stop | rm /)
+    end
+  end
+
+  private
+
+  # A command that answers `query` with these lines.
+  def list(name, query, *lines)
+    File.write(File.join(@environment.fetch('PATH'), name), <<~BASH, perm: 0o755)
+      #!/usr/bin/env bash
+      echo "#{name} $*" >> "$SCRIPT_LOG"
+      case "$*" in "#{query}"*) echo "#{lines.join("\n")}" ;; esac
+    BASH
+  end
+end
+
+# bin/support/limits.sh, by way of the scripts that source it.
+class LimitsTest < DevScriptFixtureTest
+  SCOPE = /\Asystemd-run --user --scope .*OOMPolicy=continue --unit=fast_rspec-\d+ -p MemoryMax=\d+K .*-- \S+rake a b\z/
+
+  def setup = (skip 'Linux only' unless File.exist?('/proc/meminfo'))
+
+  def test_a_run_gets_a_scope_with_a_limit_and_a_low_priority
+    with_systemd do
+      status, (probe, scope, *commands) = run_script('rake', 'a', 'b')
+
+      assert_equal [0, ['set 5 300 bundle exec rake a b']], [status, commands]
+      assert_match(/ true\z/, probe)
+      assert_match SCOPE, scope
+    end
+  end
+
+  def test_without_a_session_of_systemds_it_runs_all_the_same
+    with_systemd do
+      @environment['NO_SESSION'] = '1'
+
+      assert_equal 'set 5 300 bundle exec rake a b', run_script('rake', 'a', 'b').last.last
+    end
+  end
+
+  def test_neither_ci_nor_a_script_called_by_another_starts_a_scope
+    [{ 'CI' => 'true' }, { 'FAST_RSPEC_DEV_LIMITS' => 'off' }].each do |env|
+      with_systemd do
+        @environment.update(env)
+
+        assert_equal 1, run_script('rake', 'a').last.size
+      end
+    end
+  end
+
+  private
+
+  def with_systemd
+    with_fixture do
+      path = @environment.fetch('PATH')
+      @environment.update('CI' => nil, 'FAST_RSPEC_DEV_LIMITS' => nil)
+      %w[awk nice renice cat].each { |name| File.symlink(executable(name), File.join(path, name)) }
+      stub(path, 'bundle', <<~BASH)
+        echo "${FAST_RSPEC_DEV_LIMITS:-none} $(nice) $(cat /proc/self/oom_score_adj) bundle $*" >> "$SCRIPT_LOG"
+      BASH
+      File.write(File.join(path, 'systemd-run'), <<~BASH, perm: 0o755)
+        #!/usr/bin/env bash
+        echo "systemd-run $*" >> "$SCRIPT_LOG"
+        while [ "$1" != -- ]; do [ "$1" != true ] || exit "${NO_SESSION:-0}"; shift; done
+        shift; exec "$@"
+      BASH
+      yield
     end
   end
 end

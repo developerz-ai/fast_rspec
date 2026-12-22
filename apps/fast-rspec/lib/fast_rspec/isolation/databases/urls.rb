@@ -25,6 +25,22 @@ module FastRspec
               url = lead(variable, value, clones)
               ENV[variable] = url if url
             end
+            name = lead_libpq(ENV, clones)
+            ENV['PGDATABASE'] = name if name
+          end
+
+          # libpq's own variables, which together say what a URL does. What database.yml leaves out is
+          # taken from them, too: without a name there, this one is meant, on any server.
+          def lead_libpq(variables, clones)
+            name = variables['PGDATABASE'].to_s
+            return if name.empty?
+
+            url = Url.new(:Postgresql, variables['PGHOST'] || 'localhost', variables['PGPORT'] || '5432', name)
+            clones.find do |(adapter, host, port, socket, template), _name|
+              ENGINES[adapter] == :Postgresql &&
+                (template.to_s.empty? ||
+                 leads_to?(url, [adapter, host || url.host, port || url.port, socket, template]))
+            end&.last
           end
 
           # The URL that a worker needs in a variable, or nil where that leads to none of the databases.

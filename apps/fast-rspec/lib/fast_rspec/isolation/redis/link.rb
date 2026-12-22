@@ -10,7 +10,7 @@ module FastRspec
       # any time: nothing depends on it but the answers.
       class Link
         # `verb` is the client's method that takes a command as one array. The block is given
-        # several and returns their replies; it may raise the error of any.
+        # several and returns their replies; it raises the error of any.
         def initialize(client, verb, &together)
           @client = client
           @verb = verb
@@ -20,19 +20,23 @@ module FastRspec
 
         def call(*command) = @lock.synchronize { @client.public_send(@verb, command) }
 
-        # nil when the server does not know the command, or does not let this user have it.
+        # The reply to a command that is about one database.
+        def call_in(database, *command)
+          @lock.synchronize { @together.call(@client, [['SELECT', database.to_s], command]) }.last
+        end
+
+        # The same, but nil when the server does not know the command, or does not let this user have
+        # it, or has no such database.
         def ask(*command)
           call(*command)
         rescue *Redis.command_errors
           nil
         end
 
-        # The replies to commands that are about one database.
-        def ask_in(database, *commands)
-          commands.unshift(['SELECT', database.to_s])
-          @lock.synchronize { @together.call(@client, commands) }.drop(1)
+        def ask_in(database, *command)
+          call_in(database, *command)
         rescue *Redis.command_errors
-          []
+          nil
         end
 
         def close = @client.close

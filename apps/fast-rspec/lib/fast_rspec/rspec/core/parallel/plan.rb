@@ -59,7 +59,7 @@ module RSpec
 
         def initialize(example_groups, workers, log)
           groups = example_groups.reject { |group| group.descendant_filtered_examples.empty? }
-          @estimates = FastRspec::Runner::Estimates.new(log, groups.map { |group| Parallel.log_group(group) })
+          @estimates = FastRspec::Runner::Estimates.new(log)
           @fair_share = groups.sum { |group| cost(group, group.descendant_filtered_examples) } / workers.to_f
           @steps = []
           groups.each { |group| add(group) }

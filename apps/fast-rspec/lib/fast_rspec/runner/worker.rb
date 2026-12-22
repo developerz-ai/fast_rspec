@@ -54,11 +54,17 @@ module FastRspec
         while !@leaving && (index = @wire.read_index) && !Wire::WORDS.cover?(index)
           break if @stopping # it was given before the interrupt
 
+          entitle(@driver.id(@driver.units[index]))
           serve(index)
+          entitle('idle')
         end
         @leaving = true
+        entitle('ending')
         @wire.send_message([:bye, shutdown])
       end
+
+      # For `top` and `ps`, as Rails' workers do.
+      def entitle(state) = Process.setproctitle("fast_rspec worker #{@id} - #{state}")
 
       # The parent passes on what it gets, and says so. A SIGINT of which it says nothing comes from a test.
       # When it ends before its time, it has us leave: a `throw`, as no test can rescue it, while its
@@ -80,6 +86,8 @@ module FastRspec
 
       def boot
         trap('INT') { interrupted }
+        entitle('starting')
+        Machine.new.volunteer
         answers = answer_where
         Runner.enter_worker(@id)
         ENV['TEST_ENV_NUMBER'] = self.class.env_number(@id)
@@ -109,7 +117,8 @@ module FastRspec
       end
 
       def serve(index)
-        notes = Notes.new
+        notes = Notes.new(first: !@opened)
+        @opened = true
         payload, seconds = @stopwatch.time { running { @driver.call(@driver.units[index], notes) } }
         end_copy
       rescue Exception => e # rubocop:disable Lint/RescueException -- reported by the parent

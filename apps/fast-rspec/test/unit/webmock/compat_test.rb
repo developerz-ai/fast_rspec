@@ -79,6 +79,51 @@ class WebMockCompatTest < Minitest::Test
     assert_equal "WebMock::HttpLibAdapters::PatronAdapter::WebMockPatronSession\n", out
   end
 
+  def test_an_empty_body_of_the_http_gem_is_binary_as_upstream_records_it
+    out = ruby(<<~RUBY)
+      module HTTP; VERSION = '5'; class Client; end; end
+      require 'webmock'
+      request = Struct.new(:verb, :uri, :headers, :body)
+      [[], ['é']].each do |body|
+        p WebMock::HttpLibAdapters::HttpRbAdapter.build_request_signature(request.new(:get, 'http://a.b/', {}, body)).body.encoding
+      end
+    RUBY
+
+    assert_equal [Encoding::BINARY, Encoding::UTF_8].map { |encoding| "#{encoding.inspect}\n" }.join, out
+  end
+
+  # As webmock-twirp does for requests of its own kind.
+  EXTENSION = <<~'RUBY'
+    module Worded
+      private def add_body_diff(stub, text) = text << WebMock::RequestBodyDiff.new(@request_signature, stub).theirs
+    end
+    class WebMock::RequestBodyDiff
+      def theirs = "their diff of #{request_signature.uri.host} and #{request_stub.request_pattern.method_pattern}"
+    end
+    class WebMock::NetConnectNotAllowedError
+      def self.new(signature)
+        snippet = WebMock::RequestSignatureSnippet.new(signature).extend(Worded)
+        super.tap { |error| error.define_singleton_method(:message) { "theirs:#{snippet.request_stubs}" } }
+      end
+    end
+  RUBY
+
+  def test_an_extension_may_word_the_failure_itself
+    out = ruby(<<~RUBY)
+      require 'webmock'
+      #{EXTENSION}
+      WebMock.enable!
+      WebMock::API.stub_request(:get, 'http://a.b/')
+      begin
+        Net::HTTP.get(URI('http://c.d/'))
+      rescue WebMock::NetConnectNotAllowedError => e
+        puts e.message.delete("\n")
+      end
+    RUBY
+
+    assert_equal "theirs:registered request stubs:stub_request(:get, \"http://a.b/\")their diff of c.d and get\n", out
+  end
+
   # The http gem is told by its version, which a constant of the application's at the top level is not.
   def test_an_http_client_of_the_application_is_not_taken_for_the_http_gem
     out = ruby(<<~RUBY)

@@ -11,6 +11,7 @@ class PartitionTest < Minitest::Test
   Runner = FastRspec::Runner
   GROUPS = (1..11).map { |n| Runner::Group.new("spec/#{n % 4}_spec.rb", n.to_s) }.freeze
   SIZES = GROUPS.to_h { |group| [group, 1 + (group.name.to_i % 5 * 3)] }.freeze
+  TESTS = ->(group) { [group, (1..SIZES[group]).map(&:to_s)] }
 
   def log(seconds = {})
     Runner::RuntimeLog.new(nil).tap do |log|
@@ -19,13 +20,11 @@ class PartitionTest < Minitest::Test
   end
 
   def parts(count, groups = GROUPS, log = self.log)
-    stderr = $stderr
-    $stderr = StringIO.new
-    (1..count).map do |number|
-      Runner::Partition.new("#{number}/#{count}").select(groups, log) { |group| [group, Array.new(SIZES[group], 'x')] }
+    parts = nil
+    capture_io do
+      parts = (1..count).map { |number| Runner::Partition.new("#{number}/#{count}").select(groups, log, &TESTS) }
     end
-  ensure
-    $stderr = stderr
+    parts
   end
 
   # Each machine loads and shuffles the suite on its own.
@@ -47,8 +46,51 @@ class PartitionTest < Minitest::Test
     assert_includes parts(2, GROUPS, log(times)), [slow]
   end
 
+  # The same numbers, added up in another order, can differ in the last digit. With many groups that take
+  # equally long that is enough for two machines to come to different plans.
+  def test_the_plan_does_not_depend_on_the_seed_whatever_the_numbers
+    random = Random.new(1)
+    30.times do
+      log = log(GROUPS.sample(8, random: random).to_h { |group| [group, random.rand(1..7) / 10.0] })
+      GROUPS.each { |group| log[group]&.slow&.update('1' => 0.1, '2' => 0.2 / 3) }
+
+      assert_equal(*Array.new(2) { shares(log, random) })
+    end
+  end
+
   def test_what_is_no_part_of_anything
-    assert_equal(%w[1/1 2/5], %w[1/1 2/5 0/5 6/5 2 a/b].select { |value| Runner::Partition.valid?(value) })
+    problems = %w[1/1 2/5 0/5 6/5 2 a/b].map { |value| Runner::Partition.resolve(value) { :problem } }
+
+    assert_equal ['1/1', '2/5', *[:problem] * 4], problems
+  end
+
+  def test_the_share_of_a_part_is_known_at_the_start
+    times = GROUPS.to_h { |group| [group, group == GROUPS.first ? 10.0 : 1.0] }
+    said = [log(times), log].map do |log|
+      capture_io { Runner::Partition.new('1/2').select(GROUPS, log, &TESTS) }.last
+    end
+
+    assert_match(%r{partition 1/2: \d+ of 74 tests, 10\.0 of 20\.0 s by earlier runs \(plan \h+, the same}, said.first)
+    assert_match(%r{partition 1/2: \d+ of 74 tests, divided by their number, as there are no timings}, said.last)
+  end
+
+  def test_a_part_that_was_much_more_work_than_planned_says_so
+    planned = GROUPS.to_h { |group| [group, 10.0] }
+    outdated = { **planned.transform_values { 30.0 }, GROUPS.last => 300.0 }
+
+    assert_includes review(planned, outdated), 'this part was 600 s of work, and only 330 s going by earlier runs. '
+    assert_empty review({}, outdated)
+  end
+
+  # Not of a machine that takes three times as long for everything, of what is off by less than half, or
+  # by a second.
+  def test_a_plan_that_was_good_enough_is_not_worth_a_word
+    planned = GROUPS.to_h { |group| [group, 10.0] }
+    short = GROUPS.to_h { |group| [group, 0.1] }
+    said = [[planned, planned.transform_values { 30.0 }], [planned, { **planned, GROUPS.last => 60.0 }],
+            [short, { **short, GROUPS.last => 1.2 }]].map { |times| review(*times) }
+
+    assert_equal ['', '', ''], said
   end
 
   # `fail_if_no_examples` is about filters that match nothing, not about a machine without work.
@@ -61,7 +103,7 @@ class PartitionTest < Minitest::Test
 
     assert_equal [0], runs.map(&:status).uniq
     assert_equal ['ran0 false', 'ran1 false', 'ran2 false'], runs.flat_map { |run| run.err.scan(/^ran.*/) }.sort
-    assert_includes runs.last.err, 'partition 4/4, 0 of 3'
+    assert_includes runs.last.err, 'partition 4/4: 0 of 3 tests'
   end
 
   def test_minitest_runs_its_part_and_succeeds_without_one
@@ -78,16 +120,79 @@ class PartitionTest < Minitest::Test
     assert_equal %w[ran0 ran0 ran1 ran1 ran2 ran2], runs.flat_map { |run| run.err.scan(/^ran\d/) }.sort
   end
 
-  # The next run of each machine has to plan with the same log as this one.
-  def test_the_log_stays_as_it_is
-    spec = "2.times { |i| RSpec.describe(i.to_s) { it('a') { sleep 0.03 } } }"
-    with_specs('a_spec.rb' => spec, 'tmp/x' => '') do |dir|
-      rspec(dir, 'a_spec.rb', env: { 'FAST_RSPEC_WORKERS' => '2', 'FAST_RSPEC_PARTITION' => '1/1' })
+  SLEEPERS = "4.times { |i| RSpec.describe(i.to_s) { it('a') { sleep 0.03 * (i + 1) } } }"
 
-      refute_path_exists File.join(dir, 'tmp/fast_rspec/runtime.log')
+  # The next run of each machine has to plan with the same log as this one. What it measures it leaves in
+  # a file of its own, which has nothing in it from a run of another plan.
+  def test_the_log_stays_as_it_is
+    old = "1.0\t1\t-\t./a_spec.rb\told\n"
+    with_specs('a_spec.rb' => SLEEPERS, 'tmp/fast_rspec/partition-1-of-2.log' => old) do |dir|
+      logs = run_parts(dir, 2)
+
+      assert_equal %w[partition-1-of-2.log partition-2-of-2.log], Dir.children("#{dir}/tmp/fast_rspec").sort
+      assert_equal [%w[1 2 3 4], 4], [logs.flatten.sort, logs.sum(&:size)]
       rspec(dir, 'a_spec.rb', env: { 'FAST_RSPEC_WORKERS' => '2' })
 
       assert_path_exists File.join(dir, 'tmp/fast_rspec/runtime.log')
     end
+  end
+
+  # `fast_rspec` runs both suites of a project, one after the other.
+  def test_two_suites_share_the_file_of_a_part
+    test = "require 'minitest/autorun'\nclass ATest < Minitest::Test; def test_a = pass; end"
+    with_specs('spec/a_spec.rb' => SLEEPERS, 'test/a_test.rb' => test, 'tmp/x' => '') do |dir|
+      env = ENVIRONMENT.merge('FAST_RSPEC_WORKERS' => '2', 'FAST_RSPEC_PARTITION' => '1/1')
+      2.times { Open3.capture2e(env, RbConfig.ruby, File.join(ROOT, 'exe/fast_rspec'), chdir: dir) }
+      groups = Runner::RuntimeLog.new("#{dir}/tmp/fast_rspec/partition-1-of-1.log").to_h.keys
+
+      assert_equal %w[1 2 3 4 ATest], groups.map(&:name).sort - [Runner::Ledger::SETUP.name]
+    end
+  end
+
+  # The timings of a suite that no single machine ever runs as a whole, on single cores too.
+  def test_the_timings_of_all_parts_give_the_next_plan
+    [1, 2].each do |workers|
+      with_specs('a_spec.rb' => SLEEPERS, 'tmp/x' => '') do |dir|
+        run_parts(dir, 2, workers: workers)
+        capture_io { Runner::Timings.new(root: dir).update(Dir.glob("#{dir}/tmp/fast_rspec/partition-*.log")) }
+        File.write("#{dir}/tmp/fast_rspec/runtime.log", "9.0\t1\t-\t./a_spec.rb\t1\n") # of one machine only
+
+        assert_equal [%w[1 4], %w[2 3]], run_parts(dir, 2, workers: workers).sort
+      end
+    end
+  end
+
+  private
+
+  # The names of the groups that each part has measured.
+  def run_parts(dir, count, workers: 2)
+    (1..count).map do |number|
+      run = rspec(dir, 'a_spec.rb',
+                  env: { 'FAST_RSPEC_WORKERS' => workers.to_s, 'FAST_RSPEC_PARTITION' => "#{number}/#{count}" })
+
+      assert_equal 0, run.status, run.err
+      File.readlines("#{dir}/tmp/fast_rspec/partition-#{number}-of-#{count}.log", chomp: true)
+          .grep(/^\d.*a_spec/).map { |line| line.split("\t").last }.sort
+    end
+  end
+
+  # What each group and its tests, in random order, would take, by one of three machines.
+  def shares(log, random)
+    partition = Runner::Partition.new('1/3')
+    capture_io do
+      partition.select(GROUPS.shuffle(random: random), log) do |group|
+        [group, TESTS.call(group).last.shuffle(random: random)]
+      end
+    end
+    partition.instance_variable_get(:@mine).map { |item| [item.group, item.cost] }
+  end
+
+  # What is said after a run of everything that took so long, by a plan with other times.
+  def review(planned, taken)
+    partition = Runner::Partition.new('1/1')
+    capture_io do
+      partition.select(GROUPS, log(planned), &TESTS)
+      partition.review(log(taken))
+    end.last.lines.drop(1).join
   end
 end

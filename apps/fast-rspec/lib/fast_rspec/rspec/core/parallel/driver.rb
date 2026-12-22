@@ -55,7 +55,7 @@ module RSpec
         def run(replay, scheduler, pool)
           @replay = replay
           @listeners = WorkerListeners.new(@configuration)
-          @threads = pool.is_a?(FastRspec::Runner::ThreadPool)
+          @threads = pool.kind == :thread
           # Workers' streams are files, so whether to use colors has to be settled here.
           @configuration.force(color_mode: @configuration.color_enabled? ? :on : :off)
           @reporter = @configuration.reporter

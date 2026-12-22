@@ -59,7 +59,7 @@ module WebMock
 
         def build_request_signature(request)
           parts = request.body.enum_for(:each).to_a
-          body = +''
+          body = ''.b
           parts.each { |part| body << part }
           body.force_encoding(parts.first.encoding) if parts.any?
           RequestSignature.new(request.verb, request.uri.to_s, headers: request.headers.to_h, body:)

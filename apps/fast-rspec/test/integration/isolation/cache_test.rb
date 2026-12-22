@@ -45,6 +45,23 @@ class CacheIsolationTest < Minitest::Test
     end
   end
 
+  # As helpers do for all tests, so that tokens are known.
+  def test_memcached_with_a_secure_random_that_is_none
+    results = in_project do
+      cache = store('memcached')
+      cache.clear
+      SecureRandom.define_singleton_method(:hex) { |size = 16| 'ab' * size }
+      work = lambda do |unit|
+        cache.write('user', unit)
+        sleep 0.1
+        raise 'an entry of somebody else' unless cache.read('user') == unit
+      end
+      run_workers(work: work) { cache.clear && cache.read('user') }
+    end
+
+    assert_equal([nil], results.values.uniq)
+  end
+
   # What a crashed worker had cached is not for the one that takes its place, and nothing stays.
   def test_directories
     strays, left = in_project do

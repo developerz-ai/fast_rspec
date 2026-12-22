@@ -12,6 +12,9 @@ module FastRspec
       # Memory cgroups report, in version 1, a limit near this when there is none.
       UNLIMITED = 1 << 60
 
+      # What a process adds to its score, from 0 to 1000, by which the kernel chooses. Chrome's tabs do the same.
+      EXPENDABLE = 300
+
       # `root` is where /proc and /sys are found.
       def initialize(root = '/')
         @root = root
@@ -30,6 +33,15 @@ module FastRspec
       def own_memory
         pages = read('proc/self/statm')&.split&.fetch(1)
         pages.to_i * Etc.sysconf(Etc::SC_PAGESIZE) if pages
+      end
+
+      # Should the memory run out, this process and those it starts are killed before others that are as large:
+      # a worker's work can be repeated, while its parent would take the whole run with it, or the editor go.
+      def volunteer
+        score = File.join(@root, 'proc/self/oom_score_adj')
+        File.write(score, (File.read(score).to_i + EXPENDABLE).clamp(..1000).to_s)
+      rescue SystemCallError
+        nil # not Linux
       end
 
       private

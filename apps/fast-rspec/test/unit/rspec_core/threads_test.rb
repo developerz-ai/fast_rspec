@@ -47,6 +47,38 @@ class RSpecCoreThreadsTest < Minitest::Test
     assert_includes run.out, 'left: [nil, :real]'
   end
 
+  REOPENING_SPEC = <<~'RUBY'
+    2.times do |i|
+      RSpec.describe("group #{i}") do
+        it 'sees child processes' do
+          puts 'before'
+          expect { system('echo child') && puts('own') }.to output("child\nown\n").to_stdout_from_any_process
+          expect { system('echo child >&2') }.to output("child\n").to_stderr_from_any_process
+          puts "after #{i}"
+        end
+      end
+    end
+  RUBY
+
+  def test_what_child_processes_print
+    run = run_spec(REOPENING_SPEC, env: THREADS)
+
+    assert_equal 0, run.status, run.out + run.err
+    assert_match(/before\nafter 0\n.*before\nafter 1\n.*2 examples, 0 failures/m, run.out)
+    refute_match(/child|own/, run.out)
+  end
+
+  # Somebody has looked at the metadata of the first already, as the configuration adds to it.
+  def test_every_example_keeps_its_own_description
+    run = run_spec(<<~'SPEC', '-fd', env: THREADS)
+      RSpec.configure { |config| config.define_derived_metadata(:special) { |metadata| metadata[:more] = 1 } }
+      2.times { |i| RSpec.describe("group #{i}") { it('first', :special) { sleep 0.01 }; it('second') {}; it('third') {} } }
+    SPEC
+
+    assert_equal 0, run.status, run.out + run.err
+    assert_equal %w[first second third] * 2, run.out.scan(/^  (\w+)$/).flatten
+  end
+
   # I18n.locale and Time.zone are such settings. Alone, an example runs on the main thread.
   def test_what_loading_sets_for_the_main_thread_only
     run = run_spec(<<~SPEC, env: THREADS, clashes: true)

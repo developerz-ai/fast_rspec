@@ -41,9 +41,10 @@ module Minitest
       (ENV['SEED'] || srand).to_i % MAX_SEED
     end
 
+    # Plugins may do with the parser whatever OptionParser can.
     def parse
-      # OptionParser takes longer to load than the rest of Minitest.
-      return if @args.empty? && @plugins.nil?
+      return if @plugins.nil? && (rest = FastRspec::Switches.new { |opts| define(opts) }.read(@args)) &&
+                @args.replace(rest)
 
       parser = OptionParser.new { |opts| define(opts) }
       parser.parse!(@args)

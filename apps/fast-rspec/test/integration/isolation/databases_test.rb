@@ -41,6 +41,22 @@ class DatabasesIsolationTest < Minitest::Test
     separator
   end
 
+  # Our own handlers come after that of the test.
+  def test_a_worker_that_does_not_get_through_its_exit_handlers_leaves_no_database
+    left = in_project do
+      connect_sqlite
+      define_users
+      run_workers(workers: 2, units: 2, work: lambda { |_|
+        User.create!(name: 'x') && at_exit { exit!(true) }
+        sleep 0.1
+        nil
+      })
+      Dir['*.sqlite3*']
+    end
+
+    assert_equal ['app_test.sqlite3'], left
+  end
+
   %i[fork thread].each do |pool|
     define_method(:"test_postgresql_#{pool}") do
       assert_isolated('frs_pg_test', isolated_run(postgres('frs_pg_test'), pool: pool))

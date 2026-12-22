@@ -14,7 +14,7 @@ class MachineTest < Minitest::Test
         FileUtils.mkdir_p(File.dirname(File.join(root, path)))
         File.write(File.join(root, path), content)
       end
-      yield FastRspec::Runner::Machine.new(root)
+      yield FastRspec::Runner::Machine.new(@root = root)
     end
   end
 
@@ -59,5 +59,15 @@ class MachineTest < Minitest::Test
               'sys/fs/cgroup/memory/memory.limit_in_bytes' => "9223372036854771712\n" }
 
     assert_nil free_memory(files)
+  end
+
+  def test_what_a_process_adds_to_its_score_has_a_limit
+    path = 'proc/self/oom_score_adj'
+    after = [0, 900, 1000].map do |score|
+      machine({ path => "#{score}\n" }) { |here| here.volunteer && File.read(File.join(@root, path)) }
+    end
+
+    assert_equal %w[300 1000 1000], after
+    assert_nil machine({}, &:volunteer)
   end
 end

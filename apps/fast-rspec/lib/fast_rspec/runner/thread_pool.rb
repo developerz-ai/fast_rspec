@@ -13,14 +13,23 @@ module FastRspec
         @size = size
       end
 
+      def kind = :thread
+
       def run(driver, scheduler)
-        Autoloads.settle!
         @verdicts = Verdicts.new(driver, scheduler)
         exclusive, shared = scheduler.divide
+        get_ready(scheduler) if shared.any?
         without_nested_workers { ThreadCrew.new(size, @verdicts).run(shared, exclusive) }
       end
 
       private
+
+      # Seconds on these Rubies. The next run is worth threads only if they save more than that.
+      def get_ready(scheduler)
+        begun = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        Autoloads.settle!
+        scheduler.record_setup(Process.clock_gettime(Process::CLOCK_MONOTONIC) - begun)
+      end
 
       # As in a forked worker, for suites that tests run in a process of their own.
       def without_nested_workers

@@ -16,12 +16,38 @@ module FastRspec
         NAME_UNIT = 'characters'
         NEEDED = 'databases and routines (the mark of a copy is one)'
         BUSY = /Lock wait timeout exceeded/
+        # The variable is named in the server's answer in any language.
+        BINARY_LOG = /log_bin_trust_function_creators|\b141[89]:/
         MAINTENANCE = nil # a session does not need a database
         # An id of 0 must be copied as it is.
         COPYING_MODE = 'NO_AUTO_VALUE_ON_ZERO'
         MIGRATION_TABLES = %w[schema_migrations ar_internal_metadata schema_info].freeze
         # Kinds that have to be there before the rows, and whose SQL is the server's own.
         BY_SERVER = %w[SEQUENCE TABLE].freeze
+        # When the procedure that marks a clone was created, or so it says: a moment that no clock shows any
+        # more. One that comes from a dump was created when that was loaded.
+        MARKED_AT = 500_000_000
+        # MySQL can neither create a database with a mark nor rename one. So a new one has a collation
+        # that nobody would choose until it has its mark. If it is empty as well, a run was killed there.
+        BLANK = %w[armscii8 armscii8_bin].freeze
+        UNFINISHED = 'unfinished'
+
+        class << self
+          # MariaDB has no `server_uuid`, and one in a copied data directory is a copy, too.
+          def server_id(session)
+            names = "'hostname', 'port', 'socket', 'datadir', 'server_uuid'"
+            session.rows("SHOW GLOBAL VARIABLES WHERE Variable_name IN (#{names})").map { |row| row.map(&:to_s) }.sort
+          end
+
+          def sign(session, database, label)
+            session.execute("SET SESSION timestamp = #{MARKED_AT}")
+            session.execute("CREATE PROCEDURE #{session.quote_name(database)}.#{MysqlObjects::MARK}() " \
+                            "COMMENT #{session.quote(label)} BEGIN END")
+          ensure
+            session.execute('SET SESSION timestamp = DEFAULT')
+          end
+        end
+
         # Rows that are quicker deleted than a table is truncated, which takes several writes to disk.
         FEW = 1000
 
@@ -34,7 +60,7 @@ module FastRspec
         # Leaves what the clone and the template have in common.
         def provision(id)
           at(id) do |name|
-            uninterrupted { create_database(name) }
+            create_database(name)
             session(name) { |session| @missing = drop_outdated(session, MysqlObjects.read(session), objects(id)) }
           end
         end
@@ -52,7 +78,7 @@ module FastRspec
               end
             end
           end
-          @missing.map { @failure }
+          @missing.map { explained(@failure, place(name(id))) }
         end
 
         private
@@ -65,31 +91,30 @@ module FastRspec
         # The default on Windows and macOS, and a setting on Linux.
         def folds_case?(session) = session.rows('SELECT @@lower_case_table_names').flatten.first.to_i.positive?
 
-        # Tables may be created and emptied in any order without foreign key checks.
+        # Tables may be created and emptied in any order without foreign key checks. No hour is missing or
+        # comes twice in UTC.
         def settle(session)
           session.execute("SET SESSION lock_wait_timeout = #{PATIENCE}, innodb_lock_wait_timeout = #{PATIENCE}, " \
-                          "foreign_key_checks = 0, sql_mode = '#{COPYING_MODE}'")
+                          "foreign_key_checks = 0, sql_mode = '#{COPYING_MODE}', time_zone = '+00:00'")
         end
 
-        # MariaDB has no `server_uuid`, and one in a copied data directory is a copy, too.
-        def server_id(session)
-          names = "'hostname', 'port', 'socket', 'datadir', 'server_uuid'"
-          session.rows("SHOW GLOBAL VARIABLES WHERE Variable_name IN (#{names})").map { |row| row.map(&:to_s) }.sort
-        end
-
-        # By name of the database; nil for one without the procedure.
+        # By name of the database; nil for one without a mark of its own.
         def marks(session, name = nil)
           condition = " WHERE schema_name = #{session.quote(name)}" if name
+          empty = %w[table routine event].map do |kind|
+            "NOT EXISTS (SELECT 1 FROM information_schema.#{kind}s WHERE #{kind}_schema = schema_name)"
+          end
           session.rows(<<~SQL).to_h { |database, mark| [@folds_case ? database.downcase : database, mark] }
-            SELECT schema_name, routine_comment FROM information_schema.schemata
-            LEFT JOIN information_schema.routines
+            SELECT schema_name, CASE WHEN UNIX_TIMESTAMP(created) = #{MARKED_AT} THEN routine_comment
+              WHEN default_collation_name = '#{BLANK.last}' AND #{empty.join(' AND ')} THEN '#{UNFINISHED}' END
+            FROM information_schema.schemata LEFT JOIN information_schema.routines
               ON routine_schema = schema_name AND routine_name = '#{MysqlObjects::MARK}'#{condition}
           SQL
         end
 
         def study(session)
           @collation = collation(session, @template)
-          @items = MysqlObjects.read(session)
+          @items = MysqlObjects.wanted(session)
           @copied = @seeded + used_tables(session, all_tables & MIGRATION_TABLES)
         end
 
@@ -114,22 +139,6 @@ module FastRspec
           end
         end
 
-        # In a thread, which an interrupt of this one waits for: none must come between a database and its
-        # mark. There may be two, one from the terminal and one from the run that ends.
-        def uninterrupted(&)
-          thread = Thread.new(&)
-          thread.report_on_exception = false
-          thread.value
-        ensure
-          wait_for(thread)
-        end
-
-        def wait_for(thread)
-          thread.join if thread.alive?
-        ensure
-          wait_for(thread) if thread.alive?
-        end
-
         def collation(session, database)
           session.rows('SELECT default_character_set_name, default_collation_name FROM information_schema.schemata ' \
                        "WHERE schema_name = #{session.quote(database)}").first
@@ -137,27 +146,25 @@ module FastRspec
 
         def create_database(name)
           session(MAINTENANCE) do |session|
-            exists = own_mark(session, name)
-            next if exists && collation(session, name) == @collation
+            mark = own_mark(session, name)
+            next if ![nil, UNFINISHED].include?(mark) && collation(session, name) == @collation
 
-            session.execute("#{exists ? 'ALTER' : 'CREATE'} DATABASE #{session.quote_name(name)} " \
-                            "CHARACTER SET #{@collation.first} COLLATE #{@collation.last}")
-            sign_new(session, name) unless exists
+            database = "DATABASE #{session.quote_name(name)} CHARACTER SET"
+            session.execute("CREATE #{database} #{BLANK.first} COLLATE #{BLANK.last}") unless mark
+            sign_new(session, name) if [nil, UNFINISHED].include?(mark)
+            session.execute("ALTER #{database} #{@collation.first} COLLATE #{@collation.last}")
           end
         end
 
-        # Without the mark it would be in the way of every later run.
+        # A user who may not is to find nothing left behind.
         def sign_new(session, name)
-          sign(session, name)
+          self.class.sign(session, name, label(name))
         rescue StandardError
           session.execute("DROP DATABASE #{session.quote_name(name)}")
           raise
         end
 
-        def sign(session, name)
-          mark = "#{session.quote_name(name)}.#{MysqlObjects::MARK}"
-          session.execute("CREATE PROCEDURE #{mark}() COMMENT #{session.quote(label(name))} BEGIN END")
-        end
+        def ours?(name, mark) = mark == UNFINISHED || super
 
         # Returns what the clone lacks then.
         def drop_outdated(session, present, wanted)
@@ -245,17 +252,44 @@ module FastRspec
           raise unless item.kind == 'VIEW'
 
           @failure = e
+          broken?(session, item)
+        end
+
+        # A view may be left from before a migration that dropped its table. It is of no use to a test
+        # in the template either.
+        def broken?(session, view)
+          session.rows("SELECT 1 FROM #{session.quote_name(@template)}.#{session.quote_name(view.name)} LIMIT 0")
           false
+        rescue StandardError => e
+          Isolation.debug("#{view.name} is not copied, as it is broken in #{@template}, too: #{e.message}")
+          true
+        end
+
+        def reason_for(message, name)
+          case message
+          when BINARY_LOG
+            "Every worker needs a copy of #{@template}, and this server lets only administrators make its triggers " \
+            'and functions, as it writes a binary log. On a server for tests, allow it with ' \
+            '`SET GLOBAL log_bin_trust_function_creators = 1`, or start the server with --skip-log-bin.'
+          when /1044:|to database '/ then forbidden(name)
+          when FORBIDDEN
+            "Every worker needs a copy of #{@template}, and your database user may not make all that is in it. " \
+            "Allow it to, or set FAST_RSPEC_WORKERS=1 to run in one process on #{@template}."
+          else super
+          end
         end
 
         def name_length(name) = name.size
 
         def table_ref(session, table) = session.quote_name(table)
 
-        def shape(session)
-          versions = (MIGRATION_TABLES - ['ar_internal_metadata']) & session.rows(MysqlObjects::LISTS['TABLE']).flatten
-          columns = 'SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = database()'
-          session.rows(columns) + versions.flat_map { |table| session.rows("SELECT '#{table}', t.* FROM #{table} t") }
+        def versions(session)
+          tables = (MIGRATION_TABLES - ['ar_internal_metadata']) & session.rows(MysqlObjects::LISTS['TABLE']).flatten
+          tables.flat_map { |table| session.rows("SELECT '#{table}', t.* FROM #{table} t") }
+        end
+
+        def columns(session)
+          session.rows('SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = database()')
         end
       end
     end

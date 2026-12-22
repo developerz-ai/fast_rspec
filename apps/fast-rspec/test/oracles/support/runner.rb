@@ -496,6 +496,7 @@ module Oracles
       env['ORACLE_LEAKS'] = leaks_path
       env['FAST_RSPEC_ROOT'] = @root
       env['ORACLE_NAME'] = @name
+      env['XDG_CACHE_HOME'] = File::NULL # no run is to know anything of the last
       env['BUNDLE_GEMFILE'] = gemfile
       # A bundle of its own: in the machine's gems, the dev bundle or another oracle's bundle, our
       # `rspec` command would replace upstream's. The path keeps `/lib/ruby/` in it, which rspec's

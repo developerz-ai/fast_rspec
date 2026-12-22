@@ -94,5 +94,24 @@ module FactoryBotTests
 
       assert_equal '[["factory_bot.before_run_factory", :thing], ["factory_bot.run_factory", :thing]]', ruby(script)
     end
+
+    def test_an_unknown_trait_is_a_failure_of_the_run_each_time
+      define { factory(:thing, class: Object) }
+      runs = []
+      messages = FactoryBot::Instrumentation.stub(:run_listeners?, true) do
+        FactoryBot::Instrumentation.stub(:run, ->(payload, &run) { runs << payload[:traits] and run.call }) do
+          Array.new(2) { raised(KeyError) { FactoryBot.build(:thing, :nope) }.message }
+        end
+      end
+
+      unknown = 'Trait not registered: "nope". No registered traits. Referenced within "thing" definition'
+
+      assert_equal [[[:nope]] * 2, [unknown] * 2], [runs, messages]
+    end
+
+    # factory_bot-blueprint has a module by that name.
+    def test_the_names_that_extensions_take_are_free
+      assert_equal 'nil', ruby("require 'factory_bot'; p defined?(FactoryBot::Blueprint)")
+    end
   end
 end

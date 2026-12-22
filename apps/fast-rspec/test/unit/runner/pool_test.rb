@@ -7,16 +7,17 @@ require_relative 'support/pools'
 class PoolTest < Minitest::Test
   include PoolFixtures
 
-  # A teardown may still use the database that was set up before it.
+  # A teardown may still use the database that was set up before it. In a process of its own, as in this
+  # one there are hooks that the run of this very test needs.
   def test_exit_hooks_run_in_reverse
-    hooks = FastRspec::Runner::Hooks
-    order = []
-    %i[first second].each { |name| hooks.on(:worker_exit, name) { order << name } }
-    hooks.run(:worker_exit, 0)
+    lib = File.expand_path('../../../lib', __dir__)
+    out, = Open3.capture2e(RbConfig.ruby, "-I#{lib}", '-rfast_rspec', '-e', <<~RUBY)
+      hooks = FastRspec::Runner::Hooks
+      %w[first second].each { |name| hooks.on(:worker_exit, name) { puts name } }
+      hooks.run(:worker_exit, 0)
+    RUBY
 
-    assert_equal %i[second first], order & %i[first second]
-  ensure
-    %i[first second].each { |name| hooks.off(:worker_exit, name) }
+    assert_equal "second\nfirst\n", out
   end
 
   def test_every_pool_returns_every_payload

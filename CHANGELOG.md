@@ -15,10 +15,16 @@
   - What a crashed worker was running runs once more, too, and the message says how the worker died. Ctrl-C reports everything that has run.
   - A test that runs for more than a minute is named at once, and after four minutes with its backtrace.
   - A run that is cancelled with SIGTERM, as CI systems do, runs `after(:suite)` and the exit hooks in every worker, so servers and databases do not outlive it.
+  - `htop` and `ps` show what each worker runs. When memory runs out, the system ends a worker, whose tests run again, rather than the whole run or your editor.
+  - Very large suites: planning 50,000 test classes takes under a second.
   - Workers do not share `Net::HTTP` connections that were opened while the suite loaded. Any other such connection is mentioned when a worker uses it.
+- Redis: a run's keys survive `travel_to`, a wrong clock and a night in a debugger, and those of a killed worker are deleted at once. Where a server or user does not allow dividing the keys (Dragonfly, missing rights), the run says so once.
 - `--partition I/N` and `FAST_RSPEC_PARTITION` split a suite among CI machines.
-- `fast_rspec doctor` says what is left to do after adding the gem: lines to remove, a helper that needs `require 'fast_rspec'` first, differences of Minitest 6, CI that runs serially.
-- A warning when upstream's framework runs the suite although fast_rspec is in the bundle. Where another gem brings rspec-core along, its `rspec` command and Rake task hand over to ours once a helper loads fast_rspec.
+- `fast_rspec doctor` says what is left to do after adding the gem: lines to remove, a helper that needs `require 'fast_rspec'` first, differences of Minitest 6, CI that runs serially, lines that Datadog CI and the Ruby LSP need.
+- Where a Rakefile, `m`, a test file or upstream's `rspec` loads upstream's framework first, the process starts over with ours and the same command line. Where it cannot, it says what to change.
+- Methods that a project defines at the top level (`sign_in`, `travel_to`, `create`) win over helpers we include.
+- Small runs stay in one process, also in a large Rails app: what it takes to warm up a worker no longer counts as the time of its first test.
+- Small runs start fast: options are read without OptionParser, and `fast_rspec` runs a suite in its own process instead of starting a second Ruby.
 - Commands `fast_rspec`, `rspec` and `minitest`. `FAST_RSPEC_DISABLE`, `FAST_RSPEC_DEBUG`.
 
 ### Changed
