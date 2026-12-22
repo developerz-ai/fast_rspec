@@ -9,7 +9,8 @@ require 'fast_rspec/isolation'
 # Runs scenarios against real servers, whose URLs come from the environment:
 #   FAST_RSPEC_TEST_POSTGRES_URL  postgres://postgres:postgres@127.0.0.1:5432
 #   FAST_RSPEC_TEST_MYSQL_URL     mysql://root:mysql@127.0.0.1:3306
-#   FAST_RSPEC_TEST_REDIS_URL     redis://127.0.0.1:6379
+#   FAST_RSPEC_TEST_REDIS_URL     redis://127.0.0.1:6379, a server of the suite's own: it is
+#                                 flushed afterwards, and must be empty to begin with
 # A user allowed to create databases is needed. Tests of an absent server are skipped.
 module IsolationHelper
   WORKERS = 3

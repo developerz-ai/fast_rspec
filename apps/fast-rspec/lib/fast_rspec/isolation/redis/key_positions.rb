@@ -61,20 +61,27 @@ module FastRspec
           # Where keys are depends on the other arguments (ZUNIONSTORE, XREAD, SORT ... STORE).
           # The server names them but not their positions: an argument that equals a key yet is
           # something else (ZUNIONSTORE out 2 2 other) is told apart by asking about a stand-in.
+          # Unknown positions would leave keys unprefixed, so any other failure is raised.
           def ask_server(command, client)
             keys = keys_of(command, client)
             candidates = (1...command.size).select { |position| keys.include?(command[position]) }
-            return candidates if candidates.size == keys.size
-
-            candidates.select do |position|
-              keys_of(command.dup.tap { |probe| probe[position] = PROBE }, client).include?(PROBE)
-            end
+            ambiguous = keys.tally.select { |key, count| candidates.count { |at| command[at] == key } > count }.keys
+            candidates.select { |at| !ambiguous.include?(command[at]) || key_at?(command, at, client) }
           end
 
           def keys_of(command, client)
             client.call_v(['COMMAND', 'GETKEYS', *command])
+          rescue ::RedisClient::CommandError, *redis_gem_errors => e
+            return [] if e.message.include?('no key arguments')
+
+            raise Isolation::Error, "cannot tell which arguments of #{command.first} are keys: #{e.message}"
+          end
+
+          # A stand-in where a number belongs makes the command invalid: that argument is no key.
+          def key_at?(command, position, client)
+            client.call_v(['COMMAND', 'GETKEYS', *command.dup.tap { |probe| probe[position] = PROBE }]).include?(PROBE)
           rescue ::RedisClient::CommandError, *redis_gem_errors
-            [] # "The command has no key arguments", or a stand-in where a number belongs
+            false
           end
 
           # The redis gem re-raises redis-client's errors as its own.

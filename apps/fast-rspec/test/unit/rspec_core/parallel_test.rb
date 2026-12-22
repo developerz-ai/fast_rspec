@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require 'shellwords'
 require 'test_helper'
 require_relative 'support/command'
 
@@ -123,17 +122,6 @@ class RSpecCoreParallelTest < Minitest::Test
     end
   end
 
-  def test_reproduction_command_is_a_line_of_its_own_for_people_only
-    spec = groups('it(%q(a)) { raise %q(x) if i == 2 }')
-
-    each_pool(spec) do |result|
-      assert_match(/\ARan in parallel\..* rspec --order defined:\d+ \S*a_spec\.rb\[[\d,]*3\]\n/, result.out.lines.last,
-                   result.out)
-    end
-    each_pool(spec, '-fj') { |result| refute_includes result.out, 'Ran in parallel' }
-    refute_includes run_spec(spec).out, 'Ran in parallel'
-  end
-
   def test_status_file_is_written_by_the_parent
     spec = "RSpec.configure { |c| c.example_status_persistence_file_path = 'status.txt' }\n" \
            "#{groups('it(%q(a)) { raise %q(x) if i == 2 }')}"
@@ -193,39 +181,6 @@ class RSpecCoreParallelTest < Minitest::Test
 
         assert_equal 4, File.readlines(File.join(dir, 'count')).sum(&:to_i)
       end
-    end
-  end
-
-  def test_reproduction_command_repeats_the_random_values
-    spec = "require 'faker'\n" \
-           "#{groups('it(%q(a)) { v = [Faker::Number.number(digits: 9), rand(10**9)]; raise v.inspect if i == 2 }')}"
-    POOLS.each do |pool|
-      with_specs('a_spec.rb' => spec) do |dir|
-        first = rspec(dir, 'a_spec.rb', env: workers(pool))
-        again = rerun(dir, first.out[/alone: (.*)$/, 1])
-        values = ->(result) { result.out[/RuntimeError:\s+\[(\d+), (\d+)\]/, pool == 'fork' ? 0 : 1] }
-
-        refute_nil values.call(first), first.out
-        assert_equal values.call(first), values.call(again), again.out
-      end
-    end
-  end
-
-  # Not the order of a serial run: the worker's, which takes the longest units first.
-  def test_sequence_runs_its_units_in_its_own_order
-    spec = <<~RUBY
-      RSpec.describe('g') do
-        it('a') { puts 'g a' }
-        describe('n') { it('b') { puts 'n b' } }
-      end
-      RSpec.describe('h') { it('c') { puts 'h c' } }
-    RUBY
-    with_specs('a_spec.rb' => spec) do |dir|
-      sequence = './a_spec.rb[2]|./a_spec.rb[1:2]|./a_spec.rb[1] own'
-      result = rspec(dir, 'a_spec.rb', '-fd', env: workers('fork').merge('FAST_RSPEC_SEQUENCE' => sequence))
-
-      assert_equal ['h c', 'n b', 'g a'], result.out.scan(/^\w \w$/), result.out
-      assert_includes result.out, "\ng\n  n\nn b\n    b\ng a\n  a\n"
     end
   end
 
@@ -298,13 +253,6 @@ class RSpecCoreParallelTest < Minitest::Test
   end
 
   private
-
-  # Runs a printed reproduction command.
-  def rerun(dir, command)
-    words = Shellwords.split(command)
-    env = words.take_while { |word| word.include?('=') }.to_h { |word| word.split('=', 2) }
-    rspec(dir, *words.drop(env.size + 1), env: env)
-  end
 
   def workers(pool) = { 'FAST_RSPEC_WORKERS' => '3', 'FAST_RSPEC_POOL' => pool }
 

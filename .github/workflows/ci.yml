@@ -140,6 +140,9 @@ jobs:
       - if: matrix.suite == 'vcr' || matrix.suite == 'webmock'
         run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev
       - run: bundle exec rake test:oracles ORACLE=${{ matrix.suite }}
+      # VCR's Typhoeus hook is tested where the oracle's bundle has Typhoeus; missing, it fails.
+      - if: matrix.suite == 'vcr'
+        run: FAST_RSPEC_REQUIRE_TYPHOEUS=1 ../../bin/test test/unit/vcr/typhoeus_hook_test.rb
 
   integration:
     name: Integration / ${{ matrix.suite }}

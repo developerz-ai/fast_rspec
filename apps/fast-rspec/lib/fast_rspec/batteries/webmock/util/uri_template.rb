@@ -114,21 +114,31 @@ module WebMock
       end
 
       # Nil when the template could not have produced the text: a name it does not have, or one
-      # twice. An exploded variable takes whatever names come.
+      # twice. The first exploded variable takes the pairs no other variable names, as a Hash.
       def named_values(syntax, variables, text)
         pairs = text.split(syntax.joiner, -1).map { |pair| pair.split('=', 2) }
-        return if variables.none? { |_, modifier| modifier == '*' } && !producible?(syntax, variables, pairs)
+        collector = variables.find { |_, modifier| modifier == '*' }&.first
+        own, rest = pairs.partition { |name, _| name != collector && variables.assoc(name) }
+        return unless producible?(syntax, own, rest, collector)
 
-        variables.to_h do |name, modifier|
-          values = pairs.filter_map { |key, value| Percent.decode(value.to_s) if key == name }
-          [name, modifier == '*' ? values : values.first]
-        end
+        variables.to_h { |name, modifier| [name, named_value(name, modifier, own, rest, collector)] }
       end
 
-      def producible?(syntax, variables, pairs)
-        names = pairs.map(&:first)
-        names.uniq.size == names.size &&
-          pairs.all? { |name, value| variables.assoc(name) && (value || syntax.lead == ';') }
+      def named_value(name, modifier, own, rest, collector)
+        return collected(rest) if name == collector
+        return if modifier == '*'
+
+        own.assoc(name)&.then { |_, value| Percent.decode(value.to_s) }
+      end
+
+      def producible?(syntax, own, rest, collector)
+        names = own.map(&:first)
+        names.uniq.size == names.size && (collector || rest.empty?) &&
+          (syntax.lead == ';' || (own + rest).all? { |pair| pair.size == 2 })
+      end
+
+      def collected(pairs)
+        pairs.to_h { |name, value| [Percent.decode(name), Percent.decode(value.to_s)] } unless pairs.empty?
       end
 
       def expand_expression(syntax, variables, values)

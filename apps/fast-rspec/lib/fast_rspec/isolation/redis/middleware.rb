@@ -21,8 +21,9 @@ module FastRspec
           [::RedisClient::Config, ::RedisClient::SentinelConfig].each { |config| config.prepend(SelectDatabase) }
         end
 
-        # Commands that reach into another logical database, where isolation cannot follow.
-        ACROSS_DATABASES = %w[SWAPDB MOVE].freeze
+        # Commands that reach into another logical database, where isolation cannot follow, or
+        # that put the connection back on database 0.
+        ACROSS_DATABASES = %w[SWAPDB MOVE RESET].freeze
 
         # Commands are rewritten in place because redis-client sends the array it was called
         # with, not the one a middleware yields.

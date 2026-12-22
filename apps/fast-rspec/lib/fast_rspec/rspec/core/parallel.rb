@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'shellwords'
 require 'fast_rspec/base'
 require_relative 'parallel/plan'
 require_relative 'parallel/transfer'
@@ -20,6 +21,8 @@ module RSpec
       # Names the units a reproduction command runs, in the order the worker ran them.
       SEQUENCE = 'FAST_RSPEC_SEQUENCE'
       SEPARATOR = '|'
+      # Every `%` in the value starts one of these, so any file name comes back as it was.
+      ESCAPES = { '%' => '%25', SEPARATOR => '%7C' }.freeze
 
       class << self
         # Returns whether everything passed, or nil if running in this process is better.
@@ -61,8 +64,8 @@ module RSpec
         end
 
         def sequence_variable(units)
-          value = units.map { |unit| unit.id.gsub(SEPARATOR, '%7C') }.join(SEPARATOR)
-          "#{SEQUENCE}=#{ShellEscape.quote(value)}"
+          value = units.map { |unit| unit.id.gsub(/[%|]/, ESCAPES) }.join(SEPARATOR)
+          "#{SEQUENCE}=#{Shellwords.escape(value)}"
         end
 
         # Forked workers would otherwise all draw the same numbers. Depends on the unit rather
@@ -77,7 +80,7 @@ module RSpec
 
         # Runs here, one after another and seeded alike, the units a worker ran.
         def run_sequence(example_groups, sequence, configuration, reporter)
-          units = Unit.named(example_groups, sequence.split(SEPARATOR).map { |id| id.gsub('%7C', SEPARATOR) })
+          units = Unit.named(example_groups, sequence.split(SEPARATOR).map { |id| id.gsub(/%25|%7C/, ESCAPES.invert) })
           threads = FastRspec.configuration.pool == :thread
           configuration.with_suite_hooks do
             open = []

@@ -23,8 +23,9 @@ module DatabaseCleaner
       SELECT oid FROM used
     SQL
     # The used tables among the given ones, plus every table that references them: TRUNCATE
-    # insists on having those named as well. The last column tells whether a DELETE could leave
-    # rows behind or do more than empty the table: row security, or triggers of its own.
+    # insists on having those named as well. Size and the last column cover a table's partitions
+    # and inheritance children too, which a DELETE reaches: whether it could leave rows behind or
+    # do more than empty the tables, through row security or triggers of their own.
     POSTGRESQL_TRUNCATION_PLAN = <<~SQL.freeze
       WITH RECURSIVE direct AS (
         SELECT oid FROM (#{POSTGRESQL_USED}) used JOIN pg_class USING (oid) WHERE relname IN (%<names>s)
@@ -32,10 +33,17 @@ module DatabaseCleaner
       named(oid) AS (
         SELECT oid FROM direct
         UNION SELECT conrelid FROM pg_constraint JOIN named ON confrelid = named.oid WHERE contype = 'f'
+      ),
+      tree(root, oid) AS (
+        SELECT oid, oid FROM named
+        UNION SELECT tree.root, inhrelid FROM pg_inherits JOIN tree ON inhparent = tree.oid
       )
-      SELECT relname, oid IN (SELECT oid FROM direct), pg_relation_size(oid),
-             relrowsecurity OR EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = pg_class.oid AND NOT tgisinternal)
-      FROM pg_class JOIN named USING (oid)
+      SELECT root.relname, root.oid IN (SELECT oid FROM direct), SUM(pg_relation_size(member.oid))::bigint,
+             BOOL_OR(member.relrowsecurity OR EXISTS (
+               SELECT 1 FROM pg_trigger WHERE tgrelid = member.oid AND NOT tgisinternal
+             ))
+      FROM tree JOIN pg_class root ON root.oid = tree.root JOIN pg_class member ON member.oid = tree.oid
+      GROUP BY root.oid, root.relname
     SQL
 
     # MySQL: tables whose ids have moved on, though they may be empty by now.

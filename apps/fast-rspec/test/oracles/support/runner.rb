@@ -24,8 +24,9 @@ module Oracles
   # `floor` is the pass count the suite reached before (test/oracles/<name>/.floor). A completed
   # run with failures still reads `fail`, but only falling below the floor gates: fewer passes
   # than before is a regression even when nothing failed, because examples went missing.
-  # `gating` names what fails the run whatever the counts: upstream's library loaded in place of
-  # ours, or a failed auxiliary suite, whose examples the floor does not count.
+  # `gating` names what fails the run whatever the counts and the other suites: upstream's library
+  # loaded in place of ours, a failed auxiliary suite, whose examples the floor does not count, or
+  # a failed exit that no counted failure explains.
   Row = Struct.new(:name, :pin, :pass, :fail, :skip, :pct, :verdict, :reason, :upstream_exit, :floor, :gating,
                    keyword_init: true) do
     def regression?
@@ -322,17 +323,19 @@ module Oracles
       script = File.join(oracle_dir, 'run')
       status = Shell.run(child_env(src, shadow: true), [script], chdir: @root, log: log, timeout: @timeout)
       counts = result_counts(log)
-      return unavailable_row('timeout', "run timed out after #{@timeout}s (#{log})") if status == :timeout
-
-      unless counts
-        return unavailable_row('run', "no ORACLE RESULT after exit #{status.exitstatus}: #{Shell.tail(log)}",
-                               upstream_exit: status.exitstatus)
-      end
-
+      # Whatever else the run did: a leak is our defect.
       leak = leak_reason
-      placeholder = @compat_reason
+      return unavailable_row('timeout', "run timed out after #{@timeout}s (#{log})", gating: leak) if status == :timeout
+      return uncounted_row(log, status, leak) unless counts
+
+      gating = leak || (unexplained_failure(log, counts, status) unless @compat_reason)
       @compat_reason ||= leak
-      counted_row(counts, status, status.exitstatus, gating: leak || (auxiliary_failures(log) unless placeholder))
+      counted_row(counts, status, status.exitstatus, gating: gating)
+    end
+
+    def uncounted_row(log, status, leak)
+      unavailable_row('run', "no ORACLE RESULT after exit #{status.exitstatus}: #{Shell.tail(log)}",
+                      upstream_exit: status.exitstatus, gating: leak)
     end
 
     def counted_row(counts, status, upstream_exit, gating:)
@@ -353,9 +356,12 @@ module Oracles
       row(attrs.merge(verdict: FAIL, reason: reason))
     end
 
-    def auxiliary_failures(log)
+    # Counted failures below the floor are known ones; a failed exit beyond them is not.
+    def unexplained_failure(log, counts, status)
       failed = File.readlines(log, chomp: true).filter_map { |line| line.strip[AUXILIARY_LINE, 1] }
-      "auxiliary suite(s) failed: #{failed.join(', ')}" if failed.any?
+      return "auxiliary suite(s) failed: #{failed.join(', ')}" if failed.any?
+
+      'no counted failure explains the exit' if counts[1].zero? && !status.success?
     end
 
     def leaks_path = File.join(tmp_dir, "#{@name}.leaks")
@@ -403,11 +409,12 @@ module Oracles
 
     # Only an explicit skip.txt entry makes an unavailable run non-gating.
     # Everything else is blocked and cannot be read as compatibility proof.
-    def unavailable_row(stage, reason, upstream_exit: nil)
+    def unavailable_row(stage, reason, upstream_exit: nil, gating: nil)
       documented = documented_skip("#{@name}:#{stage}")
       reason = "#{reason} — documented: #{documented}" if documented
+      reason = "#{reason}; #{gating}" if gating
       row(pass: 0, fail: 0, skip: 0, verdict: documented ? SKIP : BLOCKED, reason: reason,
-          upstream_exit: upstream_exit)
+          upstream_exit: upstream_exit, gating: gating)
     end
 
     # skip.txt documents accepted skips as `<id> <reason> (<issue url>)`; a

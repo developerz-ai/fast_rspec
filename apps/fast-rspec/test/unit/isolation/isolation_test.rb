@@ -29,21 +29,30 @@ class IsolationTest < Minitest::Test
     assert_equal('/data/app_test.sqlite3', SQLite.path('file:/data/app_test.sqlite3?mode=rw'))
   end
 
-  def test_an_overlong_name_is_cut_before_the_worker_number
-    engine = Isolation::Databases::Postgresql.new(nil, "#{'x' * 58}_test")
-    names = [0, 11].map { |id| engine.send(:clone_name, id) }
+  # A server cuts an overlong name short, into the template's or another clone's: such a name
+  # is refused before anything is dropped. PostgreSQL counts bytes, MySQL characters.
+  def test_a_name_the_server_would_cut_short_is_refused
+    databases = Isolation::Databases
+    accents = 'é' * 31
+    refused = [
+      -> { databases::Postgresql.new(nil, "#{accents}x").provision(0) },
+      -> { databases::Postgresql.new(nil, "#{accents}x").ensure_named("#{accents}x2") },
+      -> { databases::Mysql.new(nil, 'x' * 63).provision(0) }
+    ]
 
-    assert_equal([63, 63], names.map(&:size))
-    assert_equal(2, names.uniq.size)
+    refused.each { |attempt| assert_raises(Isolation::Error, &attempt) }
+    # MySQL counts characters: these fit whole, so they stay two names.
+    names = %w[a b].map { |letter| databases.clone_name("#{accents}#{letter}", 0) }
+
+    assert_equal(names, names.map { |name| databases::Mysql.new(nil, name).send(:fitting, name) })
   end
 
-  # PostgreSQL counts bytes: cut by characters, the name would lose its suffix and become the template's.
-  def test_an_overlong_name_is_cut_in_bytes_and_never_mid_character
-    template = "#{'é' * 31}x"
-    names = [0, 1].map { |id| Isolation::Databases::Postgresql.new(nil, template).send(:clone_name, id) }
+  def test_redis_replies_after_a_discarded_transaction_are_read_as_usual
+    namespace = Isolation::Redis::Namespace.new('p:')
+    names = %w[MULTI KEYS DISCARD KEYS BLPOP]
+    replies = ['OK', 'QUEUED', 'OK', ['p:a'], ['p:list', 'p:value']]
 
-    assert_equal([true], names.map { |name| name.bytesize <= 63 && name.valid_encoding? }.uniq)
-    assert_equal(["#{'é' * 30}_0", "#{'é' * 30}_1"], names.map { |name| name.tr('-', '_') })
+    assert_equal(['OK', 'QUEUED', 'OK', ['a'], ['list', 'p:value']], namespace.strip_all(names, replies))
   end
 
   def test_a_sqlite_uri_keeps_its_query_after_the_worker_suffix

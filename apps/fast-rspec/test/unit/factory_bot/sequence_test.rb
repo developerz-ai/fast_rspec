@@ -66,6 +66,18 @@ module FactoryBotTests
       assert_equal 'b', Thread.new { FactoryBot.generate(:letter) }.value
     end
 
+    def test_an_enumerator_advanced_beforehand_never_repeats_a_value
+      letters = %w[a b c].each
+      letters.next
+      define { sequence(:letter, letters) }
+
+      assert_equal 'b', FactoryBot.generate(:letter)
+      # Its position is unknown, so another thread fails as upstream's would, instead of a repeat.
+      Thread.new { raised(ArgumentError) { FactoryBot.generate(:letter) } }.join
+
+      assert_equal 'c', FactoryBot.generate(:letter)
+    end
+
     def test_a_sequence_added_while_indexing_is_found
       sequences = FactoryBot::InlineSequences.new
       late = FactoryBot::Sequence.new(:late)

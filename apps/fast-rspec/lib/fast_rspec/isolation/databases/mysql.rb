@@ -9,10 +9,19 @@ module FastRspec
       # copied from one database to the other on the server.
       class Mysql < ServerEngine
         MAX_NAME = 64
+        NAME_UNIT = 'characters'
         MIGRATION_TABLES = %w[schema_migrations ar_internal_metadata schema_info].freeze
-        # MySQL 8.0.16 and MariaDB 10.2 enforce CHECK constraints; earlier servers lack the table.
-        CHECKS = 'SELECT constraint_name, check_clause ' \
-                 'FROM information_schema.check_constraints WHERE constraint_schema = %<db>s ORDER BY 1'
+        # Asked of servers with the column they read: CHECK constraints came with MySQL 8.0.16
+        # and MariaDB 10.2, and only MySQL can stop enforcing one.
+        OPTIONAL_QUERIES = {
+          %w[CHECK_CONSTRAINTS CHECK_CLAUSE] => 'SELECT constraint_name, check_clause ' \
+                                                'FROM information_schema.check_constraints ' \
+                                                'WHERE constraint_schema = %<db>s ORDER BY 1',
+          %w[TABLE_CONSTRAINTS ENFORCED] => 'SELECT table_name, constraint_name, enforced ' \
+                                            'FROM information_schema.table_constraints ' \
+                                            'WHERE constraint_schema = %<db>s ' \
+                                            "AND constraint_type = 'CHECK' ORDER BY 1, 2"
+        }.freeze
 
         SCHEMA_QUERIES = [
           'SELECT table_name, column_name, ordinal_position, column_type, is_nullable, column_default, extra, ' \
@@ -141,19 +150,24 @@ module FastRspec
           end
         end
 
+        def name_length(name) = name.size
+
         def database_names(session) = session.rows('SELECT schema_name FROM information_schema.schemata').flatten
 
         # A view's definition names its database, which is the one thing meant to differ.
         def schema_rows(session, database)
-          (SCHEMA_QUERIES + (checks?(session) ? [CHECKS] : [])).map do |query|
+          (SCHEMA_QUERIES + optional_queries(session)).map do |query|
             session.rows(format(query, db: session.quote(database)))
                    .map { |row| row.map { |value| value.to_s.gsub("`#{database}`.", '') } }
           end
         end
 
-        def checks?(session)
-          session.rows("SELECT 1 FROM information_schema.tables WHERE table_schema = 'information_schema' " \
-                       "AND table_name = 'CHECK_CONSTRAINTS'").any?
+        def optional_queries(session)
+          present = session.rows(<<~SQL)
+            SELECT UPPER(table_name), UPPER(column_name) FROM information_schema.columns
+            WHERE table_schema = 'information_schema' AND table_name IN ('CHECK_CONSTRAINTS', 'TABLE_CONSTRAINTS')
+          SQL
+          OPTIONAL_QUERIES.filter_map { |column, query| query if present.include?(column) }
         end
 
         def tables(session, database = nil) = all_tables(session, database) - MIGRATION_TABLES

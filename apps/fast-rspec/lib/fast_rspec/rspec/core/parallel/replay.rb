@@ -74,13 +74,24 @@ module RSpec
           seed = @configuration.seed
           # `defined:SEED` keeps the order and still seeds the random numbers of each unit.
           order = @configuration.seed_used? ? "--seed #{seed}" : "--order defined:#{seed}"
-          ids = Formatters::Helpers.organize_ids(units.map { |unit| unit.group.id }.uniq)
           settings = FastRspec.configuration
           "FAST_RSPEC_WORKERS=#{settings.workers} FAST_RSPEC_POOL=#{settings.pool} " \
-            "#{Parallel.sequence_variable(units)} rspec #{order} #{ids.join(' ')}"
+            "#{Parallel.sequence_variable(units)} rspec #{order} #{selection(units).join(' ')}"
         end
 
         private
+
+        # Exactly the examples the units ran, so that filters such as `-e` need not be repeated:
+        # a unit's group where none of its examples was filtered out, otherwise each example.
+        def selection(units)
+          ids = units.flat_map do |unit|
+            whole = unit.examples.size == unit.groups.sum { |group| group.examples.size }
+            whole ? [unit.group.id] : unit.examples.map(&:id)
+          end
+          ids.uniq.group_by { |id| Example.parse_id(id).first }.map do |file, of_file|
+            Shellwords.escape("#{file}[#{of_file.map { |id| Example.parse_id(id).last }.join(',')}]")
+          end
+        end
 
         def error?(event) = event.first == :non_example_error
 

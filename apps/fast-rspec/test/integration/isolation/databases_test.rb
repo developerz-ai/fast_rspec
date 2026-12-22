@@ -120,6 +120,20 @@ class DatabasesIsolationTest < Minitest::Test
     end
   end
 
+  def test_mysql_clones_follow_a_check_that_is_no_longer_enforced
+    config = mysql('frs_check_test')
+    results = in_project do
+      create_database(config)
+      define_users
+      ActiveRecord::Base.connection.execute('ALTER TABLE users ADD CONSTRAINT short CHECK (CHAR_LENGTH(name) < 3)')
+      run_workers
+      ActiveRecord::Base.connection.execute('ALTER TABLE users ALTER CHECK short NOT ENFORCED')
+      run_workers { User.create!(name: 'a long name').persisted? }
+    end
+
+    assert_equal([true], results.values.uniq)
+  end
+
   def test_mysql_clones_views_triggers_and_generated_columns
     config = mysql('frs_objects_test')
     results = in_project do

@@ -461,13 +461,43 @@ class OraclesRunnerTest < OracleFixtureTest
     end
   end
 
-  # The floor counts the main suite's examples only.
-  def test_a_failed_auxiliary_suite_fails_the_run_above_the_floor
-    script = "#{FAIL_SCRIPT}echo 'ORACLE AUXILIARY FAILED minitest/test_webmock.rb'\n"
-    status, row = run_with_floor('beta', script, 1)
+  # A leak recorded by a run that never printed its totals.
+  def test_a_leak_without_totals_fails_the_run
+    Dir.mktmpdir do |root|
+      build_oracle(root, 'beta', sha: local_pin(root, 'beta'), run: PASS_SCRIPT)
+      script = "#!/bin/sh\necho /src/lib/upstream.rb >> \"$ORACLE_LEAKS\"\nexit 1\n"
+      build_oracle(root, 'alpha', sha: local_pin(root, 'alpha'), run: script)
+      status, rows, = run_runner(root)
+      alpha = rows.find { |row| row['name'] == 'alpha' }
+
+      assert_equal [1, 'blocked'], [status, alpha['verdict']]
+      assert_includes alpha['reason'], 'upstream library file(s) instead of ours'
+    end
+  end
+
+  # The floor counts the main suite's examples only; the webmock script marks the others.
+  def test_a_failed_auxiliary_suite_fails_the_run_at_the_floor
+    script = "#{FAIL_SCRIPT}echo 'ORACLE AUXILIARY FAILED bundle exec ruby -Itest test/test_webmock.rb'\nexit 1\n"
+    status, row = run_with_floor('beta', script, 1, beside: PASS_SCRIPT)
 
     assert_equal [1, 'fail'], [status, row['verdict']]
-    assert_includes row['reason'], 'auxiliary suite(s) failed: minitest/test_webmock.rb'
+    assert_includes row['reason'], 'floor 1 held'
+    assert_includes row['reason'], 'auxiliary suite(s) failed: bundle exec ruby -Itest test/test_webmock.rb'
+  end
+
+  # Known failures are counted ones: a failed exit without any is something else.
+  def test_a_failed_exit_without_counted_failures_fails_the_run_at_the_floor
+    status, row = run_with_floor('beta', FAILED_WITH_TOTALS_SCRIPT, 3, beside: PASS_SCRIPT)
+
+    assert_equal [1, 'fail'], [status, row['verdict']]
+    assert_includes row['reason'], 'no counted failure explains the exit'
+  end
+
+  # Counted failures at the floor are the known ones, whatever the exit.
+  def test_counted_failures_at_the_floor_with_a_failed_exit_do_not_gate
+    status, row = run_with_floor('beta', "#{FAIL_SCRIPT}exit 1\n", 1)
+
+    assert_equal [0, 'fail'], [status, row['verdict']]
   end
 
   def test_missing_examples_are_a_regression_even_when_nothing_failed
@@ -477,12 +507,14 @@ class OraclesRunnerTest < OracleFixtureTest
     assert_includes row['reason'], 'regressed'
   end
 
-  def run_with_floor(name, script, floor)
+  # `beside`: the script of another oracle, `alpha`, in the same run.
+  def run_with_floor(name, script, floor, beside: nil)
     Dir.mktmpdir do |root|
+      build_oracle(root, 'alpha', sha: local_pin(root, 'alpha'), run: beside) if beside
       build_oracle(root, name, sha: local_pin(root, name), run: script)
       File.write(File.join(root, 'test/oracles', name, '.floor'), "#{floor}\n")
       status, rows, = run_runner(root)
-      [status, rows.first]
+      [status, rows.find { |row| row['name'] == name }]
     end
   end
 

@@ -25,15 +25,15 @@ module FastRspec
         end
 
         def provision(id)
-          name = clone_name(id)
-          raise Error, "#{name} would be #{@template} itself" if name == @template
-
+          name = fitting(Databases.clone_name(@template, id))
           recreate(name) unless reset(name)
           name
         end
 
         def ensure_named(name)
-          recreate(name) unless name == @template || current?(name)
+          return if name == @template
+
+          recreate(name) unless current?(fitting(name))
         end
 
         # Kept for the next run.
@@ -45,11 +45,14 @@ module FastRspec
           @existing.include?(name) && @connector.session(name) { |session| signature(session, name) == @signature }
         end
 
-        # Servers cut an overlong name short, which could turn a clone's name into the template's.
-        # PostgreSQL counts bytes, MySQL characters, of which there are never more.
-        def clone_name(id)
-          suffix = Databases.clone_name('', id)
-          "#{@template.byteslice(0, self.class::MAX_NAME - suffix.bytesize).scrub('')}#{suffix}"
+        # Servers cut an overlong name short, which could turn it into the template's or another
+        # clone's name, and the database by that name would be dropped.
+        def fitting(name)
+          return name if name_length(name) <= self.class::MAX_NAME
+
+          raise Error, "#{name} is longer than the #{self.class::MAX_NAME} #{self.class::NAME_UNIT} the server keeps " \
+                       "of a database name: shorten #{@template}'s name, or disable the isolation with " \
+                       'FAST_RSPEC_DISABLE=databases.'
         end
 
         def signature(session, database)

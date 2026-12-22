@@ -22,9 +22,9 @@ module FastRspec
         def install!(seed: FastRspec.configuration.seed || Random.seed)
           load_generators if applies? && FastRspec.configuration.pool == :thread
           locale = ::Faker::Config.own_locale if loaded?
-          random = Thread.main[:faker_config_random] if configured_by_user?
+          copies = copies_of(Thread.main[:faker_config_random]) if configured_by_user?
           Runner::Hooks.on(:before_fork, KEY) { preload }
-          Runner::Hooks.on(:worker_boot, KEY) { |id| boot_worker(seed + id, locale, random) if applies? }
+          Runner::Hooks.on(:worker_boot, KEY) { |id| boot_worker(id, seed + id, locale, copies) if applies? }
         end
 
         # Not an autoload that nothing has touched yet.
@@ -48,20 +48,37 @@ module FastRspec
         # Faker its own, keeps `srand(42)` in a test in control of what Faker returns. Threads
         # share the default one and start without the main thread's settings; a generator the
         # user set reaches each of them as a copy of its own.
-        def boot_worker(seed, locale, random)
+        def boot_worker(id, seed, locale, copies)
           if Thread.current == Thread.main
-            srand(seed) unless random
+            srand(seed) unless copies
             return
           end
 
-          ::Faker::Config.random = random ? copy(random) : Random.new(seed)
+          ::Faker::Config.random = copies ? copies.call(id) : Random.new(seed)
           ::Faker::Config.default_locale = locale if locale
         end
 
-        # TruffleRuby's Random#dup shares the original's state, so a Random starts over from its seed.
-        def copy(random) = random.is_a?(Random) ? Random.new(random.seed) : random.dup
+        # A duplicate in the generator's current state where #dup copies it. Where it does not, a
+        # generator seeded from one draw of the user's, taken when the first thread asks, plus the
+        # worker id.
+        def copies_of(random)
+          return ->(_id) { random.dup } if dup_copies_state?(random)
 
-        private_class_method :loaded?, :load_generators, :preload, :boot_worker, :copy
+          lock = Mutex.new
+          base = nil
+          ->(id) { Random.new(lock.synchronize { base ||= random.rand(1 << 64) } + id) }
+        end
+
+        # TruffleRuby's Random#dup shares the original's state.
+        def dup_copies_state?(random)
+          return true unless random.is_a?(Random)
+
+          original = Random.new(1)
+          original.dup.rand
+          original.rand == Random.new(1).rand
+        end
+
+        private_class_method :loaded?, :load_generators, :preload, :boot_worker, :copies_of, :dup_copies_state?
       end
     end
   end

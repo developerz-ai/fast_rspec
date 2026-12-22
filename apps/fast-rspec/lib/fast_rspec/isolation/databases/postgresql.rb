@@ -8,6 +8,7 @@ module FastRspec
       # Clones with CREATE DATABASE ... TEMPLATE, a file-level copy that brings data along.
       class Postgresql < ServerEngine
         MAX_NAME = 63
+        NAME_UNIT = 'bytes'
         # Always present, and the one database it is safe to create others from.
         MAINTENANCE = 'postgres'
         USER_SCHEMA = "NOT IN ('pg_catalog', 'information_schema') AND nspname NOT LIKE 'pg\\_%'"
@@ -110,6 +111,8 @@ module FastRspec
                        'browser, a server running in the test environment) or disable the isolation with ' \
                        'FAST_RSPEC_DISABLE=databases.'
         end
+
+        def name_length(name) = name.bytesize
 
         def database_names(session) = session.rows('SELECT datname FROM pg_database').flatten
 

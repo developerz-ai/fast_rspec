@@ -161,6 +161,24 @@ class DatabaseCleanerIntegrationTest < Minitest::Test
     assert_equal([0, 0], counts)
   end
 
+  # A DELETE through the parent would fire it.
+  def test_postgresql_truncates_a_parent_whose_partition_has_a_trigger
+    fired = with_cleaner(:postgres) do |connection|
+      connection.execute(<<~SQL)
+        CREATE TABLE audits (id serial);
+        CREATE FUNCTION audit() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN INSERT INTO audits DEFAULT VALUES; RETURN OLD; END';
+        CREATE TABLE events (at date NOT NULL) PARTITION BY RANGE (at);
+        CREATE TABLE events_2026 PARTITION OF events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+        CREATE TRIGGER audit AFTER DELETE ON events_2026 FOR EACH ROW EXECUTE FUNCTION audit();
+        INSERT INTO events VALUES ('2026-06-01');
+      SQL
+      DatabaseCleaner.clean_with(:truncation, only: %w[events])
+      [connection.select_value('SELECT COUNT(*) FROM events'), connection.select_value('SELECT COUNT(*) FROM audits')]
+    end
+
+    assert_equal([0, 0], fired)
+  end
+
   def test_workers_that_are_threads_do_not_share_transactions
     results = in_project do
       load_active_record

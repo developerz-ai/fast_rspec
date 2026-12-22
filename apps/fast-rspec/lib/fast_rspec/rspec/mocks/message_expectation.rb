@@ -151,13 +151,11 @@ module RSpec
           similar_messages << args
         end
 
-        # Takes the received arguments as a block: most calls have nothing to unadvise, and
-        # collecting them on every call would make a long run of calls quadratic.
+        # Upstream drops the advice that matches any received call. Advice is only ever taken
+        # from a call this proxy has already recorded, and the record is cleared only on reset,
+        # so all of it matches: clearing gives the same result without rescanning the history.
         def unadvise
-          return unless @similar_messages&.any?
-
-          received = yield
-          similar_messages.reject! { |similar| received.include?(similar) }
+          @similar_messages&.clear
         end
 
         def generate_error

@@ -53,11 +53,39 @@ class RSpecDoublesTest < Minitest::Test
   end
 
   # Each call used to copy the whole call history: 20,000 calls took about 30 seconds.
-  # Quadratic work would take 16 times as long for 4 times the calls; a clock limit would depend on the machine.
   def test_a_long_run_of_expected_calls_stays_linear
-    small, large = [2_500, 10_000].map { |calls| expected_calls_seconds(calls) }
+    growth = growth_in_time do |calls|
+      expect(subject = double).to receive(:tick).exactly(calls).times
+      calls.times { subject.tick }
+    end
 
-    assert_operator large / small, :<, 10
+    assert_operator growth, :<, 10
+  end
+
+  # A matching call used to look through the whole history for the advice it withdraws.
+  def test_calls_alternating_with_ones_a_default_stub_takes_stay_linear
+    growth = growth_in_time do |calls|
+      allow(subject = double).to receive(:tick)
+      expect(subject).to receive(:tick).with(1).exactly(calls).times
+      calls.times do
+        subject.tick(2)
+        subject.tick(1)
+      end
+    end
+
+    assert_operator growth, :<, 10
+  end
+
+  def test_a_matching_call_withdraws_the_advice_of_earlier_ones
+    message = failure do
+      allow(subject = double('d')).to receive(:tick)
+      expect(subject).to receive(:tick).with(1).twice
+      subject.tick(2)
+      subject.tick(1)
+    end
+
+    assert_equal "(Double \"d\").tick(1)\n    expected: 2 times with arguments: (1)\n    " \
+                 'received: 1 time with arguments: (1)', message
   end
 
   def test_order
@@ -118,12 +146,14 @@ class RSpecDoublesTest < Minitest::Test
 
   private
 
-  def expected_calls_seconds(calls)
-    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    assert_passes do
-      expect(subject = double).to receive(:tick).exactly(calls).times
-      calls.times { subject.tick }
+  # How much longer the example takes for 10,000 calls than for 2,500: about 4 when linear, 16
+  # when quadratic. A clock limit would depend on the machine.
+  def growth_in_time(&example)
+    small, large = [2_500, 10_000].map do |calls|
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      assert_passes { instance_exec(calls, &example) }
+      Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
     end
-    Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+    large / small
   end
 end

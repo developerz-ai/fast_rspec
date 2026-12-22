@@ -66,15 +66,34 @@ class RedisIsolationTest < Minitest::Test
         redis.flushall
         redis.pipelined(&:flushall)
         redis.set('last', 1)
-        redis.call('SWAPDB', '0', '1')
-      rescue FastRspec::Isolation::Error => e
-        e.class
+        [%w[SWAPDB 0 1], %w[RESET]].map do |command|
+          redis.call(*command)
+        rescue FastRspec::Isolation::Error => e
+          e.class
+        end
       end
       [refused, redis.keys]
     end
 
-    assert_equal([FastRspec::Isolation::Error], refused.values.uniq)
+    assert_equal([[FastRspec::Isolation::Error] * 2], refused.values.uniq)
     assert_equal(['mine'], survivors)
+  end
+
+  # Keys the namespace cannot find would go out unprefixed, into the database threads share.
+  def test_a_command_whose_keys_cannot_be_found_is_refused
+    refused = with_redis do |redis|
+      redis.call('ACL', 'SETUSER', 'frs_limited', 'on', 'nopass', '~*', '&*', '+@all', '-command|getkeys')
+      limited = Redis.new(username: 'frs_limited', password: 'unused')
+      run_workers(pool: :thread) do
+        limited.zunionstore('out', %w[a b])
+      rescue FastRspec::Isolation::Error => e
+        e.message[/cannot tell/]
+      end
+    ensure
+      redis.call('ACL', 'DELUSER', 'frs_limited')
+    end
+
+    assert_equal(['cannot tell'], refused.values.uniq)
   end
 
   def test_a_client_the_workers_load_themselves_is_confined_too

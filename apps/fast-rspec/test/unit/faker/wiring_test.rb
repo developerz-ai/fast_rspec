@@ -39,18 +39,21 @@ class FakerWiringTest < Minitest::Test
     Faker::Config.random = nil
   end
 
-  def test_worker_threads_get_a_copy_of_the_generator_the_user_set
-    Faker::Config.random = Random.new(5)
-    expected = Random.new(5).then { |random| Array.new(3) { random.rand(1000) } }
+  def test_worker_threads_get_copies_of_the_generator_the_user_set_as_it_stands
+    random = Faker::Config.random = Random.new(5)
+    random.rand
+    expected = draws_of(random.dup) if copies_state?
     installed do
       draws = Array.new(2) do
         Thread.new do
           HOOKS.run(:worker_boot, 1)
-          Array.new(3) { Faker::Config.random.rand(1000) }
+          draws_of(Faker::Config.random)
         end.value
       end
 
-      assert_equal [expected, expected], draws
+      assert_equal draws[0], draws[1]
+      refute_equal draws[0], draws_of(Random.new(5))
+      assert_equal expected, draws[0] if expected
     end
   ensure
     Faker::Config.random = nil
@@ -80,6 +83,15 @@ class FakerWiringTest < Minitest::Test
   ensure
     %i[before_fork worker_boot].each { |event| HOOKS.off(event, :faker) }
     srand
+  end
+
+  def draws_of(random) = Array.new(3) { random.rand(1000) }
+
+  # TruffleRuby's Random#dup shares the original's state.
+  def copies_state?
+    original = Random.new(1)
+    original.dup.rand
+    original.rand == Random.new(1).rand
   end
 
   def on_worker(id)

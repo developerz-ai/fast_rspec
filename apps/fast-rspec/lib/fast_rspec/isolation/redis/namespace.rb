@@ -60,6 +60,7 @@ module FastRspec
           names.zip(replies).map do |name, reply|
             case name
             when 'MULTI' then queued = []
+            when 'DISCARD' then queued = nil
             when 'EXEC' then reply = strip_queued(queued, reply).tap { queued = nil }
             else queued ? queued << name : reply = strip(name, reply)
             end
