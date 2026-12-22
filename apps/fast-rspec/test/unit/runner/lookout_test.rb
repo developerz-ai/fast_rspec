@@ -48,7 +48,9 @@ class LookoutTest < Minitest::Test
       status, err = run_in_files('a_spec.rb', RSPEC, pool, EXECUTABLE)
 
       assert_equal 0, status, err
-      assert_equal %w[1 2], err.scan(/^fast_rspec: \S+\[(\d)\](?: \(2 tests\))? has been running for \d s in worker \d/).flatten.sort
+      notices = err.scan(/^fast_rspec: \S+(\[\d\].*) has been running for \d s in worker \d/)
+
+      assert_equal ['[1] (2 tests)', '[2]'], notices.flatten.sort
       assert_traced(err, 'a_spec.rb')
     end
   end
