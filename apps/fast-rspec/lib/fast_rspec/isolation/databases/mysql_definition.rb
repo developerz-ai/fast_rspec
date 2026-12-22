@@ -1,31 +1,71 @@
 # frozen_string_literal: true
 
-require 'English'
+require 'strscan'
 
 module FastRspec
   module Isolation
     module Databases
       # Finds where the SQL of a view, routine or trigger names its own database. The server quotes
-      # that name in a view and keeps a routine or trigger as its author wrote it: with quotes or
-      # without, with spaces around the dot, in any case the server takes for the same. Strings,
-      # comments and other quoted names may contain the same characters and are left alone.
+      # that name in a view and keeps a routine or trigger as its author wrote it. One that is missed
+      # makes a worker write into the template, so the SQL is read token by token.
       class MysqlDefinition
-        COMMENTS = ['/\*(?!!).*?\*/', '\#[^\n]*', '--(?=\s)[^\n]*'].freeze
-        QUOTED_NAME = '`[^`]*`'
+        SPACE = %r{\s+|/\*(?!!).*?\*/|\#[^\n]*|--(?=\s|\z)[^\n]*}m
+        WORD = /(?:[\w$]|[^\x00-\x7F])+/
+        VARIABLE = /@+[\w$.]*/
 
-        # `modes` is the sql_mode the SQL was written under, which decides what quotes mean.
-        def initialize(database, modes: '', folds_case: false)
-          ansi = modes.include?('ANSI_QUOTES')
-          character = modes.include?('NO_BACKSLASH_ESCAPES') ? '[^%s]' : '(?:[^%s\\\\]|\\\\.)'
-          strings = (ansi ? ["'"] : ["'", '"']).map { |quote| "#{quote}#{format(character, quote)}*#{quote}" }
-          names = ["`#{database}`", database, ("\"#{database}\"" if ansi)].compact.map { |name| Regexp.escape(name) }
-          @pattern = Regexp.new("(?<![\\w$.@`])(?<qualifier>(?:#{names.join('|')})\\s*\\.\\s*)|" \
-                                "#{[*strings, QUOTED_NAME, *COMMENTS].join('|')}",
-                                Regexp::MULTILINE | (folds_case ? Regexp::IGNORECASE : 0))
+        # `name` is set where the text is an identifier: without its quotes, in the case that counts.
+        Token = Struct.new(:text, :name)
+        OUTSIDE = Token.new.freeze
+
+        # `objects` are the tables, views and routines of the database, `modes` the sql_mode the SQL
+        # was written under: it decides what quotes and backslashes mean.
+        def initialize(database, objects, modes: '', folds_case: false)
+          @folds_case = folds_case
+          @database = fold(database)
+          @objects = objects.map { |object| fold(object) }
+          escapes = !modes.include?('NO_BACKSLASH_ESCAPES')
+          name_quotes, string_quotes = modes.include?('ANSI_QUOTES') ? [%w[` "], %w[']] : [%w[`], %w[' "]]
+          @quoted_name = Regexp.union(name_quotes.map { |quote| /#{quote}(?:[^#{quote}]|#{quote * 2})*#{quote}/ })
+          @string = Regexp.union(string_quotes.map do |quote|
+            escapes ? /#{quote}(?:[^#{quote}\\]|\\.)*#{quote}/m : /#{quote}[^#{quote}]*#{quote}/
+          end)
         end
 
-        def requalify(sql, qualifier)
-          sql.gsub(@pattern) { $LAST_MATCH_INFO[:qualifier] ? qualifier : $LAST_MATCH_INFO[0] }
+        # The SQL with another database, quoted, in place of its own.
+        def requalify(sql, name)
+          tokens = tokenize(sql)
+          qualifiers(tokens.reject { |token| token.text.match?(/\A#{SPACE}/o) }).each { |token| token.text = name }
+          tokens.map(&:text).join
+        end
+
+        private
+
+        def fold(name) = @folds_case ? name.downcase : name
+
+        # A column or an alias may be called like the database. Where one is, only a name in front of
+        # something that exists in the database is taken for the database's.
+        def qualifiers(code)
+          mentions = [OUTSIDE, *code, OUTSIDE, OUTSIDE].each_cons(4).select do |before, token|
+            token.name == @database && before.text != '.'
+          end
+          qualified, others = mentions.partition { |_, _, dot| dot.text == '.' }
+          qualified = qualified.select { |*, object| @objects.include?(object.name) } if others.any?
+          qualified.map { |_, token| token }
+        end
+
+        def tokenize(sql)
+          scanner = StringScanner.new(sql)
+          tokens = []
+          tokens << next_token(scanner) until scanner.eos?
+          tokens
+        end
+
+        def next_token(scanner)
+          if (text = scanner.scan(SPACE) || scanner.scan(@string) || scanner.scan(VARIABLE)) then Token.new(text)
+          elsif (text = scanner.scan(@quoted_name)) then Token.new(text, fold(text[1..-2].gsub(text[0] * 2, text[0])))
+          elsif (text = scanner.scan(WORD)) then Token.new(text, fold(text))
+          else Token.new(scanner.getch)
+          end
         end
       end
     end

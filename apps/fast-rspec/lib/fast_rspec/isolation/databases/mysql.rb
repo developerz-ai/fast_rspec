@@ -37,9 +37,10 @@ module FastRspec
           'SELECT constraint_name, update_rule, delete_rule ' \
           'FROM information_schema.referential_constraints WHERE constraint_schema = %<db>s ORDER BY 1'
         ].freeze
-        # The last column is SQL, which may name the database.
+        # The last column is SQL, which may name the database, the one before the sql_mode it is for.
         DEFINITION_QUERIES = [
-          'SELECT table_name, view_definition FROM information_schema.views WHERE table_schema = %<db>s ORDER BY 1',
+          "SELECT table_name, '' AS sql_mode, view_definition " \
+          'FROM information_schema.views WHERE table_schema = %<db>s ORDER BY 1',
           'SELECT trigger_name, event_object_table, action_timing, event_manipulation, sql_mode, action_statement ' \
           'FROM information_schema.triggers WHERE trigger_schema = %<db>s ORDER BY 1',
           'SELECT routine_name, routine_type, sql_mode, routine_definition ' \
@@ -114,9 +115,13 @@ module FastRspec
         # triggers run under the sql_mode they were created with, which the server lists first.
         def create(session, type, object, name)
           _, *modes, sql = show_create(session, type, object).first(type == 'VIEW' ? 2 : 3)
-          definition = MysqlDefinition.new(@template, modes: modes.join, folds_case: @folds_case)
-          sql = definition.requalify(sql, "#{session.quote_name(name)}.")
+          sql = requalify(session, sql, modes.join, from: @template, to: session.quote_name(name))
           modes.empty? ? session.execute(sql) : with_modes(session, modes.first) { session.execute(sql) }
+        end
+
+        def requalify(session, sql, modes, from:, to:)
+          @objects ||= [all_tables(session, @template, type: nil), routines(session).map(&:first)].flatten
+          MysqlDefinition.new(from, @objects, modes: modes, folds_case: @folds_case).requalify(sql, to)
         end
 
         def with_modes(session, modes)
@@ -176,10 +181,11 @@ module FastRspec
 
         # A definition's own database is the one thing meant to differ between clones.
         def schema_rows(session, database)
-          definition = MysqlDefinition.new(database, folds_case: @folds_case)
           rows = ->(query) { session.rows(format(query, db: session.quote(database))).map { |row| row.map(&:to_s) } }
           (SCHEMA_QUERIES + optional_queries(session)).map(&rows) + DEFINITION_QUERIES.map do |query|
-            rows.call(query).map { |*attributes, sql| [*attributes, definition.requalify(sql, '')] }
+            rows.call(query).map do |*attributes, modes, sql|
+              [*attributes, modes, requalify(session, sql, modes, from: database, to: '')]
+            end
           end
         end
 
@@ -193,10 +199,12 @@ module FastRspec
 
         def tables(session, database = nil) = all_tables(session, database) - MIGRATION_TABLES
 
-        def all_tables(session, database = nil)
+        # Views, too, for a type of nil.
+        def all_tables(session, database = nil, type: 'BASE TABLE')
           session.rows(<<~SQL).flatten
             SELECT table_name FROM information_schema.tables
-            WHERE table_schema = #{database ? session.quote(database) : 'database()'} AND table_type = 'BASE TABLE'
+            WHERE table_schema = #{database ? session.quote(database) : 'database()'}
+              #{"AND table_type = #{session.quote(type)}" if type}
           SQL
         end
 

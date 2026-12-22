@@ -43,10 +43,11 @@ module DatabaseCleaner
       def truncate_together(tables)
         return if tables.empty?
 
-        db.run("TRUNCATE TABLE #{tables.map { |table| identifier(table) }.join(',')} RESTART IDENTITY;")
+        db.run("TRUNCATE TABLE #{tables.map { |table| quoted(table) }.join(',')} RESTART IDENTITY;")
       end
 
-      def identifier(table) = db.literal(::Sequel.identifier(table))
+      # Quoted even where the connection is set not to.
+      def quoted(table) = %("#{table.to_s.gsub('"', '""')}")
 
       def reset_sqlite_ids(table)
         db[:sqlite_sequence].where(name: table).delete if db.table_exists?(:sqlite_sequence)
@@ -66,15 +67,15 @@ module DatabaseCleaner
 
       def tables_with_rows(tables)
         tables.each_slice(TableUsage::UNION_LIMIT).flat_map do |slice|
-          query = TableUsage.rows_query(slice) { |table| [db.literal(table), identifier(table)] }
+          query = TableUsage.rows_query(slice) { |table| [db.literal(table), db.literal(::Sequel.identifier(table))] }
           db.fetch(query).map(:name)
         end
       end
 
       def tables_in_plan(tables)
-        list = TableUsage.postgresql_list(tables.map { |table| identifier(table) }) { |name| db.literal(name) }
+        list = TableUsage.postgresql_list(tables.map { |table| quoted(table) }) { |name| db.literal(name) }
         names = db.fetch(format(TableUsage::POSTGRESQL_TRUNCATION_PLAN, tables: list)).map(:name)
-        tables.select { |table| names.include?(identifier(table)) }
+        tables.select { |table| names.include?(quoted(table)) }
       end
 
       def mysql_used_ids

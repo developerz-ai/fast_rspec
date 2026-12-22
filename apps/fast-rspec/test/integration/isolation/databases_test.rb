@@ -151,17 +151,23 @@ class DatabasesIsolationTest < Minitest::Test
       connection = ActiveRecord::Base.connection
       folds_case = connection.select_value('SELECT @@lower_case_table_names').to_i.positive?
       database = folds_case ? 'FRS_Routine_Test' : 'frs_routine_test'
-      connection.execute("CREATE PROCEDURE plain() INSERT INTO #{database} . users (name) VALUES ('#{database}.users')")
+      connection.execute("CREATE PROCEDURE plain() INSERT INTO #{database} /* seed */ . users (name) " \
+                         "VALUES ('#{database}.users')")
       connection.execute("SET SESSION sql_mode = 'ANSI_QUOTES'")
       connection.execute(%(CREATE PROCEDURE ansi() INSERT INTO "#{database}"."users" ("name") VALUES ('ann')))
-      results = run_workers do
-        %w[plain ansi].each { |routine| ActiveRecord::Base.connection.execute("CALL #{routine}()") }
-        User.order(:id).pluck(:name).map(&:downcase)
+      results = Array.new(2) do
+        run_workers do
+          %w[plain ansi].each { |routine| ActiveRecord::Base.connection.execute("CALL #{routine}()") }
+          [User.order(:id).pluck(:name).map(&:downcase), clone_identity]
+        end
       end
       [results, User.count]
     end
 
-    assert_equal([[%w[frs_routine_test.users ann]], 0], [results.values.uniq, template])
+    names, = results.flat_map(&:values).transpose
+
+    assert_equal([[%w[frs_routine_test.users ann]], 0], [names.uniq, template])
+    assert_equal(results[0], results[1], 'an unchanged clone is used again')
   end
 
   def test_mysql_clones_views_triggers_and_generated_columns

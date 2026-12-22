@@ -26,17 +26,21 @@ module DatabaseCleaner
     # would in a statement, so tables of the same name in two schemas are not mistaken for one.
     given = 'SELECT name, name::regclass::oid AS oid FROM unnest(ARRAY[%<tables>s]::text[]) AS name'
     POSTGRESQL_USED = "SELECT name FROM (#{given}) given WHERE oid IN (#{used})".freeze
-    # The used tables among the given ones, plus every table that references them, for TRUNCATE
-    # insists on having those named as well; one that was not given has no name here. The last two
-    # columns are the same in every row and describe the used ones together: their size, and
-    # whether a DELETE could leave rows behind or do more than empty them, because of row security,
-    # triggers, or partitions and inheritance children, which have references of their own.
+    # The used tables among the given ones, plus every table that references them or one of their
+    # children, for TRUNCATE insists on having those named as well; what was not given has no name
+    # here. The last two columns are the same in every row and describe the used ones together:
+    # their size, and whether a DELETE could leave rows behind or do more than empty them, because
+    # of row security, triggers, or partitions and inheritance children.
     POSTGRESQL_TRUNCATION_PLAN = <<~SQL.freeze
       WITH RECURSIVE given AS (#{given}),
       direct AS (SELECT oid FROM given WHERE oid IN (#{used})),
       named(oid) AS (
         SELECT oid FROM direct
-        UNION SELECT conrelid FROM pg_constraint JOIN named ON confrelid = named.oid WHERE contype = 'f'
+        UNION
+        SELECT dependent.oid FROM named CROSS JOIN LATERAL (
+          SELECT conrelid FROM pg_constraint WHERE contype = 'f' AND confrelid = named.oid
+          UNION ALL SELECT inhrelid FROM pg_inherits WHERE inhparent = named.oid
+        ) dependent(oid)
       ),
       contents AS (
         SELECT SUM(pg_relation_size(oid))::bigint AS bytes, BOOL_OR(relrowsecurity OR relhassubclass OR EXISTS (

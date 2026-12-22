@@ -95,7 +95,7 @@ class PostgresqlCleanerTest < Minitest::Test
 
   # What references a child of an inherited table is only seen from the child.
   def test_never_deletes_from_an_inherited_table
-    kept = with_cleaner(:postgres) do |connection|
+    refused, kept, cleaned = with_cleaner(:postgres) do |connection|
       connection.execute(<<~SQL)
         CREATE TABLE people (id int);
         CREATE TABLE admins (PRIMARY KEY (id)) INHERITS (people);
@@ -103,15 +103,19 @@ class PostgresqlCleanerTest < Minitest::Test
         INSERT INTO admins VALUES (1);
         INSERT INTO badges VALUES (1);
       SQL
-      begin
+      count = -> { connection.select_value('SELECT (SELECT COUNT(*) FROM people) + (SELECT COUNT(*) FROM badges)') }
+      refused = begin
         DatabaseCleaner.clean_with(:truncation, only: %w[people])
-      rescue ActiveRecord::StatementInvalid
-        nil # as upstream: TRUNCATE refuses
+        nil
+      rescue ActiveRecord::StatementInvalid => e
+        e.message[/cannot truncate a table referenced in a foreign key constraint/]
       end
-      connection.select_value('SELECT COUNT(*) FROM badges')
+      kept = count.call
+      DatabaseCleaner.clean_with(:truncation, only: %w[people badges])
+      [refused, kept, count.call]
     end
 
-    assert_equal(1, kept)
+    assert_equal(['cannot truncate a table referenced in a foreign key constraint', 2, 0], [refused, kept, cleaned])
   end
 
   # Only the partitions hold rows; naming the parent must still empty them.
