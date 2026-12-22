@@ -121,10 +121,11 @@ class AppDatabasesTest < Minitest::Test
 
   # Read by subprocesses, and by tests that connect without Active Record.
   def test_urls_in_the_environment_lead_to_the_clone
+    url = server('FAST_RSPEC_TEST_POSTGRES_URL')
     results, rows = in_project do
       create_database(postgres('frs_url_test'))
       define_users
-      ENV['DATABASE_URL'] = "#{server('FAST_RSPEC_TEST_POSTGRES_URL')}/frs_url_test?pool=4"
+      ENV['DATABASE_URL'] = "#{url}/frs_url_test?pool=4"
       ENV['LEGACY_URL'] = 'postgres://127.0.0.1:1/frs_url_test'
       require 'pg'
       results = run_workers do

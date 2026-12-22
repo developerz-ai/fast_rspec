@@ -96,9 +96,10 @@ jobs:
         include:
           - { ruby: '3.2' }
           - { ruby: '4.0' }
-          - { ruby: jruby, part: 1/3 }
-          - { ruby: jruby, part: 2/3 }
-          - { ruby: jruby, part: 3/3 }
+          - { ruby: jruby, part: 1/4 }
+          - { ruby: jruby, part: 2/4 }
+          - { ruby: jruby, part: 3/4 }
+          - { ruby: jruby, part: 4/4 }
           - { ruby: truffleruby, part: 1/2 }
           - { ruby: truffleruby, part: 2/2 }
     env:

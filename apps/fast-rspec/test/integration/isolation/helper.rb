@@ -90,7 +90,8 @@ module IsolationHelper
 
   # Every worker runs `work` for its share of the units, then `report`; returns the reports by
   # worker id.
-  def run_workers(pool: :fork, workers: WORKERS, units: workers * 4, work: ->(_) {}, &report)
+  # Work that is over at once is not worth a second worker, so by default it lasts a little.
+  def run_workers(pool: :fork, workers: WORKERS, units: workers * 4, work: ->(_) { sleep 0.02 }, &report)
     report ||= -> {}
     FastRspec::Isolation.install!
     FastRspec.configuration.workers = workers

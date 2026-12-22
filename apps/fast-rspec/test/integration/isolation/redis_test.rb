@@ -177,7 +177,8 @@ class RedisIsolationTest < Minitest::Test
       run_workers { ENV.fetch('REDIS_URL') }
     end
 
-    assert_equal(3, results.values.uniq.size)
+    assert_equal(3, results.values.uniq.size, results)
+    refute_includes(results.values, "#{redis_url}/0")
   end
 
   def test_an_after_parallel_fork_block_that_mentions_redis_wins
