@@ -7,6 +7,10 @@ module FastRspec
       # The exit status that says, in place of the wire, that a test has closed the wire.
       DISCONNECTED = 113
 
+      # The signal that asks for a backtrace. By default a process ignores it, so one that comes when a test
+      # has reset it does no harm, and hardly anybody has a use for it.
+      WHERE = 'URG'
+
       def initialize(id, driver, wire)
         @id = id
         @driver = driver
@@ -16,12 +20,14 @@ module FastRspec
       end
 
       def run
-        return unless boot
-
-        while (index = @wire.read_index) && index != Wire::STOP
-          serve(index)
+        booted = false
+        finished = catch(:leave) do
+          work if (booted = boot)
+          @leaving = true # what comes now is not to be cut off, and nothing would catch the `throw`
         end
-        @wire.send_message([:bye, shutdown])
+        return shutdown unless finished
+
+        exit false unless booted # for the parent to clean up
       rescue Wire::Closed
         nil # the parent is gone; nobody is left to tell
       rescue Wire::Broken
@@ -40,22 +46,52 @@ module FastRspec
 
       private
 
+      def work
+        while !@leaving && (index = @wire.read_index) && index < Wire::LEAVE
+          serve(index)
+        end
+        @leaving = true
+        @wire.send_message([:bye, shutdown])
+      end
+
+      # The parent passes on what it gets. Between units there is nothing to stop: it will hand out no
+      # more of them. When it ends before its time, it has us leave: a `throw`, as no test can rescue it,
+      # while its `ensure` blocks and `after` hooks run as they do after a signal.
+      def interrupted
+        return if @leaving
+        return (@driver.stop_early if @running) if copy? || !@wire.told_to_leave?
+
+        @leaving = true
+        throw :leave
+      end
+
       def boot
-        # The parent passes on what it gets. Between units there is nothing to stop: it will hand
-        # out no more of them.
-        trap('INT') { @driver.stop_early if @running }
+        trap('INT') { interrupted }
+        answers = answer_where
         Runner.enter_worker(@id)
         ENV['TEST_ENV_NUMBER'] = self.class.env_number(@id)
         # A suite that a test runs in a process of its own must not start as many workers again.
         ENV['FAST_RSPEC_WORKERS'] = '1'
         Hooks.run(:worker_boot, @id)
+        @booted = true
         @driver.boot(@id)
-        @wire.send_message([:ready])
+        @wire.send_message([:ready, answers])
         true
       rescue Exception => e # rubocop:disable Lint/RescueException -- reported by the parent
         # Ours say what to do about them; where they were raised would only bury that.
         reason = e.is_a?(FastRspec::Error) ? e.message : "#{e.class}: #{e.message}\n#{Array(e.backtrace).join("\n")}"
         @wire.send_message([:fatal, reason])
+        false
+      end
+
+      # Unless the suite has a handler of its own. While a unit runs nobody else writes to the wire.
+      def answer_where
+        previous = trap(WHERE) do
+          @wire.send_message([:trace, @driver.test_on(Thread.current), caller]) if @running && !copy?
+        end
+        return true unless previous.respond_to?(:call)
+
+        trap(WHERE, previous)
         false
       end
 
@@ -95,7 +131,7 @@ module FastRspec
       end
 
       def shutdown
-        @driver.shutdown
+        @driver.shutdown if @booted
       ensure
         Hooks.run(:worker_exit, @id)
       end

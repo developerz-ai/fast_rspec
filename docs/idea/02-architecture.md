@@ -34,7 +34,7 @@ Minitest ──┘    hooks · let · world  └─ Minitest reporters (summary,
 ```
 fast_rspec (parent)
 ├─ boot: load Gemfile, app, spec_helper/test_helper ONCE
-├─ prepare isolation: template DB, worker DB clones, Redis DBs
+├─ prepare isolation: template DB, worker DB clones
 ├─ close parent sockets (DB, Redis, HTTP pools)
 ├─ fork up to N workers ──► each: reconnect, set TEST_ENV_NUMBER, install per-worker isolation
 ├─ queue: work units in serial order over UNIX sockets; whoever is done gets the next

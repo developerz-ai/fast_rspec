@@ -198,7 +198,7 @@ class DatabasesIsolationTest < Minitest::Test
     end
 
     assert_equal([[%w[ann]], 0], [results.values.uniq, template])
-    assert_includes message, 'names it in a string, which may be SQL to run'
+    assert_includes message, 'names frs_pre-pared_test in a string, which may be SQL to run'
   end
 
   def test_mysql_clones_views_triggers_and_generated_columns
@@ -295,7 +295,6 @@ class DatabasesIsolationTest < Minitest::Test
     results, untouched = in_project do
       create_database(config.merge('database' => 'frs_named_test'))
       define_users
-      ActiveRecord::Base.connection.execute('CREATE DATABASE frs_named_test3 TEMPLATE template0')
       FileUtils.mkdir_p('config')
       yaml = { 'test' => config.merge('database' => 'NAME') }.to_yaml
       File.write('config/database.yml', yaml.sub('NAME', "frs_named_test<%= ENV['TEST_ENV_NUMBER'] %>"))

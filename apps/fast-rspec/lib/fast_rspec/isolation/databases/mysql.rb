@@ -1,214 +1,232 @@
 # frozen_string_literal: true
 
 require 'fast_rspec/isolation/databases/mysql_definition'
+require 'fast_rspec/isolation/databases/mysql_objects'
 require 'fast_rspec/isolation/databases/server_engine'
 
 module FastRspec
   module Isolation
     module Databases
-      # MySQL cannot copy a database, so its objects are replayed from SHOW CREATE and its rows
-      # copied from one database to the other on the server.
+      # MySQL cannot copy a database, so its objects are replayed from SHOW CREATE and its rows copied
+      # from one database to the other on the server. Every one of these statements waits for the
+      # disk, several times. A clone is therefore brought in line with the template, new or used,
+      # rather than made anew: only what differs is dropped and created.
       class Mysql < ServerEngine
         MAX_NAME = 64
         NAME_UNIT = 'characters'
+        NEEDED = 'databases and, for the mark on a copy, procedures'
+        BUSY = /Lock wait timeout exceeded/
+        MAINTENANCE = nil # a session does not need a database
         # An id of 0 must be copied as it is.
         COPYING_MODE = 'NO_AUTO_VALUE_ON_ZERO'
         MIGRATION_TABLES = %w[schema_migrations ar_internal_metadata schema_info].freeze
-        # Asked of servers with the column they read: CHECK constraints came with MySQL 8.0.16
-        # and MariaDB 10.2, and only MySQL can stop enforcing one.
-        OPTIONAL_QUERIES = {
-          %w[CHECK_CONSTRAINTS CHECK_CLAUSE] => 'SELECT constraint_name, check_clause ' \
-                                                'FROM information_schema.check_constraints ' \
-                                                'WHERE constraint_schema = %<db>s ORDER BY 1',
-          %w[TABLE_CONSTRAINTS ENFORCED] => 'SELECT table_name, constraint_name, enforced ' \
-                                            'FROM information_schema.table_constraints ' \
-                                            'WHERE constraint_schema = %<db>s ' \
-                                            "AND constraint_type = 'CHECK' ORDER BY 1, 2"
-        }.freeze
+        # Kinds that have to be there before the rows, and whose SQL is the server's own.
+        BY_SERVER = %w[SEQUENCE TABLE].freeze
+        # Rows that are quicker deleted than a table is truncated, which takes several writes to disk.
+        FEW = 1000
 
-        SCHEMA_QUERIES = [
-          'SELECT table_name, column_name, ordinal_position, column_type, is_nullable, column_default, extra, ' \
-          'collation_name, generation_expression ' \
-          'FROM information_schema.columns WHERE table_schema = %<db>s ORDER BY 1, 3',
-          'SELECT table_name, index_name, seq_in_index, column_name, sub_part, non_unique, index_type ' \
-          'FROM information_schema.statistics WHERE table_schema = %<db>s ORDER BY 1, 2, 3',
-          'SELECT table_name, constraint_name, column_name, referenced_table_name, referenced_column_name ' \
-          'FROM information_schema.key_column_usage WHERE table_schema = %<db>s ORDER BY 1, 2, ordinal_position',
-          'SELECT constraint_name, update_rule, delete_rule ' \
-          'FROM information_schema.referential_constraints WHERE constraint_schema = %<db>s ORDER BY 1'
-        ].freeze
-        # The last column is SQL, which may name the database, the one before the sql_mode it is for.
-        DEFINITION_QUERIES = [
-          "SELECT table_name, '' AS sql_mode, view_definition " \
-          'FROM information_schema.views WHERE table_schema = %<db>s ORDER BY 1',
-          'SELECT trigger_name, event_object_table, action_timing, event_manipulation, sql_mode, action_statement ' \
-          'FROM information_schema.triggers WHERE trigger_schema = %<db>s ORDER BY 1',
-          'SELECT routine_name, routine_type, sql_mode, routine_definition ' \
-          'FROM information_schema.routines WHERE routine_schema = %<db>s ORDER BY 1, 2'
-        ].freeze
+        # Tells the user of SQL that cannot be cloned now, not in every worker.
+        def claim(...)
+          super
+          objects(0) unless user_name(0)
+        end
+
+        # Leaves what the clone and the template have in common.
+        def provision(id)
+          at(id) do |name|
+            create_database(name)
+            session(name) { |session| @missing = drop_outdated(session, MysqlObjects.read(session), objects(id)) }
+          end
+        end
+
+        # A table may refer to one in another database, so that has to be rid of the outdated first.
+        # Views can depend on each other, and nothing tells in which order.
+        def finish(id)
+          at(id) do |name|
+            session(name) do |session|
+              fill(session) if @used
+              failures = nil
+              until @missing.empty? || failures == @missing.size
+                failures = @missing.size
+                @missing.reject! { |item| made?(session, item) }
+              end
+            end
+          end
+          @missing.map { @failure }
+        end
 
         private
+
+        def at(id)
+          name = place(name(id))
+          explaining(name) { yield name }
+        end
 
         # The default on Windows and macOS, and a setting on Linux.
         def folds_case?(session) = session.rows('SELECT @@lower_case_table_names').flatten.first.to_i.positive?
 
-        def reset(name)
-          return false unless @existing.include?(name)
-
-          within(name) do |session|
-            next false unless signature(session, name) == @signature && !insert_triggers?(session)
-
-            non_empty_tables(session).each { |table| session.execute("TRUNCATE TABLE #{session.quote_name(table)}") }
-            copy_rows(session)
-            true
-          end
-        end
-
-        def recreate(name)
-          @connector.session(nil) do |session|
-            target = session.quote_name(name)
-            charset, collation = session.rows(<<~SQL).first
-              SELECT default_character_set_name, default_collation_name
-              FROM information_schema.schemata WHERE schema_name = #{session.quote(@template)}
-            SQL
-            session.execute("DROP DATABASE IF EXISTS #{target}")
-            session.execute("CREATE DATABASE #{target} CHARACTER SET #{charset} COLLATE #{collation}")
-          end
-          within(name) { |session| replay(session, name) }
-        end
-
-        # Copying seed rows into a clone whose triggers exist would run them a second time.
-        def insert_triggers?(session)
-          @seeded.intersect?(names(session, <<~SQL))
-            SELECT event_object_table FROM information_schema.triggers
-            WHERE trigger_schema = %<db>s AND event_manipulation = 'INSERT'
-          SQL
-        end
-
-        # Routines come first because views may call them, triggers last so that copying rows
-        # does not fire them.
-        def replay(session, name)
-          tables = tables(session, @template) + (MIGRATION_TABLES & all_tables(session, @template))
-          # Ids go on after the rows that are copied, as in a clone that is used again.
-          tables.each do |table|
-            session.execute(show_create(session, 'TABLE', table)[1].sub(/^(\) ENGINE=\w+) AUTO_INCREMENT=\d+/, '\1'))
-          end
-          copy_rows(session, @seeded + (MIGRATION_TABLES & tables))
-          routines(session).each { |routine, type| create(session, type, routine, name) }
-          create_views(session, name)
-          triggers(session).each { |trigger| create(session, 'TRIGGER', trigger, name) }
-        end
-
         # Tables may be created and emptied in any order without foreign key checks.
-        def within(name)
-          @connector.session(name) do |session|
-            session.execute('SET SESSION foreign_key_checks = 0')
-            use_modes(session, COPYING_MODE)
-            yield session
-          end
+        def settle(session)
+          session.execute("SET SESSION lock_wait_timeout = #{PATIENCE}, innodb_lock_wait_timeout = #{PATIENCE}, " \
+                          "foreign_key_checks = 0, sql_mode = '#{COPYING_MODE}'")
         end
 
-        def use_modes(session, modes) = session.execute("SET SESSION sql_mode = #{session.quote(modes)}")
-
-        def show_create(session, type, name)
-          session.rows("SHOW CREATE #{type} #{template_ref(session, name)}").first
+        # MariaDB has no `server_uuid`, and one in a copied data directory is a copy, too.
+        def server_id(session)
+          names = "'hostname', 'port', 'socket', 'datadir', 'server_uuid'"
+          session.rows("SHOW GLOBAL VARIABLES WHERE Variable_name IN (#{names})").map { |row| row.map(&:to_s) }.sort
         end
 
-        # Unlike tables, these may spell out the database of everything they mention. Routines and
-        # triggers run under the sql_mode they were created with, which the server lists first.
-        def create(session, type, object, name)
-          _, *modes, sql = show_create(session, type, object).first(type == 'VIEW' ? 2 : 3)
-          sql = requalify(sql, modes.join, from: @template, to: session.quote_name(name))
-          modes.empty? ? session.execute(sql) : with_modes(session, modes.first) { session.execute(sql) }
-        end
-
-        def requalify(sql, modes, from:, to:)
-          MysqlDefinition.new(from, modes: modes, folds_case: @folds_case, strict: from == @template).requalify(sql, to)
-        end
-
-        def with_modes(session, modes)
-          use_modes(session, modes)
-          yield
-        ensure
-          use_modes(session, COPYING_MODE)
-        end
-
-        def template_ref(session, name) = "#{session.quote_name(@template)}.#{session.quote_name(name)}"
-
-        # Views can depend on each other, and nothing tells in which order.
-        def create_views(session, name)
-          pending = names(session, 'SELECT table_name FROM information_schema.views WHERE table_schema = %<db>s')
-          until pending.empty?
-            failure = nil
-            failed = pending.reject do |view|
-              create(session, 'VIEW', view, name)
-              true
-            rescue StandardError => e
-              failure = e
-              false
-            end
-            raise failure if failed.size == pending.size
-
-            pending = failed
-          end
-        end
-
-        def triggers(session)
-          names(session, 'SELECT trigger_name FROM information_schema.triggers WHERE trigger_schema = %<db>s')
-        end
-
-        def routines(session)
-          session.rows(format(<<~SQL, db: session.quote(@template)))
-            SELECT routine_name, routine_type FROM information_schema.routines WHERE routine_schema = %<db>s
+        # By name of the database; nil for one without the procedure.
+        def marks(session, name = nil)
+          condition = " WHERE schema_name = #{session.quote(name)}" if name
+          session.rows(<<~SQL).to_h { |database, mark| [@folds_case ? database.downcase : database, mark] }
+            SELECT schema_name, routine_comment FROM information_schema.schemata
+            LEFT JOIN information_schema.routines
+              ON routine_schema = schema_name AND routine_name = '#{MysqlObjects::MARK}'#{condition}
           SQL
         end
 
-        def names(session, query) = session.rows(format(query, db: session.quote(@template))).flatten
+        def study(session)
+          @collation = collation(session, @template)
+          @items = MysqlObjects.read(session)
+          @copied = @seeded + used_tables(session, all_tables & MIGRATION_TABLES)
+        end
 
-        def copy_rows(session, tables = @seeded)
-          tables.each do |table|
-            columns = session.rows(<<~SQL).flatten.map { |column| session.quote_name(column) }.join(', ')
-              SELECT column_name FROM information_schema.columns
-              WHERE table_schema = #{session.quote(@template)} AND table_name = #{session.quote(table)}
-                AND COALESCE(generation_expression, '') = '' ORDER BY ordinal_position
-            SQL
-            target = session.quote_name(table)
-            session.execute("INSERT INTO #{target} (#{columns}) SELECT #{columns} FROM #{template_ref(session, table)}")
+        def all_tables = @items.fetch('TABLE').map(&:name)
+
+        # Asked before there is anything to read them from.
+        def tables(session) = session.rows(MysqlObjects::LISTS.fetch('TABLE')).flatten - MIGRATION_TABLES
+
+        def current?(name, id) = session(name) { |session| MysqlObjects.read(session) == objects(id) }
+
+        # What the template holds, as it has to be in a worker's clone.
+        def objects(id)
+          clones = @siblings.to_h { |engine| [engine.place, "`#{engine.place(engine.name(id)).gsub('`', '``')}`"] }
+          @items.to_h do |kind, items|
+            strict = !BY_SERVER.include?(kind)
+            [kind, items.map do |item|
+              definition = MysqlDefinition.new(clones, modes: item.modes, folds_case: @folds_case, strict: strict)
+              item.dup.tap { |copy| copy.sql = definition.requalify(item.sql) }
+            end]
           end
+        end
+
+        def collation(session, database)
+          session.rows('SELECT default_character_set_name, default_collation_name FROM information_schema.schemata ' \
+                       "WHERE schema_name = #{session.quote(database)}").first
+        end
+
+        def create_database(name)
+          session(MAINTENANCE) do |session|
+            exists = own_mark(session, name)
+            next if exists && collation(session, name) == @collation
+
+            session.execute("#{exists ? 'ALTER' : 'CREATE'} DATABASE #{session.quote_name(name)} " \
+                            "CHARACTER SET #{@collation.first} COLLATE #{@collation.last}")
+            sign(session, name) unless exists
+          end
+        end
+
+        def sign(session, name)
+          mark = "#{session.quote_name(name)}.#{MysqlObjects::MARK}"
+          session.execute("CREATE PROCEDURE #{mark}() COMMENT #{session.quote(label(name))} BEGIN END")
+        end
+
+        # Returns what the clone lacks then.
+        def drop_outdated(session, present, wanted)
+          lasting = present.to_h { |kind, items| [kind, items & wanted[kind]] }
+          lasting['TABLE'] = lasting['TABLE'].reject(&:versioned?) # which would keep their history
+          tables = lasting['TABLE'].map(&:name)
+          @used = row_counts(session, tables)
+          lasting['TRIGGER'] = lasting_triggers(present['TRIGGER'], wanted['TRIGGER'], tables)
+          MysqlObjects::KINDS.reverse_each { |kind| (present[kind] - lasting[kind]).each { |item| item.drop(session) } }
+          wanted.flat_map { |kind, items| items - lasting[kind] }
+        end
+
+        # All of a table's or none, because their order counts.
+        def lasting_triggers(present, wanted, tables)
+          wanted = wanted.group_by(&:table)
+          present.group_by(&:table).select do |table, triggers|
+            tables.include?(table) && triggers == wanted[table] && triggers.none? { |trigger| fires?(trigger) }
+          end.values.flatten
+        end
+
+        # Rows are deleted and copied, which is no concern of the app's triggers.
+        def fires?(trigger)
+          case trigger.event
+          when 'DELETE' then @used.key?(trigger.table)
+          when 'INSERT' then @copied.include?(trigger.table)
+          end
+        end
+
+        def row_counts(session, tables)
+          return {} if tables.empty?
+
+          queries = tables.map do |table|
+            some = "SELECT 1 FROM #{session.quote_name(table)} LIMIT #{FEW + 1}"
+            "SELECT #{session.quote(table)}, COUNT(*) FROM (#{some}) some_rows"
+          end
+          session.rows(queries.join(' UNION ALL ')).to_h.select { |_table, count| count.positive? }
+        end
+
+        def fill(session)
+          tables, @missing = @missing.partition { |item| BY_SERVER.include?(item.kind) }
+          tables.each { |item| item.create(session) }
+          copy_rows(session)
+          @used = nil
+        end
+
+        def copy_rows(session)
+          few, many = @used.partition { |_table, count| count <= FEW }.map { |tables| tables.map(&:first) }
+          many.each { |table| session.execute("TRUNCATE TABLE #{session.quote_name(table)}") }
+          session.execute('START TRANSACTION')
+          few.each { |table| session.execute("DELETE FROM #{session.quote_name(table)}") }
+          @copied.each { |table| copy_table(session, table) }
+          session.execute('COMMIT')
+          restart(session, few)
+        end
+
+        # Ids go on after the rows that were copied.
+        def restart(session, tables)
+          @items['TABLE'].each do |item|
+            next unless item.counts_ids? && tables.include?(item.name)
+
+            session.execute("ALTER TABLE #{session.quote_name(item.name)} AUTO_INCREMENT = 1")
+          end
+          @items['SEQUENCE'].each { |item| session.execute("ALTER SEQUENCE #{session.quote_name(item.name)} RESTART") }
+        end
+
+        def copy_table(session, table)
+          columns = session.rows(<<~SQL).flatten.map { |column| session.quote_name(column) }.join(', ')
+            SELECT column_name FROM information_schema.columns
+            WHERE table_schema = #{session.quote(@template)} AND table_name = #{session.quote(table)}
+              AND COALESCE(generation_expression, '') = '' ORDER BY ordinal_position
+          SQL
+          target = session.quote_name(table)
+          session.execute("INSERT INTO #{target} (#{columns}) " \
+                          "SELECT #{columns} FROM #{session.quote_name(@template)}.#{target}")
+        end
+
+        def made?(session, item)
+          item.create(session)
+          true
+        rescue StandardError => e
+          raise unless item.kind == 'VIEW'
+
+          @failure = e
+          false
         end
 
         def name_length(name) = name.size
 
-        def database_names(session) = session.rows('SELECT schema_name FROM information_schema.schemata').flatten
-
-        # A definition's own database is the one thing meant to differ between clones.
-        def schema_rows(session, database)
-          rows = ->(query) { session.rows(format(query, db: session.quote(database))).map { |row| row.map(&:to_s) } }
-          (SCHEMA_QUERIES + optional_queries(session)).map(&rows) + DEFINITION_QUERIES.map do |query|
-            rows.call(query).map do |*attributes, modes, sql|
-              [*attributes, modes, requalify(sql, modes, from: database, to: '')]
-            end
-          end
-        end
-
-        def optional_queries(session)
-          present = session.rows(<<~SQL)
-            SELECT UPPER(table_name), UPPER(column_name) FROM information_schema.columns
-            WHERE table_schema = 'information_schema' AND table_name IN ('CHECK_CONSTRAINTS', 'TABLE_CONSTRAINTS')
-          SQL
-          OPTIONAL_QUERIES.filter_map { |column, query| query if present.include?(column) }
-        end
-
-        def tables(session, database = nil) = all_tables(session, database) - MIGRATION_TABLES
-
-        def all_tables(session, database = nil)
-          session.rows(<<~SQL).flatten
-            SELECT table_name FROM information_schema.tables
-            WHERE table_schema = #{database ? session.quote(database) : 'database()'} AND table_type = 'BASE TABLE'
-          SQL
-        end
-
         def table_ref(session, table) = session.quote_name(table)
+
+        def shape(session)
+          versions = (MIGRATION_TABLES - ['ar_internal_metadata']) & session.rows(MysqlObjects::LISTS['TABLE']).flatten
+          columns = 'SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = database()'
+          session.rows(columns) + versions.flat_map { |table| session.rows("SELECT '#{table}', t.* FROM #{table} t") }
+        end
       end
     end
   end

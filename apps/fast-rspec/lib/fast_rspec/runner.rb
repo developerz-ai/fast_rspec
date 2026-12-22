@@ -24,15 +24,19 @@ module FastRspec
   #                                  Notes of failures and slow tests. Raising reports the unit as
   #                                  crashed. Runs again in a new process if its worker process was
   #                                  killed
+  #   test_on(thread)                the name of the test that this thread is running, or nil. Asked by
+  #                                  another thread, or in a signal handler
   #   stop_early                     in the signal handler of a worker process, after Ctrl-C: have
   #                                  `call` return as soon as upstream would end the run
   #   shutdown                       in the worker, after its last unit; Marshal-able payload or nil
   #   result(unit, payload, worker)  in the parent; return :stop to dispatch nothing more
   #   crashed(unit, reason, worker)  in the parent; the unit has no payload and will not be retried.
   #                                  A nil unit means the worker died shutting down: fail the run
-  #   held(unit, soon)               in the parent; the unit has failed and will run again, alone: once
+  #   held(unit, payload, soon)      in the parent; the unit has failed and will run again, alone: once
   #                                  all others are done, or if `soon` those that are running. Either
-  #                                  of the two methods above is called then. See Verdicts
+  #                                  of the two methods above is called then. See Verdicts. `call` may
+  #                                  then leave out tests whose first result will do: return the
+  #                                  seconds that the others took, or else nil. No payload if it crashed
   #   compare(unit, first, second)   in the parent; the payloads of a unit that failed and has run again,
   #                                  alone. Returns the one to go by, in which has failed what did so
   #                                  both times, whether that is anything, and if something passed
@@ -52,6 +56,7 @@ module FastRspec
     autoload :ForkPool,   'fast_rspec/runner/fork_pool'
     autoload :Hooks,      'fast_rspec/runner/hooks'
     autoload :Ledger,     'fast_rspec/runner/ledger'
+    autoload :Lookout,    'fast_rspec/runner/lookout'
     autoload :Machine,    'fast_rspec/runner/machine'
     autoload :Notes,      'fast_rspec/runner/notes'
     autoload :Partition,  'fast_rspec/runner/partition'
@@ -66,6 +71,7 @@ module FastRspec
     autoload :ThreadPool, 'fast_rspec/runner/thread_pool'
     autoload :Verdicts,   'fast_rspec/runner/verdicts'
     autoload :Wire,       'fast_rspec/runner/wire'
+    autoload :Watchman,   'fast_rspec/runner/watchman'
     autoload :Worker,     'fast_rspec/runner/worker'
     autoload :WorkQueue,  'fast_rspec/runner/work_queue'
 
@@ -82,7 +88,7 @@ module FastRspec
 
       # Tells the user something on the side. Projects make an exception of every warning, and `warn`
       # says nothing under -W0.
-      def say(message) = $stderr.puts("fast_rspec: #{message}") # rubocop:disable Style/StderrPuts
+      def say(message, stream = $stderr) = stream.puts("fast_rspec: #{message}")
 
       # After Ctrl-C, if it takes a while. The second one does not wait.
       def mention_waiting_for(units, driver)

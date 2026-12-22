@@ -6,7 +6,8 @@ module FastRspec
   module Isolation
     module Redis
       # A connection of our own beside the app's: what is asked over it shows up in no middleware
-      # of the app, and in none of its transactions.
+      # of the app, and in none of its transactions. As patient as the app's, and it may be lost at
+      # any time: nothing depends on it but the answers.
       class Link
         # `verb` is the client's method that takes a command as one array. The block is given
         # several and returns their replies; it may raise the error of any.
@@ -26,15 +27,13 @@ module FastRspec
           nil
         end
 
-        # The replies to several commands that nobody else's come between, in one round trip.
-        def ask_all(*commands)
-          @lock.synchronize { @together.call(@client, commands) }
-        rescue *Redis.command_errors
-          @lock.synchronize { commands.map { |command| ask(*command) } }
-        end
-
         # The replies to commands that are about one database.
-        def ask_in(database, *commands) = ask_all(['SELECT', database.to_s], *commands).drop(1)
+        def ask_in(database, *commands)
+          commands.unshift(['SELECT', database.to_s])
+          @lock.synchronize { @together.call(@client, commands) }.drop(1)
+        rescue *Redis.command_errors
+          []
+        end
 
         def close = @client.close
       end

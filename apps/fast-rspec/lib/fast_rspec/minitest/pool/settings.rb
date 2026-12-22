@@ -14,6 +14,15 @@ module FastRspec
       # Modules whose way to run a class is Minitest's, whatever it looks like.
       attr_accessor :transparent
 
+      # Such a class may have work we cannot see, and may not do with some of its tests only.
+      def runs_itself?(suite)
+        plain = [::Minitest::Runnable.singleton_class, *transparent]
+        %i[run run_suite with_info_handler].any? { |name| !plain.include?(suite.method(name).owner) }
+      end
+
+      # Whether its tests are used to running each in another process.
+      def single_tests?(suite) = split_classes && %i[random parallel].include?(suite.run_order)
+
       # Called for the number of workers, unless FastRspec was told one.
       attr_accessor :worker_count
 

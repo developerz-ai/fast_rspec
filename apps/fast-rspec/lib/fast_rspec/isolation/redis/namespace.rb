@@ -1,105 +1,122 @@
 # frozen_string_literal: true
 
+require 'monitor'
+
 module FastRspec
   module Isolation
     module Redis
-      # Prefixes the keys in commands and takes the prefix off again where replies name keys. What a
-      # script makes of other names than those it is given in KEYS cannot be seen from here.
+      # A worker's keys on one server: prefixes them in commands and takes the prefix off again
+      # where replies name keys.
       class Namespace
         START = 'fast_rspec:'
-        # The part of a key that says whose it is.
-        OWNER = /\A#{START}(\d+):/
 
-        # ARGV is a list of databases and patterns.
-        EMPTY = <<~LUA
-          for i = 1, #ARGV, 2 do
-            redis.call('SELECT', ARGV[i])
-            if ARGV[i + 1] == '*' then
-              redis.call('FLUSHDB')
-            else
-              for _, key in ipairs(redis.call('KEYS', ARGV[i + 1])) do redis.call('DEL', key) end
-            end
-          end
-          return redis.status_reply('OK')
-        LUA
-        CLEAR = "for _, key in ipairs(redis.call('KEYS', ARGV[1])) do redis.call('DEL', key) end " \
-                "return redis.status_reply('OK')"
-        COUNT = "return #redis.call('KEYS', ARGV[1])"
-        ANY_KEY = "return redis.call('KEYS', ARGV[1])[1] or false"
+        # What a killed worker leaves would stay for good. So a prefix is entered here, in every
+        # database it is used in, before its first key, and struck out with its last. Entries that
+        # are older than any run get cleared away by the next one.
+        LIST = 'fast_rspec:namespaces'
+        PREFIX = /\A#{START}\h{12}:\z/
+        LONGEST_RUN = 86_400 # seconds
 
         # Commands that work on the whole keyspace, in terms of the namespace's part of it.
-        KEYSPACE = { 'FLUSHDB' => CLEAR, 'DBSIZE' => COUNT, 'RANDOMKEY' => ANY_KEY }.freeze
+        KEYSPACE = %w[KEYS SCAN DBSIZE RANDOMKEY FLUSHDB].freeze
 
-        # Where a reply names keys: it is one, each of its elements is one, its first element
-        # is one, the second element of a SCAN reply lists them, or a stream reply is keyed by them.
+        # Where a reply names keys: its first element is one, or a stream reply is keyed by them.
         KEY_REPLIES = {
-          'RANDOMKEY' => :key, 'KEYS' => :each, 'SCAN' => :scan, 'XREAD' => :streams, 'XREADGROUP' => :streams
+          'XREAD' => :streams, 'XREADGROUP' => :streams
         }.merge(%w[BLPOP BRPOP BZPOPMIN BZPOPMAX LMPOP BLMPOP ZMPOP BZMPOP].to_h { |name| [name, :first] }).freeze
 
         # What SORT gives patterns of keys to.
         PATTERNS = %w[BY GET].freeze
 
-        def self.emptying(patterns) = ['EVAL', EMPTY, '0', *patterns]
-
         def initialize(prefix, link)
           @prefix = prefix
           @link = link
+          @scripts = Scripts.new(prefix)
+          @databases = {}.freeze
+          @lock = Monitor.new
         end
 
-        def pattern = "#{@prefix}*"
+        # Rewrites a command in place that is sent on a connection to this database. Returns what
+        # the app is to get for a reply, if that is something else than what the server says.
+        def apply(name, command, database)
+          enter(database)
+          return @scripts.apply(name, command) if Scripts::COMMANDS.include?(name)
 
-        def add(key) = "#{@prefix}#{key}"
-
-        # Rewrites the command in place.
-        def apply(name, command)
-          return if KeyPositions::WITHOUT_KEYS.include?(name)
-
-          if (script = KEYSPACE[name]) then command.replace(['EVAL', script, '0', pattern])
-          elsif name == 'KEYS' then command[1] = add(command[1])
-          elsif name == 'SCAN' then scan(command)
-          else
-            KeyPositions.of(command, @link).each { |index| command[index] = add(command[index]) }
-            sort(command) if name.start_with?('SORT')
+          case name
+          when *KEYSPACE then command.replace(@scripts.running(command))
+          when 'FLUSHALL' then command.replace(Scripts.emptying(@prefix, @databases.keys))
+          when 'SWAPDB' then swap(command)
+          else rename_keys(name, command)
           end
+          nil
         end
 
         # Takes the prefix off the keys a reply names, and off nothing else: values may well
         # start with it too.
         def strip(name, reply)
           case [KEY_REPLIES[name], reply]
-          in [:key, String] then unprefix(reply)
-          in [:each, Array] then reply.map { |key| unprefix(key) }
-          in [:scan, [cursor, Array => keys]] then [cursor, keys.map { |key| unprefix(key) }]
           in [:first, [String => key, *rest]] then [unprefix(key), *rest]
-          in [:streams, Hash | Array] then streams(reply)
+          in [:streams, Hash] then reply.transform_keys { |key| unprefix(key) } # RESP3
+          in [:streams, Array] then reply.map { |key, entries| [unprefix(key), entries] }
           else reply
           end
         end
 
+        def clear
+          @link.call(*Scripts.emptying(@prefix, @databases.keys, leave: true))
+          @link.close
+        end
+
         private
 
-        def unprefix(key) = key.delete_prefix(@prefix)
+        def enter(database)
+          return if @databases.key?(database)
 
-        # RESP3 answers with a hash, RESP2 with pairs.
-        def streams(reply)
-          return reply.transform_keys { |key| unprefix(key) } if reply.is_a?(Hash)
+          @lock.synchronize do
+            next if @databases.key?(database)
 
-          reply.map { |key, entries| [unprefix(key), entries] }
+            now = Time.now.to_i
+            @link.ask_in(database, ['ZADD', LIST, now.to_s, @prefix])
+            remove_leftovers(database, now - LONGEST_RUN)
+            @databases = @databases.merge(database => true).freeze
+          end
         end
 
-        def scan(command)
-          match = command.index { |argument| argument.casecmp?('MATCH') }
-          match ? command[match + 1] = add(command[match + 1]) : command.push('MATCH', pattern)
+        def remove_leftovers(database, time)
+          entries = @link.ask_in(database, ['ZRANGEBYSCORE', LIST, '-inf', time.to_s]).first
+          Array(entries).grep(PREFIX).each { |prefix| @link.ask(*Scripts.emptying(prefix, leave: true)) }
         end
 
-        # Its BY and GET are patterns of keys, unless they have no asterisk.
-        def sort(command)
+        def rename_keys(name, command)
+          KeyPositions.of(command, @link).each { |index| command[index] = "#{@prefix}#{command[index]}" }
+          case name
+          when 'SORT', 'SORT_RO' then rename_patterns(command)
+          when 'MOVE' then enter_named(command[2])
+          when 'COPY' then enter_named(command[4]) if command[3]&.casecmp?('DB')
+          end
+        end
+
+        # BY and GET are followed by a pattern of keys, unless that has no asterisk.
+        def rename_patterns(command)
           (2...(command.size - 1)).each do |index|
             next unless PATTERNS.include?(command[index].upcase) && command[index + 1].include?('*')
 
-            command[index + 1] = add(command[index + 1])
+            command[index + 1] = "#{@prefix}#{command[index + 1]}"
           end
         end
+
+        def swap(command)
+          command[1, 2].each { |database| enter_named(database) }
+          command.replace(Scripts.swapping(@prefix, *command[1, 2])) if command.size == 3
+        end
+
+        # A database a command names, if it is one. The server tells the app what is wrong with others.
+        def enter_named(argument)
+          database = Integer(argument, 10, exception: false)
+          enter(database) if database
+        end
+
+        def unprefix(key) = key.delete_prefix(@prefix)
       end
     end
   end

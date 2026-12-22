@@ -62,6 +62,30 @@ class RailsIsolationTest < Minitest::Test
     end
   end
 
+  # What a test does to them is over with the test, or at least with the run: the rows stay.
+  def test_files_stored_before_there_are_workers_and_then_purged
+    seeds = <<~RUBY
+      service = ActiveStorage::Blob.service
+      service.root = Pathname(service.root)
+      %w[purged replaced variants/early/small variants/earlier/small].each { |key| service.upload(key, StringIO.new('seed')) }
+    RUBY
+    with_helper(seeds, <<~RUBY) do |outcome|
+      service = ActiveStorage::Blob.service
+      assert_equal %w[seed seed], [service.download('purged'), service.download('replaced')]
+      sleep 0.3
+      service.delete('purged')
+      service.upload('replaced', StringIO.new(self.class.name))
+      service.delete_prefixed('variants/early/')
+      sleep 0.3
+      there = %w[purged replaced variants/early/small variants/earlier/small].map { |key| service.exist?(key) }
+      assert_equal [false, true, false, true], there
+      assert_equal self.class.name, service.download('replaced')
+    RUBY
+      assert_passes(outcome)
+      assert_equal(['seed'] * 4, Dir["#{@app}/tmp/storage/{pu,re,va}/**/{purged,replaced,small}"].map { File.read(_1) })
+    end
+  end
+
   # Rails' workers have a schema and no rows; a suite it runs in one process has what is there.
   def test_rows_somebody_left_in_the_test_database
     { 'workers: 3, threshold: 0' => 0, 'workers: 1' => 1 }.each do |options, rows|

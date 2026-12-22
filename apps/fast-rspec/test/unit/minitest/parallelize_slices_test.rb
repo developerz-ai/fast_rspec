@@ -22,6 +22,25 @@ class MinitestParallelizeSlicesTest < Minitest::Test
     assert_equal([1, 2], [whole, split].map { |run| run.out.scan(/pid \d+/).uniq.size })
   end
 
+  # Whole, it would be the last thing to run while the other worker has nothing left to do.
+  def test_a_class_that_is_no_more_than_a_fair_share_is_sliced_too
+    code = <<~RUBY
+      require 'fast_rspec/minitest/pool/settings'
+      FastRspec::MinitestPool.split_classes = true if ENV['SPLIT']
+      Dir.mkdir('tmp')
+      Dir.mkdir('tmp/fast_rspec')
+      log = { 'Long' => [0.9, 9], 'Other' => [0.9, 9], 'Quick' => [0.1, 2] }
+      File.write('tmp/fast_rspec/runtime.log', log.map { |name, (time, tests)| "\#{time}\\t\#{tests}\\t-\\tsuite.rb\\t\#{name}\\n" }.join)
+      class Long < Minitest::Test; 9.times { |n| define_method("test_\#{n}") { puts "pid \#{Process.pid}"; sleep 0.1 } }; end
+      class Other < Minitest::Test; 9.times { |n| define_method("test_\#{n}") { sleep 0.1 } }; end
+      class Quick < Minitest::Test; 2.times { |n| define_method("test_\#{n}") { puts "of \#{self.class}"; flunk } }; end
+    RUBY
+    whole, split = [nil, '1'].map { |set| MinitestRuns.suite(code, workers: 2, env: { 'SPLIT' => set }) }
+
+    assert_equal([1, 2], [whole, split].map { |run| run.out.scan(/pid \d+/).uniq.size })
+    assert_match(/SEQUENCE=Quick /, split.out) # which is not cut, and keeps its name
+  end
+
   # Counting tests, the slow class would be the last thing to run, and in one worker. A class that
   # the log knows is quick is not worth more than one message.
   def test_a_class_nobody_knows_is_sliced_where_the_suite_is_used_to_it

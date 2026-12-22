@@ -5,12 +5,13 @@ Everything a worker can collide on is the worker's own, or is named here as shar
 | Resource | Fork pool (CRuby) | Thread pool (JRuby, TruffleRuby) |
 |---|---|---|
 | SQL databases | a clone per worker of every database with tasks, across servers and engines; a replica follows its primary | the same, reached through a connection handler per worker; Sequel databases are shared |
-| Redis | databases of the worker's own, prefixes where they run out | prefixes |
+| Redis | a key prefix per worker, in every database the app uses | the same |
 | Action Cable over Redis | a channel prefix per worker | shared |
-| Active Storage's Disk service | a directory per worker; files from before the fork stay readable | shared: keys are random |
-| `Rails.cache` and other file stores | a directory per worker, deleted afterwards | shared |
+| Active Storage's Disk service | a directory per worker; files from before the fork are copied into it when they are asked for, and stay as they are | shared: keys are random |
+| `Rails.cache` and other stores on disk or memcached | a directory per worker, deleted afterwards; a key prefix on memcached, and another one instead of `clear` | shared |
 | Capybara | port + N, `app_host` and WebMock's `allow` along with it; `tmp/capybara/w<N>` | shared |
-| `DATABASE_URL`, `REDIS_URL` and the like | lead to the worker's own, for subprocesses and connections made by hand | unchanged: the environment is the process's |
+| `DATABASE_URL` and the like | lead to the worker's own, for subprocesses and connections made by hand | unchanged: the environment is the process's |
+| TCP connections opened while the suite loads | those of Net::HTTP and what is built on it are opened anew; any other is mentioned, once, when a worker writes to it, and shared (`:connections` turns both off) | shared, as threads share the client |
 | FactoryBot sequences | untouched: with a database per worker nothing collides | same |
 | Faker | seed = suite seed + worker id | a `Random` per thread |
 | VCR cassettes | shared: locked, and written whole by a rename | same |
@@ -30,15 +31,18 @@ Everything a worker can collide on is the worker's own, or is named here as shar
 - **Two runs at once** of one project, in two terminals or checkouts, have clones of their own: the second one's are called `app_test_run2_0`. They know of each other by a lock in the system's temporary directory, so two containers with one database server do not.
 
 ## Redis
-Clients go on naming the app's databases (`db: 5`); underneath, redis-client's middleware, or a hook into the redis gem before 5, leads to the worker's part.
+The keys of a worker carry a prefix, `fast_rspec:<random>:`, on every server and in every database that the app uses. Commands get it underneath the app's clients, in redis-client's middleware or in a hook into the redis gem before 5, and replies lose it again. So `db: 5` and `REDIS_URL` mean what they say, and it is no use to look for a test's keys by hand without it.
 
-- Every worker claims logical databases for itself: `(databases - 2) / workers` of them, at least one. With the usual 16 that is 7 each for 2 workers, 3 for 4, 1 for 8. Database 0 is never claimed, nor one that has data in it or that another run has claimed. A claim is the name of a connection, so it ends with the worker. Databases are emptied afterwards; what a killed worker leaves is recognised by a list in the last database and removed when that number is claimed again.
-- The app's further databases get a key prefix in the last logical database. So does everything of a worker that finds no database free, and of threads, which keep to the database they asked for.
-- Kept in both: `SELECT`, `MOVE` and `COPY … DB` (6.2+ with prefixes), `FLUSHDB`, `FLUSHALL` (the worker's databases only), `KEYS`, `SCAN`, `DBSIZE`, transactions, pipelines, blocking commands, `SORT … BY`.
-- **With a prefix only**: a script sees prefixed names in `KEYS`; names it makes up itself, and what subprocesses write, are not in the namespace. `SWAPDB` is refused. More `databases` in `redis.conf`, or fewer workers, avoid all of this.
-- Refused everywhere: `RESET`, and connections to a replica server.
-- Sentinels work. After a failover the worker starts with an empty database on the new primary.
-- **Shared by all workers**: a Redis Cluster (said once per run), and pub/sub channels other than Action Cable's, keyspace notifications included. Channels and keys can be told apart with `FastRspec::Isolation.name('updates')` or `TEST_ENV_NUMBER`.
+**Why not a logical database per worker**, which would need no renaming: nothing tells for certain that a database is nobody else's. An empty one may be that of a development server waiting for its next job, a list of claims may be out of date, and tests like to `FLUSHDB`. A key with our prefix is ours; no other key is ever deleted, and no server is contacted that the app does not connect to.
+
+- `FLUSHDB`, `FLUSHALL` and `SWAPDB` touch the worker's keys only; `KEYS`, `SCAN`, `DBSIZE` and `RANDOMKEY` see no others. They go through all keys of the database, so they take longer on a server that holds many more than the tests'. `SELECT`, `MOVE`, `COPY … DB`, transactions, pipelines, blocking commands and `SORT … BY` work as ever.
+- **Scripts** have a `redis` of their own that renames keys as well, so also those whose names a script makes up. `EVALSHA` knows the scripts that the worker has loaded. Of others the server says `NOSCRIPT`, as after a restart, and clients send the script again.
+- Which arguments are keys is asked of the server, so new commands and those of modules work. The app's user needs `COMMAND`, `EVAL`, `SCAN` and `INFO`, and access to keys named `fast_rspec:*`; a command whose keys cannot be told is refused.
+- A worker deletes its keys after the last exit handler, also on Ctrl-C and SIGTERM. The prefix of one that was killed is still in the sorted set `fast_rspec:namespaces` of each database it used, as is that of a process forked by a test if the worker itself never talks to that server. Once it is a day old, the next run there deletes what is left.
+- Processes that a test forks have the prefix of their worker. **Other subprocesses do not**: a Sidekiq or AnyCable server that a test starts sees none of its keys. A suite that needs that gives each worker a database it knows to be free, and we stay out: `Minitest.after_parallel_fork { |n| ENV['REDIS_URL'] = "redis://localhost/#{n + 1}" }`, or the same in Rails' `parallelize_setup`.
+- What the suite writes **while it loads** has no prefix, and workers do not see it: feature flags set in an initializer, say. Write it in `before(:suite)` or `parallelize_setup`.
+- Sentinels and replicas work.
+- **Shared by all workers**: a Redis Cluster (said once per run), where the name of a key decides which node has it; functions (`FCALL`), except for the keys they are given; and pub/sub channels other than Action Cable's, keyspace notifications included, which name keys with their prefix. Channels can be told apart with `FastRspec::Isolation.name('updates')` or `TEST_ENV_NUMBER`.
 
 ## Not done for you
 Nothing says where these are, or moving them would change what the app does. Name them after the worker, in a `before(:suite)` or `parallelize_setup` block: both run in the worker, whereas `spec_helper.rb` is loaded once, before there are workers and a `TEST_ENV_NUMBER`.
@@ -46,6 +50,7 @@ Nothing says where these are, or moving them would change what the app does. Nam
 - Search indexes: `Searchkick.index_suffix = ENV['TEST_ENV_NUMBER']`, a prefix for Elasticsearch, OpenSearch or Meilisearch.
 - Uploads below `public/` by record id (CarrierWave, Shrine), and fixed paths in `tmp/`: `FastRspec::Isolation.tmp_dir('uploads')`.
 - Servers a suite starts itself: `FastRspec::Isolation.port(9200)`.
+- Memcached without Active Support: Dalli by itself, or sessions in `Rack::Session::Dalli`.
 - Subprocesses that read `database.yml` and have no `DATABASE_URL`: put `TEST_ENV_NUMBER` into it.
 - Whatever cannot be divided: `exclusive: true` on the RSpec group.
 

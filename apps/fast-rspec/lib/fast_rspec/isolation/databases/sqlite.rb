@@ -1,14 +1,19 @@
 # frozen_string_literal: true
 
 require 'fileutils'
+require 'fast_rspec/isolation/databases/engine'
 
 module FastRspec
   module Isolation
     module Databases
       # A database is a file, so a clone is a copy of it: cheap enough to make afresh for every
       # run and to delete afterwards.
-      class SQLite
+      class SQLite < Engine
         SIDE_FILES = ['', '-wal', '-shm', '-journal'].freeze
+        # The mark of a copy is the id that an application may give the files it makes, in the file's
+        # header. Hardly any does; the copy of a file that has one keeps it, and passes for foreign.
+        MARK = 'fRsp'
+        MARK_AT = 68
 
         def self.memory?(database)
           database.to_s.empty? || database.to_s.match?(/:memory:|mode=memory/)
@@ -26,29 +31,25 @@ module FastRspec
           ::SQLite3::ForkSafety.suppress_warnings! if defined?(::SQLite3::ForkSafety)
         end
 
+        # That is one in memory.
+        def self.nameless?(_template) = false
+
+        MIGRATIONS = %w[schema_migrations ar_internal_metadata schema_info].freeze
         # Those of a schema, as Rails sees it: none that belong to a virtual table.
         TABLES = "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND name NOT LIKE " \
-                 "'sqlite\\_%' ESCAPE '\\' AND name NOT IN ('schema_migrations', 'ar_internal_metadata')"
-
-        # Without `rows` a clone has the template's schema only.
-        def initialize(connector, template, run = 1, rows: true)
-          @connector = connector
-          @template = template
-          @run = run
-          @rows = rows
-        end
+                 "'sqlite\\_%' ESCAPE '\\'"
 
         # An in-memory database dies with its connection, so it is written to disk for the
         # workers. A file only needs its write-ahead log folded in.
         def prepare
-          if self.class.memory?(@template)
-            @source = @name = snapshot
-          else
-            @name = @template
-            @source = path(@template)
-            @connector.current { |session| session.rows('PRAGMA wal_checkpoint(TRUNCATE)') }
-          end
+          @template = snapshot if (@in_memory = self.class.memory?(@template))
+          @source = path(@template)
+          @connector.current { |session| session.rows('PRAGMA wal_checkpoint(TRUNCATE)') } unless @in_memory
+          @identity = [self.class.name, File.realpath(@source)]
         end
+
+        # The snapshot is this run's alone.
+        def claim(*) = @in_memory || super
 
         # Of tables that belong to the app.
         def rows?
@@ -57,41 +58,92 @@ module FastRspec
           end
         end
 
-        # A URI's query stays at the end, where it does not change which file is meant.
-        def provision(id)
-          file, query = @name.split('?', 2)
-          name = [Databases.clone_name(file, id, @run), query].compact.join('?')
-          copy(path(name))
-          empty(name) unless @rows
-          name
+        def ready?(id)
+          name = user_name(id)
+          return true if place(name) == @source
+          return false unless File.exist?(place(name))
+          return current?(name) unless foreign?(place(name))
+
+          begin
+            check_complete(name)
+          rescue ::ActiveRecord::StatementInvalid => e
+            raise Error, <<~MESSAGE
+              #{name}, which TEST_ENV_NUMBER names in database.yml, cannot be read: #{e.message.lines.first.chomp.chomp(':')}
+              fast_rspec did not make it, so it leaves it as it is. Delete it, and it is copied from the test database.
+            MESSAGE
+          end
         end
 
-        def ensure_named(name)
-          return if name == @template || File.exist?(path(name))
+        def provision(id) = copy(place(name(id)))
 
-          copy(path(name))
-          empty(name) unless @rows
+        # One that the parent deletes for a worker that is dead has only its mark to go by.
+        def release(id)
+          file = place(name(id))
+          delete(file) if made.delete(id) || !foreign?(file)
         end
 
-        def release(name) = delete(path(name))
+        def place(name = @template) = path(name)
 
         private
 
+        # A URI's query stays at the end, where it does not change which file is meant.
+        def clone_name(id, run)
+          file, query = @template.split('?', 2)
+          [Databases.clone_name(file, id, run), query].compact.join('?')
+        end
+
+        # Under a name of its own until it is whole: what is cut short must not pass for a database.
         # The checkpoint does nothing while another process reads the file; its log then still
         # holds the newest rows.
         def copy(target)
-          raise Error, "#{target} would be #{@source} itself" if target == @source
+          refuse(target) if target == @source || foreign?(target)
 
+          unfinished = "#{target}.fast_rspec"
+          delete(unfinished)
+          FileUtils.cp(@source, unfinished)
+          if File.size?("#{@source}-wal")
+            FileUtils.cp("#{@source}-wal", "#{unfinished}-wal")
+            session(unfinished) { |session| session.rows('PRAGMA wal_checkpoint(TRUNCATE)') }
+          end
+          empty(unfinished) unless @rows
+          File.binwrite(unfinished, MARK, MARK_AT) if File.binread(unfinished, 4, MARK_AT) == "\0\0\0\0"
           delete(target)
-          FileUtils.cp(@source, target)
-          FileUtils.cp("#{@source}-wal", "#{target}-wal") if File.size?("#{@source}-wal")
+          File.rename(unfinished, target)
+          delete(unfinished)
         end
 
-        def tables(session) = session.rows(TABLES).flatten
+        # An empty file is nobody's data.
+        def foreign?(file) = File.size?(file) ? File.binread(file, 4, MARK_AT) != MARK : false
+
+        def current?(name)
+          contents = [@template, name].map { |database| session(database) { |session| contents(session) } }
+          contents.uniq.one?
+        rescue StandardError => e
+          Isolation.debug("#{name} is made anew: #{e.message}")
+          false
+        end
+
+        def contents(session)
+          migrations = (MIGRATIONS & all_tables(session)).map { |table| "SELECT * FROM #{table} ORDER BY 1" }
+          ['SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY 1, 2', 'PRAGMA user_version', *migrations]
+            .map { |query| session.rows(query) }
+        end
+
+        def shape(session)
+          tables = all_tables(session)
+          queries = ["SELECT t.name, c.name FROM sqlite_master t, pragma_table_info(t.name) c WHERE t.type = 'table'"]
+          versions = (MIGRATIONS - ['ar_internal_metadata']) & tables
+          queries.concat(versions.map { |table| "SELECT '#{table}', t.* FROM #{table} t" })
+          queries.flat_map { |query| session.rows(query) }
+        end
+
+        def all_tables(session) = session.rows(TABLES).flatten
+
+        def tables(session) = all_tables(session) - MIGRATIONS
 
         # Ids start over as well.
         def empty(name)
-          @connector.session(name) do |session|
+          session(name) do |session|
             session.execute('PRAGMA foreign_keys = OFF')
             tables(session).each { |table| session.execute("DELETE FROM #{session.quote_name(table)}") }
             counted = session.rows("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_sequence'").any?

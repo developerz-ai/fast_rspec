@@ -123,8 +123,8 @@ class MinitestPoolTest < Minitest::Test
       File.write('tmp/fast_rspec/runtime.log', "10.0\\t9\\t-\\tsuite.rb\\tPar\\n\\t9.2\\ttest_4\\n")
       class Par < Minitest::Test
         parallelize_me!
-        RAN = []
-        9.times { |n| define_method("test_\#{n}") { RAN << n; flunk("ran \#{RAN.join(',')}") if n == 4 } }
+        def ran = Thread.current[:ran] ||= [] # by worker, which may be a thread
+        9.times { |n| define_method("test_\#{n}") { ran << n; flunk("ran \#{ran.join(',')}") if n == 4 } }
       end
     RUBY
     first = MinitestRuns.suite(code, '--seed', '3', workers: 2)
@@ -135,6 +135,23 @@ class MinitestPoolTest < Minitest::Test
     assert_match(/^ran 4$/, first.out)
     assert_match(/\APar\[(\d)-\1\]\z/, sequence)
     assert_equal '1 runs, 1 assertions, 1 failures, 0 errors, 0 skips', again.totals
+  end
+
+  # The file of a gem that defines the tests changes its path with every version.
+  def test_the_log_files_a_class_under_its_own_file
+    code = <<~RUBY
+      Dir.mkdir('tmp')
+      File.write('gem.rb', "module Tests; def test_it = sleep(0.02); end")
+      require './gem'
+      class Named < Minitest::Test; include Tests; end
+      class Invoice; end
+      describe(Invoice) { include Tests }
+      Minitest.after_run { puts File.readlines('tmp/fast_rspec/runtime.log').drop(1).map { |line| line.split("\\t").last(2).join(' ') } }
+    RUBY
+    out = MinitestRuns.suite(code, workers: 2).out
+
+    assert_match(/^suite.rb Named$/, out)
+    assert_match(/^\S*gem.rb Invoice$/, out)
   end
 
   # Upstream does not wait for the test either, and reports those before it.

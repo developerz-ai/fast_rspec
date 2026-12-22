@@ -5,6 +5,7 @@
 
 require_relative 'minitest/stdlib'
 require_relative 'base'
+FastRspec::Upstream.replace!('minitest') if FastRspec.upstream_minitest?
 require_relative 'minitest/version'
 require_relative 'minitest/compress'
 require_relative 'minitest/failures'

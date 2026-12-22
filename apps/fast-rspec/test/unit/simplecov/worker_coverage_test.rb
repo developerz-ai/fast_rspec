@@ -21,8 +21,9 @@ class SimpleCovWorkerCoverageTest < Minitest::Test
       def failed_before?(_unit) = false
       def exclusive?(_unit) = false
       def fail_fast? = false
-      def held(_unit, _soon) = nil
+      def held(_unit, _payload, _soon) = nil
       def boot(_id) = nil
+      def test_on(_thread) = nil
       def stop_early = nil
       def call(unit, _notes) = (sleep 0.01; @work.call(unit); nil)
       def shutdown = nil

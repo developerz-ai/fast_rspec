@@ -47,7 +47,7 @@ Fallback: until a rebuilt battery passes its oracle, if the user's bundle has th
 | time helpers | ActiveSupport present | `ActiveSupport::Testing::TimeHelpers` everywhere |
 | capybara | `spec/system` / `test/system` exist | cuprite headless, per-worker port + save_path |
 | devise | Devise present | integration + controller test helpers |
-| jobs | Sidekiq / Wurk present | per-worker Redis DB; mode and queue adapter stay the project's |
+| jobs | Sidekiq / Wurk present | a Redis key prefix per worker; mode and queue adapter stay the project's |
 | coverage | `FAST_RSPEC_COVERAGE=1` | simplecov started before app load, merged across workers |
 
 Off switch: `FastRspec.configure { |c| c.batteries.disable :vcr }` or `FAST_RSPEC_DISABLE=vcr,capybara`.

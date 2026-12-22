@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'fileutils'
+
 module FastRspec
   module Isolation
     # Active Storage's disk service writes under one root, which suites like to delete between
@@ -10,15 +12,52 @@ module FastRspec
         def fetch(...) = Storage.isolate(super)
       end
 
-      # What was stored before there were workers, along with rows that every clone has, is where
-      # it was.
-      module Fallback
-        attr_accessor :fast_rspec_root
+      # What was stored before there were workers, along with rows that every clone has. A worker
+      # copies a file when it first asks for it, and may do to the copy what it likes.
+      module Seeds
+        def self.extended(service)
+          root = File.expand_path(service.root)
+          service.instance_exec do
+            @fast_rspec_root = root
+            @fast_rspec_deleted = {}
+            @fast_rspec_prefixes = []
+          end
+        end
 
         def path_for(key)
-          own = super
-          shared = own.sub(root, fast_rspec_root)
-          File.exist?(own) || !File.exist?(shared) ? own : shared
+          super.tap do |own|
+            seed = fast_rspec_seed(own)
+            fast_rspec_copy(seed, own) if !File.exist?(own) && File.file?(seed) && !fast_rspec_deleted?(seed)
+          end
+        end
+
+        def delete(key)
+          @fast_rspec_deleted[fast_rspec_seed(path_for(key))] = true
+          super
+        end
+
+        def delete_prefixed(prefix)
+          seeds = fast_rspec_seed(path_for(prefix))
+          @fast_rspec_prefixes << (prefix.end_with?('/') ? "#{seeds}/" : seeds)
+          super
+        end
+
+        private
+
+        def fast_rspec_seed(own)
+          File.join(@fast_rspec_root, File.expand_path(own).delete_prefix(File.expand_path(root)))
+        end
+
+        def fast_rspec_deleted?(seed)
+          @fast_rspec_deleted.key?(seed) || @fast_rspec_prefixes.any? { |prefix| seed.start_with?(prefix) }
+        end
+
+        # In one step, for the server that a browser test talks to is a thread.
+        def fast_rspec_copy(seed, own)
+          FileUtils.mkdir_p(File.dirname(own))
+          temporary = "#{own}.#{Process.pid}-#{Thread.current.object_id}"
+          FileUtils.cp(seed, temporary)
+          File.rename(temporary, own)
         end
       end
 
@@ -49,7 +88,7 @@ module FastRspec
         def isolate(service)
           if service.respond_to?(:root=) && !@isolated.key?(service)
             @isolated[service] = true
-            service.extend(Fallback).fast_rspec_root = service.root
+            service.extend(Seeds)
             service.root = File.join(service.root, "w#{@worker}")
           end
           service

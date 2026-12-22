@@ -96,9 +96,10 @@ jobs:
         include:
           - { ruby: '3.2' }
           - { ruby: '4.0' }
-          - { ruby: jruby, part: 1/3 }
-          - { ruby: jruby, part: 2/3 }
-          - { ruby: jruby, part: 3/3 }
+          - { ruby: jruby, part: 1/4 }
+          - { ruby: jruby, part: 2/4 }
+          - { ruby: jruby, part: 3/4 }
+          - { ruby: jruby, part: 4/4 }
           - { ruby: truffleruby, part: 1/2 }
           - { ruby: truffleruby, part: 2/2 }
     env:
@@ -200,11 +201,12 @@ jobs:
       # Not `services:`, which would start them for the Rails suites as well.
       - if: matrix.suite == 'databases'
         run: |
-          for image in postgres:18 mysql:8.4 redis:8; do docker pull -q "$image" & done; wait
+          for image in postgres:18 mysql:8.4 redis:8 memcached:1.6; do docker pull -q "$image" & done; wait
           docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres --tmpfs /var/lib/postgresql postgres:18 -c fsync=off
           docker run -d -p 3306:3306 -e MYSQL_ROOT_PASSWORD=mysql --tmpfs /var/lib/mysql --name mysql mysql:8.4
           docker run -d -p 6379:6379 redis:8
-          for port in 5432 3306 6379; do timeout 90 bash -c "until nc -z 127.0.0.1 $port; do sleep 1; done"; done
+          docker run -d -p 11211:11211 memcached:1.6
+          for port in 5432 3306 6379 11211; do timeout 90 bash -c "until nc -z 127.0.0.1 $port; do sleep 1; done"; done
           timeout 90 bash -c 'until docker exec mysql mysqladmin -h127.0.0.1 -uroot -pmysql ping; do sleep 1; done'
           test/integration/isolation/run
           # The redis gem before 5 has no redis-client underneath, so another hook.
@@ -213,6 +215,7 @@ jobs:
           FAST_RSPEC_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432
           FAST_RSPEC_TEST_MYSQL_URL: mysql://root:mysql@127.0.0.1:3306
           FAST_RSPEC_TEST_REDIS_URL: redis://127.0.0.1:6379
+          FAST_RSPEC_TEST_MEMCACHED_SERVER: 127.0.0.1:11211
       - if: startsWith(matrix.suite, 'rails')
         run: RAILS_VERSION="~> ${SUITE#rails }.0" test/integration/rails/run
         env:

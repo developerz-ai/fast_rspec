@@ -39,7 +39,9 @@ class RSpecMatchersTest < Minitest::Test
   def test_a_string_includes_nothing_but_strings_and_patterns
     assert_passes { expect('a1').to include('a', /\d/) }
     assert_passes { expect('a1').not_to include(1) }
-    assert_fails(%(expected "a1" to include {a: 1}\nDiff:\n@@ -1 +1 @@\n-:a => 1,\n+"a1"\n)) do
+    hash = RUBY_VERSION < '3.4' ? '{:a => 1}' : '{a: 1}'
+
+    assert_fails(%(expected "a1" to include #{hash}\nDiff:\n@@ -1 +1 @@\n-:a => 1,\n+"a1"\n)) do
       expect('a1').to include({ a: 1 })
     end
   end

@@ -4,9 +4,9 @@ require_relative 'packet'
 
 module FastRspec
   module MinitestPool
-    # Two runs of a unit: the first beside others and with a failure, the second alone. A test has
-    # failed if it did so both times. One that passed at first may fail now over what it has left
-    # behind itself, a file say.
+    # Two runs of a unit: the first beside others and with a failure, the second alone and perhaps
+    # without some tests that had passed. A test has failed if it did so both times. One that passed at
+    # first may fail now over what it has left behind itself, a file say.
     class Comparison
       # A result, and whether it comes without a prerecord.
       Item = Struct.new(:result, :unannounced) do
@@ -17,7 +17,7 @@ module FastRspec
         @unit = unit
         @before = items(first)
         @after = items(second)
-        @items = (@after.keys | @before.keys).filter_map { |name| judge(name) }
+        @items = (@before.keys | @after.keys).filter_map { |name| judge(name) }
       end
 
       def packet

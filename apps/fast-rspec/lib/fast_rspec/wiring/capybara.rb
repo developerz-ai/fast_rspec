@@ -95,10 +95,11 @@ module FastRspec
       end
       private_class_method :forget_parent_sessions
 
-      # Without a fixed port every server finds a free one by itself.
+      # Without a fixed port every server finds a free one by itself. One from a `parallelize_setup`
+      # block, which has run by now, is the worker's already.
       def move_server(id)
         port = ::Capybara.server_port
-        return unless port
+        return if port.nil? || Isolation::ParallelizeSetup.mentions?(/server_port/)
 
         ::Capybara.server_port = Isolation.port(port, id)
         ::Capybara.app_host = moved(::Capybara.app_host, port)

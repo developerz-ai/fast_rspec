@@ -1,17 +1,13 @@
 # frozen_string_literal: true
 
-require 'open3'
-require 'rbconfig'
 require_relative 'redis_helper'
 
 # An app that keeps jobs, cache and sessions in databases of their own.
-# rubocop:disable-next Metrics/AbcSize, Metrics/MethodLength, Minitest/MultipleAssertions -- a test here is a scenario told from start to end
+# rubocop:disable-next Metrics/AbcSize, Metrics/MethodLength -- a test here is a scenario told from start to end
 class RedisDatabasesTest < Minitest::Test
   include RedisHelper
 
-  # Redis has 16 databases. Two workers get enough of them, of eight each gets one and prefixes
-  # for the rest, and threads get prefixes only.
-  { few: [:fork, 2], many: [:fork, 8], threads: [:thread, 3] }.each do |name, (pool, workers)|
+  { forks: [:fork, 8], threads: [:thread, 3] }.each do |name, (pool, workers)|
     define_method(:"test_databases_stay_apart_#{name}") do
       results, left = with_redis do |jobs|
         cache = Redis.new(db: 5)
@@ -71,19 +67,19 @@ class RedisDatabasesTest < Minitest::Test
   end
 
   def test_swapdb
-    few, many = with_redis do |redis|
-      swap = lambda do
+    results, left = with_redis do |redis|
+      results = run_workers do
         redis.set('x', 1)
+        redis.set('y', 'in 0', ex: 1000)
+        Redis.new(db: 1).set('x', 2)
         command(redis, 'SWAPDB', '0', '1')
-        [redis.get('x'), redis.select(1) && redis.get('x')]
-      rescue FastRspec::Isolation::Error => e
-        e.message
+        [0, 1].map { |number| redis.select(number) && [redis.keys.sort, redis.get('x'), redis.ttl('y').positive?] }
       end
-      [run_workers(workers: 2, &swap), run_workers(workers: 8, &swap)]
+      [results, contents]
     end
 
-    assert_equal([[nil, '1']], few.values.uniq)
-    assert_match(/SWAPDB 0 1: the server has too few databases/, many.values.uniq.join)
+    assert_equal([[[['x'], '2', false], [%w[x y], '1', true]]], results.values.uniq)
+    assert_equal({ 0 => ['mine'] }, left)
   end
 
   def test_scripts_transactions_and_blocking_commands_in_every_database
@@ -137,99 +133,37 @@ class RedisDatabasesTest < Minitest::Test
     raise 'not killed' unless aside { |other| command(other, 'CLIENT', 'KILL', 'ID', id).to_i == 1 }
   end
 
-  # Clients made in a worker from its environment, and those made before, mean the same databases.
-  def test_urls_in_the_environment
-    results, urls = with_redis do |jobs|
+  # Clients made in a worker, in whatever way, and those made before mean the same databases.
+  def test_a_number_means_the_same_in_a_url_and_by_itself
+    results = with_redis do |jobs|
       ENV['CACHE_URL'] = "#{redis_url}/5"
-      ENV['UNUSED_URL'] = 'redis://127.0.0.1:1/3'
       cache = Redis.new(url: ENV.fetch('CACHE_URL'))
-      results = [2, 8].map do |workers|
-        run_workers(workers: workers) do
-          jobs.set('x', 'job')
-          cache.set('x', 'entry')
-          port = URI.parse(ENV.fetch('REDIS_URL')).port
-          number = URI.parse(ENV.fetch('REDIS_URL')).path.delete_prefix('/')
-          [Redis.new.get('x'), Redis.new(url: ENV.fetch('CACHE_URL')).get('x'),
-           Redis.new(port: port, db: number).get('x'),
-           in_subprocess('REDIS_URL'), in_subprocess('CACHE_URL'), ENV.fetch('UNUSED_URL')]
-        end
+      uri = URI.parse(redis_url)
+      run_workers do
+        jobs.set('x', 'job')
+        cache.set('x', 'entry')
+        seen = [Redis.new, Redis.new(url: ENV.fetch('CACHE_URL')), Redis.new(db: 5),
+                Redis.new(host: uri.host, port: uri.port, db: 5)].map { |redis| redis.get('x') }
+        (6..14).each { |number| Redis.new(db: number).flushdb }
+        [seen, jobs.get('x'), cache.get('x')]
       end
-      [results, ENV.values_at('REDIS_URL', 'CACHE_URL')]
-    end
-    unused = 'redis://127.0.0.1:1/3'
-
-    assert_equal([%w[job entry job job entry] << unused], results.first.values.uniq)
-    # Keys with a prefix are not to be found from outside; what is, is the worker's.
-    assert_equal([%w[job entry job job job] << unused], results.last.values.uniq)
-    assert_equal(["#{redis_url}/0", "#{redis_url}/5"], urls)
-  end
-
-  def in_subprocess(variable)
-    script = "require 'redis'; print Redis.new(url: ENV.fetch('#{variable}')).get('x')"
-    Open3.capture2(RbConfig.ruby, '-e', script).first
-  end
-
-  def test_a_database_with_data_in_it_is_left_alone
-    numbers, left = with_redis do |redis|
-      aside { |other| [14, 12].each { |number| other.select(number) && other.set('precious', 1) } }
-      numbers = run_workers(workers: 3) do
-        redis.flushall
-        physical(redis)
-      end
-      [numbers, contents]
     end
 
-    assert_empty(numbers.values & [0, 12, 14, 15])
-    assert_equal({ 0 => ['mine'], 12 => ['precious'], 14 => ['precious'] }, left)
+    assert_equal([[%w[job entry entry entry], 'job', 'entry']], results.values.uniq)
   end
 
-  # Of this project or another one: a serial run would have the database its configuration names.
-  def test_two_runs_at_once
-    runs, left = with_redis do |redis|
-      runs = Array.new(2) do |run|
-        fork do
-          work = ->(_) { redis.incr('count') && sleep(0.1) }
-          counts = run_workers(workers: 5, work: work) { redis.get('count').to_i }
-          File.write("run#{run}", counts.values.sum)
-          exit!(0) # past the exit handlers of the test
-        end
+  def test_a_process_that_a_test_forks
+    results, left = with_redis do |_|
+      results = run_workers do
+        Process.wait(fork { Redis.new(db: 7).set('done', 1) && exit!(0) })
+        seen = Redis.new(db: 7).get('done')
+        Process.wait(fork { Redis.new(db: 8).set('done', 1) && exit!(0) })
+        seen
       end
-      runs.each { |pid| Process.wait(pid) }
-      [[File.read('run0'), File.read('run1')], contents]
+      [results, contents]
     end
 
-    assert_equal(%w[20 20], runs)
+    assert_equal(['1'], results.values.uniq)
     assert_equal({ 0 => ['mine'] }, left)
-  end
-
-  # What it does not need itself it leaves to later runs.
-  def test_what_a_killed_run_leaves_is_not_seen_by_the_next
-    found, left = with_redis do |redis|
-      other = Redis.new(db: 5)
-      reader, writer = IO.pipe
-      pid = fork do
-        Process.setpgrp
-        run_workers(workers: 8, units: 8, work: lambda { |_|
-          [redis, other].each { |client| client.set('left', 1) }
-          writer.puts('ready')
-          sleep
-        })
-      end
-      8.times { reader.gets }
-      Process.kill('KILL', -pid)
-      Process.wait(pid)
-      sleep 0.2 # until the server has noticed
-      numbers = contents.keys - [0, 15]
-      found = Array.new(2) do
-        run_workers(workers: 8) { [physical(redis), redis.keys, other.keys] }.values.transpose
-      end
-      [[numbers, found], contents]
-    end
-    numbers, runs = found
-
-    assert_equal(8, numbers.size)
-    runs.each { |used, *keys| assert_equal([true, [[]]], [numbers.intersect?(used), keys.flatten(1).uniq]) }
-    assert_empty(left.fetch(15, []).grep(/left/))
-    assert_empty(left.keys - numbers - [0, 15])
   end
 end

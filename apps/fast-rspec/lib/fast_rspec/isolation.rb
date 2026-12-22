@@ -5,11 +5,12 @@ module FastRspec
   # frontends know nothing of it: everything happens in the runner's lifecycle hooks.
   #
   # Each resource has an off switch, `FastRspec.configuration.disable(:databases)`:
-  # databases, redis, storage, cache, generators; `:isolation` turns them all off.
+  # connections, databases, redis, storage, cache, generators; `:isolation` turns them all off.
   module Isolation
     class Error < FastRspec::Error; end
 
     autoload :Cache,            'fast_rspec/isolation/cache'
+    autoload :Connections,      'fast_rspec/isolation/connections'
     autoload :Databases,        'fast_rspec/isolation/databases'
     autoload :Generators,       'fast_rspec/isolation/generators'
     autoload :ParallelizeSetup, 'fast_rspec/isolation/parallelize_setup'
@@ -30,6 +31,7 @@ module FastRspec
         Runner::Hooks.on(:worker_boot, :isolation) { |id| boot(id) }
         Runner::Hooks.on(:unit_end, :isolation) { Generators.release }
         Runner::Hooks.on(:worker_exit, :isolation) { |id| release(id) }
+        Runner::Hooks.on(:worker_lost, :isolation) { |id| lose(id) }
       end
 
       # True when workers are threads of the process that loaded the suite, false in a fork.
@@ -54,6 +56,13 @@ module FastRspec
       # Makes a name (index, bucket prefix, queue) the worker's own; unchanged in serial runs.
       def name(base, worker = Runner.worker_id) = worker ? "#{base}_#{worker}" : base
 
+      # For what a forked worker does last of all: exit handlers run in the reverse order, and those
+      # of its tests come after this. A process that a test forks inherits it.
+      def after_exit_handlers
+        pid = Process.pid
+        at_exit { yield if Process.pid == pid }
+      end
+
       def debug(message)
         warn("fast_rspec isolation: #{message}") if ENV['FAST_RSPEC_DEBUG'] == '1'
       end
@@ -62,7 +71,7 @@ module FastRspec
 
       def prepare
         @workers = 0
-        @resources = [Databases, Redis, Storage, Cache, Generators].select(&:applies?).each(&:prepare)
+        @resources = [Connections, Databases, Redis, Storage, Cache, Generators].select(&:applies?).each(&:prepare)
       end
 
       def boot(id)
@@ -75,6 +84,15 @@ module FastRspec
       def release(id)
         @resources.each { |resource| resource.release(id) }
         @workers -= 1
+      end
+
+      # In the parent, for a worker that died. It may have cleaned up part of this itself.
+      def lose(id)
+        @resources.each do |resource|
+          resource.lost(id) if resource.respond_to?(:lost)
+        rescue StandardError => e
+          debug("#{resource.name} of worker #{id} is not cleaned up: #{e.message}")
+        end
       end
     end
   end

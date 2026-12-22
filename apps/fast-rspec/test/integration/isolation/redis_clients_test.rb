@@ -2,8 +2,7 @@
 
 require_relative 'redis_helper'
 
-# What apps put between themselves and Redis. Eight workers get one database each: the second one
-# of the app is a prefix.
+# What apps put between themselves and Redis.
 # rubocop:disable-next Metrics/AbcSize, Metrics/MethodLength -- a test here is a scenario told from start to end
 class RedisClientsTest < Minitest::Test
   include RedisHelper

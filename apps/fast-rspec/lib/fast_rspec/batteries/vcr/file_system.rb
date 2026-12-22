@@ -37,18 +37,35 @@ module VCR
         end
 
         # One writer per cassette at a time, across processes and threads. The lock is a file in
-        # the system's temporary directory, so nothing is left next to the cassettes.
+        # the system's temporary directory, for as long as somebody holds it.
         def exclusively(file_name)
           require 'tmpdir'
           require 'zlib'
           id = Zlib.crc32(absolute_path_to_file(file_name).to_s)
-          File.open(File.join(Dir.tmpdir, "vcr-#{Process.uid}-#{id}.lock"), File::RDWR | File::CREAT, 0o600) do |lock|
-            lock.flock(File::LOCK_EX)
-            yield
+          path = File.join(Dir.tmpdir, "vcr-#{Process.uid}-#{id}.lock")
+          loop do
+            File.open(path, File::RDWR | File::CREAT, 0o600) do |lock|
+              lock.flock(File::LOCK_EX)
+              # Whoever had it before us has deleted it, and the next one makes another.
+              next unless still_at?(path, lock)
+
+              begin
+                return yield
+              ensure
+                File.delete(path)
+              end
+            end
           end
         end
 
         private
+
+        # Not File.identical?, which on JRuby and TruffleRuby compares an open file by its path.
+        def still_at?(path, file)
+          File.stat(path).ino == file.stat.ino
+        rescue Errno::ENOENT
+          false
+        end
 
         # Everything but the extension is made safe for a file name; directories are kept.
         def sanitized(file_name)

@@ -24,6 +24,7 @@ module FastRspec
         @options = options
         @test_hooks = ThirdParty::TestHooks.find
         @positions = {}.compare_by_identity
+        @again = {}.compare_by_identity
       end
 
       def run(config, log)
@@ -78,6 +79,7 @@ module FastRspec
         return run_here(unit) if @serial
 
         collector = @collecting = Collector.new(@reporter)
+        Thread.current.thread_variable_set(:fast_rspec_collector, collector)
         collect(unit, collector)
         @collecting = nil
         notes.cut_short! if collector.stopped?
@@ -88,6 +90,8 @@ module FastRspec
         Packet.dump(collector.results, collector.unannounced)
       end
 
+      def test_on(thread) = thread.thread_variable_get(:fast_rspec_collector)&.running
+
       def stop_early = @collecting&.stop
 
       def shutdown
@@ -97,8 +101,14 @@ module FastRspec
 
       def finished(_payload, _worker); end
 
-      # Classes are reported as they come in.
-      def held(_unit, _soon); end
+      # If something else than its tests has failed, or one has no result, the whole class runs again.
+      def held(unit, payload, _soon)
+        results = payload ? Packet.load(payload).first : []
+        return if results.map(&:name).sort != unit.names.sort || MinitestPool.runs_itself?(unit.klass)
+
+        names = @again[unit] = suspects(unit, results.select { |result| failed?(result) }.map(&:name))
+        results.sum { |result| names.include?(result.name) ? result.time.to_f : 0.0 }
+      end
 
       def compare(unit, first, second)
         comparison = Comparison.new(unit, first, second)
@@ -137,6 +147,16 @@ module FastRspec
 
       private
 
+      # Rails deals out single tests, so there what has failed needs none of its class. Elsewhere a test
+      # before it may be the reason, but none after it.
+      def suspects(unit, failed)
+        return failed if MinitestPool.single_tests?(unit.klass)
+
+        unit.names.take(unit.names.rindex { |name| failed.include?(name) } + 1)
+      end
+
+      def failed?(result) = !result.passed? && !result.skipped?
+
       def run_here(unit)
         unit.klass.run_suite(@reporter, @options) if unit.leading
         nil
@@ -145,7 +165,7 @@ module FastRspec
       # Upstream lets SystemExit, signals and errors outside of tests end the run. Here that
       # would take only this worker down, and its results with it: they fail the test instead.
       def collect(unit, collector)
-        remaining = nil
+        remaining = @again[unit]
         begin
           remaining ? unit.run(collector, @options, only: remaining) : unit.run(collector, @options)
         rescue Collector::Stopped
@@ -154,7 +174,7 @@ module FastRspec
           raise if Process.pid != @pid # a process that the test forked
 
           culprit = collector.running
-          remaining = unit.names - collector.results.map(&:name) - [culprit]
+          remaining = (@again[unit] || unit.names) - collector.results.map(&:name) - [culprit]
           blame(collector, unit.klass, culprit ? [culprit] : remaining, e)
           retry if culprit && remaining.any?
         end
@@ -182,7 +202,7 @@ module FastRspec
       end
 
       def take_note(result, notes)
-        notes.failed! unless result.passed? || result.skipped?
+        notes.failed! if failed?(result)
         notes.took(result.name, result.time) if result.time
       end
 
@@ -210,7 +230,7 @@ module FastRspec
       def report(unit, results, unannounced, worker)
         results.each_with_index do |result, index|
           @positions[result] = unit unless result.passed?
-          @failing_sequence ||= worker.history.dup unless result.passed? || result.skipped?
+          @failing_sequence ||= worker.history.dup if failed?(result)
           record(unit.klass, result, announce: !unannounced.include?(index))
         end
         :stop if MinitestPool.fail_fast && @failing_sequence

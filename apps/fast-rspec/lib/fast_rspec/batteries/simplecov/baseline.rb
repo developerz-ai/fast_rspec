@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require 'yaml'
 require 'fast_rspec/batteries/simplecov/namespace'
 
 module SimpleCov
@@ -23,7 +22,10 @@ module SimpleCov
     attr_reader :entries
 
     def self.read_if_exists(path)
-      Parser.new(path).call if File.exist?(path)
+      return unless File.exist?(path)
+
+      require 'yaml'
+      Parser.new(path).call
     end
 
     def self.read(path)
@@ -56,6 +58,7 @@ module SimpleCov
     end
 
     def to_yaml
+      require 'yaml'
       document = entries.sort.to_h do |file, floors|
         [file, floors.to_h { |criterion, floor| [KEYS.key(criterion), floor.to_h.compact.transform_keys(&:to_s)] }]
       end

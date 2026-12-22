@@ -6,6 +6,7 @@ module FastRspec
     module Databases
       autoload :ActiveRecordStore, 'fast_rspec/isolation/databases/active_record_store'
       autoload :Clones,            'fast_rspec/isolation/databases/clones'
+      autoload :KeptConnections,   'fast_rspec/isolation/databases/kept_connections'
       autoload :Mysql,             'fast_rspec/isolation/databases/mysql'
       autoload :Postgresql,        'fast_rspec/isolation/databases/postgresql'
       autoload :Runs,              'fast_rspec/isolation/databases/runs'
@@ -47,9 +48,10 @@ module FastRspec
           @active = Isolation.enabled?(:databases) && !configured_by_user?
           @stores = stores
           @stores.each { |store| store.prepare(@clones) } if @active
+          @clones.claim(FastRspec.configuration.workers)
           # Before anything is cloned: a database with connections cannot be a template.
           disconnect
-          @stores.each(&:create_user_named) if @active
+          @clones.create_user_named(FastRspec.configuration.workers)
         end
 
         # Also when nothing is isolated: a socket shared by two processes corrupts both. The
@@ -59,16 +61,24 @@ module FastRspec
         def boot(id)
           return unless @active
 
-          names = @stores.map { |store| store.boot(id) }
-          Urls.move(names.reduce({}, :merge)) unless Isolation.threads?
+          @clones.provision(id)
+          @stores.each { |store| store.boot(id) }
+          return if Isolation.threads?
+
+          Urls.move(@clones.names(id))
+          # An exit handler of a test may still use the database, and SQLite would make it again.
+          Isolation.after_exit_handlers { @clones.release(id) }
         end
 
         def release(id)
           return unless @active
 
           @stores.each { |store| store.release(id) }
-          @clones.release(id)
+          @clones.release(id) if Isolation.threads?
         end
+
+        # In the parent, for a worker that has died without the above.
+        def lost(id) = @clones.release(id)
 
         # A suite may well pass without its server. Tests that need it fail with the same error.
         def report_unreachable(database, error)

@@ -79,6 +79,19 @@ class WebMockCompatTest < Minitest::Test
     assert_equal "WebMock::HttpLibAdapters::PatronAdapter::WebMockPatronSession\n", out
   end
 
+  # The http gem is told by its version, which a constant of the application's at the top level is not.
+  def test_an_http_client_of_the_application_is_not_taken_for_the_http_gem
+    out = ruby(<<~RUBY)
+      VERSION = '1.0'
+      module HTTP; class Client; end; end
+      require 'webmock'
+      WebMock.enable!
+      p WebMock::HttpLibAdapterRegistry.instance.http_lib_adapters.keys, HTTP::Client.ancestors.first
+    RUBY
+
+    assert_equal "[:net_http]\nHTTP::Client\n", out
+  end
+
   private
 
   def ruby(code)

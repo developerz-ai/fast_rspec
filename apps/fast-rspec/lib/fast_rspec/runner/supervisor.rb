@@ -9,8 +9,9 @@ module FastRspec
     # has it, or at once if that is switched off.
     class Supervisor
       # `backlog` is what the worker has been given and not answered yet, the unit it runs first.
-      # `since` is when that one began, or the worker was started. `last` is the last unit it was given.
-      Slot = Struct.new(:id, :pid, :wire, :backlog, :since, :history, :last, :state, :status) do
+      # `since` is when that one began, or the worker was started, and `said` the number of messages about
+      # that. `last` is the last unit it was given.
+      Slot = Struct.new(:id, :pid, :wire, :backlog, :since, :history, :last, :state, :status, :said, :answers) do
         def staying? = state != :leaving && state != :gone
       end
 
@@ -28,8 +29,9 @@ module FastRspec
       # So that units that take no time at all do not all go to one worker.
       SHORTEST = AHEAD / 50
 
-      # Seconds after which a unit that takes this long, and longer than last time, is mentioned.
-      SUSPICIOUS = 60
+      # Seconds for the workers' own hooks and exit handlers when the run ends before its time. CI
+      # systems that cancel a job ask once and kill 5 to 10 s later.
+      LAST_SECONDS = 3
 
       # There may be no room for as many workers as wanted.
       NO_ROOM = [Errno::EAGAIN, Errno::ENOMEM, Errno::EMFILE, Errno::ENFILE].freeze
@@ -43,6 +45,7 @@ module FastRspec
         @verdicts = verdicts
         @driver = verdicts.driver
         @scheduler = scheduler = verdicts.scheduler
+        @lookout = Lookout.new(@driver, scheduler)
         @staffing = staffing
         @limit = staffing.limit
         @start = start
@@ -62,8 +65,7 @@ module FastRspec
         raise Interrupt if @interrupts.positive?
       ensure
         trap('INT', previous || 'DEFAULT')
-        signal('KILL')
-        @slots.each_value { |slot| slot.status || Process.wait(slot.pid) }
+        dismiss
       end
 
       private
@@ -129,9 +131,8 @@ module FastRspec
       def reap
         @next_reap = clock + REAP_SECONDS
         @slots.values.each do |slot| # rubocop:disable Style/HashEachMethods -- `bury` changes @slots
-          slot.status ||= Process.wait2(slot.pid, Process::WNOHANG)&.last
-          bury(slot) if slot.status && !slot.wire.io.wait_readable(0)
-          mention(slot) if clock - slot.since > SUSPICIOUS
+          bury(slot) if ended?(slot) && !slot.wire.io.wait_readable(0)
+          look_at(slot) if slot.backlog.any?
         end
         mention_stragglers if @interrupts.positive? && !@waiting
       end
@@ -141,7 +142,8 @@ module FastRspec
       def receive(slot)
         type, *body = slot.wire.read_message
         case type
-        when :ready then welcome(slot)
+        when :ready then welcome(slot, *body)
+        when :trace then @lookout.trace(slot.backlog.first, place(slot), *body)
         when :done then complete(slot, *body)
         when :lost then lose(slot, *body)
         when :bye
@@ -152,7 +154,8 @@ module FastRspec
         end
       end
 
-      def welcome(slot)
+      def welcome(slot, answers)
+        slot.answers = answers
         @scheduler.record_setup(clock - @begun) if @begun
         @begun = nil # the others need not wait for that
         @boot = clock - slot.since
@@ -162,6 +165,7 @@ module FastRspec
       def dispatch(slot)
         indexes = stopped? || slot.status ? [] : take(slot)
         slot.since = clock
+        slot.said = 0
         slot.backlog.concat(indexes)
         slot.state = slot.backlog.empty? ? :leaving : :working
         indexes << Wire::STOP if slot.state == :leaving
@@ -223,6 +227,33 @@ module FastRspec
 
       def stopped? = @verdicts.ended? || @verdicts.paused? || @interrupts.positive?
 
+      # Nobody is left unless the run ends before its time: a SIGTERM, say, or a formatter that raised.
+      # Servers that `before(:suite)` has started are not to outlive it.
+      def dismiss
+        return if @slots.empty?
+
+        have_them_leave
+        deadline = clock + LAST_SECONDS
+        sleep 0.01 until @slots.each_value.all? { |slot| ended?(slot) } || clock > deadline
+      ensure
+        signal('KILL')
+        @slots.each_value do |slot|
+          slot.status ||= Process.wait2(slot.pid).last
+          Hooks.run(:worker_lost, slot.id) unless slot.status.success?
+        end
+      end
+
+      def have_them_leave
+        @slots.each_value do |slot|
+          slot.wire.send_indexes([Wire::LEAVE])
+        rescue Wire::Closed
+          next # already gone
+        end
+        signal('INT')
+      end
+
+      def ended?(slot) = slot.status ||= Process.wait2(slot.pid, Process::WNOHANG)&.last
+
       # Waits before forgetting the slot: a worker stuck on its way out can still be interrupted.
       def retire(slot)
         slot.status ||= Process.wait2(slot.pid).last
@@ -235,6 +266,7 @@ module FastRspec
         retire(slot)
         return if slot.state == :gone
 
+        Hooks.run(:worker_lost, slot.id)
         reason = "worker #{slot.id} died (#{slot.status})#{explain(slot.status)}"
         return if @interrupts > 1
         raise BootError, "#{reason} while starting" if slot.state == :booting
@@ -263,16 +295,18 @@ module FastRspec
         @driver.crashed(nil, "#{reason} while shutting down", slot)
       end
 
-      # Nothing else would tell a test that hangs from a run that is slow.
-      def mention(slot)
+      def look_at(slot)
         index = slot.backlog.first
         seconds = clock - slot.since
-        return if index.nil? || slot.state == :mentioned || seconds < 2 * @scheduler.seconds(index).to_f
+        return if seconds < @lookout.due(index, slot.said)
 
-        slot.state = :mentioned
-        Runner.say "#{@driver.id(@driver.units[index])} has been running for #{seconds.round} s " \
-                   "in worker #{slot.id} (process #{slot.pid})"
+        slot.said += 1
+        return @lookout.mention(index, seconds, place(slot)) if slot.said == 1
+
+        signal(Worker::WHERE, [slot]) if slot.answers
       end
+
+      def place(slot) = "worker #{slot.id} (process #{slot.pid})"
 
       # The first Ctrl-C has the workers come to an end and reports; the second stops at once.
       # From a terminal it reaches them as well, but not if somebody else sent it.
@@ -291,8 +325,8 @@ module FastRspec
       end
 
       # Safe inside the trap: only signals. The loop, or `run` on its way out, does the reaping.
-      def signal(name)
-        @slots.each_value do |slot|
+      def signal(name, slots = @slots.each_value)
+        slots.each do |slot|
           next if slot.status
 
           Process.kill(name, slot.pid)

@@ -54,9 +54,10 @@ module PoolFixtures
     end
 
     def crashed(unit, reason, _worker) = @crashes[unit] = reason
-    def held(unit, soon) = @failures << [unit, soon]
+    def held(unit, _payload, soon) = (@failures << [unit, soon]) && nil
     def compare(unit, first, second) = [second, second == :failed, ("#{unit} #{first}" unless second == :failed)]
     def interrupted = nil
+    def test_on(_thread) = nil
     def stop_early = nil
   end
 

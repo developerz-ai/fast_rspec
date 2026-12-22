@@ -229,6 +229,19 @@ class VerdictsTest < Minitest::Test
     end
   end
 
+  # The log has to know how long all of the unit takes, and the patience only pays for a part.
+  def test_a_second_run_of_some_tests_only
+    verdicts = verdicts_of(3)
+    verdicts.driver.define_singleton_method(:held) { |*| 0.0 }
+    recorded = []
+    verdicts.scheduler.define_singleton_method(:record) { |index, seconds, _notes| recorded << [index, seconds] }
+    3.times { |index| verdicts.take(answer(index, seconds: 100.0)) }
+    verdicts.run_again { |index| verdicts.take(answer(index, seconds: 0.5)) }
+
+    assert_equal [[0, 100.0], [1, 100.0], [2, 100.0]], recorded
+    assert_equal 0, verdicts.unconfirmed
+  end
+
   # What cannot be divided any more is not worth workers.
   def test_only_units_that_can_run_beside_others_call_for_workers
     in_logged_project([1, 2, 3, 4]) do |scheduler|

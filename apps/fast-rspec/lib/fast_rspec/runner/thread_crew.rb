@@ -31,11 +31,13 @@ module FastRspec
         @caller = Thread.current
         @busy = false
         @raising = Thread::Queue.new
+        @watchman = Watchman.new(@driver, @scheduler)
       end
 
       def run(shared, exclusive)
         @surroundings = Surroundings.new
         previous = trap('INT') { interrupt }
+        @watchman.start
         run_shared(shared)
         busy { run_exclusive(exclusive) }
         busy { confirm }
@@ -44,6 +46,7 @@ module FastRspec
         @verdicts.release
         raise
       ensure
+        @watchman.stop
         trap('INT', previous || 'DEFAULT')
       end
 
@@ -113,6 +116,9 @@ module FastRspec
           event = next_event
           busy { receive(*event) }
         end
+      rescue SignalException # SIGTERM, say, or the second Ctrl-C: tests that run may take too long
+        put_down
+        raise
       ensure
         dismiss
       end
@@ -146,6 +152,7 @@ module FastRspec
         threads = @slots.filter_map(&:thread).each(&:kill)
         deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + LAST_SECONDS
         threads.each { |thread| thread.join([deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0].max) }
+        @slots.clear
       end
 
       def start(id)
@@ -234,14 +241,14 @@ module FastRspec
 
       def serve(slot)
         while (index = slot.inbox.pop)
-          @events << [:ran, slot, *measure(index)]
+          @events << [:ran, slot, *measure(slot, index)]
         end
       end
 
-      def measure(index)
+      def measure(slot, index)
         notes = Notes.new
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        outcome = attempt { @driver.call(@driver.units[index], notes) }
+        outcome = @watchman.during(index, slot.id) { attempt { @driver.call(@driver.units[index], notes) } }
         [outcome, Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, notes]
       end
 
@@ -292,7 +299,7 @@ module FastRspec
 
       def run_here(slot, index)
         slot.current = index
-        report(slot, *as_worker(slot) { measure(index) })
+        report(slot, *as_worker(slot) { measure(slot, index) })
       end
 
       # The calling thread is a worker only while it does a worker's job, not in driver callbacks.

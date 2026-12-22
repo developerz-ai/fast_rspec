@@ -6,8 +6,9 @@ module FastRspec
     # before it, so its result is held back, and it runs again when the others are done: alone, in
     # a worker that has run nothing yet. Only what fails then, too, has failed.
     class Verdicts
-      # What became of a unit: its payload, or else the reason why there is none.
-      Answer = Struct.new(:index, :worker, :payload, :reason, :seconds, :notes) do
+      # What became of a unit: its payload, or else the reason why there is none. `partly` has the
+      # seconds that a second run should take which leaves out some of its tests.
+      Answer = Struct.new(:index, :worker, :payload, :reason, :seconds, :notes, :partly) do
         def self.lost(index, worker, reason, seconds = 0.0) = new(index, worker, nil, reason, seconds, nil)
 
         def failed? = reason ? true : notes.failed?
@@ -103,7 +104,7 @@ module FastRspec
         soon = @driver.fail_fast? || answer.cut_short?
         @held << answer
         @paused = true if soon
-        @driver.held(unit(answer), soon)
+        answer.partly = @driver.held(unit(answer), answer.payload, soon)
       end
 
       def run_first_again
@@ -132,6 +133,10 @@ module FastRspec
         return if second.reason
         return second.failed? ? nil : Aftermath.line(first.reason) if first.reason
 
+        if first.partly # then the first run is the one that the runtime log has to know about
+          second.seconds = first.seconds
+          second.notes = first.notes
+        end
         second.payload, second.notes.failed, cleared = @driver.compare(unit(first), first.payload, second.payload)
         cleared
       end
@@ -154,7 +159,8 @@ module FastRspec
       def hopeless?(answer)
         return false if @in_a_row.zero?
 
-        @in_a_row >= ENOUGH || @wasted + answer.seconds > [(clock - @begun) * SHARE, GRACE].max
+        seconds = answer.partly || answer.seconds
+        @in_a_row >= ENOUGH || @wasted + seconds > [(clock - @begun) * SHARE, GRACE].max
       end
 
       def give_up(answer)

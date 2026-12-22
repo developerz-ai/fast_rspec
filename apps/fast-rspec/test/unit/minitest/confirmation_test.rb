@@ -97,6 +97,30 @@ class MinitestConfirmationTest < Minitest::Test
     end
   end
 
+  # What comes after the failure cannot be its reason; and where Rails deals out single tests, what
+  # comes before it cannot be either.
+  def test_a_second_run_leaves_out_what_it_can
+    code = <<~RUBY
+      #{FIRST}
+      require 'fast_rspec/minitest/pool/settings'
+      FastRspec::MinitestPool.split_classes = true if ENV['SPLIT']
+      suite('A') do
+        5.times do |n|
+          define_method("test_\#{n}") { puts "ran \#{n}"; flunk if n == 2 && (ENV['REAL'] || first?(1)) }
+        end
+      end
+      suite('B') { def test_b = pass }
+    RUBY
+    [nil, '1'].product([nil, '1']).each do |split, real|
+      env = { 'PLAIN' => '1', 'SPLIT' => split, 'REAL' => real }
+      run = MinitestRuns.suite(code, workers: 2, pool: POOLS.first, env: env, clashes: !real)
+      ran = run.out.scan(/ran (\d)/).flatten
+
+      assert_equal "6 runs, #{real ? 2 : 1} assertions, #{real ? 1 : 0} failures, 0 errors, 0 skips", run.totals
+      assert_equal split ? ['2'] : ran.first(ran.index('2') + 1), ran.drop(5)
+    end
+  end
+
   # Classes come in as they are done; the list at the end does not show it.
   def test_failures_are_listed_in_the_order_of_a_serial_run
     code = <<~RUBY

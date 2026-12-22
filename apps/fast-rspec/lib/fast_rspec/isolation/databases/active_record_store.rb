@@ -102,7 +102,7 @@ module FastRspec
         end
 
         def rows?
-          isolated(configs(env)).uniq { |config| self.class.key(config) }.any? do |config|
+          isolated.uniq { |config| self.class.key(config) }.any? do |config|
             connector = Connector.new(config, pool_of(config))
             Databases.engine_for(config.adapter).new(connector, config.database).rows?
           rescue ::ActiveRecord::ActiveRecordError
@@ -114,7 +114,12 @@ module FastRspec
           @clones = clones
           # Rails appends the worker's number to what database.yml says without a TEST_ENV_NUMBER.
           @names = UserNames.new(env) unless schema_only?
-          @configs = isolated(configs(env)).each { |config| register(config) }
+          elsewhere = pools.map(&:db_config).select { |config| somebody_elses?(config) }.map(&:database).uniq
+          if elsewhere.any?
+            warn("fast_rspec: workers share #{elsewhere.join(', ')}, which a model connects to and the test " \
+                 'environment in database.yml does not name.')
+          end
+          @configs = isolated.each { |config| register(config) }
           @configs.select! { |config| clones.known?(self.class.key(config)) }
           guard_rails_setup
         end
@@ -129,26 +134,15 @@ module FastRspec
           end
         end
 
-        # In the parent, because the first worker's database may be the template itself, which
-        # cannot be copied once that worker is connected to it.
-        def create_user_named
-          FastRspec.configuration.workers.times do |id|
-            @configs.each do |config|
-              name = user_name(config, id)
-              @clones.ensure_named(self.class.key(config), name) if name
-            end
-          end
-        end
-
-        # In a fork it returns the worker's names by key.
         def boot(id)
-          return WorkerHandler.install(id, database_names(id)) if Isolation.threads?
+          names = @clones.names(id)
+          KeptConnections.install(@configs.map(&:adapter).uniq, @clones)
+          lead_models(names)
+          return WorkerHandler.install(id, names) if Isolation.threads?
 
           # Pools hold on to these very objects and were emptied by the fork: they reconnect
           # to whatever the configuration says now.
-          names = database_names(id)
           @configs.each { |config| config._database = names.fetch(self.class.key(config)) }
-          names
         end
 
         def release(id)
@@ -168,32 +162,44 @@ module FastRspec
 
         def disconnect_all = pools.each(&:disconnect!)
 
-        # Named configurations and those only ever passed to establish_connection.
-        def configs(env)
-          named = ::ActiveRecord::Base.configurations.configs_for(env_name: env, include_hidden: true)
-          (pools.map(&:db_config) + named).uniq(&:object_id)
-        end
+        def named = ::ActiveRecord::Base.configurations.configs_for(env_name: env, include_hidden: true)
 
-        # `database_tasks: false` marks a database the app merely reads; a replica is the same
-        # database as its primary.
-        def isolated(configs)
+        # Named configurations and those only ever passed to establish_connection. `database_tasks:
+        # false` marks a database the app merely reads; a replica is the same database as its
+        # primary, but its user may not be allowed to clone it, so it comes second.
+        def isolated
+          configs = (pools.map(&:db_config) + named).uniq(&:object_id).reject { |config| somebody_elses?(config) }
           owned = configs.select(&:database_tasks?).map { |config| self.class.key(config) }
           configs.select { |config| owned.include?(self.class.key(config)) && Databases.engine_for(config.adapter) }
+                 .partition(&:database_tasks?).flatten
+        end
+
+        # A database on a server that a model was connected to by hand, though the test environment has
+        # databases of its own: reference data, or another app's. It may be big, and it may be in use,
+        # so it is not cloned unless it calls itself a test database.
+        def somebody_elses?(config)
+          return false if named.empty? || [nil, SQLite].include?(Databases.engine_for(config.adapter))
+
+          test = /test/i
+          named.none? { |known| self.class.key(known) == self.class.key(config) } &&
+            !config.database.to_s.match?(test) && (config.env_name == env || !config.env_name.match?(test))
         end
 
         def register(config)
           key = self.class.key(config)
-          return if @clones.known?(key)
-
           connector = Connector.new(config, pool_of(config))
-          # On a machine that never ran the suite there may be nothing to clone yet.
-          if exists?(config, connector) || connector.load_schema(config.database) || sqlite?(config)
-            @clones.register(key, connector, config.database, rows: !schema_only?)
-          else
-            Isolation.debug("#{config.database} does not exist and has no schema file to create it from")
+          unless @clones.known?(key) || there?(config, connector)
+            return Isolation.debug("#{config.database} does not exist and has no schema file to create it from")
           end
+
+          @clones.register(key, connector, config.database.to_s, rows: !schema_only?) { |id| user_name(config, id) }
         rescue ::ActiveRecord::ConnectionNotEstablished => e
           Databases.report_unreachable(config.database, e)
+        end
+
+        # On a machine that never ran the suite there may be nothing to clone yet.
+        def there?(config, connector)
+          exists?(config, connector) || connector.load_schema(config.database) || sqlite?(config)
         end
 
         # What Rails would do is in a file that is loaded for its own tests.
@@ -208,14 +214,34 @@ module FastRspec
           false
         end
 
-        # A name the user gave any configuration of a database wins over a clone of ours.
-        def database_names(id)
-          @configs.group_by { |config| self.class.key(config) }.to_h do |key, configs|
-            [key, configs.filter_map { |config| user_name(config, id) }.first || @clones.provision(key, id)]
+        # A connection made by hand is called `primary` as well.
+        def user_name(config, id)
+          by_name = ->(known) { known.name == config.name && known.database == config.database }
+          @names[config.name, id] if @names && named.any?(&by_name)
+        end
+
+        # `table_name = "#{AuditRecord.connection_db_config.database}.logs"` is the usual way to join tables
+        # of two databases in MySQL. A model that was loaded before the workers has the template's name.
+        def lead_models(names)
+          moved = names.select { |key, name| Databases.engine_for(key.first) == Mysql && key.last != name }
+                       .transform_keys(&:last)
+          return if moved.empty?
+
+          ::ActiveRecord::Base.descendants.reject(&:abstract_class?).each do |model|
+            database, table = model.table_name.to_s.delete('`').split('.', 2)
+            lead_model(model, database, "#{moved[database]}.#{table}") if table && moved.key?(database)
           end
         end
 
-        def user_name(config, id) = @names && @names[config.name, id]
+        def lead_model(model, database, table_name)
+          return unless Databases.engine_for(model.connection_db_config.adapter) == Mysql # others have schemas there
+          raise Error, <<~MESSAGE if Isolation.threads?
+            #{model}.table_name is #{model.table_name}, and every worker has a #{database} of its own. Worker threads
+            share the model: leave the database out, or set FAST_RSPEC_WORKERS=1.
+          MESSAGE
+
+          model.table_name = table_name
+        end
 
         def guard_rails_setup
           return if ::ActiveRecord.autoload?(:TestDatabases) # not loaded, so not hooked in either

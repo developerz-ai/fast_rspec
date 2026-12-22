@@ -44,6 +44,13 @@ module FastRspec
         super(size: theirs.size, with: theirs.parallelize_with, threshold: theirs.threshold)
       end
 
+      # How many workers there may be. A number that FastRspec was told goes before Rails', unless
+      # that one asks for a serial run, as PARALLEL_WORKERS=1 does.
+      def size
+        configuration = FastRspec.configuration
+        configuration.workers_forced? && super > 1 ? configuration.workers : super
+      end
+
       # Called by our Minitest with the whole run.
       def run_suites(suites, reporter, options)
         configuration = FastRspec.configuration

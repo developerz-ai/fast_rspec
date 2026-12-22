@@ -3,49 +3,44 @@
 require 'securerandom'
 require_relative 'redis_helper'
 
-# rubocop:disable-next Metrics/AbcSize, Minitest/MultipleAssertions -- a test here is a scenario told from start to end
+# rubocop:disable-next Metrics/AbcSize -- a test here is a scenario told from start to end
 class RedisIsolationTest < Minitest::Test
   include RedisHelper
 
-  def test_each_worker_has_a_logical_database
+  def test_each_worker_has_keys_of_its_own
     results, parent = with_redis do |redis|
       work = lambda do |_|
         redis.incr('count')
         Redis.new.incr('count')
         sleep 0.02
       end
-      results = run_workers(work: work) do
-        [physical(redis), redis.get('count').to_i, redis.get('mine'), ENV.fetch('REDIS_URL')[%r{/(\d+)\z}, 1].to_i]
-      end
+      results = run_workers(work: work) { [redis.get('count').to_i, redis.get('mine'), ENV.fetch('REDIS_URL')] }
       [results, redis.keys]
     end
 
-    assert_equal(3, results.values.map(&:first).uniq.size)
-    refute_includes(results.values.map(&:first), 0)
-    assert_equal(24, results.values.sum { |row| row[1] })
-    assert_equal([nil], results.values.map { |row| row[2] }.uniq)
-    assert_equal(results.values.map(&:first), results.values.map(&:last))
+    assert_equal(24, results.values.sum(&:first))
+    assert_equal([[nil, "#{redis_url}/0"]], results.values.map { |row| row.drop(1) }.uniq)
     assert_equal(['mine'], parent)
   end
 
   def test_flushall_and_select_stay_in_the_worker
-    refused, survivors = with_redis do |redis|
-      refused = run_workers do
-        redis.select(0)
+    results, survivors = with_redis do |redis|
+      aside { |other| other.select(5) && other.set('precious', 1) }
+      results = run_workers do
+        redis.select(5)
+        redis.set('x', 1)
         redis.flushall
         redis.pipelined(&:flushall)
+        gone = redis.keys
+        command(redis, 'RESET')
         redis.set('last', 1)
-        begin
-          command(redis, 'RESET')
-        rescue FastRspec::Isolation::Error => e
-          e.class
-        end
+        [gone, redis.keys, Redis.new(db: 0).keys]
       end
-      [refused, redis.keys]
+      [results, contents]
     end
 
-    assert_equal([FastRspec::Isolation::Error], refused.values.uniq)
-    assert_equal(['mine'], survivors)
+    assert_equal([[[], ['last'], ['last']]], results.values.uniq)
+    assert_equal({ 0 => ['mine'], 5 => ['precious'] }, survivors)
   end
 
   # Keys the namespace cannot find would go out unprefixed, into the database threads share.
@@ -53,9 +48,7 @@ class RedisIsolationTest < Minitest::Test
     user = "frs_limited_#{SecureRandom.hex(4)}"
     password = SecureRandom.hex(16)
     refused = with_redis do |redis|
-      # EVAL, KEYS and DEL are how a worker clears its namespace when it ends.
-      command(redis, 'ACL', 'SETUSER', user, 'on', ">#{password}", '~*', '+@connection', '+command',
-              '-command|getkeys', '+zunionstore', '+eval', '+keys', '+del')
+      command(redis, 'ACL', 'SETUSER', user, 'on', ">#{password}", '~*', '+@all', '-command|getkeys')
       limited = Redis.new(username: user, password: password)
       run_workers(pool: :thread) do
         limited.zunionstore('out', %w[a b])
@@ -79,6 +72,18 @@ class RedisIsolationTest < Minitest::Test
     end
 
     assert_equal(['mine'], survivors)
+  end
+
+  # Nothing about the server is known before, but for REDIS_URL.
+  def test_clients_that_are_made_after_the_workers
+    counts, left = with_redis(load: false) do
+      require 'redis'
+      work = ->(_) { Redis.new.incr('count') && sleep(0.02) }
+      [run_workers(work: work) { Redis.new.get('count').to_i }, contents]
+    end
+
+    assert_equal(12, counts.values.sum, counts)
+    assert_equal({ 0 => ['mine'] }, left)
   end
 
   def test_threads_share_a_client_but_not_keys
@@ -137,7 +142,7 @@ class RedisIsolationTest < Minitest::Test
     redis.xread('events', '0').keys
   end
 
-  def test_workers_beyond_the_last_database_get_a_namespace
+  def test_more_workers_than_databases
     counts = with_redis do |redis|
       run_workers(workers: 17, units: 34, work: lambda { |_|
         redis.incr('count') && sleep(0.05)
@@ -149,7 +154,7 @@ class RedisIsolationTest < Minitest::Test
   end
 
   def test_a_parallelize_setup_block_that_mentions_redis_wins
-    urls = with_redis do
+    left = with_redis do
       require 'active_support'
       require 'active_support/testing/parallelization'
       File.write('hook.rb', <<~RUBY)
@@ -158,15 +163,16 @@ class RedisIsolationTest < Minitest::Test
         end
       RUBY
       load './hook.rb'
-      run_workers { ENV.fetch('REDIS_URL') }
+      run_workers { Redis.new(db: FastRspec::Runner.worker_id + 4).set('x', 1) }
+      contents
     end
 
-    assert_equal(["#{redis_url}/0"], urls.values.uniq)
+    assert_equal({ 0 => ['mine'], 4 => ['x'], 5 => ['x'], 6 => ['x'] }, left)
   end
 
   # The kredis gem registers one in every Rails app that has it, for its own keys alone.
   def test_a_parallelize_setup_block_for_kredis_leaves_the_other_clients_to_us
-    results = with_redis do
+    counts, left = with_redis do |redis|
       require 'active_support'
       require 'active_support/testing/parallelization'
       Object.const_set(:Kredis, Struct.new(:global_namespace).new)
@@ -174,14 +180,15 @@ class RedisIsolationTest < Minitest::Test
         ActiveSupport::Testing::Parallelization.after_fork_hook { |worker| Kredis.global_namespace = "test-\#{worker}" }
       RUBY
       load './hook.rb'
-      run_workers { ENV.fetch('REDIS_URL') }
+      [run_workers(work: ->(_) { redis.incr('count') && sleep(0.02) }) { redis.get('count').to_i }, contents]
     end
 
-    assert_equal(3, results.values.uniq.size)
+    assert_equal(12, counts.values.sum, counts)
+    assert_equal({ 0 => ['mine'] }, left)
   end
 
   def test_an_after_parallel_fork_block_that_mentions_redis_wins
-    urls = with_redis do
+    urls, left = with_redis do
       require 'fast_rspec/minitest/parallel_fork'
       File.write('hook.rb', <<~RUBY)
         Minitest.after_parallel_fork do |worker|
@@ -189,10 +196,12 @@ class RedisIsolationTest < Minitest::Test
         end
       RUBY
       load './hook.rb'
-      run_workers { ENV.fetch('REDIS_URL')[%r{/(\d+)\z}, 1].to_i }
+      urls = run_workers { Redis.new.set('x', 1) && ENV.fetch('REDIS_URL')[%r{/(\d+)\z}, 1].to_i }
+      [urls, contents]
     end
 
     assert_equal({ 0 => 4, 1 => 5, 2 => 6 }, urls)
+    assert_equal({ 0 => ['mine'], 4 => ['x'], 5 => ['x'], 6 => ['x'] }, left)
   end
 
   def record(commands)
@@ -221,7 +230,7 @@ class RedisIsolationTest < Minitest::Test
       end
     end
 
-    # Nothing of what is asked on the side, but for the choice of a database.
-    assert_equal([%w[HELLO SELECT INCR GET]], seen.values.uniq)
+    # Nothing of what is asked on the side.
+    assert_equal([%w[HELLO INCR GET]], seen.values.uniq)
   end
 end

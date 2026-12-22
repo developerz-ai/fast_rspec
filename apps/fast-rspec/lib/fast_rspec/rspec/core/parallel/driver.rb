@@ -115,7 +115,10 @@ module RSpec
         end
 
         # What will come `soon` is in time to be reported in its place.
-        def held(unit, soon) = (reporting { @replay.postpone(unit) } unless soon)
+        def held(unit, _payload, soon)
+          reporting { @replay.postpone(unit) } unless soon
+          nil
+        end
 
         # Suite hooks come before all examples: if they fail, nothing else has a chance.
         def compare(unit, (suite, events), (suite_again, events_again, *rest))
@@ -127,6 +130,9 @@ module RSpec
         def finished(payload, _worker)
           @replay.after_suite(payload) if payload
         end
+
+        # Its id, as a name may have to be made, and that is not for another thread to do.
+        def test_on(thread) = thread.thread_variable_get(:__rspec)&.fetch(:current_example, nil)&.id
 
         def stop_early = @recorder.interrupt
 
@@ -180,21 +186,35 @@ module RSpec
         def run_units
           reporting { @replay.before_suite(start_suite) } if @threads
           yield
-          @replay.after_suite(recording(@recorder) { @configuration.run_after_suite_hooks }) if @threads
+          end_suite
         rescue FastRspec::Runner::BootError => e
-          @replay.stop!
-          @replay.after_suite([Recorder.error_event("starting a worker\n#{e.message}")])
+          give_up("starting a worker\n#{e.message}")
         rescue Interrupt # raised once the units under way have come to an end
           @replay.interrupt!
+          end_suite
         rescue SignalException # SIGTERM, most likely a time limit: what is known by now has to come out
           @replay.interrupt!
+          end_suite
           reporting { @replay.finish }
           raise
         rescue StandardError => e # a formatter's, say. The summary must not look like that of a whole run
-          @replay.stop!
-          @replay.after_suite([Recorder.error_event("reporting the results\n#{e.class}: #{e.message}")])
+          give_up("reporting the results\n#{e.class}: #{e.message}")
           reporting { @replay.finish }
           raise
+        end
+
+        def give_up(problem)
+          @replay.stop!
+          @replay.after_suite([Recorder.error_event(problem)])
+          end_suite
+        end
+
+        # However the run ends: servers that `before(:suite)` has started are not to outlive it.
+        def end_suite
+          return if !@threads || @suite_ended
+
+          @suite_ended = true
+          @replay.after_suite(recording(@recorder) { @configuration.run_after_suite_hooks })
         end
 
         def new_recorder

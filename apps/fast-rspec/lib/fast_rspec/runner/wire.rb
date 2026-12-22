@@ -12,7 +12,12 @@ module FastRspec
       class Broken < Error; end
 
       STOP = 0xFFFFFFFF
+
+      # In place of an index: leave at once, whatever is running. A SIGINT comes with it.
+      LEAVE = STOP - 1
+
       INDEX = 4
+      READ_AHEAD = 65_536
       LENGTH = 8
 
       attr_reader :io
@@ -25,10 +30,19 @@ module FastRspec
 
       def send_indexes(indexes) = write(indexes.pack('N*'))
 
+      # Not through the buffer of the IO, or `told_to_leave?` would not see what is in there.
       def read_index
-        @io.read(INDEX)&.unpack1('N')
+        @io.recv(INDEX, Socket::MSG_WAITALL)&.unpack1('N')
       rescue IOError, Errno::EBADF
         raise Broken
+      end
+
+      # Whether LEAVE is waiting to be read. For a signal handler, so it changes nothing.
+      def told_to_leave?
+        waiting = @io.recv_nonblock(READ_AHEAD, Socket::MSG_PEEK, exception: false)
+        waiting.is_a?(String) && waiting.unpack('N*').last == LEAVE
+      rescue IOError, SystemCallError
+        false
       end
 
       def send_message(message) = send_encoded(encode(message))

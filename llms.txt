@@ -9,7 +9,7 @@ Install: not released yet (RubyGems' 0.1.0 is an early scaffold). Until then, in
 1. Write normal RSpec or Minitest: same DSL, matchers, assertions, hooks, CLI flags, exit codes and output. In parallel runs, an example's own `exit N` ends the run with 1 and a run with failures says at its end how to repeat them; `FAST_RSPEC_WORKERS=1` behaves exactly as upstream. Never `require` anything fast_rspec-specific in a spec or test.
 2. Don't add `rspec*`, `minitest*`, `parallel_tests`, `webmock`, `vcr`, `faker`, `factory_bot*`, `database_cleaner*` or `simplecov` to the Gemfile; they are built in. Requiring them (`require 'webmock/rspec'`) works as before. Keep `shoulda-matchers`, `capybara`, `cuprite` if you use them.
 3. No boilerplate needed for FactoryBot syntax methods, the VCR cassette directory or per-worker databases. If you write it, yours wins. WebMock, database cleaning and Sidekiq's test mode are never switched on for you: `require 'webmock/rspec'` and so on, as upstream.
-4. Files run on all cores, each worker with its own database, Redis database and `TEST_ENV_NUMBER`. Don't share state between files through files on disk, ports or external services.
+4. Files run on all cores, each worker with its own database, Redis keys and `TEST_ENV_NUMBER`. Don't share state between files through files on disk, ports or external services.
 5. Reproduce a parallel-only failure with the command printed at the end of the run. What fails runs again, alone, before it counts (`FAST_RSPEC_CONFIRM=0`: it does not); fix what the run lists under "Failed with other tests around, passed alone": it shares state, depends on the order or is flaky.
 
 ## Commands

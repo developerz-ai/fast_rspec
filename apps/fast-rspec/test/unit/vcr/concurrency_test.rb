@@ -28,6 +28,27 @@ class VCRConcurrencyTest < Minitest::Test
     end
   end
 
+  def test_one_at_a_time_and_no_lock_is_left
+    with_vcr do |dir|
+      count = File.join(dir, 'count').tap { |path| File.write(path, 0) }
+      threads = Array.new(8) do
+        Thread.new do
+          25.times do
+            VCR::Cassette::Persisters::FileSystem.exclusively('x.yml') do
+              number = File.read(count).to_i
+              Thread.pass
+              File.write(count, number + 1)
+            end
+          end
+        end
+      end
+      threads.each(&:join)
+
+      assert_equal '200', File.read(count)
+      assert_empty Dir[File.join(Dir.tmpdir, "vcr-*#{Zlib.crc32(File.join(dir, 'x.yml'))}*")]
+    end
+  end
+
   def test_an_isolated_worker_has_cassettes_of_its_own
     with_vcr do
       VCR.use_cassette('main') do

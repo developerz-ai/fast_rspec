@@ -1,97 +1,109 @@
 # frozen_string_literal: true
 
+require 'fast_rspec/isolation/databases/engine'
+
 module FastRspec
   module Isolation
     module Databases
-      # What PostgreSQL and MySQL have in common. A clone outlives the run and is reused while
-      # its schema equals the template's; the schema itself is compared, so neither a stale
-      # clone nor one altered by a test's own DDL can pass for a good one.
-      #
-      # `connector.session(database) { |session| }` yields an object answering
-      # execute(sql), rows(sql), quote(string) and quote_name(identifier).
-      class ServerEngine
+      # What PostgreSQL and MySQL have in common. A clone outlives the run and is used again.
+      class ServerEngine < Engine
         # What the servers answer a user who may not create or drop a database.
         FORBIDDEN = /InsufficientPrivilege|(?:Access|command) denied/
-
-        # Without `rows` a clone has the template's schema only.
-        def initialize(connector, template, run = 1, rows: true)
-          @connector = connector
-          @template = template
-          @run = run
-          @rows = rows
-        end
+        # Seconds to wait for a lock. A killed worker's session is gone sooner; a database browser
+        # may keep a transaction open for days.
+        PATIENCE = 5
 
         def prepare
-          @connector.session(@template) do |session|
+          session(@template) do |session|
             @folds_case = folds_case?(session)
-            @template = stored(@template)
-            @signature = signature(session, @template)
-            @seeded = @rows ? non_empty_tables(session) : []
-            # Asked once here, it saves every worker a connection.
-            @existing = database_names(session).map { |name| stored(name) }
+            @template = place
+            @identity = [self.class.name, *server_id(session), @template]
+            @marks = marks(session)
+            @seeded = @rows ? used_tables(session, tables(session)) : []
+            study(session)
           end
         end
 
         # Of tables that belong to the app.
-        def rows? = @connector.current { |session| non_empty_tables(session).any? }
+        def rows? = @connector.current { |session| used_tables(session, tables(session)).any? }
 
-        def provision(id)
-          name = fitting(Databases.clone_name(@template, id, @run))
-          make_copy(name) unless reset(name)
-          name
+        # Whether the database that the user named for a worker can be used as it is.
+        def ready?(id)
+          name = place(user_name(id))
+          return true if name == @template
+          return false unless @marks.key?(name)
+
+          foreign?(name) ? check_complete(name) : current?(name, id)
         end
 
-        def ensure_named(name)
-          name = stored(name)
-          return if name == @template
+        # Clones are kept for the next run. One that a test had Rails make again (`db:test:prepare`, in a
+        # subprocess) has lost its mark, and would be somebody else's then.
+        def release(id)
+          return unless made.delete(id)
 
-          make_copy(name) unless current?(fitting(name))
-        end
-
-        # Kept for the next run.
-        def release(_name) = nil
-
-        private
-
-        # Whether names that differ only in case are one database, which `DROP DATABASE` would then
-        # take for the template.
-        def folds_case?(_session) = false
-
-        def make_copy(name)
-          recreate(name)
+          name = place(name(id))
+          session(self.class::MAINTENANCE) do |session|
+            sign(session, name) if marks(session, name).any? { |_name, mark| mark.nil? }
+          end
         rescue StandardError => e
-          raise unless e.message.match?(FORBIDDEN)
-
-          raise Error, <<~MESSAGE
-            Every worker needs a copy of #{@template}, and your database user may not create #{name}:
-              #{e.message.lines.first.chomp}
-            Allow it to create databases, or set FAST_RSPEC_WORKERS=1 to run in one process on #{@template}. Tests
-            that can share a database need no copies: FAST_RSPEC_DISABLE=databases.
-          MESSAGE
-        end
-
-        def stored(name) = @folds_case ? name.downcase : name
-
-        def current?(name)
-          @existing.include?(name) && @connector.session(name) { |session| signature(session, name) == @signature }
+          Isolation.debug("#{name} may be without its mark: #{e.message}")
         end
 
         # Servers cut an overlong name short, which could turn it into the template's or another
-        # clone's name, and the database by that name would be dropped.
-        def fitting(name)
-          return name if name_length(name) <= self.class::MAX_NAME
+        # clone's name.
+        def place(name = @template)
+          return @folds_case ? name.downcase : name if name_length(name) <= self.class::MAX_NAME
 
           raise Error, "#{name} is longer than the #{self.class::MAX_NAME} #{self.class::NAME_UNIT} the server keeps " \
                        "of a database name: shorten #{@template}'s name, or disable the isolation with " \
                        'FAST_RSPEC_DISABLE=databases.'
         end
 
-        def signature(session, database)
-          require 'digest'
-          Digest::SHA256.hexdigest(schema_rows(session, database).inspect)
+        private
+
+        # Whether names that differ only in case are one database.
+        def folds_case?(_session) = false
+
+        def session(name)
+          @connector.session(name) do |session|
+            settle(session)
+            yield session
+          end
         end
 
-        def non_empty_tables(session, candidates = tables(session))
+        def label(name) = "#{name}: fast_rspec's copy of #{@template}"
+
+        def ours?(name, mark) = mark.to_s.lines(chomp: true).first == label(name)
+
+        def foreign?(name) = @marks.key?(name) && !ours?(name, @marks[name])
+
+        # Asked of the server again right before a database is changed. Nil when there is none.
+        def own_mark(session, name)
+          mark = marks(session, name).fetch(name) { return }
+          ours?(name, mark) ? mark : refuse(name)
+        end
+
+        def explaining(name)
+          yield
+        rescue StandardError => e
+          raise unless (reason = reason_for(e.message, name))
+
+          raise Error, "#{reason}\n  #{e.message.lines.first.chomp}"
+        end
+
+        def reason_for(message, name)
+          case message
+          when FORBIDDEN
+            "Every worker needs a copy of #{@template}, and your database user may not make #{name}. Allow it to " \
+            "create #{self.class::NEEDED}, or set FAST_RSPEC_WORKERS=1 to run in one process on #{@template}. Tests " \
+            'that can share a database need no copies: FAST_RSPEC_DISABLE=databases.'
+          when self.class::BUSY
+            "Another session is busy in #{name}, fast_rspec's copy of #{@template} for a worker: a console or a " \
+            'database browser with an open transaction, or a process that a test left behind. Close it and run again.'
+          end
+        end
+
+        def used_tables(session, candidates)
           return [] if candidates.empty?
 
           # MySQL before 8.0 wants a FROM ahead of WHERE.

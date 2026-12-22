@@ -14,6 +14,8 @@ module FastRspec
   # So all it may do is to start over where that is still possible, and else to say something when
   # the process ends.
   module Upstream
+    autoload :CommandLine, File.expand_path('upstream/command_line.rb', __dir__)
+
     # The gem behind each of our batteries.
     BATTERIES = { simplecov: 'simplecov', webmock: 'webmock', vcr: 'vcr', faker: 'faker',
                   factory_bot: 'factory_bot', database_cleaner: 'database_cleaner-core' }.freeze
@@ -24,6 +26,12 @@ module FastRspec
                       'spec/spec_helper.rb. Or start the suite with `bundle exec fast_rspec`.',
       'minitest' => "Make #{FIRST_LINE} test/test_helper.rb."
     }.freeze
+    # Rake's Minitest::TestTask loads Minitest ahead of every file.
+    PRELUDE = %(`t.test_prelude = 'require "fast_rspec"'` to the Minitest::TestTask in the Rakefile)
+
+    # The process that started over, which keeps its number.
+    STARTED_OVER = 'FAST_RSPEC_STARTED_OVER'
+    private_constant :STARTED_OVER
 
     class << self
       # What to require for a gem's code.
@@ -32,30 +40,36 @@ module FastRspec
       # Half of upstream's framework and half of ours would fail in ways nobody can make sense of.
       def replace_runner!
         gem = runner
-        return unless gem
-
-        @refused = true
-        raise Error, runner_message(gem)
+        replace!(gem) if gem
       end
 
-      # With another gem bringing rspec-core along, which of the two `rspec` commands `bundle exec`
-      # finds depends on what was installed last. Upstream's gets here while it loads the project's
-      # helper. As long as that is before the first example group, ours can start over with the same
-      # arguments. Not where only the files are used, without the gem: upstream's RSpec runs the
-      # suites of other gems against our batteries that way.
-      def take_over
-        return unless File.basename($PROGRAM_NAME) == 'rspec' && runner == 'rspec-core'
-        return unless Gem.loaded_specs.key?('fast_rspec')
-        return unless ::RSpec.world.example_groups.empty?
+      def replace!(gem)
+        start_over(gem)
+        @refused = true
+        raise Error, "#{runner_message(gem)} #{gem == 'minitest' ? way_ahead : REMEDIES.fetch(gem)}"
+      end
 
-        warn "fast_rspec: taking over from rspec-core's command" if ENV['FAST_RSPEC_DEBUG'] == '1'
-        exec(RbConfig.ruby, File.expand_path('../../exe/rspec', __dir__), *ARGV)
+      # Upstream's framework comes first where a Rakefile, a test file or `bundle exec`, which picks
+      # the `rspec` command that was installed last, loads it before the project's helper. Until the
+      # first test, the same command can start over with ours. Not where only the files are used,
+      # without the gem: upstream's RSpec runs the suites of other gems against our batteries that
+      # way.
+      def start_over(gem = runner)
+        return unless gem && Gem.loaded_specs.key?('fast_rspec') && still_loading?(gem)
+        return if ENV[STARTED_OVER] == Process.pid.to_s
+
+        command = own_command
+        return unless command
+
+        warn "fast_rspec: starting over, because upstream #{gem} was loaded first" if ENV['FAST_RSPEC_DEBUG'] == '1'
+        lib = File.expand_path('..', __dir__)
+        exec({ STARTED_OVER => Process.pid.to_s }, RbConfig.ruby, "-I#{lib}/compat", "-I#{lib}", *command)
       end
 
       # Without fast_rspec in the bundle it is none of our business.
       def warn_about_runner
         gem = runner if Gem.loaded_specs.key?('fast_rspec') && !@refused
-        say(runner_message(gem)) if gem
+        say("#{runner_message(gem)} #{REMEDIES.fetch(gem)}") if gem
       end
 
       # Batteries that were loaded from upstream's gem before ours could be.
@@ -79,11 +93,37 @@ module FastRspec
         end
       end
 
+      # Whether this process is there to run tests, and has not begun to.
+      def still_loading?(gem)
+        if gem == 'minitest'
+          return !const_defined?(:TESTS_LOADED) && ::Minitest.respond_to?(:seed) && ::Minitest.seed.nil?
+        end
+
+        (File.basename($PROGRAM_NAME) == 'rspec' || ::RSpec::Core::Runner.installed_at_exit?) &&
+          ::RSpec.world.example_groups.empty?
+      end
+
+      # The command that started this process, with our program in place of upstream's.
+      def own_command
+        name = File.basename($PROGRAM_NAME)
+        command = CommandLine.current || ([$PROGRAM_NAME, *ARGV] if name == 'rspec')
+        place = command&.index { |word| File.basename(word) == name } if %w[minitest rspec].include?(name)
+        command[place] = File.expand_path("../../exe/#{name}", __dir__) if place
+        command
+      end
+
+      # The helper's first line came too late, and this process could not start over.
+      def way_ahead
+        "It was loaded before test/test_helper.rb: start the suite with `bundle exec fast_rspec`, or " +
+          if $PROGRAM_NAME == '-e' then "add #{PRELUDE}."
+          else "make #{FIRST_LINE} the file that loads Minitest."
+          end
+      end
+
       def ours?(method) = method.source_location.first.start_with?(File.expand_path('..', __dir__))
 
       def runner_message(gem)
-        "upstream #{gem} is running this suite, not fast_rspec: another gem needs it, or the Gemfile names it. " \
-          "#{REMEDIES.fetch(gem)} `bundle exec fast_rspec doctor` checks the rest."
+        "upstream #{gem} is running this suite, not fast_rspec: another gem needs it, or the Gemfile names it."
       end
 
       def loaded?(gem)
@@ -98,7 +138,7 @@ module FastRspec
     end
   end
 
-  Upstream.take_over
+  Upstream.start_over
   # Not before: what starts the suite may be loaded after us, and at the end it cannot be missed.
   loaded_by = Process.pid
   at_exit { Upstream.warn_about_runner if Process.pid == loaded_by }

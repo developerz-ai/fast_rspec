@@ -12,8 +12,11 @@ module FastRspec
       NOTABLE = 0.02
 
       # For so many complete runs a group that failed beside others, and passed alone, is kept apart
-      # from them. Then it gets another chance: what it clashed with may be gone, or it was chance.
-      APART = 20
+      # from them: a few the first time, as it may have been chance, a timeout under load say, and a
+      # large group makes every such run longer. If it happens again it is no chance, but what it
+      # clashes with may be gone some day.
+      APART = 3
+      APART_AGAIN = 20
 
       # Among the groups, what it takes until the first worker is ready: a second or more where
       # each one gets a database.
@@ -81,14 +84,13 @@ module FastRspec
         @log.record(group, entry)
       end
 
-      # Each run that the group gets through takes one off.
+      # Each run that the group gets through takes one off. At 0 it is like any other, but known.
       def runs_apart(group, entry)
-        return APART if @clashed[group]
-
         left = @log[group]&.apart
+        return left ? APART_AGAIN : APART if @clashed[group]
         return left if left.nil? || entry.failed
 
-        left - 1 if left > 1
+        [left - 1, 0].max
       end
 
       # A part of a group says nothing about the time of the whole, but a failure in it is one.
@@ -97,7 +99,7 @@ module FastRspec
         return unless known && (entry.failed || @clashed[group])
 
         known.failed ||= entry.failed
-        known.apart = APART if @clashed[group]
+        known.apart = runs_apart(group, entry) if @clashed[group]
         @log.record(group, known)
       end
 

@@ -20,6 +20,10 @@ module FastRspec
       # they don't, slicing has to be worth the risk. Rails' default threshold, for its own.
       MANY = 50
 
+      # Where single tests may go anywhere, no slice is a larger part of a worker's fair share than this. So
+      # the workers end at about the same time, and there are never more than a few dozen messages more.
+      FINE = 1 / 8r
+
       # Follows the class in the name of a slice: its positions in the order the seed gives.
       SLICE = /\[(\d+)-(\d+)\]\z/
 
@@ -39,8 +43,7 @@ module FastRspec
         ids = suite_ids
         suites.filter_map do |suite|
           names = suite.filter_runnable_methods(@options)
-          # A class that runs itself its own way may have work we cannot see.
-          next if names.empty? && !runs_itself?(suite)
+          next if names.empty? && !MinitestPool.runs_itself?(suite)
 
           id = ids.fetch(suite) { suite.to_s }
           Unit.new(id, Runner::Group.new(file_of(suite, names), id), suite, names, false, true)
@@ -69,11 +72,14 @@ module FastRspec
       # turn out as the one that holds up the run: a slice for each worker at most, as each slice is a
       # message.
       def cut(unit, workers, fair_share)
-        blindly = MinitestPool.split_classes && workers > 1 && !@estimates.known?(unit.group)
-        # A little more than its share is still a fair one, and may be a rounding error.
-        return unit unless (blindly || cost(unit) > fair_share * 1.01) && divisible?(unit)
+        return unit if workers < 2 || !divisible?(unit)
 
-        blindly ? even_slices(unit, workers) : slices(unit, fair_share / 2)
+        single = MinitestPool.single_tests?(unit.klass)
+        return even_slices(unit, workers) if single && !@estimates.known?(unit.group)
+        return slices(unit, fair_share * FINE) if single
+
+        # A little more than its share is still a fair one, and may be a rounding error.
+        cost(unit) > fair_share * 1.01 ? slices(unit, fair_share / 2) : unit
       end
 
       def even_slices(unit, count)
@@ -81,7 +87,10 @@ module FastRspec
         (0...size).each_slice((size / count.to_f).ceil).map { |part| slice_of(unit, part.first..part.last) }
       end
 
-      def slices(unit, limit) = @estimates.cut(unit.group, unit.names, limit).map { |range| slice_of(unit, range) }
+      def slices(unit, limit)
+        ranges = @estimates.cut(unit.group, unit.names, limit)
+        ranges.one? ? unit : ranges.map { |range| slice_of(unit, range) }
+      end
 
       def slice_of(unit, range)
         Unit.new("#{unit.id}[#{range.first + 1}-#{range.last + 1}]", unit.group, unit.klass, unit.names[range], true,
@@ -92,15 +101,10 @@ module FastRspec
       def divisible?(unit)
         suite = unit.klass
         size = unit.names.size
-        return false if size < 2 || MinitestPool.whole_classes || runs_itself?(suite)
+        return false if size < 2 || MinitestPool.whole_classes || MinitestPool.runs_itself?(suite)
         return false unless %i[random parallel].include?(suite.run_order)
 
         size >= MANY || suite <= ::Minitest::Parallel::Test || MinitestPool.split_classes
-      end
-
-      def runs_itself?(suite)
-        plain = [::Minitest::Runnable.singleton_class, *MinitestPool.transparent]
-        %i[run run_suite with_info_handler].any? { |name| !plain.include?(suite.method(name).owner) }
       end
 
       # Names key the runtime log and the reproduction command, so they must be unique and the
@@ -120,11 +124,20 @@ module FastRspec
         file ? "#{relative(file)}:#{line}" : 'anonymous'
       end
 
-      # Where its first test is defined. Once that file is gone, so is what the log has on the class.
+      # The file of the class rather than of its tests, which a module or a gem like shoulda may have
+      # defined. Once that file is gone, so is what the log has on the class.
       def file_of(suite, names)
         name = names.min
-        file, = suite.instance_method(name).source_location if name && suite.method_defined?(name)
+        file = file_of_constant(suite)
+        file ||= suite.instance_method(name).source_location&.first if name && suite.method_defined?(name)
         relative(file || $PROGRAM_NAME)
+      end
+
+      # The class that `describe Invoice` makes is called Invoice, too, and is not.
+      def file_of_constant(suite)
+        Object.const_source_location(suite.name)&.first if suite.name && Object.const_get(suite.name).equal?(suite)
+      rescue NameError
+        nil
       end
 
       def relative(file) = file.delete_prefix("#{Dir.pwd}/")

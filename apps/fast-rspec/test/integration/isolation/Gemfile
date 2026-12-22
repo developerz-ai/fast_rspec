@@ -9,9 +9,11 @@ source 'https://rubygems.org'
 # of its own; CI can run them all: ACTIVERECORD_VERSION='~> 7.2.0' REDIS_VERSION='~> 4.8'.
 gem 'actioncable', ENV.fetch('ACTIVERECORD_VERSION', '~> 8.1.0')
 gem 'activerecord', ENV.fetch('ACTIVERECORD_VERSION', '~> 8.1.0')
+gem 'dalli'
 gem 'pg'
 gem 'redis', ENV.fetch('REDIS_VERSION', '~> 5.4')
 gem 'sequel', '~> 5.80'
+gem 'sequel-activerecord_connection', '~> 2.0'
 gem 'sidekiq', '~> 8.1'
 gem 'sqlite3', '~> 2.1'
 gem 'trilogy'

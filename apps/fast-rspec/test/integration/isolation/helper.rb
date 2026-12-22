@@ -44,7 +44,7 @@ module IsolationHelper
     def failed_before?(_unit) = false
     def exclusive?(_unit) = false
     def fail_fast? = false
-    def held(_unit, _soon) = nil
+    def held(_unit, _payload, _soon) = nil
     def boot(_id) = nil
 
     def compare(_unit, first, second) = [second, !second.nil?, (first unless second)]
@@ -62,6 +62,7 @@ module IsolationHelper
     def crashed(_unit, reason, _slot) = @failures << reason
     def finished(payload, slot) = @results[slot.id] = payload
     def interrupted = nil
+    def test_on(_thread) = nil
     def stop_early = nil
   end
 
@@ -90,7 +91,8 @@ module IsolationHelper
 
   # Every worker runs `work` for its share of the units, then `report`; returns the reports by
   # worker id.
-  def run_workers(pool: :fork, workers: WORKERS, units: workers * 4, work: ->(_) {}, &report)
+  # Work that is over at once is not worth a second worker, so by default it lasts a little.
+  def run_workers(pool: :fork, workers: WORKERS, units: workers * 4, work: ->(_) { sleep 0.02 }, &report)
     report ||= -> {}
     FastRspec::Isolation.install!
     FastRspec.configuration.workers = workers
@@ -137,7 +139,9 @@ module IsolationHelper
     maintenance = config['adapter'] == 'postgresql' ? 'postgres' : nil
     ActiveRecord::Base.establish_connection(config.merge('database' => maintenance))
     connection = ActiveRecord::Base.connection
-    existing(connection).grep(/\A#{name}([-_]?\d+)?\z/).each do |database|
+    # A table of another database may refer to one in this.
+    connection.execute('SET SESSION foreign_key_checks = 0') unless maintenance
+    existing(connection).grep(/\A#{name}(_run\d+)?([-_]?\d+)?\z/).each do |database|
       connection.execute("DROP DATABASE #{connection.quote_column_name(database)}")
     end
     connection.execute("CREATE DATABASE #{connection.quote_column_name(name)}")

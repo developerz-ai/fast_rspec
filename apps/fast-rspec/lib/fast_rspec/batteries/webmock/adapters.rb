@@ -124,7 +124,12 @@ module WebMock
 
       private
 
-      def loaded_client?(lib) = Object.const_defined?(CLIENTS.fetch(lib).constant)
+      # Applications have an HTTP::Client of their own. The gem's comes with a version.
+      def loaded_client?(lib)
+        return false unless Object.const_defined?(CLIENTS.fetch(lib).constant)
+
+        lib != :http_rb || ::HTTP.const_defined?(:VERSION, false)
+      end
 
       def load(lib)
         @installed ||= {}

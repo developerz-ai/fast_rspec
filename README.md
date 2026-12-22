@@ -73,7 +73,7 @@ Apart from that one first line, no spec, test, helper or support file has to cha
 | 🏭 Factories ✅ | factory_bot, factory_bot_rails 6 | definitions found when first needed, `create`/`build` included |
 | 🎲 Fake data ✅ | faker 3 | same values for the same seed |
 | 📼 HTTP ✅ | vcr 6, webmock 3 to 6 | a loaded but unconfigured VCR finds its cassettes and hooks into WebMock |
-| 🧹 Database ✅ | database_cleaner 2 | a database per worker (PostgreSQL, MySQL, SQLite) and a Redis database |
+| 🧹 Database ✅ | database_cleaner 2 | a database per worker (PostgreSQL, MySQL, SQLite) and Redis keys of its own |
 | 📊 Coverage ✅ | simplecov 0.22 and 1 | results of all workers merged; `FAST_RSPEC_COVERAGE=1` measures without a line of code |
 | 🔍 Matchers 🔌 | shoulda-matchers, -context | integrated with the framework in use |
 | 🌐 Browser 🔌 | capybara, cuprite | headless Chrome, a server port per worker |

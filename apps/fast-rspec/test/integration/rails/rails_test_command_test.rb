@@ -125,6 +125,22 @@ class RailsTestCommandTest < Minitest::Test
     end
   end
 
+  # The hint after a failure says to try that. Rows in the test database, which fixtures leave there,
+  # make a run have workers however short it is, but not against the user's word.
+  def test_the_number_of_workers_fast_rspec_was_told_wins_over_rows_and_the_code
+    in_parallel_app do
+      write('test/test_helper.rb', "#{read('test/test_helper.rb')}\nPost.create!(title: 'left')\n")
+      write('test/pid_test.rb', "require 'test_helper'\nclass PidTest < ActiveSupport::TestCase\n  " \
+                                "6.times { |i| test(i.to_s) { self.class.note(\"pid \#{Process.ppid}\") } }\nend\n")
+      serial, two = %w[1 2].map { |count| rails('test', 'test/pid_test.rb', env: { 'FAST_RSPEC_WORKERS' => count }) }
+
+      [serial, two].each { |outcome| assert_passes(outcome) }
+      refute_output(serial, /in parallel/)
+      assert_output(two, /in parallel using 2 processes/)
+      assert_equal(['setup 0', 'setup 1'], log.grep(/\Asetup/).sort)
+    end
+  end
+
   # parallel_tests numbers its processes; workers would take the databases of the others.
   def test_one_of_several_processes_starts_no_workers
     in_parallel_app do
@@ -138,7 +154,7 @@ class RailsTestCommandTest < Minitest::Test
   end
 
   # `rails test` beside `rails test:system`, say, each with databases of its own. Rails adds the
-  # worker's number to whatever name the file gives.
+  # worker's number to whatever name the file gives, before 8.1 with a dash.
   def test_a_suffix_of_the_projects_own_stays_in_the_names_of_the_databases
     in_parallel_app do
       yaml = read('config/database.yml')
@@ -147,7 +163,7 @@ class RailsTestCommandTest < Minitest::Test
 
       assert_passes(outcome)
       assert_equal(['database storage/test_sys.sqlite3_0', 'database storage/test_sys.sqlite3_1'],
-                   log.grep(/\Adatabase/).uniq.sort)
+                   log.grep(/\Adatabase/).uniq.sort.map { |line| line.sub(/-(\d)\z/, '_\1') })
     end
   end
 

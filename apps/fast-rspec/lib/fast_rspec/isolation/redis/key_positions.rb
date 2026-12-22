@@ -5,14 +5,16 @@ module FastRspec
     module Redis
       # Which arguments of a command are keys. The server knows, for every command it has.
       module KeyPositions
-        # Answered without asking, some because they are sent while a connection is being set up.
+        # Answered without asking. Some are sent while a connection is being set up, some to servers
+        # that have no keys, and with a connection that has subscribed nothing else can be asked.
         WITHOUT_KEYS = %w[
-          AUTH HELLO SELECT CLIENT ROLE READONLY READWRITE ASKING PING ECHO QUIT RESET
-          INFO CONFIG COMMAND TIME WAIT LASTSAVE
-          MULTI EXEC DISCARD UNWATCH SCRIPT FUNCTION ACL PUBLISH SPUBLISH PUBSUB SWAPDB
-        ].freeze
-        # The number of keys is an argument, the keys follow it.
-        COUNTED = %w[EVAL EVALSHA EVAL_RO EVALSHA_RO FCALL FCALL_RO].freeze
+          AUTH HELLO SELECT CLIENT ROLE READONLY READWRITE ASKING PING ECHO QUIT RESET SENTINEL CLUSTER
+          INFO CONFIG COMMAND TIME WAIT WAITAOF LASTSAVE SAVE BGSAVE BGREWRITEAOF SHUTDOWN MONITOR SLOWLOG LATENCY
+          MULTI EXEC DISCARD UNWATCH FUNCTION ACL MODULE PUBSUB PUBLISH SPUBLISH
+          SUBSCRIBE PSUBSCRIBE SSUBSCRIBE UNSUBSCRIBE PUNSUBSCRIBE SUNSUBSCRIBE
+        ].to_h { |name| [name, true] }.freeze
+        # The number of keys is an argument, the keys follow it. Scripts are renamed from within.
+        COUNTED = %w[FCALL FCALL_RO].freeze
 
         Spec = Struct.new(:from, :to, :every, :movable) do
           def positions(size)
@@ -73,7 +75,8 @@ module FastRspec
           def keys_of(command, link)
             link.call('COMMAND', 'GETKEYS', *command)
           rescue *Redis.command_errors => e
-            return [] if e.message.include?('no key arguments')
+            # With arguments it cannot make sense of, the command itself fails, and says why.
+            return [] if e.message.match?(/no key arguments|Invalid/)
 
             raise Isolation::Error, "cannot tell which arguments of #{command.first} are keys: #{e.message}"
           end

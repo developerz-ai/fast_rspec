@@ -9,8 +9,8 @@ module FastRspec
     # quality and never a run.
     #
     # A group is a line, `seconds tests marks file name` between tabs; its slow tests are the
-    # indented lines after it, `seconds name`. The marks are `F` if any failed and `A20` if the group
-    # is to run apart from the others for 20 more runs, or else a dash.
+    # indented lines after it, `seconds name`. The marks are `F` if any failed and `A3` if the group
+    # is to run apart from the others for 3 more runs, `A0` once it has, or else a dash.
     class RuntimeLog
       HEADER = '# fast_rspec: seconds, tests, F if any failed and A if it runs alone for so many more runs, ' \
                "file, group; below it its slow tests\n"
