@@ -12,18 +12,21 @@ module FastRspec
         SPACE = %r{\s+|/\*(?!!).*?\*/|\#[^\n]*|--(?=\s|\z)[^\n]*}m
         WORD = /(?:[\w$]|[^\x00-\x7F])+/
         VARIABLE = /@+[\w$.]*/
+        # What a backslash makes of the character after it. Any other stands for itself.
+        ESCAPES = { '0' => "\0", 'b' => "\b", 'n' => "\n", 'r' => "\r", 't' => "\t", 'Z' => "\x1A",
+                    '%' => '\\%', '_' => '\\_' }.freeze
 
         # `name` is set where the text is an identifier: without its quotes, in the case that counts.
         Token = Struct.new(:text, :name, :string)
         OUTSIDE = Token.new('').freeze
 
         # `modes` is the sql_mode the SQL was written under, which decides what quotes and backslashes
-        # mean.
-        def initialize(database, modes: '', folds_case: false)
+        # mean. `prepares` tells whether any routine of the database prepares SQL from a string.
+        def initialize(database, modes: '', folds_case: false, prepares: false)
           @folds_case = folds_case
+          @prepares = prepares
           @database = fold(database)
-          @mention = /(?<![\w$]|[^\x00-\x7F])#{Regexp.escape(@database)}(?![\w$]|[^\x00-\x7F])/
-          escapes = !modes.include?('NO_BACKSLASH_ESCAPES')
+          @escapes = escapes = !modes.include?('NO_BACKSLASH_ESCAPES')
           name_quotes, string_quotes = modes.include?('ANSI_QUOTES') ? [%w[` "], %w[']] : [%w[`], %w[' "]]
           @quoted_name = Regexp.union(name_quotes.map { |quote| /#{quote}(?:[^#{quote}]|#{quote * 2})*#{quote}/ })
           @string = Regexp.union(string_quotes.map do |quote|
@@ -34,7 +37,7 @@ module FastRspec
         # The SQL with another database, quoted, in place of its own.
         def requalify(sql, name)
           tokens = tokenize(sql)
-          check_strings(tokens)
+          check_strings(tokens) if @prepares
           qualifiers(tokens.reject { |token| token.text.match?(/\A#{SPACE}/o) }).each { |token| token.text = name }
           tokens.map(&:text).join
         end
@@ -43,11 +46,23 @@ module FastRspec
 
         def fold(name) = @folds_case ? name.downcase : name
 
-        # Text may be SQL that a procedure prepares, which would run against the template.
+        # Any string may reach the routine that prepares it, and would run against the template.
         def check_strings(tokens)
-          return if tokens.none? { |token| token.string && fold(token.text).match?(@mention) }
+          return if tokens.none? { |token| token.string && mentioned?(tokenize(decode(token.text))) }
 
           refuse('names it in a string, which may be SQL to run', 'Leave it out there, or write DATABASE()')
+        end
+
+        def mentioned?(tokens)
+          tokens.any? { |token| token.name == @database || (token.string && mentioned?(tokenize(decode(token.text)))) }
+        end
+
+        # The text that a string literal stands for.
+        def decode(literal)
+          quote = literal[0]
+          literal[1..-2].gsub(@escapes ? /\\.|#{quote}{2}/m : quote * 2) do |pair|
+            pair.start_with?('\\') ? ESCAPES.fetch(pair[1], pair[1]) : quote
+          end
         end
 
         # A table, a column, an alias or a parameter may be called like the database. Which of them a

@@ -16,8 +16,8 @@ class MysqlDefinitionTest < Minitest::Test
   end
 
   def test_what_only_looks_like_it_stays
-    ["SELECT 'my_app_test.users'", 'SELECT "app_test2.users"', 'SELECT `app_test.users`.id',
-     'SELECT `a``app_test`.id', 'SELECT my_app_test.users.id', 'SET @app_test.users = 1',
+    ["SELECT 'app_test.users'", "SELECT 'it''s app_test.users', 'a\\' app_test.users'", 'SELECT "app_test.users"',
+     'SELECT `app_test.users`.id', 'SELECT `a``app_test`.id', 'SELECT my_app_test.users.id', 'SET @app_test.users = 1',
      'SELECT u.app_test.users', 'SELECT 1 -- app_test.users', "SELECT 1 # app_test.users\n",
      'SELECT 1 /* app_test.users */', 'SELECT app_test FROM users']
       .each { |sql| assert_equal sql, requalify(sql) }
@@ -33,12 +33,24 @@ class MysqlDefinitionTest < Minitest::Test
   end
 
   # What a procedure prepares is a string here, and would run against the template.
-  def test_the_name_in_a_string_is_refused
-    ["SET @sql = 'INSERT INTO app_test.events VALUES (1)'", "SET @sql = CONCAT('INSERT INTO `app_test`', '.events')",
-     "SELECT 'it''s app_test.users'", "SELECT 'a\\' app_test.users'", 'SELECT "app_test"'].each do |sql|
-      assert_includes refusal(sql), 'names it in a string, which may be SQL to run'
+  def test_the_name_in_a_string_is_refused_where_strings_are_prepared
+    ["PREPARE s FROM 'DELETE FROM app_test.users'", "SET @sql = CONCAT('INSERT INTO `app_test`', '.events')",
+     "CALL run('DELETE FROM app_t\\est.users')", "CALL run('SELECT ''it\\'s'', id FROM app_test.users')",
+     'CALL run("CALL run(\'DELETE FROM app_test.users\')")'].each do |sql|
+      assert_includes refusal(sql, prepares: true), 'names it in a string, which may be SQL to run'
     end
-    assert_includes refusal("SELECT 'App_Test.users'", folds_case: true), 'names it in a string'
+    assert_includes refusal("CALL run('App_Test.users')", prepares: true, folds_case: true), 'names it in a string'
+    assert_includes refusal("CALL run('DELETE FROM `a``b`.users')", of: 'a`b', prepares: true), 'names it in a string'
+  end
+
+  def test_other_strings_are_free_where_strings_are_prepared
+    ["CALL run('DELETE FROM users')", "SELECT 'my_app_test.users'", "SELECT 'app\\ntest.users'",
+     "CALL run('DELETE FROM `app_test.users`')"].each do |sql|
+      assert_equal sql, requalify(sql, prepares: true)
+    end
+    without_escapes = "SELECT 'app_t\\est.users'"
+
+    assert_equal without_escapes, requalify(without_escapes, prepares: true, modes: 'NO_BACKSLASH_ESCAPES')
   end
 
   def test_an_account_of_the_same_name_is_not_the_database
@@ -66,5 +78,5 @@ class MysqlDefinitionTest < Minitest::Test
 
   def refusal(sql, **) = assert_raises(FastRspec::Isolation::Error) { requalify(sql, **) }.message
 
-  def requalify(sql, **) = Definition.new('app_test', **).requalify(sql, '`clone`')
+  def requalify(sql, of: 'app_test', **) = Definition.new(of, **).requalify(sql, '`clone`')
 end
