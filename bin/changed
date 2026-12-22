@@ -41,10 +41,10 @@ while IFS= read -r -d '' path; do
   case "$rel" in
     lib/fast_rspec/isolation* | lib/fast_rspec/rails/* | lib/fast_rspec/wiring/* | lib/fast_rspec/runner* | \
       lib/fast_rspec/rspec/rails* | lib/fast_rspec/batteries/database_cleaner* | lib/compat/rspec/rails* | \
-      lib/compat/database_cleaner* | lib/generators/* | test/integration/*) integration=true ;;
+      lib/compat/rspec-rails* | lib/compat/database_cleaner* | lib/generators/* | test/integration/*) integration=true ;;
   esac
   case "$rel" in
-    lib/compat/rspec/rails* | lib/fast_rspec/rspec/rails* | lib/fast_rspec/rails/* | lib/generators/*) demo=true ;;
+    lib/compat/rspec/rails* | lib/compat/rspec-rails* | lib/fast_rspec/rspec/rails* | lib/fast_rspec/rails/* | lib/generators/*) demo=true ;;
     lib/fast_rspec/rspec/core* | lib/compat/rspec/core* | lib/compat/rspec.rb | exe/rspec)
       demo=true oracles+=" rspec-core" ;;
     lib/fast_rspec/rspec/support* | lib/compat/rspec/support*)
@@ -54,8 +54,9 @@ while IFS= read -r -d '' path; do
     lib/fast_rspec/rspec/mocks* | lib/compat/rspec/mocks*) demo=true oracles+=" rspec-mocks" ;;
     lib/fast_rspec/minitest* | lib/compat/minitest*) demo=true oracles+=" minitest" ;;
     lib/fast_rspec/batteries/*/* | lib/compat/*)
-      name="${rel#lib/fast_rspec/batteries/}" name="${name#lib/compat/}" name="${name%%/*}" name="${name%.rb}"
-      demo=true oracles+=" ${name%_rails}" ;;
+      name="${rel#lib/fast_rspec/batteries/}" name="${name#lib/compat/}" demo=true
+      # A gem's other entry points (database_cleaner-redis, simplecov-html, factory_bot_rails) are its.
+      for oracle in $ALL_ORACLES; do case "$name" in "$oracle"*) oracles+=" $oracle" ;; esac; done ;;
     test/oracles/support/*) oracles="$ALL_ORACLES" ;;
     test/oracles/*/*) name="${rel#test/oracles/}" oracles+=" ${name%%/*}" ;;
     lib/*) demo=true oracles+=" minitest rspec-core" ;; # shared engine: both frontends run on it

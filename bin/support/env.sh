@@ -11,7 +11,9 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../../apps/fast-rspec" || exit 1
 # an exact version, so pick the newest installed patch of the series for it.
 if [ -z "${RBENV_VERSION:-}" ] && command -v rbenv >/dev/null 2>&1; then
   series="$(<.ruby-version)"
-  if ! rbenv prefix "$series" >/dev/null 2>&1; then
+  if rbenv prefix "$series" >/dev/null 2>&1; then
+    export RBENV_VERSION="$series" # an alias for the series; bin/setup then needs no mise
+  else
     patch="$(rbenv versions --bare | grep -E "^${series//./\\.}\." | sort -V | tail -1 || true)"
     [ -z "$patch" ] || export RBENV_VERSION="$patch"
   fi

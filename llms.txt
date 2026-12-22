@@ -2,11 +2,11 @@
 
 > A Ruby gem where one Gemfile line replaces the test stack: API-compatible reimplementations of RSpec (core, expectations, mocks, rails) and Minitest (5 and 6, incl. Rails' `ActiveSupport::TestCase`), parallel on every core by default, with WebMock, VCR, Faker, FactoryBot, DatabaseCleaner and SimpleCov built in. shoulda, Capybara/Cuprite and Devise stay upstream gems and are wired in Rails apps. Zero runtime dependencies. CRuby (forked workers, C extension), JRuby and TruffleRuby (threads, pure Ruby). Pre-1.0.
 
-Install: `gem 'fast_rspec'` in the `:development, :test` group, and remove the gems it replaces. MIT. Source: https://github.com/developerz-ai/fast_rspec.
+Install: not released yet (RubyGems' 0.1.0 is an early scaffold). Until then, in the `:development, :test` group: `gem 'fast_rspec', git: 'https://github.com/developerz-ai/fast_rspec', glob: 'apps/fast-rspec/*.gemspec'`, and remove the gems it replaces. MIT. Source: https://github.com/developerz-ai/fast_rspec.
 
 ## Rules for agents writing tests in a fast_rspec project
 
-1. Write normal RSpec or Minitest: same DSL, matchers, assertions, hooks, CLI flags, exit codes and output. Never `require` anything fast_rspec-specific in a spec or test.
+1. Write normal RSpec or Minitest: same DSL, matchers, assertions, hooks, CLI flags, exit codes and output. In parallel runs, an example's own `exit N` ends the run with 1 and a failing run prints one more line (the command that repeats it); `FAST_RSPEC_WORKERS=1` behaves exactly as upstream. Never `require` anything fast_rspec-specific in a spec or test.
 2. Don't add `rspec*`, `minitest*`, `parallel_tests`, `webmock`, `vcr`, `faker`, `factory_bot*`, `database_cleaner*` or `simplecov` to the Gemfile; they are built in. Requiring them (`require 'webmock/rspec'`) works as before. Keep `shoulda-matchers`, `capybara`, `cuprite` if you use them.
 3. No boilerplate needed for FactoryBot syntax methods, the VCR cassette directory or per-worker databases. If you write it, yours wins. WebMock, database cleaning and Sidekiq's test mode are never switched on for you: `require 'webmock/rspec'` and so on, as upstream.
 4. Files run on all cores, each worker with its own database, Redis database and `TEST_ENV_NUMBER`. Don't share state between files through files on disk, ports or external services.

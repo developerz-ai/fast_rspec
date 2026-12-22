@@ -45,8 +45,8 @@ To be repeated on an idle machine before any claim leans on it.
 | | fast_rspec, 1 worker | 13.73 s | 13.71 s | 20 MB |
 | | fast_rspec | 3.38 s | 16.19 s | 21 MB |
 
-Where the work is in the tests, workers divide the time by about the number of cores. Where
-there is almost none, the gain comes from a leaner framework, and starting workers can cost more
+Where the work is in the tests, 8 workers took about a quarter of the time (CPU-bound rows:
+4.0–4.2×, on a machine busy with other work). Where there is almost none, the gain comes from a leaner framework, and starting workers can cost more
 than it saves (RSpec, 100 trivial files).
 
 Real suites, same day and machine: the demo apps on both stacks (`demo/*/bin/stacks`): Rails

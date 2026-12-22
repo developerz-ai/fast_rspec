@@ -4,7 +4,7 @@ Intentional, documented differences from upstream behavior. Every row needs a re
 
 | Area | Upstream | FastRspec | Why | Test |
 |---|---|---|---|---|
-| Runner | One process, files in order | Idle workers take the next file; which worker runs a file depends on timing | Balancing by speed. The order inside a file and all random values follow the seed, and a failure prints the command that repeats its worker's sequence | `runner/pool_test.rb` |
+| Runner | One process, files in order | Idle workers take the next file; which worker runs a file depends on timing | Balancing by speed. The order inside a file and the random values of forked workers follow the seed (for threads, see below), and a failure prints the command that repeats its worker's sequence | `runner/pool_test.rb` |
 | Runner | `before(:suite)` runs once | Once per forked worker | Each process needs what it sets up. With threads it runs once | `rspec_core/parallel_test.rb` |
 | Runner | Tests may read the terminal | A forked worker's stdin is `/dev/null` instead of a terminal | Several workers cannot share a prompt. Serial runs keep it | `runner/fork_pool_test.rb` |
 | faker | Private helper `titleize` on `Faker::Base` | Not there | Nothing in faker calls it | oracle: 1 failure |

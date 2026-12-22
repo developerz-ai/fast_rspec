@@ -8,10 +8,13 @@ A drop-in replacement for RSpec **and** Minitest (including Rails' `ActiveSuppor
 
 ## Install
 
+Not released yet: the 0.1.0 on RubyGems is an early scaffold without any of this. Until the next
+release, take it from the repository:
+
 ```ruby
 # Gemfile
 group :development, :test do
-  gem 'fast_rspec'
+  gem 'fast_rspec', git: 'https://github.com/developerz-ai/fast_rspec', glob: 'apps/fast-rspec/*.gemspec'
 end
 ```
 
