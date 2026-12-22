@@ -14,14 +14,15 @@ module FastRspec
         VARIABLE = /@+[\w$.]*/
 
         # `name` is set where the text is an identifier: without its quotes, in the case that counts.
-        Token = Struct.new(:text, :name)
-        OUTSIDE = Token.new.freeze
+        Token = Struct.new(:text, :name, :string)
+        OUTSIDE = Token.new('').freeze
 
         # `modes` is the sql_mode the SQL was written under, which decides what quotes and backslashes
         # mean.
         def initialize(database, modes: '', folds_case: false)
           @folds_case = folds_case
           @database = fold(database)
+          @mention = /(?<![\w$]|[^\x00-\x7F])#{Regexp.escape(@database)}(?![\w$]|[^\x00-\x7F])/
           escapes = !modes.include?('NO_BACKSLASH_ESCAPES')
           name_quotes, string_quotes = modes.include?('ANSI_QUOTES') ? [%w[` "], %w[']] : [%w[`], %w[' "]]
           @quoted_name = Regexp.union(name_quotes.map { |quote| /#{quote}(?:[^#{quote}]|#{quote * 2})*#{quote}/ })
@@ -33,6 +34,7 @@ module FastRspec
         # The SQL with another database, quoted, in place of its own.
         def requalify(sql, name)
           tokens = tokenize(sql)
+          check_strings(tokens)
           qualifiers(tokens.reject { |token| token.text.match?(/\A#{SPACE}/o) }).each { |token| token.text = name }
           tokens.map(&:text).join
         end
@@ -41,21 +43,32 @@ module FastRspec
 
         def fold(name) = @folds_case ? name.downcase : name
 
-        # An alias, a parameter or a column may be called like the database. Which of them a dot
-        # follows takes a parser to tell, and a wrong guess ends in the template: so none is made.
+        # Text may be SQL that a procedure prepares, which would run against the template.
+        def check_strings(tokens)
+          return if tokens.none? { |token| token.string && fold(token.text).match?(@mention) }
+
+          refuse('names it in a string, which may be SQL to run', 'Leave it out there, or write DATABASE()')
+        end
+
+        # A table, a column, an alias or a parameter may be called like the database. Which of them a
+        # dot follows takes a parser to tell, and a wrong guess ends in the template: so none is made.
         def qualifiers(code)
-          mentions = [OUTSIDE, *code, OUTSIDE].each_cons(3).select do |before, token|
-            token.name == @database && before.text != '.'
+          mentions = [OUTSIDE, *code, OUTSIDE].each_cons(3).select do |before, token, after|
+            token.name == @database && !account?(before, after)
           end
-          qualified, others = mentions.partition { |*, dot| dot.text == '.' }
-          refuse if qualified.any? && others.any?
+          qualified, others = mentions.partition { |before, _, after| before.text != '.' && after.text == '.' }
+          if qualified.any? && others.any?
+            refuse('also uses that name for a table, a column, an alias or a parameter', 'Rename that one')
+          end
           qualified.map { |_, token| token }
         end
 
-        def refuse
-          raise Error, "cannot clone #{@database}: a view, trigger or routine in it also uses the name #{@database} " \
-                       'for an alias, a parameter or a column. Rename that one, or disable the isolation with ' \
-                       'FAST_RSPEC_DISABLE=databases.'
+        # `user`@`host`, as in DEFINER.
+        def account?(before, after) = before.text == '@' || after.text.start_with?('@')
+
+        def refuse(reason, remedy)
+          raise Error, "cannot clone #{@database}: a view, trigger or routine in it #{reason}. #{remedy}, " \
+                       'or disable the isolation with FAST_RSPEC_DISABLE=databases.'
         end
 
         def tokenize(sql)
@@ -66,7 +79,8 @@ module FastRspec
         end
 
         def next_token(scanner)
-          if (text = scanner.scan(SPACE) || scanner.scan(@string) || scanner.scan(VARIABLE)) then Token.new(text)
+          if (text = scanner.scan(SPACE) || scanner.scan(VARIABLE)) then Token.new(text)
+          elsif (text = scanner.scan(@string)) then Token.new(text, nil, true)
           elsif (text = scanner.scan(@quoted_name)) then Token.new(text, fold(text[1..-2].gsub(text[0] * 2, text[0])))
           elsif (text = scanner.scan(WORD)) then Token.new(text, fold(text))
           else Token.new(scanner.getch)

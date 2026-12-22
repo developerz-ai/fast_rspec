@@ -151,15 +151,16 @@ class DatabasesIsolationTest < Minitest::Test
       connection = ActiveRecord::Base.connection
       folds_case = connection.select_value('SELECT @@lower_case_table_names').to_i.positive?
       database = folds_case ? 'FRS_Routine_Test' : 'frs_routine_test'
-      connection.execute("CREATE PROCEDURE plain() INSERT INTO #{database} /* seed */ . users (name) " \
-                         "VALUES ('#{database}.users')")
+      connection.execute("CREATE PROCEDURE plain() INSERT INTO #{database} /* seed */ . users (name) VALUES ('bob')")
+      connection.execute("CREATE PROCEDURE prepared() BEGIN PREPARE s FROM 'INSERT INTO users (name) " \
+                         "VALUES (''cy'')'; EXECUTE s; END")
       connection.execute("SET SESSION sql_mode = 'ANSI_QUOTES'")
       connection.execute(%(CREATE PROCEDURE ansi() INSERT INTO "#{database}"."users" ("name") VALUES ('ann')))
       results = Array.new(2) do |run|
         sleep 1 if run == 1 # a clone's identity is the second it was made in
         run_workers do
-          %w[plain ansi].each { |routine| ActiveRecord::Base.connection.execute("CALL #{routine}()") }
-          [User.order(:id).pluck(:name).map(&:downcase), clone_identity]
+          %w[plain ansi prepared].each { |routine| ActiveRecord::Base.connection.execute("CALL #{routine}()") }
+          [User.order(:id).pluck(:name), clone_identity]
         end
       end
       [results, User.count]
@@ -167,8 +168,27 @@ class DatabasesIsolationTest < Minitest::Test
 
     names, = results.flat_map(&:values).transpose
 
-    assert_equal([[%w[frs_routine_test.users ann]], 0], [names.uniq, template])
+    assert_equal([[%w[bob ann cy]], 0], [names.uniq, template])
     assert_equal(results[0], results[1], 'an unchanged clone is used again')
+  end
+
+  def test_a_mysql_routine_that_prepares_sql_for_the_template_is_refused
+    config = mysql('frs_prepared_test')
+    message, template = in_project do
+      create_database(config)
+      define_users
+      ActiveRecord::Base.connection.execute(<<~SQL)
+        CREATE PROCEDURE prepared()
+        BEGIN PREPARE s FROM 'INSERT INTO frs_prepared_test.users (name) VALUES (1)'; EXECUTE s; END
+      SQL
+      error = assert_raises(FastRspec::Isolation::Error) do
+        run_workers { ActiveRecord::Base.connection.execute('CALL prepared()') }
+      end
+      [error.message, User.count]
+    end
+
+    assert_includes message, 'names it in a string, which may be SQL to run'
+    assert_equal 0, template
   end
 
   def test_mysql_clones_views_triggers_and_generated_columns
