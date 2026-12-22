@@ -49,7 +49,8 @@ module CommandLineHelper
     /"LIB"(?:,"LIB")*/ => '"LIB"',
     '},{"id"' => "},\n{\"id\"", # for a readable difference
     /(?<=DEFAULT_FAILURE_NOTIFIER = ).*/ => 'SOURCE', # a failure without a line in the spec shows the library's
-    /^(Exception '.*\n)\1/ => '\1', # under -d: what fails runs twice
+    # What fails in parallel runs twice, and so do -d and Minitest's `must_equal` say something twice.
+    /^((?:Exception '|DEPRECATED: ).*\n)\1/ => '\1',
     /^(?:Ran in parallel\.|The first failure came back|The worker with the first failure).*\n/ => '',
     /^\n(?:Passes with FAST_RSPEC_WORKERS=1.*\n)?Reproduce: .*\n/ => ''
   }.freeze
