@@ -31,11 +31,14 @@ class AutoloadsTest < Minitest::Test
       require 'webmock'
       before = $LOADED_FEATURES.dup
       FastRspec::Autoloads.settle!
-      # Ruby's default gems, in whichever version the bundle holds.
-      names = Dir.children(Gem.default_specifications_dir).map { |spec| Regexp.escape(spec[/.+(?=-[^-]+\\.gemspec)/]) }
-      defaults = %r{/(?:\#{names.join('|')})(?:-[^/]+)?/lib/}
+      # Gems Ruby ships, in whichever version the bundle holds: a gem directory or, on
+      # TruffleRuby, one next to the standard library.
+      shipped = lambda do |file|
+        name = file[%r{/gems/([^/]+?)-\\d[^/]*/lib/}, 1] || file[%r{/lib/([^/]+)/lib/}, 1]
+        name && FastRspec::Autoloads.send(:shipped?, name)
+      end
       rubys = RbConfig::CONFIG.values_at('rubylibdir', 'rubyarchdir')
-      p(($LOADED_FEATURES - before).reject { |file| file.start_with?(FastRspec::LIB, *rubys) || file.match?(defaults) })
+      p(($LOADED_FEATURES - before).reject { |file| file.start_with?(FastRspec::LIB, *rubys) || shipped.call(file) })
     RUBY
   end
 
