@@ -9,6 +9,9 @@ module FastRspec
       # backtrace. The second in time for a CI job that may take ten minutes.
       AFTER = [60, 240].freeze
 
+      # A backtrace in a log is taken for a failure otherwise.
+      NO_FAILURE = 'This is no failure, the test goes on.'
+
       # What a backtrace has below the test: the framework, and below that the runner.
       OURS = File.expand_path('..', __dir__)
       RUNNER = "#{__dir__}/".freeze
@@ -28,14 +31,15 @@ module FastRspec
       # `test` is the one that is running, if known.
       def mention(index, seconds, place, test = nil, stream = $stderr)
         place = "#{place}, now #{test}" if test
-        Runner.say("#{name(index)} has been running for #{seconds.round} s in #{place}", stream)
+        Runner.say("#{name(index)} has been running for #{seconds.round} s in #{place}. #{NO_FAILURE}", stream)
       end
 
       def trace(index, place, test, backtrace, stream = $stderr)
         lines = Array(backtrace).take_while { |line| !line.start_with?(RUNNER) }
         lines.pop while lines.last&.start_with?(OURS)
         place = "#{place}, now #{test}" if test
-        Runner.say(["#{name(index)} is still running in #{place}, at", *lines].join("\n    "), stream)
+        title = "#{name(index)} is still running in #{place}. #{NO_FAILURE} It is at"
+        Runner.say([title, *lines].join("\n    "), stream)
       end
 
       private

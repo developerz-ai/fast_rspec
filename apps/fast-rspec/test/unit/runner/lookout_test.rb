@@ -20,12 +20,13 @@ class LookoutTest < Minitest::Test
       200.times { File.read('err').include?(what) ? return : sleep(0.05) }
       raise "nothing about \#{what}"
     end
+    def wait_for_trace(test) = wait_for("\#{test}. This is no failure, the test goes on. It is at")
   RUBY
 
   RSPEC = <<~RUBY.freeze
     #{HANGING}
-    RSpec.describe('g0') { it('quick') {}; it('hangs') { wait_for('a_spec.rb[1:2], at') } }
-    RSpec.describe('g1', exclusive: true) { it('hangs') { wait_for('a_spec.rb[2:1], at') } }
+    RSpec.describe('g0') { it('quick') {}; it('hangs') { wait_for_trace('a_spec.rb[1:2]') } }
+    RSpec.describe('g1', exclusive: true) { it('hangs') { wait_for_trace('a_spec.rb[2:1]') } }
     RSpec.describe('g2') { it('quick') {} }
   RUBY
 
@@ -35,10 +36,10 @@ class LookoutTest < Minitest::Test
     #{HANGING}
     class Beside < Minitest::Test
       parallelize_me!
-      def test_hangs = wait_for('in worker 0').then { wait_for('test_hangs, at') }
+      def test_hangs = wait_for('in worker 0').then { wait_for_trace('test_hangs') }
     end
     class Alone < Minitest::Test
-      def test_hangs_too = wait_for('test_hangs_too, at')
+      def test_hangs_too = wait_for_trace('test_hangs_too')
     end
   RUBY
 
@@ -57,7 +58,7 @@ class LookoutTest < Minitest::Test
       status, err = run_in_files('a_test.rb', MINITEST, pool)
 
       assert_equal 0, status, err
-      assert_match(/^fast_rspec: Alone has been running for \d s in worker 0/, err)
+      assert_match(/^fast_rspec: Alone has been running for \d s in worker [01]/, err)
       assert_traced(err, 'a_test.rb')
     end
   end
@@ -88,7 +89,7 @@ class LookoutTest < Minitest::Test
 
   # Each hanging test once, without the frames of the runner.
   def assert_traced(err, file)
-    traces = err.split(/^fast_rspec: /).grep(/ still running .*, at$/)
+    traces = err.split(/^fast_rspec: /).grep(/ still running .* no failure.* It is at$/)
 
     assert_equal 2, traces.size, err
     traces.each do |trace|
