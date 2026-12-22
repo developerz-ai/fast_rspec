@@ -53,7 +53,7 @@ class MinitestRuntimeTest < Minitest::Test
       $VERBOSE = true
       class A < Minitest::Test
         def test_a = Dir.mktmpdir('a') { |dir| FileUtils.touch(File.join(dir, 'b')) }
-        def test_b = assert_equal(Dir.tmpdir, File.dirname(Tempfile.new.path))
+        def test_b = Tempfile.create { |file| assert_equal(Dir.tmpdir, File.dirname(file.path)) }
         def test_c = [Dir::Tmpname, Etc.nprocessors, StringIO.new.read, OptionParser.new, SimpleDelegator.new(1)]
       end
     RUBY
