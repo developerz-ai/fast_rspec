@@ -53,7 +53,7 @@ Ruby. Some of upstream's specs fail there on upstream's own code, so only the la
 | | TruffleRuby | 2182 / 10 / 67 | 2186 / 6 / 67 | 0 |
 
 `RBENV_VERSION=jruby-10.1.3.1 bin/rake test:oracles ORACLE=minitest` runs a suite there, after `bin/setup` with the same
-variable. Each engine has a floor of its own, `.floor.jruby` and `.floor.truffleruby`; CI does not run these yet.
+variable. Each engine has a floor of its own, `.floor.jruby` and `.floor.truffleruby`; the monthly canary runs those that have one.
 
 rspec-core's suite does not load on TruffleRuby as it is: its helper turns on a warning category that this Ruby does not
 know. For both runs a file loaded before it ignores that.

@@ -80,7 +80,8 @@ Databases and Redis are never mocked.
 ## Look ahead (`canary.yml`, monthly)
 
 Ruby head, 3.3 and 3.4; Rails' main branch; the suites of RSpec's 3.13 branch and Minitest's main branch, held to the
-floors of the pinned ones. It never blocks a pull request.
+floors of the pinned ones; and the pinned suites of Minitest, expectations and mocks on JRuby and TruffleRuby, held to
+`.floor.jruby` and `.floor.truffleruby`. It never blocks a pull request.
 
 ## Releases (`release.yml`)
 

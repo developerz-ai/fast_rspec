@@ -1,8 +1,9 @@
 name: Canary
 
 # Monthly look ahead: Ruby head and the released Rubies a pull request skips, Rails' main branch,
-# and the suites of the next RSpec 3.13 and Minitest, each held to the floor of its pin. RSpec's
-# main branch is version 4, which drops on purpose what a drop-in for 3.13 has to keep.
+# the suites of the next RSpec 3.13 and Minitest, each held to the floor of its pin, and the pinned
+# suites on JRuby and TruffleRuby. RSpec's main branch is version 4, which drops on purpose what a
+# drop-in for 3.13 has to keep.
 # Not part of CI OK, so an upstream break never blocks a PR.
 # The developerz.ai `improve` checkup (.dz/schedules/improve.md) reads the latest run and fixes it.
 on:
@@ -48,6 +49,25 @@ jobs:
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with: { ruby-version: .ruby-version, bundler-cache: true, working-directory: apps/fast-rspec }
       - run: RAILS_VERSION=main test/integration/rails/run
+
+  # Those with a floor for these engines, `.floor.jruby` and `.floor.truffleruby`.
+  engines:
+    name: ${{ matrix.ruby }} / ${{ matrix.suite }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: [jruby, truffleruby]
+        suite: [minitest, rspec-expectations, rspec-mocks]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with: { ruby-version: '${{ matrix.ruby }}', bundler-cache: true, working-directory: apps/fast-rspec }
+      - run: bundle exec rake test:oracles ORACLE=${{ matrix.suite }}
+      - if: always()
+        run: tail -n 200 tmp/oracles/${{ matrix.suite }}.${{ matrix.ruby }}.log
 
   upstream:
     name: Next / ${{ matrix.suite }}

@@ -12,6 +12,7 @@
   - Works with PostgreSQL from 9.5 on, with append-only tables, with tables of another role, and with MySQL views of another user. A database that only `PGDATABASE` names is cloned as well.
   - With worker threads, jobs on concurrent-ruby's pools use the database of the worker that queued them.
 - Parallel runner: forked workers on CRuby, threads on JRuby and TruffleRuby.
+  - On threads, a replaced method (`allow`, `stub`) is replaced for its own worker's tests only, and what changes the whole process (`stub_const`, `ENV`, `$stdout`) runs alone afterwards.
   - Workers keep the order of a serial run. Long classes and groups are split by the time they took before, under Rails' `parallelize` too, and what failed last time runs first.
   - Only as many workers as the suite is worth, within a container's CPU and memory limits. `parallelize(workers:)` is a maximum, and `FAST_RSPEC_WORKERS` goes before it.
   - What fails in a parallel run runs once more, alone, and has failed if it fails again. The run names what passed only then, and the next runs keep it apart. `FAST_RSPEC_CONFIRM=0` or `confirm_failures = false` switches this off.
