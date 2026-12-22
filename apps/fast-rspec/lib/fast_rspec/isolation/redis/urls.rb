@@ -24,7 +24,7 @@ module FastRspec
           @variables = @client ? parse : {}
           # Only forked workers have to agree on them.
           used = FastRspec.configuration.pool == :fork ? clients.flat_map(&:used) : []
-          @servers = [*@variables['REDIS_URL']&.first, *used.map(&:first)].uniq
+          @servers = [@variables['REDIS_URL']&.first, *used.map(&:first)].compact.uniq
           @databases = (@variables.values.map(&:last) + used.map(&:last).sort).uniq
           @moved = {}
         end
