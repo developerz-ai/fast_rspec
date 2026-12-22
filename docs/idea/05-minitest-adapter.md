@@ -5,7 +5,7 @@ Our own Minitest: `Minitest::Test`, `Minitest::Spec`, assertions, expectations, 
 - Shipped first (smaller surface, ~5.3k upstream LOC; most of our users' Rails apps are Minitest).
 - All `Minitest::Test` classes are eligible for the pool (not only `parallelize_me!`), unless `i_suck_and_my_tests_are_order_dependent!` or opted out.
 - Third-party plugins (`minitest-reporters`, `Minitest.extensions`, `plugin_*_init`) keep working.
-- Rails: `ActiveSupport::TestCase.parallelize(...)` calls are honored but routed to our pool (workers count respected if the user set a number; `:number_of_processors` → ours). `parallelize_setup` / `parallelize_teardown` still fire per worker.
+- Rails: `ActiveSupport::TestCase.parallelize(...)` calls are honored but routed to our pool (a number of workers is the most there will be; `:number_of_processors` → ours). `parallelize_setup` / `parallelize_teardown` still fire per worker.
 - `rails test file:line`, `-n /re/`, `--fail-fast`, `--seed` unchanged.
 - Results: our transport, not DRb (no unmarshalable-exception crashes).
 

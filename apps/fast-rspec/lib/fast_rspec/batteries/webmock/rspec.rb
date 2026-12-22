@@ -5,6 +5,9 @@ require 'rspec/core'
 require 'rspec/expectations'
 require_relative 'rspec_matchers'
 
+# Before the application loads: a subclass of Net::HTTP it defines has to be one of ours.
+WebMock.enable!
+
 RSpec.configure do |config|
   config.include WebMock::API
   config.include WebMock::Matchers

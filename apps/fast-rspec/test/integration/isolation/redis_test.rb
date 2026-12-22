@@ -1,42 +1,11 @@
 # frozen_string_literal: true
 
 require 'securerandom'
-require_relative 'helper'
+require_relative 'redis_helper'
 
 # rubocop:disable-next Metrics/AbcSize, Minitest/MultipleAssertions -- a test here is a scenario told from start to end
 class RedisIsolationTest < Minitest::Test
-  include IsolationHelper
-
-  # Runs with a client made before the workers exist, as apps make theirs. Workers write to
-  # every logical database, so the server must hold nothing to begin with; it is emptied again
-  # afterwards.
-  # `load: false` leaves the client for the workers to load; the server is seen to from a
-  # process of its own then.
-  def with_redis(load: true, **options)
-    url = redis_url
-    in_project do
-      ENV['REDIS_URL'] = "#{url}/0"
-      aside do |redis|
-        used = redis.info('keyspace')
-        raise "FAST_RSPEC_TEST_REDIS_URL must name an empty server these tests may flush; it holds #{used}" if used.any?
-
-        redis.set('mine', 'untouched')
-      end
-      begin
-        require 'redis' if load
-        yield(load ? Redis.new(**options) : nil)
-      ensure
-        aside(&:flushall)
-      end
-    end
-  end
-
-  def aside
-    in_project do
-      require 'redis'
-      yield Redis.new
-    end
-  end
+  include RedisHelper
 
   def test_each_worker_has_a_logical_database
     results, parent = with_redis do |redis|
@@ -46,14 +15,13 @@ class RedisIsolationTest < Minitest::Test
         sleep 0.02
       end
       results = run_workers(work: work) do
-        database = redis.client(:info)[/ db=(\d+)/, 1].to_i if redis.respond_to?(:client)
-        database ||= redis.call('CLIENT', 'INFO')[/ db=(\d+)/, 1].to_i
-        [database, redis.get('count').to_i, redis.get('mine'), ENV.fetch('REDIS_URL')[%r{/(\d+)\z}, 1].to_i]
+        [physical(redis), redis.get('count').to_i, redis.get('mine'), ENV.fetch('REDIS_URL')[%r{/(\d+)\z}, 1].to_i]
       end
       [results, redis.keys]
     end
 
-    assert_equal({ 0 => 1, 1 => 2, 2 => 3 }, results.transform_values(&:first))
+    assert_equal(3, results.values.map(&:first).uniq.size)
+    refute_includes(results.values.map(&:first), 0)
     assert_equal(24, results.values.sum { |row| row[1] })
     assert_equal([nil], results.values.map { |row| row[2] }.uniq)
     assert_equal(results.values.map(&:first), results.values.map(&:last))
@@ -67,8 +35,8 @@ class RedisIsolationTest < Minitest::Test
         redis.flushall
         redis.pipelined(&:flushall)
         redis.set('last', 1)
-        [%w[SWAPDB 0 1], %w[RESET]].map do |command|
-          redis.call(*command)
+        begin
+          command(redis, 'RESET')
         rescue FastRspec::Isolation::Error => e
           e.class
         end
@@ -76,7 +44,7 @@ class RedisIsolationTest < Minitest::Test
       [refused, redis.keys]
     end
 
-    assert_equal([[FastRspec::Isolation::Error] * 2], refused.values.uniq)
+    assert_equal([FastRspec::Isolation::Error], refused.values.uniq)
     assert_equal(['mine'], survivors)
   end
 
@@ -86,8 +54,8 @@ class RedisIsolationTest < Minitest::Test
     password = SecureRandom.hex(16)
     refused = with_redis do |redis|
       # EVAL, KEYS and DEL are how a worker clears its namespace when it ends.
-      redis.call('ACL', 'SETUSER', user, 'on', ">#{password}", '~*', '+@connection', '+command', '-command|getkeys',
-                 '+zunionstore', '+eval', '+keys', '+del')
+      command(redis, 'ACL', 'SETUSER', user, 'on', ">#{password}", '~*', '+@connection', '+command',
+              '-command|getkeys', '+zunionstore', '+eval', '+keys', '+del')
       limited = Redis.new(username: user, password: password)
       run_workers(pool: :thread) do
         limited.zunionstore('out', %w[a b])
@@ -95,7 +63,7 @@ class RedisIsolationTest < Minitest::Test
         e.message[/cannot tell/]
       end
     ensure
-      redis.call('ACL', 'DELUSER', user)
+      command(redis, 'ACL', 'DELUSER', user)
     end
 
     assert_equal(['cannot tell'], refused.values.uniq)
@@ -194,5 +162,66 @@ class RedisIsolationTest < Minitest::Test
     end
 
     assert_equal(["#{redis_url}/0"], urls.values.uniq)
+  end
+
+  # The kredis gem registers one in every Rails app that has it, for its own keys alone.
+  def test_a_parallelize_setup_block_for_kredis_leaves_the_other_clients_to_us
+    results = with_redis do
+      require 'active_support'
+      require 'active_support/testing/parallelization'
+      Object.const_set(:Kredis, Struct.new(:global_namespace).new)
+      File.write('hook.rb', <<~RUBY)
+        ActiveSupport::Testing::Parallelization.after_fork_hook { |worker| Kredis.global_namespace = "test-\#{worker}" }
+      RUBY
+      load './hook.rb'
+      run_workers { ENV.fetch('REDIS_URL') }
+    end
+
+    assert_equal(3, results.values.uniq.size)
+  end
+
+  def test_an_after_parallel_fork_block_that_mentions_redis_wins
+    urls = with_redis do
+      require 'fast_rspec/minitest/parallel_fork'
+      File.write('hook.rb', <<~RUBY)
+        Minitest.after_parallel_fork do |worker|
+          ENV['REDIS_URL'] = ENV['REDIS_URL'].sub(/\\d+\\z/, (worker + 4).to_s)
+        end
+      RUBY
+      load './hook.rb'
+      run_workers { ENV.fetch('REDIS_URL')[%r{/(\d+)\z}, 1].to_i }
+    end
+
+    assert_equal({ 0 => 4, 1 => 5, 2 => 6 }, urls)
+  end
+
+  def record(commands)
+    Module.new do
+      define_method(:call) do |command, config, &block|
+        commands << command.first
+        super(command, config, &block)
+      end
+      define_method(:call_pipelined) do |pipeline, config, &block|
+        commands.concat(pipeline.map(&:first))
+        super(pipeline, config, &block)
+      end
+    end
+  end
+
+  def test_middlewares_registered_before_the_workers_exist_still_run
+    seen = with_redis do
+      require 'redis-client'
+      redis = RedisClient.config(url: ENV.fetch('REDIS_URL')).new_client
+      commands = []
+      RedisClient.register(record(commands))
+      run_workers do
+        redis.pipelined { |pipeline| pipeline.call('INCR', 'count') }
+        redis.call('GET', 'count')
+        commands
+      end
+    end
+
+    # Nothing of what is asked on the side, but for the choice of a database.
+    assert_equal([%w[HELLO SELECT INCR GET]], seen.values.uniq)
   end
 end

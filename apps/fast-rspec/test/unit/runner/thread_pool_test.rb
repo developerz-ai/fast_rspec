@@ -117,6 +117,14 @@ class ThreadPoolTest < Minitest::Test
     assert_equal [1, true], driver.results[:alone]
   end
 
+  def test_exclusive_units_run_in_serial_order
+    driver = Driver.new(%i[a b c]) { |unit| unit }
+    driver.define_singleton_method(:exclusive?) { |_unit| true }
+    driver.define_singleton_method(:weight) { |unit| unit == :b ? 9 : 1 }
+
+    assert_equal %i[a b c], run_pool(FastRspec::Runner::ThreadPool.new(2), driver).results.keys
+  end
+
   # Neither blocked units nor a blocking shutdown may keep the run, or a thread, alive.
   def test_a_second_interrupt_stops_threads_at_once
     [1, :alone].each do |unit|

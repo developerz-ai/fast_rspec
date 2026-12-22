@@ -16,14 +16,15 @@ module FactoryBot
       ::ActiveSupport::Notifications.instrument(RUN, payload, &)
     end
 
-    def compiled(definition, klass)
-      return unless listening?(COMPILE)
+    # The event lasts as long as compiling does, and has its results when it ends.
+    def compile(definition)
+      return yield unless listening?(COMPILE)
 
-      ::ActiveSupport::Notifications.instrument(
-        COMPILE,
-        name: definition.name, attributes: definition.declarations.attributes,
-        traits: definition.defined_traits, class: klass || definition.klass
-      )
+      ::ActiveSupport::Notifications.instrument(COMPILE, name: definition.name) do |payload|
+        yield
+        payload.update(attributes: definition.declarations.attributes, traits: definition.defined_traits,
+                       class: definition.klass)
+      end
     end
 
     def listening?(event)

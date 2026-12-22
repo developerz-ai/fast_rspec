@@ -9,10 +9,8 @@
 ## Stack
 
 Ruby >= 3.2 (development pin `4.0` in `mise.toml` and `apps/fast-rspec/.ruby-version`),
-Bundler, Rake, rake-compiler, a C extension (`apps/fast-rspec/ext/fast_rspec/`) with a
-pure-Ruby twin, RuboCop with the minitest/performance/rake plugins. The gem lives under
-`apps/fast-rspec/`. The gate is `bin/check` (lint, compile, unit, forced-PureRuby unit,
-package smoke; `bin/check full` adds oracles and demo apps): a change that does not pass it
+Bundler, Rake, pure Ruby without a C extension, RuboCop with the minitest/performance/rake plugins. The gem lives under
+`apps/fast-rspec/`. The gate is `bin/check` (lint, unit, package smoke; `bin/check full` adds oracles and demo apps): a change that does not pass it
 is not proven, whatever its description says.
 
 Everything `AGENTS.md` § Stack and status lists is implemented and checked against the upstream
@@ -30,7 +28,7 @@ it equals upstream's, including upstream's bugs, quirks, inefficiencies and unsa
   finding. Different: say what upstream does; that sentence is the finding.
 - "Upstream should have done this better" is never a finding here.
 - Code that has no upstream counterpart (`runner/`, `isolation/`, `rails/`, `wiring/`,
-  `render/`, `ext/`, the parallel drivers, `doctor.rb`, `bin/`) is judged on its own merits.
+  the parallel drivers, `doctor.rb`, `bin/`) is judged on its own merits.
 
 ## What to reject
 
@@ -54,13 +52,9 @@ it equals upstream's, including upstream's bugs, quirks, inefficiencies and unsa
 - Rails code loaded outside a `defined?(Rails::Railtie)` guard
   (`apps/fast-rspec/lib/fast_rspec/rails/railtie.rb`).
 
-**Native / pure parity**
-- A change in `apps/fast-rspec/ext/fast_rspec/` without the matching change in
-  `apps/fast-rspec/lib/fast_rspec/render/pure_ruby.rb` and a parity test
-  (`apps/fast-rspec/test/unit/render_parity_test.rb`). Output must be byte-identical.
-- A new C hot path without a benchmark (`bin/rake bench`, results in `docs/benchmarks.md`).
-- C sources that include `<ruby.h>` without `<stdbool.h>` first: Ruby 3.2 needs it.
-- GC-unsafe C or unchecked buffer sizing in the extension (`.coderabbit.yml` path rule).
+**Pure Ruby**
+- A C extension without a benchmark (`bin/rake bench`, results in `docs/benchmarks.md`), a
+  pure-Ruby twin for JRuby and TruffleRuby, and a test that both answer the same.
 
 **Runner, fork safety, determinism**
 - DB/Redis/HTTP sockets shared across a fork, not closed before fork or not reconnected in

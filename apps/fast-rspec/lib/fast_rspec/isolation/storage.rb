@@ -10,6 +10,18 @@ module FastRspec
         def fetch(...) = Storage.isolate(super)
       end
 
+      # What was stored before there were workers, along with rows that every clone has, is where
+      # it was.
+      module Fallback
+        attr_accessor :fast_rspec_root
+
+        def path_for(key)
+          own = super
+          shared = own.sub(root, fast_rspec_root)
+          File.exist?(own) || !File.exist?(shared) ? own : shared
+        end
+      end
+
       class << self
         def applies?
           defined?(::ActiveStorage) && Isolation.enabled?(:storage) && !configured_by_user? ? true : false
@@ -37,6 +49,7 @@ module FastRspec
         def isolate(service)
           if service.respond_to?(:root=) && !@isolated.key?(service)
             @isolated[service] = true
+            service.extend(Fallback).fast_rspec_root = service.root
             service.root = File.join(service.root, "w#{@worker}")
           end
           service

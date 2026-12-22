@@ -29,13 +29,13 @@ module RSpec
         def to(value) = ChangeToValue.new(change_details, value)
         def from(value) = ChangeFromValue.new(change_details, value)
 
-        def matches?(event_proc)
+        def matches?(event_proc, &)
           raise_block_syntax_error if block_given?
 
           perform_change(event_proc) && change_details.changed?
         end
 
-        def does_not_match?(event_proc)
+        def does_not_match?(event_proc, &)
           raise_block_syntax_error if block_given?
 
           perform_change(event_proc) && !change_details.changed?

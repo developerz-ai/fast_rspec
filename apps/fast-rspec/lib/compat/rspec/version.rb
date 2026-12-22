@@ -3,6 +3,6 @@
 module RSpec
   # The version of the `rspec` gem, which bundles the others.
   module Version
-    STRING = '3.13.1'
+    STRING = '3.13.2'
   end
 end

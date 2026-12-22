@@ -14,6 +14,6 @@ body:
     id: env
     attributes:
       label: Environment
-      placeholder: "ruby 3.4.7 +YJIT, 16 cores, Postgres 17, x86_64-linux"
+      placeholder: "the first line of `bundle exec fast_rspec doctor`, cores, database, operating system"
     validations:
       required: true

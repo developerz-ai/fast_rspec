@@ -1,32 +1,44 @@
 # frozen_string_literal: true
 
 module SimpleCov
-  # The default command_name: what kind of suite is this?
+  # The default command_name: what kind of suite is this, and which part of it.
   module CommandGuesser
+    EXECUTABLES = { 'rspec' => 'RSpec', 'cucumber' => 'Cucumber Features' }.freeze
+    # A path must begin at a word or directory: `latest/` is no test.
     COMMANDS = {
-      %r{test/functional/|test/\{.*functional.*\}/} => 'Functional Tests',
-      %r{test/integration/} => 'Integration Tests',
-      %r{test/} => 'Unit Tests',
-      /spec/ => 'RSpec',
-      /cucumber|features/ => 'Cucumber Features'
+      %r{(?<![^\s/\\])test/(?:functional/|\{.*functional.*\}/)} => 'Functional Tests',
+      %r{(?<![^\s/\\])test/integration/} => 'Integration Tests',
+      %r{(?<![^\s/\\])test/} => 'Unit Tests',
+      %r{(?<![^\s/\\])spec(?=[\s/\\]|\z)} => 'RSpec',
+      %r{(?<![^\s/\\])(?:cucumber|features)(?=[\s/\\]|\z)} => 'Cucumber Features'
     }.freeze
+    private_constant :EXECUTABLES, :COMMANDS
 
     class << self
-      attr_accessor :original_run_command
+      attr_reader :original_run_command
+      attr_writer :original_program_name
 
-      def guess = from_env || from_command_line_options || from_defined_constants
+      def original_run_command=(command)
+        @original_program_name = nil
+        @original_run_command = command
+      end
+
+      def original_program_name = @original_program_name || original_run_command.to_s[/\S+/]
+
+      def guess = [framework, worker].compact.join(' ')
 
       private
 
-      def from_env
-        groups = ENV.fetch('PARALLEL_TEST_GROUPS', nil)
-        number = ENV.fetch('TEST_ENV_NUMBER', nil)
-        "(#{number.empty? ? 1 : number}/#{groups})" if groups && number
+      def framework
+        EXECUTABLES[File.basename(original_program_name.to_s, '.*')] ||
+          COMMANDS.find { |pattern, _name| pattern.match?(original_run_command) }&.last ||
+          from_defined_constants
       end
 
-      def from_command_line_options
-        COMMANDS.each { |pattern, name| return name if pattern.match?(original_run_command) }
-        nil
+      # One of parallel_tests' processes stores its result under a name of its own.
+      def worker
+        groups, number = ENV.values_at('PARALLEL_TEST_GROUPS', 'TEST_ENV_NUMBER')
+        "(#{number.empty? ? 1 : number}/#{groups})" if groups && number
       end
 
       def from_defined_constants

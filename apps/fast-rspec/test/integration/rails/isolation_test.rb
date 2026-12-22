@@ -1,0 +1,92 @@
+# frozen_string_literal: true
+
+require_relative 'helper'
+
+# What a Rails app keeps outside of its databases.
+class RailsIsolationTest < Minitest::Test
+  include RailsAppHelper
+
+  # Three classes with the same test, for a worker each.
+  def three_times(body)
+    <<~RUBY
+      require 'test_helper'
+
+      %w[One Two Three].each do |name|
+        Object.const_set("\#{name}Test", Class.new(ActiveSupport::TestCase) do
+          test('it') do
+      #{body.gsub(/^/, ' ' * 6)}
+          end
+        end)
+      end
+    RUBY
+  end
+
+  def with_helper(code, test)
+    in_app('test/models/three_test.rb' => three_times(test)) do
+      write('test/test_helper.rb', "#{read('test/test_helper.rb')}\n#{code}\n" \
+                                   "ActiveSupport::TestCase.parallelize(workers: 3, threshold: 0)\n")
+      yield(rails('test'))
+    end
+  end
+
+  # Rails.cache is a directory in an app that does not say otherwise.
+  def test_file_caches
+    with_helper("Rails.cache.write('early', 1)", <<~RUBY) do |outcome|
+      Rails.cache.write('page', name + self.class.name)
+      sleep 0.3
+      assert_equal name + self.class.name, Rails.cache.read('page')
+      Rails.cache.clear
+      sleep 0.3
+      Rails.cache.write('page', 'new')
+      sleep 0.3
+      assert_equal 'new', Rails.cache.read('page')
+    RUBY
+      assert_passes(outcome)
+      assert_empty(Dir["#{@app}/tmp/cache/fast_rspec*"])
+      refute_empty(Dir["#{@app}/tmp/cache/**/early"])
+    end
+  end
+
+  # Files that rows in the template belong to were there before the workers.
+  def test_files_stored_before_there_are_workers
+    with_helper("ActiveStorage::Blob.service.upload('early', StringIO.new('seed'))", <<~RUBY) do |outcome|
+      service = ActiveStorage::Blob.service
+      service.upload('own', StringIO.new(self.class.name))
+      sleep 0.3
+      assert_equal ['seed', self.class.name], [service.download('early'), service.download('own')]
+      FileUtils.rm_rf(service.root)
+      sleep 0.3
+      assert_equal 'seed', service.download('early')
+    RUBY
+      assert_passes(outcome)
+    end
+  end
+
+  # Rails' workers have a schema and no rows; a suite it runs in one process has what is there.
+  def test_rows_somebody_left_in_the_test_database
+    { 'workers: 3, threshold: 0' => 0, 'workers: 1' => 1 }.each do |options, rows|
+      in_app('test/models/three_test.rb' => three_times("assert_equal #{rows}, Post.where(title: 'left').count")) do
+        named = read('config/database.yml').sub('.sqlite3', "<%= ENV['TEST_ENV_NUMBER'] %>.sqlite3")
+        write('config/database.yml', named)
+        write('test/test_helper.rb', "#{read('test/test_helper.rb')}\nPost.create!(title: 'left')\n" \
+                                     "ActiveSupport::TestCase.parallelize(#{options})\n")
+
+        assert_passes(rails('test', env: { 'FAST_RSPEC_WORKERS' => (rows.zero? ? nil : '3') }))
+      end
+    end
+  end
+
+  def test_the_port_of_the_server_among_the_exceptions_of_webmock
+    with_helper(<<~HELPER, <<~RUBY) { |outcome| assert_passes(outcome) }
+      require 'capybara/rails'
+      require 'webmock/minitest'
+      Capybara.server_port = 9910
+      WebMock.disable_net_connect!(allow: ['127.0.0.1:9910', /example/])
+    HELPER
+      Capybara::Server.new(->(_env) { [200, {}, ['here']] }).boot
+      sleep 0.3
+      assert_equal 'here', Net::HTTP.get(URI("http://127.0.0.1:\#{Capybara.server_port}/"))
+      assert_raises(WebMock::NetConnectNotAllowedError) { Net::HTTP.get(URI('http://127.0.0.1:9000/')) }
+    RUBY
+  end
+end

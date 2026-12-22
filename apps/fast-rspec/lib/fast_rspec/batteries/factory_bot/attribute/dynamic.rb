@@ -6,8 +6,8 @@ module FactoryBot
     class Dynamic < Attribute
       attr_reader :block
 
-      def initialize(name, ignored, block)
-        super(name, ignored)
+      def initialize(name, transient, block)
+        super(name, transient)
         @block = block
       end
 

@@ -9,42 +9,51 @@ module SimpleCov
     autoload :KeyParser, "#{base}/key_parser"
     autoload :Line,      "#{base}/line"
     autoload :Reader,    "#{base}/reader"
+    autoload :Regions,   "#{base}/regions"
+    autoload :SkipChunks, "#{base}/skip_chunks"
     %i[Region Branch Method].each { |name| autoload name, "#{base}/region" }
 
     attr_reader :filename, :coverage_data
 
-    def initialize(filename, coverage_data)
+    # +loaded+ is false for a file whose coverage is simulated.
+    def initialize(filename, coverage_data, loaded: true)
       @filename = filename
       @coverage_data = coverage_data.is_a?(Array) ? { 'lines' => coverage_data } : coverage_data
+      @loaded = loaded
     end
 
-    # What `line_hits` holds for a line inside a :nocov: block.
+    # What `line_hits` holds for a line that is left out.
     SKIPPED = :skipped
 
-    # The path below SimpleCov.root, with its leading slash.
-    def project_filename = filename.delete_prefix(::SimpleCov.root)
+    # The path from SimpleCov.root on: lib/calculator.rb.
+    def project_filename = filename.delete_prefix(::SimpleCov.root).delete_prefix('/')
+
+    def not_loaded? = !@loaded
 
     # Its lines, in UTF-8.
     def src = @src ||= Reader.read(filename)
     alias source src
 
-    def coverage_statistics
+    # Criterion => CoverageStatistics, or the statistics of one criterion.
+    def coverage_statistics(criterion = nil)
       @coverage_statistics ||= {
         line: line_statistics,
-        branch: CoverageStatistics.new(covered: covered_branches.size, missed: missed_branches.size),
-        **method_statistics
+        branch: region_statistics('branches', covered_branches, missed_branches),
+        method: region_statistics('methods', covered_methods, missed_methods)
       }
+      criterion ? @coverage_statistics[criterion] : @coverage_statistics
     end
+
+    def covered_percent(criterion = :line) = coverage_statistics(criterion)&.percent
+    def covered_strength(criterion = :line) = coverage_statistics(criterion)&.strength
 
     # Per line: its hits, nil when there is nothing to run, or SKIPPED. Totals and reports read
     # this; a Line object each is for whoever asks for `lines`.
     def line_hits
       @line_hits ||= begin
-        hits = coverage_data['lines'] || []
-        warn_about_extra_data(hits.size) if hits.size > src.size
-        hits = hits.first(src.size)
+        hits = (coverage_data['lines'] || []).first(src.size)
         hits[src.size - 1] ||= nil if src.any?
-        nocov_ranges.each { |range| hits.fill(SKIPPED, (range.begin - 1)..(range.end - 1)) }
+        skipping.ranges(:line).each { |range| hits.fill(SKIPPED, (range.begin - 1)..(range.end - 1)) }
         hits
       end
     end
@@ -57,21 +66,18 @@ module SimpleCov
     def never_lines = @never_lines ||= lines.select(&:never?)
     def skipped_lines = @skipped_lines ||= lines.select(&:skipped?)
 
-    def lines_of_code = coverage_statistics[:line].total
-    def covered_percent = coverage_statistics[:line].percent
-    def covered_strength = coverage_statistics[:line].strength
+    def lines_of_code = coverage_statistics(:line)&.total || 0
     def relevant_lines = lines_of_code
     def no_lines? = line_hits.all?(&:nil?)
 
     # Counted from 1.
     def line(number) = lines[number - 1]
 
-    def branches = @branches ||= skip_marked(build_branches)
+    def branches = @branches ||= Regions.new(self, skipping.ranges(:branch)).branches
     def covered_branches = @covered_branches ||= branches.select(&:covered?)
     def missed_branches = @missed_branches ||= branches.select(&:missed?)
     def total_branches = @total_branches ||= covered_branches + missed_branches
     def no_branches? = total_branches.empty?
-    def branches_coverage_percent = coverage_statistics[:branch].percent
 
     # Line number => [[type, hits], ...] for the lines that decide between branches.
     def branches_report
@@ -83,28 +89,44 @@ module SimpleCov
 
     def line_with_missed_branch?(line_number) = branches_for_line(line_number).any? { |_type, hits| hits.zero? }
 
-    def methods = @methods ||= skip_marked(build_methods)
+    def methods = @methods ||= Regions.new(self, skipping.ranges(:method)).methods
     def covered_methods = @covered_methods ||= methods.select(&:covered?)
     def missed_methods = @missed_methods ||= methods.select(&:missed?)
 
-    private
-
-    def method_statistics
-      return {} unless ::SimpleCov.method_coverage?
-
-      { method: CoverageStatistics.new(covered: covered_methods.size, missed: missed_methods.size) }
+    def branches_coverage_percent
+      Deprecation.warn('`SimpleCov::SourceFile#branches_coverage_percent` is deprecated. ' \
+                       'Use `covered_percent(:branch)`.')
+      covered_percent(:branch)
     end
 
+    def methods_coverage_percent
+      Deprecation.warn('`SimpleCov::SourceFile#methods_coverage_percent` is deprecated. ' \
+                       'Use `covered_percent(:method)`.')
+      covered_percent(:method)
+    end
+
+    private
+
+    def skipping = @skipping ||= SkipChunks.new(filename, src)
+
     def line_statistics
-      covered = missed = strength = 0
+      covered = missed = omitted = strength = 0
       line_hits.each do |hits|
-        next if hits.nil? || hits == SKIPPED
+        next omitted += 1 if hits.nil?
+        next if hits == SKIPPED
         next missed += 1 if hits.zero?
 
         covered += 1
         strength += hits
       end
-      CoverageStatistics.new(covered: covered, missed: missed, total_strength: strength)
+      CoverageStatistics.new(covered: covered, missed: missed, omitted: omitted, total_strength: strength)
+    end
+
+    # Of a file that was not loaded and could not be analysed nobody knows what it misses.
+    def region_statistics(mode, covered, missed)
+      unknown = not_loaded? && coverage_data[mode].nil?
+      CoverageStatistics.new(covered: covered.size, missed: missed.size, total_strength: covered.sum(&:coverage),
+                             percent: (0.0 if unknown))
     end
 
     def build_lines
@@ -113,41 +135,6 @@ module SimpleCov
         line = Line.new(text, index + 1, hits[index])
         line.skipped! if line_hits[index] == SKIPPED
         line
-      end
-    end
-
-    # The file changed after it was measured.
-    def warn_about_extra_data(size)
-      warn "Warning: coverage data provided by Coverage [#{size}] exceeds number of lines in #{filename} [#{src.size}]"
-    end
-
-    # Line ranges between two :nocov: comments; an unclosed one reaches the end of the file.
-    def nocov_ranges
-      @nocov_ranges ||= begin
-        marks = src.each_index.select { |index| LinesClassifier.no_cov_line?(src[index]) }.map(&:succ)
-        marks.each_slice(2).map { |first, last| first..(last || src.size) }
-      end
-    end
-
-    def skip_marked(regions)
-      regions.each { |region| region.skipped! if nocov_ranges.any? { |range| region.overlaps_with?(range) } }
-    end
-
-    def build_branches
-      coverage_data.fetch('branches', {}).flat_map do |condition, arms|
-        condition_line = KeyParser.parse_branch(condition)[2]
-        arms.map do |arm, hits|
-          type, _id, start_line, _start_column, end_line, _end_column = KeyParser.parse_branch(arm)
-          Branch.new(start_line: start_line, end_line: end_line, coverage: hits,
-                     inline: start_line == condition_line, type: type)
-        end
-      end
-    end
-
-    def build_methods
-      coverage_data.fetch('methods', {}).map do |key, hits|
-        owner, name, start_line, _start_column, end_line, _end_column = KeyParser.parse_method(key)
-        Method.new(owner: owner, name: name, start_line: start_line, end_line: end_line, coverage: hits)
       end
     end
   end

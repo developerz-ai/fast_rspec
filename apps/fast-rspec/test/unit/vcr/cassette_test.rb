@@ -1,11 +1,12 @@
 # frozen_string_literal: true
 
+require 'zlib'
 require_relative 'support'
 
 class VCRCassetteTest < Minitest::Test
   include VCRTestSupport
 
-  # As written by upstream 6.4.0.
+  # As written by upstream 6.4.1.
   UPSTREAM = <<~YAML
     ---
     http_interactions:
@@ -29,7 +30,7 @@ class VCRCassetteTest < Minitest::Test
           encoding: UTF-8
           string: hé
       recorded_at: Mon, 21 Dec 2026 10:00:00 GMT
-    recorded_with: VCR 6.4.0
+    recorded_with: VCR 6.4.1
   YAML
 
   def test_reads_and_writes_upstreams_format
@@ -40,6 +41,51 @@ class VCRCassetteTest < Minitest::Test
       assert_equal UPSTREAM, VCR.cassette_serializers[:yaml].serialize(cassette.serializable_hash)
       assert_equal 'hé', cassette.http_interactions.interactions.first.response.body
     end
+  end
+
+  # Replacing text in a compressed body would find nothing.
+  def test_a_body_is_compressed_again_after_the_hooks_have_replaced_text_in_it
+    with_vcr(decode_compressed_response: true, recompress_response: true) do
+      VCR.configure { |config| config.filter_sensitive_data('<KEY>') { 'secret' } }
+      zipped = interaction('http://a.com/1', body: Zlib.gzip('a secret'))
+      zipped.response.headers = { 'Content-Encoding' => ['gzip'] }
+      VCR.use_cassette('x') { VCR.record_http_interaction(zipped) }
+
+      played = VCR::Cassette.new('x').http_interactions.interactions.first.response
+
+      assert_equal ['a secret', 'gzip'], [Zlib.gunzip(played.body), played.headers['Content-Encoding']]
+    end
+  end
+
+  def test_the_answer_to_head_has_nothing_to_decompress
+    response = interaction('http://a.com/1', body: '').response
+    response.headers = { 'Content-Encoding' => ['gzip'] }
+
+    refute_predicate response, :compressed?
+    response.decompress
+
+    assert_equal ['', { 'Content-Encoding' => ['gzip'] }], [response.body, response.headers]
+  end
+
+  def test_metadata_is_kept_with_the_recording
+    with_vcr do
+      VCR.use_cassette('x') do |cassette|
+        cassette.metadata['ticket'] = 7
+        VCR.record_http_interaction(interaction('http://a.com/1'))
+      end
+
+      assert_equal({ 'ticket' => 7 }, VCR::Cassette.new('x').metadata)
+    end
+  end
+
+  def test_filtering_leaves_frozen_and_shared_strings_alone
+    url = 'http://a.com/secret'
+    shared = +'secret'
+    filtered = VCR::HTTPInteraction.new(VCR::Request.new(:get, url, shared, { 'X-secret' => [url] }), nil).hook_aware
+    filtered.filter!('secret', '<KEY>')
+
+    assert_equal ['http://a.com/<KEY>', '<KEY>', { 'X-<KEY>' => ['http://a.com/<KEY>'] }], filtered.request.to_a[1..3]
+    assert_equal 'secret', shared
   end
 
   def test_each_interaction_is_played_once_unless_repeats_are_allowed

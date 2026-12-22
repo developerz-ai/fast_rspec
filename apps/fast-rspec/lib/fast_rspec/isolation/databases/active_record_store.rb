@@ -101,10 +101,19 @@ module FastRspec
           ::ActiveRecord::DatabaseConfigurations::HashConfig.new(config.env_name, config.name, hash)
         end
 
+        def rows?
+          isolated(configs(env)).uniq { |config| self.class.key(config) }.any? do |config|
+            connector = Connector.new(config, pool_of(config))
+            Databases.engine_for(config.adapter).new(connector, config.database).rows?
+          rescue ::ActiveRecord::ActiveRecordError
+            false # none that a test could see
+          end
+        end
+
         def prepare(clones)
           @clones = clones
-          env = ::ActiveRecord::ConnectionHandling::DEFAULT_ENV.call
-          @names = UserNames.new(env)
+          # Rails appends the worker's number to what database.yml says without a TEST_ENV_NUMBER.
+          @names = UserNames.new(env) unless schema_only?
           @configs = isolated(configs(env)).each { |config| register(config) }
           @configs.select! { |config| clones.known?(self.class.key(config)) }
           guard_rails_setup
@@ -125,12 +134,13 @@ module FastRspec
         def create_user_named
           FastRspec.configuration.workers.times do |id|
             @configs.each do |config|
-              name = @names[config.name, id]
+              name = user_name(config, id)
               @clones.ensure_named(self.class.key(config), name) if name
             end
           end
         end
 
+        # In a fork it returns the worker's names by key.
         def boot(id)
           return WorkerHandler.install(id, database_names(id)) if Isolation.threads?
 
@@ -138,6 +148,7 @@ module FastRspec
           # to whatever the configuration says now.
           names = database_names(id)
           @configs.each { |config| config._database = names.fetch(self.class.key(config)) }
+          names
         end
 
         def release(id)
@@ -145,6 +156,13 @@ module FastRspec
         end
 
         private
+
+        def env = ::ActiveRecord::ConnectionHandling::DEFAULT_ENV.call
+
+        def pool_of(config)
+          key = self.class.key(config)
+          pools.find { |pool| self.class.key(pool.db_config) == key }
+        end
 
         def pools = ::ActiveRecord::Base.connection_handler.connection_pool_list(:all)
 
@@ -167,15 +185,19 @@ module FastRspec
           key = self.class.key(config)
           return if @clones.known?(key)
 
-          pool = pools.find { |candidate| self.class.key(candidate.db_config) == key }
-          connector = Connector.new(config, pool)
+          connector = Connector.new(config, pool_of(config))
           # On a machine that never ran the suite there may be nothing to clone yet.
           if exists?(config, connector) || connector.load_schema(config.database) || sqlite?(config)
-            @clones.register(key, connector, config.database)
+            @clones.register(key, connector, config.database, rows: !schema_only?)
           else
             Isolation.debug("#{config.database} does not exist and has no schema file to create it from")
           end
+        rescue ::ActiveRecord::ConnectionNotEstablished => e
+          Databases.report_unreachable(config.database, e)
         end
+
+        # What Rails would do is in a file that is loaded for its own tests.
+        def schema_only? = Databases.schema_only && !::ActiveRecord.autoload?(:TestDatabases)
 
         def exists?(config, connector)
           return memory?(config) || File.exist?(SQLite.path(config.database)) if sqlite?(config)
@@ -189,9 +211,11 @@ module FastRspec
         # A name the user gave any configuration of a database wins over a clone of ours.
         def database_names(id)
           @configs.group_by { |config| self.class.key(config) }.to_h do |key, configs|
-            [key, configs.filter_map { |config| @names[config.name, id] }.first || @clones.provision(key, id)]
+            [key, configs.filter_map { |config| user_name(config, id) }.first || @clones.provision(key, id)]
           end
         end
+
+        def user_name(config, id) = @names && @names[config.name, id]
 
         def guard_rails_setup
           return if ::ActiveRecord.autoload?(:TestDatabases) # not loaded, so not hooked in either

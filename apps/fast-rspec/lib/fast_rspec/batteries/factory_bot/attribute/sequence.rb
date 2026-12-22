@@ -4,8 +4,8 @@ module FactoryBot
   class Attribute
     # The next value of a global sequence.
     class Sequence < Attribute
-      def initialize(name, sequence, ignored)
-        super(name, ignored)
+      def initialize(name, sequence, transient)
+        super(name, transient)
         @sequence = sequence
       end
 

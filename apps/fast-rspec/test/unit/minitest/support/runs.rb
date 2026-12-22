@@ -33,15 +33,19 @@ module MinitestRuns
 
   module_function
 
-  # Workers: 0 for a serial run. Runs in an empty directory, so no runtime log interferes.
-  def suite(code, *args, workers: 0, pool: 'fork', legacy: false, env: {})
+  # Workers: 0 for a serial run. Runs in an empty directory, so no runtime log interferes. What
+  # passes only when it runs again, alone, does so for a reason, which a test has to expect.
+  def suite(code, *args, workers: 0, pool: 'fork', legacy: false, env: {}, clashes: false) # rubocop:disable Metrics/ParameterLists
     env = { 'FAST_RSPEC_WORKERS' => [workers, 1].max.to_s, 'FAST_RSPEC_POOL' => pool, 'MT_NO_SKIP_MSG' => '1',
             'SEED' => nil, 'N' => nil, 'MT_CPU' => nil, **UNBUNDLED }.merge(env)
     script = "#{"#{LEGACY}; " if legacy}require 'minitest/autorun'\n#{code}"
     Dir.mktmpdir do |dir|
       file = File.join(dir, 'suite.rb')
       File.write(file, script)
-      Run.new(*Open3.capture3(env, RbConfig.ruby, *LOAD_PATH_FLAGS, file, *args, chdir: dir))
+      run = Run.new(*Open3.capture3(env, RbConfig.ruby, *LOAD_PATH_FLAGS, file, *args, chdir: dir))
+      raise Minitest::Assertion, run.out if !clashes && run.out.include?('passed alone')
+
+      run
     end
   end
 end

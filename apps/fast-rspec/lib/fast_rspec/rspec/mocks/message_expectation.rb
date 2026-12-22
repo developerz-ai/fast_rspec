@@ -15,7 +15,7 @@ module RSpec
         @received = false
       end
 
-      def invoke(*_args)
+      def invoke(*_args, &)
         @received = true
         @response
       end
@@ -313,9 +313,10 @@ module RSpec
         wrap_original(__method__, block)
       end
 
-      def and_raise(*args)
+      # +options+: `cause:`, or what the exception's class takes.
+      def and_raise(*args, **options)
         raise_already_invoked_error_if_necessary(__method__)
-        implementation.terminal_action = proc { raise(*args) }
+        implementation.terminal_action = proc { raise(*args, **options) }
         nil
       end
 

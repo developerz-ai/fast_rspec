@@ -14,7 +14,8 @@ module RSpec
         def initialize(output)
           super
           @printer = HtmlPrinter.new(output)
-          @group_number = @example_number = @failure_number = 0
+          @group_number = @example_number = 0
+          @failed_examples = [] # derived formatters read it
           @header_red = @group_red = false
         end
 
@@ -50,14 +51,15 @@ module RSpec
         end
 
         def example_failed(failure)
-          @failure_number += 1
+          @failed_examples << failure.example
           redden_headers
           @printer.move_progress(percent_done)
 
           example = failure.example
           result = example.execution_result
-          @printer.print_example_failed(result.pending_fixed, example.description, result.run_time, @failure_number,
-                                        exception_details(failure), code_snippet(failure))
+          @printer.print_example_failed(result.pending_fixed, example.description, result.run_time,
+                                        @failed_examples.size, exception_details(failure),
+                                        extra_failure_content(failure))
           @printer.flush
         end
 
@@ -97,7 +99,8 @@ module RSpec
           { message: lines.drop(2).join("\n"), backtrace: failure.formatted_backtrace.join("\n") }
         end
 
-        def code_snippet(failure)
+        # Derived formatters override this to add HTML of their own, such as a screenshot.
+        def extra_failure_content(failure)
           require 'fast_rspec/rspec/core/formatters/html_snippet_extractor'
           @snippet_extractor ||= HtmlSnippetExtractor.new
           formatter = RSpec.configuration.backtrace_formatter

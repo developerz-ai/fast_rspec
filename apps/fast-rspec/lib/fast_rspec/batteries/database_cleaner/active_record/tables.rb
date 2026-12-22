@@ -114,20 +114,19 @@ module DatabaseCleaner
       def tables_with_rows(tables) = super(pre_count_tables(tables))
 
       def pre_count_tables(tables)
-        tables & select_values("SELECT relname FROM pg_class WHERE oid IN (#{TableUsage::POSTGRESQL_USED})")
+        used = select_values(format(TableUsage::POSTGRESQL_USED, tables: list(tables)))
+        tables.select { |table| used.include?(quote_table_name(table)) }
       end
 
       def truncate_tables(tables, options)
         return if tables.empty?
 
-        names = tables.map { |table| quote(table) }.join(', ')
-        rows = select_rows(format(TableUsage::POSTGRESQL_TRUNCATION_PLAN, names: names))
+        rows = select_rows(format(TableUsage::POSTGRESQL_TRUNCATION_PLAN, tables: list(tables)))
         plan = rows.map { |row| PlannedTable.new(*row) }
         return if plan.empty?
-        return delete_together(plan.select(&:used).map(&:name)) if deletable?(plan, tables)
+        return delete_together(plan.select(&:used).map(&:name)) if deletable?(plan)
 
-        names = (tables & plan.map(&:name)).map { |table| quote_table_name(table) }.join(', ')
-        execute("TRUNCATE TABLE #{names} RESTART IDENTITY #{options[:truncate_option]}")
+        execute("TRUNCATE TABLE #{plan.filter_map(&:name).join(', ')} RESTART IDENTITY #{options[:truncate_option]}")
       end
 
       # Active Record's version locks and alters every table of the database. In a transaction, so
@@ -144,18 +143,21 @@ module DatabaseCleaner
 
       private
 
-      # A DELETE would fire triggers or skip rows hidden by row security, and resetting ids with
-      # setval outlives a rollback. And when a table outside the list references one of these, it
+      def list(tables)
+        TableUsage.postgresql_list(tables.map { |table| quote_table_name(table) }) { |name| quote(name) }
+      end
+
+      # A DELETE may do more or less than empty a guarded table, and resetting ids with setval
+      # outlives a rollback. And when a table outside the list references one of these, it
       # is for TRUNCATE to refuse, or to cascade to it.
-      def deletable?(plan, tables)
+      def deletable?(plan)
         return false if transaction_open? || plan.first.guarded
 
-        plan.first.bytes < DELETE_BELOW && (plan.map(&:name) - tables).empty?
+        plan.first.bytes < DELETE_BELOW && plan.all?(&:name)
       end
 
       # As a single statement, whose foreign keys are only checked once all of it is done.
-      def delete_together(tables)
-        names = tables.map { |table| quote_table_name(table) }
+      def delete_together(names)
         deletes = names.each_with_index.map { |name, index| "deleted_#{index} AS (DELETE FROM #{name})" }
         execute(<<~SQL)
           WITH #{deletes.join(', ')} SELECT 1;

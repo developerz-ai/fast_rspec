@@ -5,8 +5,7 @@ module FastRspec
     # One run of the thread pool. The calling thread hands out units and receives every result, so
     # nothing starts after a stop. Each worker thread boots, runs and shuts down its own slot. A
     # unit that raises is reported and its worker carries on; one that ends its thread costs that
-    # thread, which is replaced. Neither is retried: unlike a killed process, both are the unit's
-    # own doing.
+    # thread, which is replaced.
     class ThreadCrew
       Slot = Struct.new(:id, :history, :inbox, :current, :thread)
 
@@ -20,10 +19,11 @@ module FastRspec
         def to_s = error ? "#{error.class}: #{error.message}" : 'its thread was ended'
       end
 
-      def initialize(size, driver, scheduler)
+      def initialize(size, verdicts)
         @size = size
-        @driver = driver
-        @scheduler = scheduler
+        @verdicts = verdicts
+        @driver = verdicts.driver
+        @scheduler = verdicts.scheduler
         @events = Thread::Queue.new
         @booting = Mutex.new
         @slots = []
@@ -31,14 +31,18 @@ module FastRspec
         @caller = Thread.current
         @busy = false
         @raising = Thread::Queue.new
-        @stopped = false
       end
 
       def run(shared, exclusive)
+        @surroundings = Surroundings.new
         previous = trap('INT') { interrupt }
         run_shared(shared)
-        busy { run_exclusive(exclusive) } unless exclusive.empty? || stopped?
+        busy { run_exclusive(exclusive) }
+        busy { confirm }
         raise Interrupt if @interrupts.positive?
+      rescue SignalException, StandardError
+        @verdicts.release
+        raise
       ensure
         trap('INT', previous || 'DEFAULT')
       end
@@ -50,12 +54,19 @@ module FastRspec
       # is over. So the calling thread hears of it from its queue, unless it is busy elsewhere.
       def interrupt
         @interrupts += 1
+        return announce_interrupt if @interrupts == 1
         return unless @interrupts == 2
 
         raising = @busy
         @events << [:abort] unless raising
         @raising << raising
         @caller.raise(Interrupt) if raising
+      end
+
+      # Threads run their units to the end, unless the driver has a way to stop them.
+      def announce_interrupt
+        @verdicts.interrupted
+        Runner.mention_waiting_for(@slots.filter_map(&:current).map { |index| @driver.units[index] }, @driver)
       end
 
       # For whatever the calling thread does beyond waiting for events: units, driver callbacks.
@@ -79,24 +90,48 @@ module FastRspec
 
       def aborted? = @interrupts > 1
 
-      def stopped? = @stopped || @interrupts.positive?
+      def ended? = @verdicts.ended? || @interrupts.positive?
 
-      def run_shared(queue)
-        @queue = queue
-        [@size, queue.size].min.times { |id| start(id) }
+      def stopped? = ended? || @verdicts.paused?
+
+      def run_shared(indexes)
+        @queue = WorkQueue.new(@scheduler, indexes, @size, urgent: @scheduler.failed & indexes)
+        until @queue.empty? || ended?
+          [@size, @queue.size].min.times { |id| start(id) }
+          wait_for_threads
+          busy { confirm } if @verdicts.paused?
+        end
+      end
+
+      # After an interrupt there is no second run; `run` releases what is held.
+      def confirm
+        @verdicts.run_again { |index| run_alone([index]) } unless @interrupts.positive?
+      end
+
+      def wait_for_threads
         until @slots.empty?
-          event = @events.pop
+          event = next_event
           busy { receive(*event) }
         end
       ensure
         dismiss
       end
 
+      # Where threads can shut each other out for ever, silence may mean that they have.
+      def next_event
+        return @events.pop unless Deadlocks.expected?
+
+        until (event = @events.pop(timeout: Deadlocks::PATIENCE))
+          Deadlocks.break_up(@slots.filter_map(&:thread))
+        end
+        event
+      end
+
       # Whoever is still here when the run ends early: let them finish, unless told twice to stop.
       def dismiss
         @slots.each { |slot| slot.inbox << nil } unless aborted?
         until @slots.empty? || aborted?
-          event, slot = @events.pop
+          event, slot = next_event
           @slots.delete(slot).thread.join if FAREWELLS.include?(event)
         end
         return if @slots.empty?
@@ -125,26 +160,29 @@ module FastRspec
         end
       end
 
-      def receive(event, slot = nil, body = nil, seconds = nil)
+      def receive(event, slot = nil, body = nil, *measured)
         @slots.delete(slot) if FAREWELLS.include?(event)
         case event
         when :abort then raise Interrupt
         when :ready then dispatch(slot)
-        when :ran then complete(slot, body, seconds)
+        when :ran then complete(slot, body, *measured)
         when :unbooted then raise BootError, "worker #{slot.id} failed to start: #{body}"
         when :left then retire(slot, body)
         when :died then bury(slot, body)
         end
       end
 
+      # Threads see what any of them has done to the process. So it is the order in which units
+      # start that matters, not the order in one thread: each may have whatever comes next, and
+      # nothing is brought forward in a suite that has always run in one order.
       def dispatch(slot)
-        slot.current = stopped? ? nil : @queue.shift
-        slot.history << @driver.units[slot.current] if slot.current
+        slot.current = stopped? ? nil : @queue.next_after(-1) { @driver.random_order? }
+        @queue.take(slot.current) if slot.current
         slot.inbox << slot.current
       end
 
-      def complete(slot, outcome, seconds)
-        report(slot, outcome, seconds)
+      def complete(slot, ...)
+        report(slot, ...)
         dispatch(slot)
       end
 
@@ -155,17 +193,23 @@ module FastRspec
       end
 
       def bury(slot, outcome)
-        @driver.crashed(@driver.units[slot.current], "worker #{slot.id} died (#{Failure.new})", slot)
+        lose(slot, "worker #{slot.id} died (#{Failure.new})")
         retire(slot, outcome)
         start(slot.id) unless stopped? || @queue.empty?
       end
 
-      def report(slot, outcome, seconds)
-        unit = @driver.units[slot.current]
-        return @driver.crashed(unit, outcome.to_s, slot) if outcome.is_a?(Failure)
+      def report(slot, outcome, seconds, notes)
+        return lose(slot, outcome.to_s, seconds) if outcome.is_a?(Failure)
 
-        @scheduler.record(unit, seconds)
-        @stopped = true if @driver.result(unit, outcome, slot) == :stop
+        slot.history << @driver.units[slot.current]
+        # An exclusive unit that is the first in its slot has run as it would to be confirmed.
+        final = slot.thread.nil? && slot.history.one?
+        @verdicts.take(Verdicts::Answer.new(slot.current, slot, outcome, nil, seconds, notes), final: final)
+      end
+
+      def lose(slot, reason, seconds = 0.0)
+        slot.history << @driver.units[slot.current]
+        @verdicts.take(Verdicts::Answer.lost(slot.current, slot, reason, seconds))
       end
 
       # Always ends in one event, which is prepared before anything that could end the thread:
@@ -195,9 +239,10 @@ module FastRspec
       end
 
       def measure(index)
+        notes = Notes.new
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        outcome = attempt { @driver.call(@driver.units[index]) }
-        [outcome, Process.clock_gettime(Process::CLOCK_MONOTONIC) - started]
+        outcome = attempt { @driver.call(@driver.units[index], notes) }
+        [outcome, Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, notes]
       end
 
       # SystemExit included: `exit` in a test must not end the process under everyone else.
@@ -224,12 +269,22 @@ module FastRspec
       end
 
       def run_exclusive(indexes)
+        waiting = indexes.dup
+        until waiting.empty? || ended?
+          run_alone(waiting)
+          confirm if @verdicts.paused?
+        end
+      end
+
+      # In a slot of their own, on the calling thread. Takes them off the list.
+      def run_alone(indexes)
+        @surroundings.restore # before the slot boots, which may well set variables
         slot = Slot.new(0, [])
         problem = as_worker(slot) { attempt { boot(slot) } }
         raise BootError, "worker 0 failed to start: #{problem}" if problem.is_a?(Failure)
 
         begin
-          indexes.each { |index| run_here(slot, index) unless stopped? }
+          run_here(slot, indexes.shift) until indexes.empty? || stopped?
         ensure
           retire(slot, as_worker(slot) { attempt { shutdown(slot) } }) unless aborted?
         end
@@ -237,7 +292,6 @@ module FastRspec
 
       def run_here(slot, index)
         slot.current = index
-        slot.history << @driver.units[index]
         report(slot, *as_worker(slot) { measure(index) })
       end
 

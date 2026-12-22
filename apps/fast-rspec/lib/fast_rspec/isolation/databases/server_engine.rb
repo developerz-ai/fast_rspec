@@ -10,9 +10,15 @@ module FastRspec
       # `connector.session(database) { |session| }` yields an object answering
       # execute(sql), rows(sql), quote(string) and quote_name(identifier).
       class ServerEngine
-        def initialize(connector, template)
+        # What the servers answer a user who may not create or drop a database.
+        FORBIDDEN = /InsufficientPrivilege|(?:Access|command) denied/
+
+        # Without `rows` a clone has the template's schema only.
+        def initialize(connector, template, run = 1, rows: true)
           @connector = connector
           @template = template
+          @run = run
+          @rows = rows
         end
 
         def prepare
@@ -20,15 +26,18 @@ module FastRspec
             @folds_case = folds_case?(session)
             @template = stored(@template)
             @signature = signature(session, @template)
-            @seeded = non_empty_tables(session)
+            @seeded = @rows ? non_empty_tables(session) : []
             # Asked once here, it saves every worker a connection.
             @existing = database_names(session).map { |name| stored(name) }
           end
         end
 
+        # Of tables that belong to the app.
+        def rows? = @connector.current { |session| non_empty_tables(session).any? }
+
         def provision(id)
-          name = fitting(Databases.clone_name(@template, id))
-          recreate(name) unless reset(name)
+          name = fitting(Databases.clone_name(@template, id, @run))
+          make_copy(name) unless reset(name)
           name
         end
 
@@ -36,7 +45,7 @@ module FastRspec
           name = stored(name)
           return if name == @template
 
-          recreate(name) unless current?(fitting(name))
+          make_copy(name) unless current?(fitting(name))
         end
 
         # Kept for the next run.
@@ -47,6 +56,19 @@ module FastRspec
         # Whether names that differ only in case are one database, which `DROP DATABASE` would then
         # take for the template.
         def folds_case?(_session) = false
+
+        def make_copy(name)
+          recreate(name)
+        rescue StandardError => e
+          raise unless e.message.match?(FORBIDDEN)
+
+          raise Error, <<~MESSAGE
+            Every worker needs a copy of #{@template}, and your database user may not create #{name}:
+              #{e.message.lines.first.chomp}
+            Allow it to create databases, or set FAST_RSPEC_WORKERS=1 to run in one process on #{@template}. Tests
+            that can share a database need no copies: FAST_RSPEC_DISABLE=databases.
+          MESSAGE
+        end
 
         def stored(name) = @folds_case ? name.downcase : name
 

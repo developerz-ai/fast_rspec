@@ -25,8 +25,8 @@ module FactoryBot
 
     def names = @attributes.map(&:name)
     def associations = AttributeList.new(@name, select(&:association?))
-    def ignored = AttributeList.new(@name, select(&:ignored))
-    def non_ignored = AttributeList.new(@name, reject(&:ignored))
+    def transient = AttributeList.new(@name, select(&:transient))
+    def non_transient = AttributeList.new(@name, reject(&:transient))
 
     private
 

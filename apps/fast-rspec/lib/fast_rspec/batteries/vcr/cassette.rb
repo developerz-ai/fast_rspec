@@ -32,7 +32,7 @@ module VCR
       reject_invalid_options
       extract_options
       reject_invalid_record_mode
-      log { "Initialized with options: #{@options.inspect}" }
+      log { "Initialized with options: #{described(@options)}" }
     end
 
     def eject(options = {})
@@ -86,8 +86,13 @@ module VCR
     end
 
     def serializable_hash
-      { 'http_interactions' => interactions_to_record.map(&:to_hash), 'recorded_with' => "VCR #{VCR.version}" }
+      hash = { 'http_interactions' => interactions_to_record.map(&:to_hash), 'recorded_with' => "VCR #{VCR.version}" }
+      hash['metadata'] = metadata unless metadata.empty? # which a before_record hook may just have filled
+      hash
     end
+
+    # Whatever a suite wants to keep with the recording.
+    def metadata = @metadata ||= recording? ? {} : deserialized_hash['metadata'] || {}
 
     def originally_recorded_at
       @originally_recorded_at ||= previously_recorded_interactions.map(&:recorded_at).min
@@ -140,6 +145,13 @@ module VCR
       possible
     end
 
+    # Hash#inspect reads differently since Ruby 3.4.
+    def described(value)
+      return value.inspect unless value.is_a?(Hash)
+
+      "{#{value.map { |key, nested| "#{key.inspect}=>#{described(nested)}" }.join(', ')}}"
+    end
+
     def storage_key = @storage_key ||= "#{name}.#{@serializer.file_extension}"
 
     def raw_cassette_bytes
@@ -156,6 +168,7 @@ module VCR
     def load_interactions
       interactions = deserialized_hash['http_interactions'].map { |hash| HTTPInteraction.from_hash(hash) }
       invoke_hook(:before_playback, interactions)
+      invoke_hook(:recompress_response, interactions) # last: hooks replace text in what is readable
       # A hook may have put something else than a string there, for a custom matcher to use.
       interactions.reject do |interaction|
         interaction.request.uri.is_a?(String) && VCR.request_ignorer.ignore?(interaction.request)

@@ -1,6 +1,6 @@
 # Target: factory_bot · factory_bot_rails · Faker · VCR · WebMock
 
-As of 2026-10. Compat target for the factory/data/HTTP batteries. Sources read: factory_bot 6.6.0, factory_bot_rails 6.5.1, faker 3.8.0, vcr 6.4.0, webmock 3.34.0 (installed gems; paths below relative to each gem's `lib/`). Real-app patterns from ~34 support/helper files + 430 factory files under `~/workspace`, anonymized.
+As of 2026-10. Compat target for the factory/data/HTTP batteries. Sources read: factory_bot 6.6.0, factory_bot_rails 6.5.1, faker 3.8.0, vcr 6.4.0, webmock 3.34.0 (installed gems; paths below relative to each gem's `lib/`), then what factory_bot 6.7.0, vcr 6.4.1 and webmock 6.0.0 changed. Real-app patterns from ~34 support/helper files + 430 factory files under `~/workspace`, anonymized.
 
 Contract: we `require` and drive these gems; never fork their DSL. Every row in "Zero-config defaults" must be skippable when the user already configured it.
 
@@ -19,6 +19,14 @@ Contract: we `require` and drive these gems; never fork their DSL. Every row in 
 | Discovery | `FactoryBot.definition_file_paths`, `FactoryBot.find_definitions`, `FactoryBot.reload` | `find_definitions.rb:7-24`, `reload.rb:2-6` |
 | Lint | `FactoryBot.lint(factories = all, strategy: :create, traits: false, verbose: false)` | `factory_bot.rb:67-71`, `linter.rb:3` |
 | Registry | `FactoryBot.factories`, `FactoryBot.register_strategy` | `factory_bot.rb:107-113` |
+
+### New in 6.7.0
+
+- `factory :task, automatically_define_enum_traits: false`: overrides the global setting for a factory and its
+  children; anything but `true`, `false` or `nil` raises `ArgumentError`.
+- An unknown trait's `KeyError` lists the known ones: `Trait not registered: "x". Registered traits: [:a, :b].
+  Referenced within "user" definition`.
+- `factory_bot.compile_factory` lasts as long as compiling does; its payload is complete when it ends.
 
 ### Config API (process globals)
 
@@ -167,6 +175,13 @@ Implications:
 | Cucumber | `VCR.cucumber_tags` | `vcr.rb:256` |
 | Minitest | **no adapter in VCR**. Real apps: `VCR.use_cassette` blocks or a tiny helper (`def vcr_cassette(name, **, &) = VCR.use_cassette(name, **, &)`); 3rd-party `minitest-vcr` exists | — |
 
+### New in 6.4.1
+
+- `recompress_response` runs after every `before_playback` hook, so filters replace text in the readable body.
+- An empty body with a `Content-Encoding`, as HEAD gets, is left alone.
+- `cassette.metadata`: a hash stored with the cassette under `metadata`, when it is not empty.
+- Hooks may filter frozen strings. Messages spell options `record: :once`.
+
 ### Config API (`VCR::Configuration`)
 
 | Option | Default | Notes / source |
@@ -259,6 +274,18 @@ Battery mitigation (only when we own the persister, i.e. `persist_with: :file_sy
 | Assertions | `assert_requested`, `assert_not_requested`, `a_request(...)`, RSpec `have_requested`/`have_been_requested`/`have_been_made` | `api.rb:14-31`; `rspec/matchers` |
 | Global | `WebMock.enable!(except:)`, `.disable!(except:)`, `.allow_net_connect!(net_http_connect_on_start:)`, `.disable_net_connect!(allow_localhost:, allow:, net_http_connect_on_start:)`, `.reset!`, `.reset_executed_requests!`, `.after_request`, `.globally_stub_request`, `.show_body_diff!/.hide_body_diff!`, `.hide_stubbing_instructions!` | `webmock/webmock.rb:30-176` |
 | `allow:` accepts | String host / `host:port` / `http(s)://` URL prefix, Regexp, Proc (`call(uri)`), Array of these | `webmock.rb:85-101` |
+
+### New in 4 to 6
+
+| Surface | Names |
+|---|---|
+| Responses | `body_chunks: [..]` (delivered piece by piece to streaming clients), raw `HTTP/2` status lines, `Set-Cookie` in the declared order |
+| Requests | `headers: hash_including(..)` / `hash_excluding(..)`, `executed_requests`, uploads and multipart forms recorded as sent |
+| Network | `allow_net_connect!(disallow:)`, both switches with a block, `allow: :selenium` |
+| Clients | `Curl::Multi`, Patron's streams, async-http's connection pool |
+| Messages | a list of the JSON fields that differ, a hint about a slash at the end, no `User-Agent` in the suggested stub |
+
+Where 3.x and 6 disagree we follow 6, see `docs/idea/parity-divergences.md`.
 
 ### Config (singleton `WebMock::Config`, process-global)
 

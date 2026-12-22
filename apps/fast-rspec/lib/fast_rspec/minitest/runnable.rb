@@ -37,7 +37,8 @@ module Minitest
       def runnable_methods = raise(NotImplementedError, 'subclass responsibility')
 
       # :random, :parallel, or :alpha / :sorted.
-      def run_order = test_order
+      # minitest 6 no longer asks for the test order under its old name.
+      def run_order = Minitest.legacy_api? ? test_order : :random
 
       def test_order = :random
 

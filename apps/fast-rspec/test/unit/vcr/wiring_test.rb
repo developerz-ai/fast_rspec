@@ -5,6 +5,8 @@ require 'rbconfig'
 require 'tmpdir'
 
 class VCRWiringTest < Minitest::Test
+  parallelize_me!
+
   LIB = File.expand_path('../../../lib', __dir__)
 
   # It would refuse every request that has no cassette.

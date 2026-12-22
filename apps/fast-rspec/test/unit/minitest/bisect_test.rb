@@ -2,7 +2,7 @@
 
 require 'test_helper'
 require_relative 'support/runs'
-require 'minitest/server'
+require 'minitest/bisect'
 
 # `minitest --bisect`: our own server and client, without the drb gem upstream needs.
 class MinitestBisectTest < Minitest::Test
@@ -27,39 +27,59 @@ class MinitestBisectTest < Minitest::Test
     end
   end
 
-  # A run's process can be gone before the server has read what it sent.
-  def test_a_sync_returns_once_what_runs_sent_is_heard
-    heard = with_server do |send|
-      send.call([:start])
-      Minitest::Server.sync
+  # Also with the run still connected, as one whose reporter never reports.
+  def test_a_call_returns_once_the_client_has_handled_it
+    heard = with_server { |call| call.call(:start) }
+
+    assert_equal [:start], heard
+  end
+
+  # As a call longer than the socket's buffer does. JRuby's read has to be told to wait.
+  def test_a_call_may_arrive_in_pieces
+    heard = with_server do |_call, socket|
+      body = Marshal.dump([:start])
+      [[body.bytesize].pack('Q>'), body[0, 5], body[5..]].each do |piece|
+        socket.write(piece)
+        sleep 0.1
+      end
+
+      assert socket.wait_readable(10)
     end
 
     assert_equal [:start], heard
   end
 
   def test_the_server_takes_only_the_reporters_calls_from_its_owner_alone
-    heard = with_server do |send|
+    heard = with_server do |call|
       assert_equal 0, File.stat(Minitest::Server.path).mode & 0o077
-      send.call([:instance_eval, 'client.heard << :eval'], [:client=, nil], [:start])
-      Minitest::Server.sync
+      call.call(:instance_eval, 'client.heard << :eval')
+      call.call(:client=, nil)
+      call.call(:start)
     end
 
     assert_equal [:start], heard
   end
 
+  def test_a_command_is_timed_without_a_server
+    assert_output(/\Atry: in 0\.\d\d sec\n\z/, '') { Minitest::Bisect.new.time_it('try:', 'echo hidden') }
+  end
+
   private
 
-  # Yields a lambda that sends calls over a connection of their own; returns what the client heard.
+  # Yields a lambda that makes one call over a connection it leaves open, and that connection; returns
+  # what the client heard.
   def with_server
     client = Struct.new(:heard) { def minitest_start = sleep(0.2) && (heard << :start) }.new([])
     Minitest::Server.run(client)
-    yield(lambda do |*calls|
-      wire = FastRspec::Runner::Wire.new(UNIXSocket.new(Minitest::Server.path))
-      calls.each { |call| wire.send_message(call) }
-      wire.close
-    end)
+    wire = FastRspec::Runner::Wire.new(UNIXSocket.new(Minitest::Server.path))
+    call = lambda do |*message|
+      wire.send_message(message)
+      wire.read_message
+    end
+    yield call, wire.io
     client.heard
   ensure
     Minitest::Server.stop
+    wire&.close
   end
 end

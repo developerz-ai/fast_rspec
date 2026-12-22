@@ -5,11 +5,13 @@ module FastRspec
   # frontends know nothing of it: everything happens in the runner's lifecycle hooks.
   #
   # Each resource has an off switch, `FastRspec.configuration.disable(:databases)`:
-  # databases, redis, storage; `:isolation` turns them all off.
+  # databases, redis, storage, cache, generators; `:isolation` turns them all off.
   module Isolation
     class Error < FastRspec::Error; end
 
+    autoload :Cache,            'fast_rspec/isolation/cache'
     autoload :Databases,        'fast_rspec/isolation/databases'
+    autoload :Generators,       'fast_rspec/isolation/generators'
     autoload :ParallelizeSetup, 'fast_rspec/isolation/parallelize_setup'
     autoload :Redis,            'fast_rspec/isolation/redis'
     autoload :Storage,          'fast_rspec/isolation/storage'
@@ -26,6 +28,7 @@ module FastRspec
         Runner::Hooks.on(:before_fork, :isolation) { prepare }
         Runner::Hooks.on(:each_fork, :isolation) { Databases.disconnect }
         Runner::Hooks.on(:worker_boot, :isolation) { |id| boot(id) }
+        Runner::Hooks.on(:unit_end, :isolation) { Generators.release }
         Runner::Hooks.on(:worker_exit, :isolation) { |id| release(id) }
       end
 
@@ -59,7 +62,7 @@ module FastRspec
 
       def prepare
         @workers = 0
-        @resources = [Databases, Redis, Storage].select(&:applies?).each(&:prepare)
+        @resources = [Databases, Redis, Storage, Cache, Generators].select(&:applies?).each(&:prepare)
       end
 
       def boot(id)

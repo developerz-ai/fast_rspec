@@ -13,11 +13,11 @@ module FastRspec
         end
 
         # In the parent, while the template can still be connected to.
-        def register(key, connector, template)
+        def register(key, connector, template, rows: true)
           engine_class = Databases.engine_for(key.first)
           return Isolation.debug("#{key.first} databases are shared by all workers") unless engine_class
 
-          @engines[key] ||= engine_class.new(connector, template).tap(&:prepare)
+          @engines[key] ||= engine_class.new(connector, template, Runs.number(key), rows: rows).tap(&:prepare)
         end
 
         def known?(key) = @engines.key?(key)

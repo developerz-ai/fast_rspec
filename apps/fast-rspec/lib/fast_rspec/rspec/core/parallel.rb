@@ -1,15 +1,7 @@
 # frozen_string_literal: true
 
-require 'shellwords'
 require 'fast_rspec/base'
 require_relative 'parallel/plan'
-require_relative 'parallel/transfer'
-require_relative 'parallel/result'
-require_relative 'parallel/captured_output'
-require_relative 'parallel/thread_output'
-require_relative 'parallel/recorder'
-require_relative 'parallel/worker_listeners'
-require_relative 'parallel/replay'
 require_relative 'parallel/driver'
 
 module RSpec
@@ -24,46 +16,90 @@ module RSpec
       # Every `%` in the value starts one of these, so any file name comes back as it was.
       ESCAPES = { '%' => '%25', SEPARATOR => '%7C' }.freeze
 
+      # Not loaded for a run that turns out to be better off in this process.
+      FOR_WORKERS = %w[transfer result captured_output thread_output recorder worker_listeners replay
+                       comparison].freeze
+
+      SERIAL = 'Passes with FAST_RSPEC_WORKERS=1, a serial run? Then examples that ran at the same time share a ' \
+               'file, a port or other state. Groups tagged `exclusive: true` run alone.'
+
       class << self
         # Returns whether everything passed, or nil if running in this process is better.
         def run(example_groups, configuration, reporter)
-          sequence = ENV.fetch(SEQUENCE, nil)
+          sequence = ENV.delete(SEQUENCE) # not meant for what examples may start
           return run_sequence(example_groups, sequence, configuration, reporter) if sequence
 
-          plan = Plan.new(example_groups, FastRspec.configuration.workers)
-          replay = Replay.new(plan, configuration, reporter)
-          driver = Driver.new(plan, configuration, replay)
-          pool = FastRspec::Runner.pool_for(driver)
+          @log = FastRspec::Runner::RuntimeLog.default
+          plan = Plan.new(example_groups, FastRspec.configuration.workers, @log)
+          driver = Driver.new(plan, configuration)
+          scheduler = FastRspec::Runner::Scheduler.new(driver, @log, confirm: FastRspec.configuration.confirm_failures)
+          pool = FastRspec::Runner.pool_for(driver, scheduler)
           return if pool.is_a?(FastRspec::Runner::SerialPool)
 
-          driver.threads = pool.is_a?(FastRspec::Runner::ThreadPool)
-          @last_replay = replay
-          driver.run
-          replay.passed?
+          # Here, or every worker would do it.
+          FOR_WORKERS.each { |name| require_relative "parallel/#{name}" }
+          require 'zlib'
+          Mocks.load_basics if defined?(Mocks.load_basics)
+          @last_replay = Replay.new(plan, configuration, reporter)
+          @last_pool = pool
+          driver.run(@last_replay, scheduler, pool)
+          @last_replay.passed?
         end
 
-        # Runs the groups here, remembering how long they take: that tells the next run
-        # whether starting workers is worth it.
+        # What `run` has declined: runs the groups here, remembering how long they take. That tells
+        # the next run whether starting workers is worth it.
         def run_serially(example_groups, reporter)
-          log = FastRspec::Runner::RuntimeLog.default
+          sizes = example_groups.to_h { |group| [log_group(group), group.descendant_filtered_examples.size] }
+          ledger = FastRspec::Runner::Ledger.new(@log, sizes, filtered: filtered?(RSpec.configuration))
+          stopwatch = FastRspec::Runner::Stopwatch.new
           passed = example_groups.map do |group|
-            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-            group.run(reporter).tap do
-              log.record(group.id, Process.clock_gettime(Process::CLOCK_MONOTONIC) - started)
-            end
+            notes = FastRspec::Runner::Notes.new
+            examples = group.descendant_filtered_examples
+            passed, seconds = stopwatch.time { take_notes(examples, notes) { group.run(reporter) } }
+            ledger.add(log_group(group), examples.size, seconds, notes) if examples.any?
+            passed
           end.all?
-          log.save
+          ledger.save
           passed
         end
 
-        # A command for the examples that shared a process with the first failure, if any.
-        def take_reproduction_command
+        # What the runtime log files the group's examples under.
+        def log_group(group)
+          metadata = group.parent_groups.last.own_metadata
+          FastRspec::Runner::Group.new(metadata[:rerun_file_path], metadata[:scoped_id])
+        end
+
+        # Whether only some examples were asked for. What the project always leaves out does not count.
+        def filtered?(configuration) = !configuration.inclusion_filter.empty?
+
+        # The block runs the examples and returns whether they passed.
+        def take_notes(examples, notes)
+          started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          yield.tap do |passed|
+            notes.failed! unless passed
+            notes.cut_short! if RSpec.world.wants_to_quit
+            next if Process.clock_gettime(Process::CLOCK_MONOTONIC) - started < FastRspec::Runner::Notes::SLOW
+
+            examples.each do |example|
+              seconds = example.execution_result.run_time
+              notes.took(example.id, seconds) if seconds
+            end
+          end
+        end
+
+        # What there is to say, to people, about the failures of the last run: on groups that passed
+        # when they ran again, and on the first that failed. Two lists of lines.
+        def take_aftermath
           replay = @last_replay
-          @last_replay = nil
-          replay&.reproduction_command
+          verdicts = @last_pool&.verdicts
+          @last_replay = @last_pool = nil
+          return [[], []] unless verdicts
+
+          [clashes(replay, verdicts), first_failure(replay, verdicts)]
         end
 
         def sequence_variable(units)
+          require 'shellwords'
           value = units.map { |unit| unit.id.gsub(/[%|]/, ESCAPES) }.join(SEPARATOR)
           "#{SEQUENCE}=#{Shellwords.escape(value)}"
         end
@@ -71,15 +107,30 @@ module RSpec
         # Forked workers would otherwise all draw the same numbers. Depends on the unit rather
         # than on the worker, so that the seed reproduces them.
         def seed_random_numbers(unit, seed, threads)
-          require 'zlib'
           seed ^= Zlib.crc32(unit.id)
           threads ? FastRspec::Batteries.seed_thread(seed) : srand(seed)
         end
 
         private
 
+        def clashes(replay, verdicts)
+          return [] if verdicts.clashes.empty?
+
+          command = replay.reproduction_command(verdicts.clashes.first.ran)
+          FastRspec::Runner::Aftermath.clashes(verdicts, "The worker with the first failure alone: #{command}")
+        end
+
+        def first_failure(replay, verdicts)
+          return [] unless replay.first_failure
+
+          hint = FastRspec::Runner::Aftermath.hint(verdicts, replay.first_failure, SERIAL)
+          command = replay.reproduction_command(replay.before_first_failure)
+          ["Ran in parallel. #{hint}", "The worker with the first failure alone: #{command}"]
+        end
+
         # Runs here, one after another and seeded alike, the units a worker ran.
         def run_sequence(example_groups, sequence, configuration, reporter)
+          require 'zlib'
           units = Unit.named(example_groups, sequence.split(SEPARATOR).map { |id| id.gsub(/%25|%7C/, ESCAPES.invert) })
           threads = FastRspec.configuration.pool == :thread
           configuration.with_suite_hooks do

@@ -2,14 +2,18 @@
 
 module FastRspec
   module Runner
-    # Length-prefixed frames over a stream socket. The parent sends unit indexes (cheap,
-    # fixed size); workers send Marshal-ed messages, one per unit.
+    # Frames over a stream socket. The parent sends unit indexes (cheap, fixed size); workers send
+    # Marshal-ed messages, one per unit, each after its length.
     class Wire
       # The other end is gone. Not an EPIPE, which a test can raise about a pipe of its own.
       class Closed < Error; end
 
+      # This end is gone: there are tests that close every file they can find.
+      class Broken < Error; end
+
       STOP = 0xFFFFFFFF
-      HEADER = 4
+      INDEX = 4
+      LENGTH = 8
 
       attr_reader :io
 
@@ -19,23 +23,27 @@ module FastRspec
         io.sync = true
       end
 
-      def send_index(index) = write([index].pack('N'))
+      def send_indexes(indexes) = write(indexes.pack('N*'))
 
-      def read_index = @io.read(HEADER)&.unpack1('N')
+      def read_index
+        @io.read(INDEX)&.unpack1('N')
+      rescue IOError, Errno::EBADF
+        raise Broken
+      end
 
       def send_message(message) = send_encoded(encode(message))
 
       # Apart from sending because it runs user code (`marshal_dump`), which may raise anything.
       def encode(message) = Marshal.dump(message)
 
-      def send_encoded(body) = write([body.bytesize].pack('N'), body)
+      def send_encoded(body) = write([body.bytesize].pack('Q>'), body)
 
       # nil when the peer is gone, whether between frames or in the middle of one.
       def read_message
-        header = @io.read(HEADER)
-        return unless header&.bytesize == HEADER
+        header = @io.read(LENGTH)
+        return unless header&.bytesize == LENGTH
 
-        size = header.unpack1('N')
+        size = header.unpack1('Q>')
         body = @io.read(size)
         decode(body) if body&.bytesize == size
       rescue Errno::ECONNRESET
@@ -58,6 +66,8 @@ module FastRspec
         @io.write(*)
       rescue Errno::EPIPE
         raise Closed
+      rescue IOError, Errno::EBADF
+        raise Broken
       end
     end
   end

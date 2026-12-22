@@ -14,7 +14,7 @@ RSpec DSL ─┐                         ┌─ RSpec formatters (progress, docu
 Minitest ──┘    hooks · let · world  └─ Minitest reporters (summary, progress, plugins)
                 filters · ordering
                        │
-                    Runner (preload → pool → work-steal)
+                    Runner (preload → pool → shared queue)
 ```
 - Engine knows nothing about RSpec vs Minitest; frontends compile DSL → engine structs at load time.
 - One unit type for the scheduler → mixed suites (`spec/` + `test/`) run in one pool.
@@ -36,8 +36,8 @@ fast_rspec (parent)
 ├─ boot: load Gemfile, app, spec_helper/test_helper ONCE
 ├─ prepare isolation: template DB, worker DB clones, Redis DBs
 ├─ close parent sockets (DB, Redis, HTTP pools)
-├─ fork N workers ──► each: reconnect, set TEST_ENV_NUMBER, install per-worker isolation
-├─ queue: longest-first work units over a pipe/UNIX socket; idle workers steal
+├─ fork up to N workers ──► each: reconnect, set TEST_ENV_NUMBER, install per-worker isolation
+├─ queue: work units in serial order over UNIX sockets; whoever is done gets the next
 ├─ collect: serialized notifications → one ordered reporter
 └─ exit with upstream's exit code
 ```
@@ -60,12 +60,11 @@ See the table in [`AGENTS.md`](../../AGENTS.md#layout-planned). Rules:
 | Rails code behind Railtie | `lib/fast_rspec/rails/**` loads only under `defined?(Rails::Railtie)` |
 | Capybara/cuprite/simplecov | loaded only if `spec/system` / `test/system` exist / `COVERAGE=1` |
 | Upstream requires are deferred in workers too | a worker running no system test never loads Capybara |
-| C ext loaded on first hot-path use | `FastRspec::Render` resolves `IMPL` at first reference |
 
 ## 🧵 Concurrency primitives — no concurrent-ruby in core
 | Need | Use | Why not concurrent-ruby |
 |---|---|---|
-| fork pool IPC | `IO.pipe` / `UNIXSocket.pair` + `IO.select` (epoll) | processes, not threads — concurrent-ruby doesn't help |
+| fork pool IPC | `UNIXSocket.pair` + `IO.select` | processes, not threads — concurrent-ruby doesn't help |
 | thread pool (JRuby/Truffle) | `Thread` + `Thread::Queue` / `SizedQueue` | core Ruby is enough; one less dep and fork-safety surface |
 | atomic counters (fail-fast, sequences) | parent-owned (fork) / `Mutex` (threads) | trivial; no CAS needed off the hot path |
 | Ractors | 🔬 research only | upstream gems aren't Ractor-safe; tests mutate globals |

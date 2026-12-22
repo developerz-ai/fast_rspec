@@ -3,6 +3,8 @@
 require 'test_helper'
 require 'fileutils'
 require 'json'
+require 'open3'
+require 'rbconfig'
 require 'stringio'
 require 'tmpdir'
 require_relative '../oracles/support/runner'
@@ -186,15 +188,16 @@ class OracleFixtureTest < Minitest::Test
   end
 
   # Returns [exit-status, parsed results.json rows, runner output].
-  def run_runner(root, filter: nil, env: {}, bundle: BUNDLE_STUB)
+  # `engine` is the Ruby the runner takes itself to be on, whatever runs this test.
+  def run_runner(root, filter: nil, env: {}, bundle: BUNDLE_STUB, engine: 'ruby')
     stubs = File.join(root, 'bin')
     FileUtils.mkdir_p(stubs)
     write_stub(stubs, 'bundle', bundle)
     write_stub(stubs, 'git', SCM_STUB)
     io = StringIO.new
-    runner = Oracles::Runner.new(root, env: base_env(root, stubs).merge(env), io: io)
+    runner = Oracles::Runner.new(root, env: base_env(root, stubs).merge(env), io: io, engine: engine)
     status = runner.run(filter)
-    rows = JSON.parse(File.read(File.join(root, 'tmp', 'oracles', 'results.json')))
+    rows = JSON.parse(File.read(io.string[/ suites → (.+)$/, 1]))
     [status, rows, io.string]
   end
 
@@ -223,7 +226,7 @@ class OracleFixtureTest < Minitest::Test
     write_stub(stubs, 'git', SCM_STUB)
     with_env(base_env(root, stubs).merge(overrides)) do
       io = StringIO.new
-      status = Oracles::Runner.new(root, io: io).run
+      status = Oracles::Runner.new(root, io: io, engine: 'ruby').run
       rows = JSON.parse(File.read(File.join(root, 'tmp', 'oracles', 'results.json')))
       [status, rows, io.string]
     end
@@ -846,6 +849,56 @@ class OracleLifecycleTest < OracleFixtureTest
   end
 end
 
+# On JRuby and TruffleRuby the same suites run beside CRuby's, with floors and files of their own.
+class OracleEnginesTest < OracleFixtureTest
+  def test_another_engine_is_held_to_its_own_floor
+    floors = { '.floor' => 3, '.floor.jruby' => 2, '.floor.truffleruby' => 4 }
+
+    assert_equal [0, 3, nil], outcome('ruby', floors)
+    assert_equal [0, 2, 'above the floor of 2: raise test/oracles/alpha/.floor.jruby to 3'], outcome('jruby', floors)
+    assert_equal [1, 4, 'regressed: 4 passed before'], outcome('truffleruby', floors)
+  end
+
+  def test_a_run_on_another_engine_says_that_it_has_no_floor
+    assert_equal [0, nil, nil], outcome('ruby', {})
+    assert_equal [0, nil, 'no floor for jruby'], outcome('jruby', { '.floor' => 4 })
+    assert_equal [1, nil, '2 failure(s); no floor for jruby'], outcome('jruby', { '.floor' => 1 }, run: FAIL_SCRIPT)
+  end
+
+  def test_so_does_one_that_came_to_nothing
+    status, _floor, reason = outcome('truffleruby', {}, run: CRASH_SCRIPT)
+
+    assert_equal 2, status
+    assert_equal 'no ORACLE RESULT after exit 1: upstream boom; no floor for truffleruby', reason
+  end
+
+  # A run on one engine must leave what the others wrote, and have a lockfile of its own.
+  def test_engines_share_no_files
+    script = "#{ENV_SCRIPT}\ncat \"$BUNDLE_GEMFILE\"\necho leak >> \"$ORACLE_LEAKS\"\n"
+    Dir.mktmpdir do |root|
+      build_oracle(root, 'alpha', sha: local_pin(root, 'alpha'), run: script)
+      env = { 'RUN_ENV_LOG' => File.join(root, 'run-env.log') }
+      %w[ruby jruby].each { |engine| run_runner(root, env: env, engine: engine) }
+
+      assert_equal %w[alpha-install.log alpha.jruby-install.log alpha.jruby.gemfile alpha.jruby.leaks alpha.jruby.log
+                      alpha.leaks alpha.log results.jruby.json results.json], Dir.children("#{root}/tmp/oracles").sort
+      assert_includes File.read(env['RUN_ENV_LOG']), "BUNDLE_GEMFILE=#{root}/tmp/oracles/alpha.jruby.gemfile"
+      assert_includes File.read("#{root}/tmp/oracles/alpha.jruby.log"),
+                      %(eval_gemfile "#{root}/test/oracles/alpha/Gemfile")
+    end
+  end
+
+  # The exit status, the floor and the reason of one suite on that engine.
+  def outcome(engine, floors, run: PASS_SCRIPT)
+    Dir.mktmpdir do |root|
+      dir = build_oracle(root, 'alpha', sha: local_pin(root, 'alpha'), run: run)
+      floors.each { |name, count| File.write(File.join(dir, name), "#{count}\n") }
+      status, rows, = run_runner(root, engine: engine)
+      [status, *rows[0].values_at('floor', 'reason')]
+    end
+  end
+end
+
 class OracleResultsTest < OracleFixtureTest
   def test_run_script_receives_contract_env_and_rubyopt_prefix
     Dir.mktmpdir do |root|
@@ -1001,7 +1054,7 @@ end
 # no totals line was parsed, fails here.
 class OracleLauncherExitTest < OracleFixtureTest
   LAUNCHERS = %w[database_cleaner factory_bot faker minitest rspec-core rspec-expectations rspec-mocks
-                 simplecov vcr webmock].freeze
+                 rspec-rails simplecov vcr webmock].freeze
 
   # Compare a name-keyed map so a failure identifies the offending launcher.
   def launcher_statuses(root, suite_exit:, totals_exit:)
@@ -1136,5 +1189,32 @@ class OraclesTotalsCLITest < Minitest::Test
     file = File.join(root, 'suite.log')
     File.write(file, "#{output}\n")
     Oracles::Totals::CLI.run(['--dialect', 'rspec', '--oracle', 'minitest', file], out: out, err: err)
+  end
+end
+
+# support/private_constants.rb, which lets a spec file load that names upstream's private classes.
+class OraclePrivateConstantsTest < Minitest::Test
+  HOOK = File.expand_path('../oracles/support/private_constants.rb', __dir__)
+
+  def test_a_class_of_upstreams_is_empty_and_a_private_one_of_ours_stays
+    skip 'TruffleRuby raises for a private constant at once; the oracles run on CRuby' if RUBY_ENGINE == 'truffleruby'
+
+    code = <<~RUBY
+      module Library
+        class Mine; def self.answer = 42; end
+        private_constant :Mine
+        def self.answer = Mine.answer
+      end
+      Library::Mine
+      p Library::Theirs.instance_methods(false), Library.answer
+      begin
+        Other
+      rescue NameError => e
+        puts e.name
+      end
+    RUBY
+    output, = Open3.capture2e({ 'ORACLE_NAMESPACE' => 'Library' }, RbConfig.ruby, '-r', HOOK, '-e', code)
+
+    assert_equal "[]\n42\nOther\n", output
   end
 end

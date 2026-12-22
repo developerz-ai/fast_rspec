@@ -3,6 +3,7 @@
 require 'test_helper'
 require 'fileutils'
 require 'stringio'
+require 'tempfile'
 require 'tmpdir'
 
 class DoctorTest < Minitest::Test
@@ -24,11 +25,192 @@ class DoctorTest < Minitest::Test
     assert_includes report, 'bundle remove parallel_tests rspec-rails vcr'
   end
 
+  # Without the line another gem would bring in Minitest 6, and with it that version's behaviour.
+  def test_a_line_that_keeps_the_suite_on_minitest_5_stays
+    versions = { 'minitest' => Gem::Version.new('5.27.0') }
+    required = examine({}, named: %w[minitest vcr], versions: versions)
+    kept = examine({}, named: %w[minitest], unrequired: %w[minitest], versions: versions)
+
+    assert_equal [1, 0], [required.first, kept.first]
+    assert_match(/bundle remove vcr\n  - add `require: false` to the line with gem 'minitest'\. Do not/, required.last)
+    assert_includes kept.last, "gem 'minitest' stays: ours behaves like the version it asks for, 5.27.0"
+  end
+
+  # `bundle remove faker` would break the seeds of an environment that has no test gems.
+  def test_a_gem_that_the_app_may_use_outside_its_tests_is_not_simply_removed
+    bundle = { named: %w[faker vcr], elsewhere: { 'faker' => [:default], 'vcr' => [:default] } }
+    asked = examine({}, **bundle)
+    kept = examine({}, **bundle, named: %w[faker], unrequired: %w[faker])
+
+    assert_equal [1, 0], [asked.first, kept.first]
+    assert_match(/remove vcr\n  - faker is in the group default, which .* add `require: false` to it/, asked.last)
+    assert_includes kept.last, "gem 'faker' stays for the group default: tests use ours"
+  end
+
+  # `require 'diff/lcs'` worked as long as rspec-expectations was there.
+  def test_gems_that_only_the_old_stack_brought_along_are_to_be_named
+    files = { 'lib/a.rb' => "require 'diff/lcs/hunk'\n", 'spec/b_spec.rb' => "require 'addressable/uri'\n" }
+    needs = { 'fast_rspec' => [], 'rspec' => %w[diff-lcs], 'diff-lcs' => [], 'launchy' => %w[addressable],
+              'addressable' => [] }
+    before, after = [%w[fast_rspec rspec launchy], %w[fast_rspec launchy]].map do |named|
+      examine(files, named: named, needs: needs.slice(*named, 'addressable')).last
+    end
+
+    [before, after].each { |report| assert_includes report, "add `gem 'diff-lcs'` to the Gemfile: lib/a.rb requires" }
+    refute_includes before + after, "gem 'addressable'"
+    refute_includes examine(files, named: %w[fast_rspec diff-lcs launchy], needs: needs).last, "add `gem 'diff-lcs'`"
+  end
+
+  def test_a_threshold_set_for_simplecov_0_is_to_be_checked
+    files = { '.simplecov' => "SimpleCov.start do\n  minimum_coverage 90\nend\n" }
+    old, new = %w[0.22.0 1.3.2].map do |version|
+      examine(files, named: %w[simplecov], versions: { 'simplecov' => Gem::Version.new(version) }).last
+    end
+
+    assert_includes old, 'check `minimum_coverage` in .simplecov against the first report'
+    refute_includes new, 'minimum_coverage'
+  end
+
+  def test_expectations_that_minitest_6_dropped_are_counted
+    files = { 'test/a_test.rb' => "it('a') { total.must_equal 3 }\n", 'test/b_test.rb' => "path.path_must_exist\n",
+              'test/c_test.rb' => "_(x).must_equal 3\nvalue(x).wont_be :nil?\n  expect { x }.must_raise\n" \
+                                  "}.must_raise KeyError\n# x.must_equal y\nheaders.must_revalidate\n" }
+    report = examine(files).last
+
+    assert_includes report, 'no `x.must_equal y`, which 2 files use (test/a_test.rb).'
+    assert_includes report, "`gem 'minitest', '~> 5', require: false`"
+    refute_includes examine(files, versions: { 'minitest' => Gem::Version.new('5.27.0') }).last, 'must_equal'
+  end
+
+  def test_plugins_that_nobody_loads_under_minitest_6_are_named
+    { '' => true, 'Minitest.load_plugins' => false, 'Minitest.load :ci' => false }.each do |line, silent|
+      report = with_plugin('minitest-ci', 'module Minitest; end', "require 'minitest/autorun'\n#{line}\n")
+
+      assert_equal silent, report.include?('nothing here does it for minitest-ci: add `Minitest.load_plugins`'), line
+    end
+  end
+
+  def test_plugins_that_need_no_loading_are_left_out
+    helper = "require 'minitest/ci'\n"
+
+    [['minitest-ci', 'Minitest.register_plugin(:ci)'], ['railties', '']].each do |gem, code|
+      refute_includes with_plugin(gem, code, helper), 'load_plugins'
+    end
+  end
+
+  def test_a_minitest_6_line_can_go
+    report = examine({}, named: %w[minitest], versions: { 'minitest' => Gem::Version.new('6.1.0') }).last
+
+    assert_includes report, 'bundle remove minitest'
+    refute_includes report, 'stays'
+  end
+
   def test_what_other_gems_bring_along_is_no_work
     status, report = examine({}, named: %w[rspec-its], needs: { 'rspec-its' => %w[rspec-core], 'rspec-core' => [] })
 
     assert_equal 0, status
     assert_includes report, "in the bundle for other gems' sake, not used: rspec-core"
+  end
+
+  def test_what_leaves_with_a_removed_gem_is_not_mentioned
+    report = examine({}, named: %w[factory_bot_rails],
+                         needs: { 'factory_bot_rails' => %w[factory_bot], 'factory_bot' => [] }).last
+
+    assert_includes report, 'bundle remove factory_bot_rails'
+    refute_includes report, 'not used'
+  end
+
+  # Bundler puts the later gem's files first, whatever we do once we are loaded.
+  def test_what_is_found_before_ours_is_not_called_unused
+    report = with_minitest_ahead({ 'test/test_helper.rb' => "require 'minitest/autorun'\n" }).last
+
+    assert_includes report, 'found before ours until something loads fast_rspec: minitest'
+    refute_includes report, 'not used'
+  end
+
+  def test_files_that_would_start_the_suite_on_upstream_are_named_with_the_line_to_add
+    { "require 'json'\nrequire 'minitest/autorun'\n" => 1, "require 'reporters'\n" => 1,
+      "require 'fast_rspec'\nrequire 'minitest/autorun'\n" => 0,
+      "begin\n  require \"fast_rspec\"\nrescue LoadError\nend\nrequire 'reporters'\n" => 0 }.each do |helper, todo|
+      status, report = with_minitest_ahead({ 'test/test_helper.rb' => helper,
+                                             'test/a_test.rb' => "require 'test_helper'\nrequire 'minitest/mock'\n" })
+
+      assert_equal todo, status, helper
+      assert_equal todo, report.scan("make `require 'fast_rspec'` the first line of test/test_helper.rb, or").size
+    end
+  end
+
+  # Its Rake task runs upstream's command, which hands over to ours once a helper loads it.
+  def test_the_rake_task_of_upstream_matters_only_if_no_helper_loads_ours
+    Dir.mktmpdir do |gem|
+      FileUtils.mkdir_p("#{gem}/rspec/core")
+      %w[core core/rake_task].each { |feature| File.write("#{gem}/rspec/#{feature}.rb", '') }
+      told = ['', "require 'fast_rspec'\n"].map do |helper|
+        examine({ 'Rakefile' => "require 'rspec/core/rake_task'\n", 'spec/spec_helper.rb' => helper },
+                named: %w[fast_rspec rspec-its], load_path: [['rspec-core', gem]],
+                needs: { 'rspec-its' => %w[rspec-core], 'rspec-core' => [], 'fast_rspec' => [] })
+          .last.include?('the first line of Rakefile')
+      end
+
+      assert_equal [true, false], told
+    end
+  end
+
+  # `bundle remove` is the other item, and all it takes unless a gem that stays needs the removed one.
+  def test_a_file_is_not_named_for_a_gem_that_is_to_be_removed
+    files = { 'test/test_helper.rb' => "require 'reporters'\n" }
+
+    refute_includes with_minitest_ahead(files, named: %w[fast_rspec minitest]).last, 'the first line'
+    assert_includes with_minitest_ahead(files, named: %w[fast_rspec minitest reporters]).last, 'the first line'
+  end
+
+  def test_many_such_files_are_summed_up
+    files = (1..5).to_h { |number| ["test/#{number}_test.rb", "require 'minitest/autorun'"] }
+
+    assert_includes with_minitest_ahead(files).last, 'the first line of test/1_test.rb, test/2_test.rb and 3 more,'
+  end
+
+  def test_one_class_that_makes_the_whole_run_serial_is_named
+    files = { 'bin/rails' => '', 'test/test_helper.rb' => "parallelize(workers: :number_of_processors)\n" }
+    slow = { 'test/a_test.rb' => "class ATest\n  parallelize workers: 1\nend\n" }
+
+    refute_includes examine(files).last, 'one at a time'
+    assert_includes examine(files.merge(slow)).last,
+                    ', one at a time: `parallelize(workers: 1)` in test/a_test.rb:2 holds for the whole run'
+  end
+
+  def test_the_ci_of_the_repository_around_the_project_is_read
+    Dir.mktmpdir do |repository|
+      FileUtils.mkdir_p(%w[.git .github/workflows apps/shop/bin].map { |directory| "#{repository}/#{directory}" })
+      File.write("#{repository}/apps/shop/bin/rails", '')
+      File.write("#{repository}/.github/workflows/shop.yml",
+                 "working-directory: apps/shop\nrun: parallel_test\nPARALLEL_WORKERS: '1'\n")
+      File.write("#{repository}/.github/workflows/other.yml", "run: parallel_test\n")
+      report = examine_in("#{repository}/apps/shop").last
+
+      assert_includes report, '../../.github/workflows/shop.yml:3 sets PARALLEL_WORKERS to 1'
+      assert_equal %w[../../.github/workflows/shop.yml:2], report.scan(/(\S+) calls parallel_test/).flatten
+    end
+  end
+
+  def test_binstubs_of_our_own_are_fine
+    stubs = %w[rspec minitest].to_h { |name| ["bin/#{name}", "load Gem.bin_path(\"fast_rspec\", \"#{name}\")"] }
+
+    assert_equal 0, examine(stubs).first
+  end
+
+  def test_an_installed_rspec_command_of_upstream_is_reported
+    Tempfile.create do |command|
+      command.write("Gem.activate_and_load_bin_path('rspec-core', 'rspec', version)")
+      command.close
+
+      reported = ['', "require 'fast_rspec'", "require_relative '../config/environment'"].map do |helper|
+        files = { 'spec/models/a_spec.rb' => '', 'spec/spec_helper.rb' => helper }
+        examine(files, rspec_command: command.path).last.include?('`bundle exec rspec` starts the upstream gem')
+      end
+
+      assert_equal [true, false, false], reported
+    end
   end
 
   def test_binstubs_and_commands_of_the_old_stack_are_found
@@ -58,14 +240,43 @@ class DoctorTest < Minitest::Test
 
   private
 
-  def examine(files, named: [], needs: {})
+  def with_plugin(gem, code, helper)
+    Dir.mktmpdir do |lib|
+      FileUtils.mkdir_p("#{lib}/minitest")
+      File.write("#{lib}/minitest/ci.rb", code)
+      File.write("#{lib}/minitest/ci_plugin.rb", '')
+      examine({ 'test/test_helper.rb' => helper }, load_path: [[gem, lib]]).last
+    end
+  end
+
+  def with_minitest_ahead(files, named: %w[fast_rspec reporters])
+    Dir.mktmpdir do |gems|
+      { 'reporters' => 'reporters', 'minitest' => 'minitest', 'ours' => 'minitest' }.each do |dir, feature|
+        FileUtils.mkdir_p("#{gems}/#{dir}/minitest")
+        ["#{feature}.rb", 'minitest/autorun.rb'].each { |file| File.write("#{gems}/#{dir}/#{file}", '') }
+      end
+      File.delete("#{gems}/reporters/minitest/autorun.rb")
+      File.write("#{gems}/ours/fast_rspec.rb", '')
+      examine(files, named: named,
+                     needs: { 'reporters' => %w[minitest], 'minitest' => [], 'fast_rspec' => [] },
+                     load_path: [%w[reporters reporters], %w[minitest minitest], %w[fast_rspec ours]]
+                                .map { |gem, dir| [gem, "#{gems}/#{dir}"] })
+    end
+  end
+
+  def examine(files, **)
     Dir.mktmpdir do |root|
       files.each do |name, content|
         FileUtils.mkdir_p(File.dirname(File.join(root, name)))
         File.write(File.join(root, name), content)
       end
-      out = StringIO.new
-      [FastRspec::Doctor.new(root: root, bundle: Bundle.new(named, needs), out: out).run, out.string]
+      examine_in(root, **)
     end
+  end
+
+  def examine_in(root, **bundle)
+    bundle = { named: [], unrequired: [], elsewhere: {}, versions: {}, needs: {}, load_path: [] }.merge(bundle)
+    out = StringIO.new
+    [FastRspec::Doctor.new(root: root, bundle: Bundle.new(**bundle), out: out).run, out.string]
   end
 end

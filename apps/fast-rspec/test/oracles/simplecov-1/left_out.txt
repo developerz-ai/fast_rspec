@@ -1,0 +1,50 @@
+# Spec files of simplecov 1.x that are not run, and why. Everything else in spec/ is.
+
+# The `simplecov` command line, which fast_rspec does not have.
+spec/simple_cov/cli_spec.rb
+spec/simple_cov/cli/
+spec/simple_cov/coverage_json_spec.rb
+
+# Production coverage: for an app's production bundle, where fast_rspec is not installed.
+spec/production_integration_spec.rb
+spec/simple_cov/production_spec.rb
+spec/simple_cov/production/
+spec/simple_cov/formatter/json_formatter/production_section_formatter_spec.rb
+
+# track_tests, which records what each test covers. Not there yet.
+spec/simple_cov/context_map_spec.rb
+spec/simple_cov/context_map/
+spec/simple_cov/test_tracker_spec.rb
+spec/simple_cov/test_tracker/
+spec/sandbox/track_tests_spec.rb
+
+# index.html is a page of our own; these take apart upstream's template and the data in it.
+spec/assets_spec.rb
+spec/simple_cov/formatter/html_formatter_spec.rb
+spec/simple_cov/formatter/html_formatter/
+
+# Private classes, described one method at a time. What they do shows in the other specs.
+spec/simple_cov/atomic_file_spec.rb
+spec/simple_cov/combine/coverage_accumulator_spec.rb
+spec/simple_cov/combine/identity_interner_spec.rb
+spec/simple_cov/combine/lines_combiner_spec.rb
+spec/simple_cov/combine_differential_spec.rb
+spec/simple_cov/current_run_spec.rb
+spec/simple_cov/directive/
+spec/simple_cov/formatter/coverage_json_writer_spec.rb
+spec/simple_cov/formatter/json_formatter/
+spec/simple_cov/parallel_result_merger_spec.rb
+spec/simple_cov/report_stamp_spec.rb
+spec/simple_cov/source_file/source_loader_spec.rb
+spec/simple_cov/source_file/statistics_spec.rb
+spec/simple_cov/static_coverage_extractor_fuzz_spec.rb
+spec/simple_cov/unloaded_file_injector_spec.rb
+spec/simple_cov/view_coverage_spec.rb
+spec/simple_cov/view_coverage/
+spec/unloadable_prism_spec.rb
+
+# Upstream's own housekeeping: its gemspec, man page, release notes and mutation tests.
+spec/gemspec_spec.rb
+spec/man_page_spec.rb
+spec/mutant_shard_spec.rb
+spec/release_notes_spec.rb

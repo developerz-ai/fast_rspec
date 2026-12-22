@@ -1,35 +1,13 @@
 # frozen_string_literal: true
 
-require_relative 'helper'
+require_relative 'cleaner_helper'
 
 # rubocop:disable Metrics/AbcSize -- a test here is a scenario told from start to end
 # Upstream's own adapter suites cover the options; these pin what is ours: that only used tables
 # are touched, without that ever showing.
 class DatabaseCleanerIntegrationTest < Minitest::Test
   include IsolationHelper
-
-  COMPAT = File.expand_path('../../../lib/compat', __dir__)
-
-  def with_cleaner(server)
-    config = public_send(server, "frs_cleaner_#{server}_test") unless server == :sqlite
-    in_project do
-      if config
-        create_database(config)
-      else
-        load_active_record
-        ActiveRecord::Base.establish_connection(adapter: 'sqlite3', database: 'app_test.sqlite3')
-      end
-      define_users
-      ActiveRecord::Schema.define(version: 2) { create_table(:idle) }
-      require_battery('active_record')
-      yield User.connection
-    end
-  end
-
-  def require_battery(name)
-    $LOAD_PATH.unshift(COMPAT)
-    require "database_cleaner/#{name}"
-  end
+  include CleanerHelper
 
   def sql_during(&)
     statements = []
@@ -79,104 +57,6 @@ class DatabaseCleanerIntegrationTest < Minitest::Test
 
       assert_equal([['before'], 0], result)
     end
-  end
-
-  def test_postgresql_truncates_when_a_delete_would_show
-    fired, refused = with_cleaner(:postgres) do |connection|
-      connection.execute(<<~SQL)
-        CREATE TABLE audits (id serial);
-        CREATE FUNCTION audit() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN INSERT INTO audits DEFAULT VALUES; RETURN OLD; END';
-        CREATE TRIGGER audit AFTER DELETE ON users FOR EACH ROW EXECUTE FUNCTION audit();
-      SQL
-      User.create!
-      DatabaseCleaner.clean_with(:truncation)
-      fired = connection.select_value('SELECT COUNT(*) FROM audits')
-      User.create!
-      refused = begin
-        DatabaseCleaner.clean_with(:truncation, except: %w[posts])
-        false
-      rescue ActiveRecord::StatementInvalid
-        true
-      end
-      [fired, refused]
-    end
-
-    assert_equal(0, fired)
-    assert(refused, 'posts references users: leaving it out must fail as TRUNCATE does')
-  end
-
-  # A DELETE's setval would outlive the rollback that brings the rows back.
-  def test_postgresql_truncation_rolls_back_with_its_transaction
-    result = with_cleaner(:postgres) do |connection|
-      User.create!
-      connection.transaction do
-        DatabaseCleaner.clean_with(:truncation)
-        raise ActiveRecord::Rollback
-      end
-      [User.count, User.create!.id]
-    end
-
-    assert_equal([1, 2], result)
-  end
-
-  # Row security hides rows from a DELETE, never from TRUNCATE.
-  def test_postgresql_truncates_tables_with_row_security
-    left = with_cleaner(:postgres) do |connection|
-      connection.execute(<<~SQL)
-        CREATE TABLE secrets (name text);
-        INSERT INTO secrets VALUES ('hidden');
-        ALTER TABLE secrets ENABLE ROW LEVEL SECURITY;
-        DROP ROLE IF EXISTS frs_cleaner_rls;
-        CREATE ROLE frs_cleaner_rls;
-        GRANT SELECT, DELETE, TRUNCATE ON secrets TO frs_cleaner_rls;
-        SET ROLE frs_cleaner_rls;
-      SQL
-      DatabaseCleaner.clean_with(:truncation, only: %w[secrets])
-      connection.execute('RESET ROLE')
-      left = connection.select_value('SELECT COUNT(*) FROM secrets')
-      connection.execute('DROP OWNED BY frs_cleaner_rls; DROP ROLE frs_cleaner_rls')
-      left
-    end
-
-    assert_equal(0, left)
-  end
-
-  # Only the partitions hold rows; naming the parent must still empty them.
-  def test_postgresql_cleans_a_partitioned_table_by_its_name
-    counts = with_cleaner(:postgres) do |connection|
-      connection.execute(<<~SQL)
-        CREATE TABLE events (at date NOT NULL) PARTITION BY RANGE (at);
-        CREATE TABLE events_2026 PARTITION OF events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
-      SQL
-      add_event = -> { connection.execute("INSERT INTO events VALUES ('2026-06-01')") }
-      count = -> { connection.select_value('SELECT COUNT(*) FROM events') }
-      add_event.call
-      DatabaseCleaner.clean_with(:truncation, only: %w[events])
-      truncated = count.call
-      add_event.call
-      DatabaseCleaner.clean_with(:deletion, only: %w[events], pre_count: true)
-      [truncated, count.call]
-    end
-
-    assert_equal([0, 0], counts)
-  end
-
-  # A DELETE through the parent would fire it.
-  def test_postgresql_truncates_a_parent_whose_partition_has_a_trigger
-    fired = with_cleaner(:postgres) do |connection|
-      connection.execute(<<~SQL)
-        CREATE TABLE audits (id serial);
-        CREATE FUNCTION audit() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN INSERT INTO audits DEFAULT VALUES; RETURN OLD; END';
-        CREATE TABLE events (at date NOT NULL) PARTITION BY RANGE (at);
-        CREATE TABLE events_2026 PARTITION OF events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
-        CREATE TRIGGER audit AFTER DELETE ON events_2026 FOR EACH ROW EXECUTE FUNCTION audit();
-        INSERT INTO events VALUES ('2026-06-01');
-      SQL
-      DatabaseCleaner.clean_with(:truncation, only: %w[events])
-      [connection.select_value('SELECT COUNT(*) FROM events'), connection.select_value('SELECT COUNT(*) FROM audits')]
-    end
-
-    assert_equal([0, 0], fired)
   end
 
   def test_workers_that_are_threads_do_not_share_transactions

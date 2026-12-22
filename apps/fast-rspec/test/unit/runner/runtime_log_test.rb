@@ -1,0 +1,220 @@
+# frozen_string_literal: true
+
+require 'test_helper'
+require 'fileutils'
+require 'stringio'
+require 'tmpdir'
+
+class RuntimeLogTest < Minitest::Test
+  Log = FastRspec::Runner::RuntimeLog
+  Group = FastRspec::Runner::Group
+  A = Group.new('a_spec.rb', '1')
+  B = Group.new('b_spec.rb', '1')
+
+  # A project with the files the groups are in, as the log forgets those that are gone.
+  def in_project(content = nil)
+    Dir.mktmpdir do |root|
+      [A, B].each { |group| FileUtils.touch(File.join(root, group.file)) }
+      Dir.mkdir(File.join(root, 'tmp'))
+      path = File.join(root, 'tmp/fast_rspec/runtime.log')
+      write(path, content) if content
+      yield root, path
+    end
+  end
+
+  def write(path, content)
+    FileUtils.mkdir_p(File.dirname(path))
+    File.binwrite(path, content)
+  end
+
+  def entry(seconds, tests: 1, failed: false, slow: {}) = Log::Entry.new(seconds, tests, failed, slow)
+
+  # `units` are [group, tests, seconds], or with the names and times of slow tests.
+  def run_of(root, units, filtered: false, failed: false, cut_short: false, clashed: nil)
+    sizes = units.each_with_object(Hash.new(0)) { |(group, tests), all| all[group] += tests }
+    ledger = FastRspec::Runner::Ledger.new(Log.default(root), sizes, filtered: filtered)
+    units.each do |group, tests, seconds, slow|
+      notes = FastRspec::Runner::Notes.new
+      slow&.each { |name, time| notes.took(name, time) }
+      notes.failed! if failed
+      notes.cut_short! if cut_short
+      ledger.add(group, tests, seconds, notes)
+    end
+    ledger.clashed(clashed) if clashed
+    ledger.save
+  end
+
+  def silently
+    stderr = $stderr
+    $stderr = StringIO.new
+    yield
+    $stderr.string
+  ensure
+    $stderr = stderr
+  end
+
+  def test_units_add_up_to_their_group_however_it_was_split
+    in_project do |root|
+      run_of(root, [[A, 3, 1.0, { 'x' => 0.9 }], [A, 2, 0.5], [B, 1, 0.25]])
+      log = Log.default(root)
+
+      assert_equal entry(1.5, tests: 5, slow: { 'x' => 0.9 }), log[A]
+      assert_equal entry(0.25), log[B]
+    end
+  end
+
+  def test_only_what_matters_for_a_split_is_kept_of_single_tests
+    in_project do |root|
+      run_of(root, [[A, 3, 100.0, { 'long' => 50.0, 'short' => 0.1 }], [B, 2, 1.0, { 'small group' => 0.9 }]])
+      log = Log.default(root)
+
+      assert_equal [{ 'long' => 50.0 }, {}], [log[A].slow, log[B].slow]
+    end
+  end
+
+  def test_some_tests_of_a_group_say_nothing_about_it_but_their_failure_does
+    in_project do |root|
+      run_of(root, [[A, 10, 5.0], [B, 10, 5.0]])
+      run_of(root, [[A, 1, 0.1]], filtered: true)
+      run_of(root, [[B, 10, 0.1]], failed: true, cut_short: true)
+      log = Log.default(root)
+
+      assert_equal [entry(5.0, tests: 10), entry(5.0, tests: 10, failed: true)], [log[A], log[B]]
+    end
+  end
+
+  # Each complete run that a group gets through brings its next chance beside others closer.
+  def test_a_group_that_clashed_is_kept_apart_for_a_number_of_runs
+    in_project do |root, path|
+      apart = lambda do |**options|
+        run_of(root, [[A, 2, 0.1], [B, 2, 0.1]], **options)
+        Log.default(root)[A].apart
+      end
+
+      assert_equal 20, apart.call(clashed: A)
+      assert_match(/\tA20\ta_spec.rb\t.*\t-\tb_spec.rb\t/m, File.read(path))
+      unchanged = [apart.call(failed: true), apart.call(filtered: true)]
+
+      assert_equal [20, 20, *(1..19).reverse_each, nil], unchanged + Array.new(20) { apart.call }
+    end
+  end
+
+  # Otherwise every run would write the file, and hand out the units in another order.
+  def test_a_similar_run_leaves_the_file_alone
+    in_project do |root, path|
+      run_of(root, [[A, 10, 5.0]])
+      before = File.stat(path).ino
+      run_of(root, [[A, 10, 5.4]])
+
+      assert_equal before, File.stat(path).ino
+      run_of(root, [[A, 10, 7.0]])
+
+      assert_in_delta 7.0, Log.default(root)[A].seconds
+    end
+  end
+
+  def test_what_no_longer_exists_is_dropped
+    in_project do |root, path|
+      second = Group.new(A.file, '2')
+      run_of(root, [[A, 1, 1.0], [second, 1, 1.0], [B, 1, 1.0]])
+      File.delete(File.join(root, B.file))
+      run_of(root, [[A, 1, 1.0]], filtered: true)
+
+      assert_equal 1, File.foreach(path).grep(/\ta_spec\.rb\t2/).size
+      run_of(root, [[A, 1, 1.0]])
+
+      assert_equal(%w[a_spec.rb], File.foreach(path).drop(1).map { |line| line.split("\t")[3] })
+    end
+  end
+
+  def test_runs_that_overlap_keep_each_others_results
+    in_project do |root|
+      mine = Log.default(root)
+      mine[A] # has read the file
+      run_of(root, [[B, 1, 2.0]])
+      mine.record(A, entry(1.0))
+      mine.save
+      log = Log.default(root)
+
+      assert_equal [1.0, 2.0], [log[A], log[B]].map(&:seconds)
+    end
+  end
+
+  DAMAGE = [
+    "garbage\n", "2.0\t./old_format_spec.rb[1]\n", "2.0\t3\t-\t\xFF\t1\n", "\t9.9\tof a line that made no sense\n",
+    "1.0\t0\t-\tb_spec.rb\t1\n", "#{'9' * 400}.0\t1\t-\tb_spec.rb\t1\n", "\0" * 100, "\n1.0\t1\t-\tb_sp"
+  ].freeze
+
+  def test_damage_costs_only_the_damaged_lines
+    in_project("1.2500\t1\t-\ta_spec.rb\t1\n\t1.0000\tx\n#{DAMAGE.join}") do |root|
+      log = Log.default(root)
+
+      assert_equal entry(1.25, slow: { 'x' => 1.0 }), log[A]
+      assert_nil log[B]
+      run_of(root, [[B, 1, 2.0]])
+
+      assert_equal([1.25, 2.0], [A, B].map { |group| Log.default(root)[group].seconds })
+    end
+  end
+
+  def test_names_that_would_break_a_line_are_not_written
+    in_project do |root, path|
+      run_of(root, [[A, 2, 5.0, { "tab\there" => 2.0, 'fine' => 2.0 }], [Group.new(A.file, "two\nlines"), 1, 5.0]])
+
+      assert_equal 3, File.foreach(path).count
+      assert_equal ['fine'], Log.default(root)[A].slow.keys
+    end
+  end
+
+  def test_a_log_that_cannot_be_read_or_written_costs_no_run
+    in_project("1.0\t1\t-\ta_spec.rb\t1\n") do |root, path|
+      File.delete(path)
+      Dir.mkdir(path)
+
+      assert_includes silently { run_of(root, [[A, 1, 1.0]]) }, 'runtime log not saved'
+      assert_equal [], Dir.children(File.dirname(path)) - ['runtime.log']
+    end
+  end
+
+  # A read-only checkout, say: nothing the user has to hear about in every run.
+  def test_no_permission_to_write_is_not_worth_a_word
+    skip if Process.uid.zero?
+
+    in_project do |root|
+      File.chmod(0o500, File.join(root, 'tmp'))
+
+      assert_equal('', silently { run_of(root, [[A, 1, 1.0]]) })
+      File.chmod(0o700, File.join(root, 'tmp'))
+    end
+  end
+
+  def test_an_unreadable_log_is_a_cache_miss
+    skip if Process.uid.zero?
+
+    in_project("1.0\t1\t-\ta_spec.rb\t1\n") do |root, path|
+      File.chmod(0o000, path)
+
+      silently { assert_nil Log.default(root)[A] }
+    end
+  end
+
+  def test_a_damaged_row_is_skipped_whatever_the_internal_encoding
+    in_project("1.5\t1\t-\t\xFF\t1\n2.5\t1\t-\tb_spec.rb\t1\n") do |_root, path|
+      code = 'p FastRspec::Runner::RuntimeLog.new(ARGV[0])[FastRspec::Runner::Group.new("b_spec.rb", "1")].seconds'
+      lib = File.expand_path('../../../lib', __dir__)
+      ruby = [RbConfig.ruby, '-E', 'UTF-8:US-ASCII', "-I#{lib}", '-rfast_rspec', '-e', code, path]
+      # Without `bundle exec`'s variables: bundler itself cannot start under this encoding.
+      output = IO.popen({ 'RUBYOPT' => nil, 'BUNDLER_SETUP' => nil }, ruby, &:read)
+
+      assert_equal "2.5\n", output
+    end
+  end
+
+  def test_no_tmp_directory_means_no_log_file
+    Dir.mktmpdir do |root|
+      run_of(root, [[A, 1, 1.0]])
+
+      assert_equal [], Dir.children(root)
+    end
+  end
+end

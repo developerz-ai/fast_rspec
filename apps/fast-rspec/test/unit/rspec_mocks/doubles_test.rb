@@ -147,12 +147,14 @@ class RSpecDoublesTest < Minitest::Test
   private
 
   # How much longer the example takes for 10,000 calls than for 2,500: about 4 when linear, 16
-  # when quadratic. A clock limit would depend on the machine.
+  # when quadratic. Counted in CPU time, as other tests run at the same time; JRuby has no such
+  # clock.
   def growth_in_time(&example)
+    clock = RUBY_ENGINE == 'jruby' ? Process::CLOCK_MONOTONIC : Process::CLOCK_THREAD_CPUTIME_ID
     small, large = [2_500, 10_000].map do |calls|
-      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      started = Process.clock_gettime(clock)
       assert_passes { instance_exec(calls, &example) }
-      Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+      Process.clock_gettime(clock) - started
     end
     large / small
   end

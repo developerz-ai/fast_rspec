@@ -1,13 +1,13 @@
 # frozen_string_literal: true
 
-require 'fast_rspec/batteries/simplecov/namespace'
+require 'fast_rspec/batteries/simplecov/formatter/base'
 
 module SimpleCov
   module Formatter
-    # Writes coverage/index.html, one file that needs no assets and no network.
-    class HTMLFormatter
-      # The simplecov-html release we stand in for.
-      VERSION = '0.12.3'
+    # Writes coverage/index.html, one file that needs no assets and no network, and coverage.json.
+    class HTMLFormatter < Base
+      # The last simplecov-html release that was a gem of its own.
+      VERSION = '0.13.2'
 
       autoload :FileTable,  'fast_rspec/batteries/simplecov/formatter/html/file_table'
       autoload :Markup,     'fast_rspec/batteries/simplecov/formatter/html/markup'
@@ -17,18 +17,14 @@ module SimpleCov
       autoload :STYLE,      'fast_rspec/batteries/simplecov/formatter/html/style'
 
       def format(result)
-        File.open(File.join(output_path, 'index.html'), 'w') { |io| Page.new(result).write(io) }
-        puts output_message(result)
-      end
-
-      def output_message(result)
-        "Coverage report generated for #{result.command_name} to #{output_path}. " \
-          "#{result.covered_lines} / #{result.total_lines} LOC (#{result.covered_percent.round(2)}%) covered."
+        JSONFormatter.write(result, output_path)
+        AtomicFile.write(File.join(output_path, entry_point_filename)) { |io| Page.new(result).write(io) }
+        emit_status(result)
       end
 
       private
 
-      def output_path = ::SimpleCov.coverage_path
+      def entry_point_filename = 'index.html'
     end
   end
 end

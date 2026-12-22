@@ -37,4 +37,26 @@ class RSpecCoreLoadingTest < Minitest::Test
 
     assert_equal '', out
   end
+
+  # Loading a file that is not used takes longer than running a small spec.
+  def test_a_passing_run_loads_only_what_it_uses
+    with_specs('spec/a_spec.rb' => <<~RUBY) do |dir|
+      at_exit do
+        names = $LOADED_FEATURES.map { |file| File.basename(file, '.*') }
+        warn names & %w[optparse sections stringio invocations procsy base_bisect_formatter printers streams
+                        file_selection method_signature proxy message_expectation error_generator test_double has]
+      end
+      RSpec.describe('x') { it('y') { expect(1).to eq 1 } }
+    RUBY
+      result = rspec(dir)
+
+      assert_equal '', result.err
+      assert_equal 0, result.status
+    end
+  end
+
+  # Used by suites that never required it, as rspec-core does.
+  def test_stringio_is_there_without_a_require
+    assert_equal 0, run_spec("RSpec.describe('x') { it('y') { StringIO.new('a').read } }").status
+  end
 end

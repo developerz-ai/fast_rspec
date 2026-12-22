@@ -1,5 +1,5 @@
 name: Bug report
-description: Different result than stock rspec / rails test, crash, or flaky only in parallel
+description: A different result than with the original gems, a crash, or a test that fails only in parallel
 labels: [bug]
 body:
   - type: textarea
@@ -13,7 +13,7 @@ body:
   - type: textarea
     id: expected
     attributes:
-      label: Expected (what stock rspec / rails test does)
+      label: Expected (what RSpec, Minitest or the original gem does)
     validations:
       required: true
   - type: textarea
@@ -33,14 +33,15 @@ body:
   - type: dropdown
     id: serial
     attributes:
-      label: Does it also happen with `-n 1` (serial)?
-      options: ["Yes", "No — parallel only", "Not checked"]
+      label: Does it also happen with FAST_RSPEC_WORKERS=1?
+      options: ["Yes", "No, only in parallel", "Not checked"]
     validations:
       required: true
-  - type: input
+  - type: textarea
     id: version
     attributes:
       label: Versions
-      placeholder: "fast_rspec 0.1.0, ruby 3.4.7 +YJIT, Rails 8.1.4, rspec 3.13, minitest 6.0, x86_64-linux"
+      description: What `bundle exec fast_rspec doctor` prints, and the version of Rails or of the original gem if it matters.
+      render: text
     validations:
       required: true

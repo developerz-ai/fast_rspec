@@ -27,7 +27,7 @@ module VCR
       return if ignore_cassettes?
 
       raise TurnedOffError, 'VCR is turned off.  You must turn it on before you can insert a cassette.  ' \
-                            'Or you can use the `:ignore_cassettes => true` option to completely ignore ' \
+                            'Or you can use the `ignore_cassettes: true` option to completely ignore ' \
                             'cassette insertions.'
     end
     if cassettes.any? { |cassette| cassette.name == name }

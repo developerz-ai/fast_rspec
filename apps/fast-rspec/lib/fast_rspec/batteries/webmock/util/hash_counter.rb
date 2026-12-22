@@ -8,19 +8,24 @@ module WebMock
 
       def initialize
         @hash = Hash.new(0)
+        @keys = {}
         @lock = Mutex.new
       end
 
+      # Keeps a copy of the key, as a caller may reuse its body's buffer, and returns that copy.
       def put(key, count = 1)
         @lock.synchronize do
-          @hash[key] = (@hash.delete(key) || 0) + count # deleted first, so the latest is last
+          kept = @keys[key] || key.dup.then { |copy| @keys[copy] = copy }
+          @hash[kept] = (@hash.delete(kept) || 0) + count # deleted first, so the latest is last
+          kept
         end
       end
 
       def get(key) = @lock.synchronize { @hash[key] }
 
+      # The block may be a user's, and make requests of its own.
       def select(&block)
-        @lock.synchronize { @hash.select(&block) } if block
+        @lock.synchronize { @hash.dup }.select(&block) if block
       end
 
       # Least recently put first.

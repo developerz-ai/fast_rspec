@@ -32,6 +32,16 @@ class WebMockStubbingTest < Minitest::Test
     end
   end
 
+  def test_a_partial_query_that_expects_nothing_matches_a_uri_without_query
+    with_webmock do
+      { hash_including({}) => 'including', hash_excluding({}) => 'excluding' }.each do |query, body|
+        stub_request(:get, 'http://a.com/').with(query: query).to_return(body: body)
+
+        assert_equal [body, body], [get('http://a.com/').body, get('http://a.com/?b=1').body]
+      end
+    end
+  end
+
   def test_json_bodies_match_whatever_their_format
     with_webmock do
       stub_request(:post, 'a.com').with(body: { a: [1, { b: nil }], c: hash_including(d: /x/) })

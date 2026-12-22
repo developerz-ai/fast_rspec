@@ -181,9 +181,8 @@ module RSpec
 
       # `it { is_expected.to be_empty }` is named after the last matcher it used.
       def assign_generated_description
-        if own_description.empty? && (generated = generate_description)
-          metadata[:description] = generated
-          metadata[:full_description] += generated
+        if own_description.empty? && (@generated_description = generate_description) && @metadata
+          add_generated_description(@metadata)
         end
       ensure
         RSpec::Matchers.clear_generated_description

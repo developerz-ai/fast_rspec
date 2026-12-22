@@ -34,6 +34,34 @@ class RSpecCoreLifecycleTest < Minitest::Test
                     outer-after config-after around-end config-around-end context-after suite-after], log(NESTED_HOOKS)
   end
 
+  # Ruby 3.4 and later warn, once per method, of a block that the method called ignores.
+  def test_warnings_are_about_the_suite_only
+    skip 'since Ruby 3.4' unless Warning.respond_to?(:categories) && Warning.categories.include?(:strict_unused_block)
+
+    result = run_spec(<<~RUBY, env: { 'RUBYOPT' => '-W:strict_unused_block' })
+      RSpec.describe('g') do
+        subject { 1 }
+        before(:context) do
+          subject
+        rescue RuntimeError
+          @refused = true
+        end
+        it('a') { expect(@refused).to be(true) }
+      end
+    RUBY
+
+    assert_equal ['', 0], [result.err, result.status]
+  end
+
+  def test_an_included_module_may_use_what_the_configuration_extends_groups_with
+    assert_equal %w[extended], log(<<~RUBY)
+      module Extension; def helper = LOG << 'extended'; end
+      module Inclusion; def self.included(group) = group.helper; end
+      RSpec.configure { |c| c.include Inclusion; c.extend Extension }
+      RSpec.describe('g') { it('e') {} }
+    RUBY
+  end
+
   # The chain of hooks is cached per group, so adding one has to drop what was cached.
   def test_hook_added_while_running_applies_to_later_examples
     assert_equal %w[first late second], log(<<~RUBY)
@@ -105,6 +133,17 @@ class RSpecCoreLifecycleTest < Minitest::Test
     RUBY
   end
 
+  def test_descriptions_that_look_like_a_method_are_joined_to_the_module
+    spec = <<~RUBY
+      descriptions = ['#a', '.b', '::C', 'd', "e\\n#f"].map do |text|
+        RSpec.describe(String) { describe(text) }.children.first.metadata[:full_description]
+      end
+      warn descriptions.inspect
+    RUBY
+
+    assert_includes run_spec(spec).err, ['String#a', 'String.b', 'String::C', 'String d', "Stringe\n#f"].inspect
+  end
+
   def test_derived_metadata_and_generated_descriptions
     result = run_spec(<<~RUBY, '-fd')
       RSpec.configure { |c| c.define_derived_metadata(:slow) { |meta| meta[:skip] = 'too slow' } }
@@ -113,6 +152,47 @@ class RSpecCoreLifecycleTest < Minitest::Test
     assert_includes result.out, 'a (PENDING: too slow)'
     assert_includes result.out, 'is expected to eq 1'
     assert_includes result.out, 'is not used'
+  end
+
+  # Nobody asks for the metadata while the example runs, and a worker has to send it along.
+  def test_a_generated_description_is_in_the_metadata_afterwards
+    spec = <<~RUBY
+      parent = Process.pid
+      at_exit do
+        example = RSpec.world.all_examples.first
+        warn example.description, example.metadata.values_at(:description, :full_description) if Process.pid == parent
+      end
+      RSpec.describe('g') { it { expect(1).to eq 1 } }
+    RUBY
+    %w[1 2].each do |workers|
+      result = run_spec(spec, env: { 'FAST_RSPEC_WORKERS' => workers })
+
+      assert_equal "is expected to eq 1\nis expected to eq 1\ng is expected to eq 1\n", result.err
+    end
+  end
+
+  def test_an_instance_can_be_inspected_after_its_example
+    assert_equal ['#<RSpec::ExampleGroups::G', '"a"', '(./a_spec.rb:4)>'], log(<<~RUBY)
+      RSpec.configure { |c| c.after(:suite) { LOG << INSTANCES.first.inspect } }; INSTANCES = []
+      RSpec.describe('g') { it('a') { INSTANCES << self } }
+    RUBY
+  end
+
+  # What every example of every suite pays for.
+  def test_an_example_without_hooks_costs_few_objects
+    skip 'counts objects of CRuby' unless RUBY_ENGINE == 'ruby'
+    result = run_spec(<<~RUBY)
+      allocated = -> { GC.stat(:total_allocated_objects) }
+      RSpec.configure do |c|
+        c.before(:suite) { BEFORE = allocated.call }
+        c.after(:suite) { warn (allocated.call - BEFORE) / 1000 }
+        c.before(:example, :slow) { raise 'not for these' }
+        c.include Module.new, :slow
+      end
+      RSpec.describe('g') { 1000.times { it('a') {} } }
+    RUBY
+    assert_equal 0, result.status
+    assert_operator result.err.to_i, :<=, 10
   end
 
   private

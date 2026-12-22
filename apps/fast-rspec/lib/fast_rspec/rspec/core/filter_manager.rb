@@ -2,6 +2,8 @@
 
 module RSpec
   module Core
+    autoload :FileSelection, 'fast_rspec/rspec/core/filter_manager/file_selection'
+
     # Holds what to run (inclusions) and what to leave out (exclusions), and applies both.
     class FilterManager
       attr_reader :exclusions, :inclusions
@@ -174,5 +176,3 @@ module RSpec
     end
   end
 end
-
-require_relative 'filter_manager/file_selection'

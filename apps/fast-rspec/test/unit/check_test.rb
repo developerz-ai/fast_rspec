@@ -8,24 +8,16 @@ require 'tmpdir'
 # bin/check against stubbed tools: which stages run, and that no failure is lost.
 class CheckTest < Minitest::Test
   BIN = File.expand_path('../../../../bin', __dir__).freeze
-  LINT = ['exec rubocop --parallel|', 'public-tree'].freeze
-  FAST = [*LINT, 'exec rake test|'].freeze
-  CODE = [*FAST, 'exec rake compile|', 'exec rake test|1', 'exec rake smoke|'].freeze
-  PORTABLE = [*FAST, 'exec rake smoke|'].freeze
-  EXTRAS = ['exec rake test:oracles|', 'exec rake test:apps|'].freeze
-  STAGE_NAMES = { 'exec rubocop --parallel|' => 'lint', 'public-tree' => 'public-tree',
-                  'exec rake test|' => 'unit', 'exec rake test|1' => 'unit-pure-ruby',
-                  'exec rake compile|' => 'compile', 'exec rake smoke|' => 'smoke',
-                  'exec rake test:oracles|' => 'oracles', 'exec rake test:apps|' => 'apps' }.freeze
-
-  COMPILE_GUARD = <<~SH
-    if [ -n "$CHECK_SLOW_COMPILE" ]; then
-      case "$command" in
-        *compile*) sleep 0.5; touch "$TMPDIR/compiled" ;;
-        *'rake test'* | *smoke*) [ -e "$TMPDIR/compiled" ] || exit 3 ;;
-      esac
-    fi
-  SH
+  LINT = ['exec rubocop --parallel', 'public-tree'].freeze
+  FAST = [*LINT, 'exec rake test'].freeze
+  CODE = [*FAST, 'exec rake smoke'].freeze
+  COMMAND_LINE = 'command_line/run'
+  MINITEST5 = 'command_line/run test/integration/command_line/minitest_test.rb'
+  EXTRAS = ['exec rake test:oracles', 'exec rake test:apps', COMMAND_LINE, MINITEST5].freeze
+  STAGE_NAMES = { 'exec rubocop --parallel' => 'lint', 'public-tree' => 'public-tree',
+                  'exec rake test' => 'unit', 'exec rake smoke' => 'smoke',
+                  'exec rake test:oracles' => 'oracles', 'exec rake test:apps' => 'apps',
+                  COMMAND_LINE => 'command-line', MINITEST5 => 'command-line-minitest-5' }.freeze
 
   def test_code_change_runs_every_required_stage
     assert_green CODE, run_check
@@ -39,19 +31,8 @@ class CheckTest < Minitest::Test
     assert_green FAST, run_check('fast', code: false)
   end
 
-  def test_full_adds_oracles_and_apps_even_without_a_change
+  def test_full_adds_oracles_apps_and_command_lines_even_without_a_change
     assert_green CODE + EXTRAS, run_check('full', code: false)
-  end
-
-  def test_other_engines_skip_the_native_stages
-    %w[jruby truffleruby].each { |engine| assert_green PORTABLE, run_check(engine: engine) }
-  end
-
-  # The compile stub is slow and leaves a marker when done; see `fixture`.
-  def test_compile_finishes_before_anything_that_loads_the_extension
-    commands, _output, status = run_check(slow_compile: true)
-
-    assert_equal [CODE.sort, 0], [commands.sort, status.exitstatus]
   end
 
   def test_each_failure_is_reported_and_the_other_stages_still_run
@@ -60,7 +41,7 @@ class CheckTest < Minitest::Test
 
       assert_equal [(CODE + EXTRAS).sort, 1], [commands.sort, status.exitstatus]
       assert_includes output, "✗ failed: #{STAGE_NAMES.fetch(command)}\n"
-      assert_includes output, "    output of #{command}"
+      assert_match(/^    output of #{command}\n  again, in apps.fast-rspec: .*#{command.sub('exec ', '')}$/, output)
     end
   end
 
@@ -81,26 +62,27 @@ class CheckTest < Minitest::Test
     assert_includes output, '✓ all green'
   end
 
-  def run_check(mode = nil, engine: 'ruby', failure: '', code: true, slow_compile: false)
+  def run_check(mode = nil, failure: '', code: true)
     Dir.mktmpdir('check-test-') do |root|
       fixture(root)
       log = File.join(root, 'commands.log')
       env = { 'PATH' => "#{root}/stubs:/usr/bin:/bin", 'HOME' => root, 'TMPDIR' => root, 'CHECK_LOG' => log,
-              'CHECK_ENGINE' => engine, 'CHECK_FAIL' => failure, 'CHECK_CODE' => code.to_s,
-              'CHECK_SLOW_COMPILE' => slow_compile ? '1' : '' }
+              'CHECK_FAIL' => failure, 'CHECK_CODE' => code.to_s }
       output, status = Open3.capture2e(env, 'bash', "#{root}/bin/check", *mode, chdir: root, unsetenv_others: true)
       [File.exist?(log) ? File.readlines(log, chomp: true) : [], output, status]
     end
   end
 
   def fixture(root)
-    FileUtils.mkdir_p(%w[bin/support stubs apps/fast-rspec].map { |dir| File.join(root, dir) })
+    directories = %w[bin/support stubs apps/fast-rspec/test/integration/command_line]
+    FileUtils.mkdir_p(directories.map { |dir| File.join(root, dir) })
     FileUtils.cp(File.join(BIN, 'check'), File.join(root, 'bin'))
     FileUtils.cp(File.join(BIN, 'support/env.sh'), File.join(root, 'bin/support'))
     logged = "echo \"$command\" >> \"$CHECK_LOG\"\necho \"output of $command\"\n[ \"$command\" != \"$CHECK_FAIL\" ]\n"
-    script(root, 'stubs/bundle', "command=\"$*|${FAST_RSPEC_DISABLE_EXT-}\"\n#{COMPILE_GUARD}#{logged}")
+    script(root, 'stubs/bundle', "command=\"$*\"\n#{logged}")
+    script(root, 'apps/fast-rspec/test/integration/command_line/run',
+           "command=\"command_line/run${1:+ $1}\"\n#{logged}")
     script(root, 'bin/check-public-tree', "command=public-tree\n#{logged}")
-    script(root, 'stubs/ruby', "printf '%s' \"$CHECK_ENGINE\"\n")
     script(root, 'bin/changed', "if [ \"${1-}\" = --all ]; then echo code=true; else echo \"code=$CHECK_CODE\"; fi\n")
   end
 

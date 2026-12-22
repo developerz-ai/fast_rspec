@@ -1,12 +1,10 @@
 # frozen_string_literal: true
 
-require_relative 'option_parser/sections'
-
 module RSpec
   module Core
     # Turns command line arguments into a hash of options.
     class Parser
-      include Sections
+      autoload :Sections, 'fast_rspec/rspec/core/option_parser/sections'
 
       BANNER = "Usage: rspec [options] [files or directories]\n\n"
       # Rejected explicitly, as OptionParser would take them for abbreviations of others.
@@ -44,6 +42,8 @@ module RSpec
       private
 
       def parser(options)
+        extend Sections # not loaded for a run without any options
+
         OptionParser.new do |parser|
           parser.summary_width = 34
           parser.banner = BANNER

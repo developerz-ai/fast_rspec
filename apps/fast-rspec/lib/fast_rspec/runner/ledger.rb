@@ -1,0 +1,109 @@
+# frozen_string_literal: true
+
+module FastRspec
+  module Runner
+    # Puts together what the units of a run took, for the runtime log to know about their groups.
+    class Ledger
+      # A group is divided once it takes more than a worker's share of the run. Which of its tests
+      # are slow is of interest from the size on that is the share of one of this many workers.
+      WORKERS = 64
+
+      # Slow is a test that takes more than this part of its group's time.
+      NOTABLE = 0.02
+
+      # For so many complete runs a group that failed beside others, and passed alone, is kept apart
+      # from them. Then it gets another chance: what it clashed with may be gone, or it was chance.
+      APART = 20
+
+      # Among the groups, what it takes until the first worker is ready: a second or more where
+      # each one gets a database.
+      SETUP = Group.new('.', 'starting workers').freeze
+
+      # `sizes` has the number of tests by group; `filtered` says whether these are only some of
+      # each group's, picked for this run.
+      def initialize(log, sizes, filtered:)
+        @log = log
+        @sizes = sizes
+        @filtered = filtered
+        @entries = {}
+        @incomplete = {}
+        @clashed = {}
+      end
+
+      # `count` tests of the group have run.
+      def add(group, count, seconds, notes)
+        entry = @entries[group] ||= RuntimeLog::Entry.new(0.0, 0, false, {})
+        @incomplete[group] = true if notes.cut_short?
+        entry.seconds += seconds
+        entry.tests += count
+        entry.failed ||= notes.failed?
+        entry.slow.update(notes.slow)
+      end
+
+      # Tests of the group have no result, as their worker died.
+      def lost(group)
+        notes = Notes.new
+        notes.failed!
+        notes.cut_short!
+        add(group, 0, 0.0, notes)
+      end
+
+      def clashed(group) = @clashed[group] = true
+
+      def record_setup(seconds)
+        @log.record(SETUP, RuntimeLog::Entry.new(seconds, 1, false, {}))
+      end
+
+      # Each time the workers are not worth that long a wait the number counts a little less, or one
+      # taken on a bad day would never be taken again.
+      def doubt_setup
+        entry = @log[SETUP].dup
+        entry.seconds *= 0.95
+        @log.replace(SETUP, entry)
+      end
+
+      def save
+        total = @entries.sum { |_group, entry| entry.seconds }
+        @entries.each do |group, entry|
+          whole = !@filtered && !@incomplete[group] && entry.tests == @sizes.fetch(group)
+          whole ? enter(group, entry, total) : enter_failure(group, entry)
+        end
+        drop_missing unless @filtered
+        @log.save
+      end
+
+      private
+
+      def enter(group, entry, total)
+        notable = entry.seconds > total / WORKERS ? entry.seconds * NOTABLE : Float::INFINITY
+        entry.slow = entry.slow.select { |_name, seconds| seconds > notable }
+        entry.apart = runs_apart(group, entry)
+        @log.record(group, entry)
+      end
+
+      # Each run that the group gets through takes one off.
+      def runs_apart(group, entry)
+        return APART if @clashed[group]
+
+        left = @log[group]&.apart
+        return left if left.nil? || entry.failed
+
+        left - 1 if left > 1
+      end
+
+      # A part of a group says nothing about the time of the whole, but a failure in it is one.
+      def enter_failure(group, entry)
+        known = @log[group]&.dup || (entry if entry.tests.positive?)
+        return unless known && (entry.failed || @clashed[group])
+
+        known.failed ||= entry.failed
+        known.apart = APART if @clashed[group]
+        @log.record(group, known)
+      end
+
+      def drop_missing
+        @sizes.keys.group_by(&:file).each { |file, groups| @log.keep_only(file, groups.map(&:name)) }
+      end
+    end
+  end
+end

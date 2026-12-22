@@ -14,9 +14,9 @@ class SimpleCovLifecycleTest < Minitest::Test
     in_project do |run|
       result = run.call("#{START} SimpleCov.start; require 'calculator'; Calculator.new.sign(1)")
 
-      assert_equal ['', 0], [result.err, result.status.exitstatus]
-      assert_includes result.out,
-                      "Coverage report generated for suite to #{result.dir}/coverage. 5 / 7 LOC (71.43%) covered."
+      assert_equal ['', 0], [result.out, result.status.exitstatus]
+      assert_equal "Coverage report generated for suite to coverage/index.html\nLine coverage: 5 / 7 (71.42%)\n",
+                   result.err
       assert_equal({ 'result' => { 'line' => 71.42 } }, result.last_run)
     end
   end
@@ -36,16 +36,17 @@ class SimpleCovLifecycleTest < Minitest::Test
 
       assert_equal 2, low.status.exitstatus
       assert_includes low.err, 'Line coverage (42.85%) is below the expected minimum coverage (90.00%).'
-      assert_equal %w[.resultset.json .resultset.json.lock index.html], Dir.children("#{low.dir}/coverage").sort
+      refute_path_exists "#{low.dir}/coverage/.last_run.json"
     end
   end
 
   def test_a_file_below_its_minimum_fails_the_run
     in_project do |run|
-      result = run.call("#{START} SimpleCov.start { minimum_coverage_by_file 90 }; require 'calculator'")
+      result = run.call("#{START} SimpleCov.start { coverage :line, minimum_per_file: 90 }; require 'calculator'")
 
       assert_equal 2, result.status.exitstatus
-      assert_includes result.err, 'Line coverage by file (42.85%) is below the expected minimum coverage (90.00%).'
+      assert_includes result.err, 'Line coverage by file (42.85%) is below the expected minimum coverage (90.00%) ' \
+                                  'in lib/calculator.rb.'
     end
   end
 
@@ -77,8 +78,10 @@ class SimpleCovLifecycleTest < Minitest::Test
                  JSON.generate(merged.resultset.transform_values { |suite| suite.merge('timestamp' => 1) }))
       alone = run.call("#{START} SimpleCov.start; SimpleCov.command_name 'third'; require 'calculator'")
 
-      assert_includes merged.out, "generated for other, suite to #{merged.dir}/coverage. 6 / 7 LOC"
-      assert_includes alone.out, 'generated for third to'
+      assert_includes merged.err, "generated for other, suite to coverage/index.html\nLine coverage: 6 / 7"
+      assert_includes alone.err, 'generated for third to'
+      assert_includes alone.err, 'Excluded 2 result(s) older than merge_timeout (600s) from the merged report: ' \
+                                 'other, suite.'
     end
   end
 
@@ -108,7 +111,7 @@ class SimpleCovLifecycleTest < Minitest::Test
     in_project('.simplecov' => "SimpleCov.start('rails') { command_name 'from file' }") do |run|
       result = run.call("require 'simplecov'; require 'calculator'")
 
-      assert_includes result.out, 'generated for from file'
+      assert_includes result.err, 'generated for from file'
       assert_includes result.report, 'id="Libraries"'
     end
   end
@@ -131,10 +134,10 @@ class SimpleCovLifecycleTest < Minitest::Test
   def test_tracked_files_and_nocov
     files = { 'lib/idle.rb' => "# why\n# :nocov:\nputs 1\n# :nocov:\n\nputs 2\n" }
     in_project(files) do |run|
-      result = run.call("#{START} SimpleCov.start { track_files 'lib/**/*.rb' }; require 'calculator'")
+      result = run.call("#{START} SimpleCov.start { cover 'lib/**/*.rb' }; require 'calculator'")
 
-      assert_equal [nil, nil, nil, nil, nil, 0],
-                   result.resultset.dig('suite', 'coverage', "#{result.dir}/lib/idle.rb", 'lines')
+      assert_equal ["#{result.dir}/lib/idle.rb"], result.resultset.dig('suite', 'tracked_files')
+      assert_equal [nil, 'ignored', 'ignored', 'ignored', nil, 0], result.json.dig('coverage', 'lib/idle.rb', 'lines')
     end
   end
 
@@ -143,12 +146,7 @@ class SimpleCovLifecycleTest < Minitest::Test
     in_project do |run|
       result = run.call(<<~RUBY)
         #{START}
-        SimpleCov.start do
-          enable_coverage :branch
-          enable_coverage :method
-          formatter SimpleCov::Formatter::MultiFormatter.new([SimpleCov::Formatter::HTMLFormatter,
-                                                              SimpleCov::Formatter::JSONFormatter])
-        end
+        SimpleCov.start { enable_coverage :branch, :method }
         require 'calculator'
         Calculator.new.sign(1)
       RUBY
@@ -178,10 +176,95 @@ class SimpleCovLifecycleTest < Minitest::Test
   end
 
   def json_regions(result)
-    coverage = JSON.parse(File.read("#{result.dir}/coverage/coverage.json"))['coverage'].values.first
+    coverage = result.json['coverage'].values.first
     (coverage['branches'] + coverage['methods']).map do |region|
       [region['name'] || region['type'], region['coverage']]
     end.sort
+  end
+
+  # Compiled for its branches and methods, not run.
+  def test_a_file_nothing_loads_misses_all_its_branches_and_methods
+    skip unless RUBY_ENGINE == 'ruby'
+
+    in_project('lib/idle.rb' => "abort 'ran'\ndef idle(it) = it ? 1 : 2\n") do |run|
+      result = run.call("#{START} SimpleCov.start { enable_coverage :branch, :method; cover 'lib/*.rb' }")
+
+      idle = result.json['coverage'].fetch('lib/idle.rb')
+
+      assert_equal [0, 0], idle['lines']
+      assert_equal [%w[then else], [0, 0]], idle['branches'].map { |arm| arm.values_at('type', 'coverage') }.transpose
+      assert_equal(['Object#idle'], idle['methods'].map { |method| method['name'] })
+    end
+  end
+
+  def test_directives_leave_out_lines_and_branches
+    source = "# simplecov:disable line because\nputs 1\n# simplecov:enable\n" \
+             "puts(2) if ENV['NO'] # simplecov:disable branch\ntext = '# simplecov:disable'\nputs text\n"
+    in_project('lib/marked.rb' => source) do |run|
+      result = run.call("#{START} SimpleCov.start { enable_coverage :branch }; require 'marked'")
+
+      marked = result.json['coverage'].fetch('lib/marked.rb')
+
+      assert_equal ['ignored', 'ignored', 'ignored', 1, 1, 1], marked['lines']
+      next if RUBY_ENGINE == 'truffleruby'
+
+      assert_equal(%w[ignored ignored], marked['branches'].map { |arm| arm['coverage'] })
+    end
+  end
+
+  def test_test_files_are_left_out
+    in_project('test/a_test.rb' => 'puts 1') do |run|
+      result = run.call("#{START} SimpleCov.start; require 'calculator'; load 'test/a_test.rb'")
+
+      assert_equal %w[lib/calculator.rb], result.json['coverage'].keys
+    end
+  end
+
+  # A maximum fails the run as a minimum does, with a status of its own.
+  def test_more_coverage_than_expected_fails_the_run
+    in_project do |run|
+      result = run.call("#{START} SimpleCov.start { expected_coverage 40 }; require 'calculator'")
+
+      assert_equal 4, result.status.exitstatus
+      assert_includes result.err, 'Line coverage (42.85%) is above the expected maximum coverage (40.00%).'
+    end
+  end
+
+  def test_a_baseline_holds_each_file_to_its_own_floor
+    in_project do |run|
+      run.call("#{START} SimpleCov.start { formats :baseline }; require 'calculator'; Calculator.new.sign(1)")
+      worse = run.call("#{START} SimpleCov.start; require 'calculator'")
+
+      assert_equal 2, worse.status.exitstatus
+      assert_includes worse.err, 'dropped below its baseline floor (71.42%) in lib/calculator.rb ' \
+                                 '(4 uncovered lines, 2 allowed).'
+      assert_equal({ 'expected' => 71.42, 'actual' => 42.85, 'actual_missed' => 4, 'allowed_missed' => 2 },
+                   worse.json.dig('errors', 'baseline', 'lib/calculator.rb', 'lines'))
+    end
+  end
+
+  def test_a_worker_of_another_runner_leaves_the_report_to_the_first
+    in_project do |run|
+      code = "RSpec = Module.new; require 'simplecov'; SimpleCov.start; require 'calculator'"
+      workers = { 'PARALLEL_TEST_GROUPS' => '2', 'SIMPLECOV_RUN_ID' => 'run' }
+      second = run.call("#{code}; Calculator.new.sign(-1)", workers.merge('TEST_ENV_NUMBER' => '2'))
+      first = run.call("#{code}; Calculator.new.sign(1)", workers.merge('TEST_ENV_NUMBER' => ''))
+
+      assert_equal '', second.err
+      assert_includes first.err, 'generated for RSpec (1/2), RSpec (2/2) to coverage/index.html' \
+                                 "\nLine coverage: 6 / 7"
+    end
+  end
+
+  # Rake loads .simplecov, then runs the tests in a process that reports for real.
+  def test_a_process_that_ran_nothing_leaves_a_newer_report_alone
+    in_project do |run|
+      result = run.call("#{START} SimpleCov.start; sleep 0.01; FileUtils.mkdir_p('coverage'); " \
+                        "File.write('coverage/.last_run.json', '{}')")
+
+      assert_includes result.err, 'Skipping SimpleCov report'
+      refute_path_exists "#{result.dir}/coverage/index.html"
+    end
   end
 
   def test_children_made_with_process_fork
@@ -190,7 +273,7 @@ class SimpleCovLifecycleTest < Minitest::Test
     in_project do |run|
       result = run.call(<<~RUBY)
         #{START}
-        SimpleCov.start { enable_for_subprocesses true }
+        SimpleCov.start { merge_subprocesses true }
         require 'calculator'
         Process.wait(Process.fork { Calculator.new.sign(-1) })
         child = Process.fork
@@ -198,8 +281,8 @@ class SimpleCovLifecycleTest < Minitest::Test
         Process.wait(child)
       RUBY
 
-      assert_includes result.out, '6 / 7 LOC'
-      assert_equal 3, result.resultset.size
+      assert_includes result.err, 'Line coverage: 6 / 7'
+      assert_equal ['suite', 'suite (subprocess: 1)', 'suite (subprocess: 2)'], result.resultset.keys.sort
     end
   end
 
@@ -209,12 +292,12 @@ class SimpleCovLifecycleTest < Minitest::Test
       result = run.call(<<~RUBY)
         #{paths.inspect}.each { |path| require path }
         SimpleCov.start { command_name 'suite'; formatter SimpleCov::Formatter::JSONFormatter }
-        SimpleCov.result.format!
+        require 'calculator'
         puts $LOADED_FEATURES.grep(/simplecov|docile/).reject { |path| path.start_with?(#{LIB.inspect}) }
       RUBY
 
-      assert_equal '', result.err
-      assert_equal(['JSON'], result.out.lines.map { |line| line[0, 4] })
+      assert_equal '', result.out
+      assert_equal(%w[JSON Line], result.err.lines.map { |line| line[0, 4] })
     end
   end
 end

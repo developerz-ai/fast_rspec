@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require 'tempfile'
 require 'fast_rspec/batteries/simplecov/namespace'
 
 class SimpleCovConfigurationTest < Minitest::Test
@@ -10,38 +11,135 @@ class SimpleCovConfigurationTest < Minitest::Test
     attr_accessor :running
   end
 
-  def add_library_group = add_group('Library', 'lib')
+  def add_library_group = group('Library', 'lib')
 
-  # Blocks see the test helper they are written in: its methods, variables and helpers.
-  def test_blocks_keep_their_surroundings
-    @name = 'before'
+  # A block runs as the settings and still reaches the methods around it, which reach the settings.
+  def test_blocks_reach_the_methods_around_them
     settings = Settings.new
+    configured = nil
     settings.configure do
-      command_name @name
-      @name = 'after'
+      configured = self
       add_library_group
       coverage_dir __dir__
     end
 
-    assert_equal %w[before after], [settings.command_name, @name]
+    assert_same settings, configured
     assert_equal ['Library', __dir__], [*settings.groups.keys, settings.coverage_dir]
     assert_equal [], singleton_class.instance_methods(false)
   end
 
-  def test_unknown_settings_raise
-    Settings.new.configure { no_such_setting 1 }
+  def test_a_block_with_a_parameter_keeps_its_self
+    settings = Settings.new
+    @name = 'mine'
+    settings.configure { |config| config.command_name @name }
 
-    assert false, 'expected a NoMethodError'
-  rescue NoMethodError => e
-    assert_includes e.message, 'no_such_setting'
+    assert_equal 'mine', settings.command_name
+  end
+
+  def test_a_criterion_and_its_limits_in_one_place
+    settings = Settings.new
+    settings.coverage(:line, minimum: 90, maximum_drop: 5)
+    settings.coverage(:branch) do
+      minimum 80
+      minimum 50, per: :file
+      minimum 100, per: %r{app/models}
+      minimum 70, per: group('Models')
+      maximum_missed 3
+    end
+
+    assert_equal [{ line: 90, branch: 80 }, { line: 5 }], [settings.minimum_coverage, settings.maximum_coverage_drop]
+    assert_equal [{ branch: 50 }, { %r{app/models} => { branch: 100 } }],
+                 [settings.minimum_coverage_by_file, settings.minimum_coverage_by_file_overrides]
+    assert_equal [{ 'Models' => { branch: 70 } }, { branch: 3 }],
+                 [settings.minimum_coverage_by_group, settings.maximum_missed]
+  end
+
+  def test_a_limit_without_a_meaning_raises
+    settings = Settings.new
+
+    wrong = [-> { settings.coverage(:branch) { minimum 5, per: 7 } }, -> { settings.coverage(:line, smallest: 5) },
+             -> { settings.minimum_coverage(method: 5) }]
+
+    wrong.each { |setting| assert_raises(SimpleCov::ConfigurationError, &setting) }
+    assert_equal [{}, {}], [settings.minimum_coverage, settings.minimum_coverage_by_file]
+  end
+
+  # Each once per place that uses it.
+  def test_the_names_of_simplecov_0_work_and_say_what_replaces_them
+    settings = Settings.new
+    _out, err = capture_io do
+      2.times { settings.add_filter 'vendor' }
+      settings.add_group 'Library', 'lib'
+      settings.use_merging false
+      settings.enable_for_subprocesses true
+      settings.track_files 'lib/*.rb'
+      settings.minimum_coverage_by_file 90
+    end
+
+    assert_equal [2, 1, false, true, 'lib/*.rb', { line: 90 }],
+                 [settings.filters.size, settings.groups.size, settings.merging, settings.merge_subprocesses,
+                  settings.tracked_files, settings.minimum_coverage_by_file]
+    assert_equal 6, err.scan(/^#{Regexp.escape(__FILE__)}:\d+:.*\[DEPRECATION\]/).size
+    assert_includes err, '`SimpleCov.skip "vendor"`'
+  end
+
+  def test_an_unknown_setting_raises_where_it_was_written
+    line = __LINE__ + 1
+    error = assert_raises(NoMethodError) { Settings.new.configure { no_such_setting 1 } }
+
+    assert_match(/no_such_setting/, error.message)
+    assert_includes error.backtrace.first, "configuration_test.rb:#{line}"
+  end
+
+  def test_a_block_that_freezes_the_settings_still_raises_its_own_error
+    error = assert_raises(RuntimeError) do
+      Settings.new.configure do
+        freeze
+        raise 'its own'
+      end
+    end
+
+    assert_equal 'its own', error.message
   end
 
   def test_filters_need_something_to_filter_with
-    Settings.new.add_filter
+    Settings.new.skip
 
     assert false, 'expected an ArgumentError'
   rescue ArgumentError => e
     assert_includes e.message, 'either a filter or a block'
+  end
+end
+
+class SimpleCovFilterTest < Minitest::Test
+  File = Struct.new(:project_filename)
+
+  def test_a_string_is_a_whole_name
+    assert_equal %w[lib/a.rb app/lib/a.rb], matching('lib', %w[lib/a.rb app/lib/a.rb library/a.rb])
+    assert_equal %w[app/models/user.rb], matching('/app/models', %w[app/models/user.rb app/models_old/user.rb])
+    assert_equal %w[a_helper.rb lib/b_helper.rb], matching('_helper.rb', %w[a_helper.rb lib/b_helper.rb helper.rb])
+  end
+
+  # Paths began with a slash in 0.22, and `add_filter %r{^/config/}` is in many a test helper.
+  def test_a_pattern_anchored_at_a_slash_still_matches
+    paths = %w[config/routes.rb lib/config/a.rb]
+
+    [%r{^/config/}, %r{\A/config/}, %r{\Aconfig/}].each do |pattern|
+      assert_equal %w[config/routes.rb], matching(pattern, paths)
+    end
+  end
+
+  def test_globs_cover_a_directory_tree
+    filter = SimpleCov::GlobFilter.new('{app,lib}/**/*.rb')
+
+    assert_equal([true, true, false], %w[lib/a.rb app/b/c.rb test/a.rb].map { |path| filter.matches?(File.new(path)) })
+  end
+
+  private
+
+  def matching(argument, paths)
+    filter = SimpleCov::Filter.build_filter(argument)
+    paths.select { |path| filter.matches?(File.new(path)) }
   end
 end
 
@@ -65,5 +163,34 @@ class SimpleCovKeyParserTest < Minitest::Test
     assert false, 'expected an ArgumentError'
   rescue ArgumentError => e
     assert_includes e.message, 'unreadable coverage key'
+  end
+end
+
+# People edit the baseline file by hand.
+class SimpleCovBaselineFileTest < Minitest::Test
+  def test_a_floor_is_a_number_or_a_percent_with_what_may_be_missed
+    entries = read("a.rb: 40\nb.rb:\n  lines: 41.2\n  branches: { percent: 50, missed: 3 }\n").entries
+    floors = entries.transform_values { |criteria| criteria.transform_values { |floor| floor.to_h.values } }
+
+    assert_equal({ 'a.rb' => { line: [40, nil] }, 'b.rb' => { line: [41.2, nil], branch: [50, 3] } }, floors)
+  end
+
+  def test_anything_else_is_named
+    { "a.rb:\n  lines:\n    - 41.2\n" => 'floor for a.rb needs a numeric percent',
+      "a.rb:\n  files: 3\n" => 'unknown criterion "files" for a.rb', "- a.rb\n" => 'must map file paths to floors' }
+      .each do |text, problem|
+      error = assert_raises(SimpleCov::ConfigurationError) { read(text) }
+
+      assert_includes error.message, problem
+    end
+  end
+
+  private
+
+  def read(text)
+    Tempfile.create('baseline') do |file|
+      File.write(file.path, text)
+      SimpleCov::Baseline.read_if_exists(file.path)
+    end
   end
 end

@@ -24,8 +24,8 @@ module FactoryBot
     private
 
     def names_to_assign
-      assigned = @attributes.non_ignored
-      assigned.names + @override_names - @attributes.ignored.names - replaced_by_alias(assigned)
+      assigned = @attributes.non_transient
+      assigned.names + @override_names - @attributes.transient.names - replaced_by_alias(assigned)
     end
 
     # Overriding `user_id` also replaces the `user` association, and the other way round.

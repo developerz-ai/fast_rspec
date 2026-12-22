@@ -91,7 +91,6 @@ module Minitest
       print prompt
       started = Time.now
       system(ENVIRONMENT, "#{command} #{SHH}")
-      Server.sync
       puts format(' in %.2f sec', Time.now - started)
     end
 

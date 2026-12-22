@@ -1,105 +1,92 @@
 # frozen_string_literal: true
 
 require 'test_helper'
-require 'stringio'
-require 'tmpdir'
 
 class SchedulerTest < Minitest::Test
-  Unit = Struct.new(:id, :weight)
+  Runner = FastRspec::Runner
+
+  # A group of its own unless `file` says otherwise.
+  Unit = Struct.new(:id, :tests, :file, :failed) do
+    def group = Runner::Group.new(file || "#{id}.rb", '1')
+  end
 
   class Driver
     attr_reader :units
 
     def initialize(units) = @units = units
-    def id(unit) = unit.id
-    def weight(unit) = unit.weight
+    def group(unit) = unit.group
+    def weight(unit) = unit.tests.size
+    def tests(unit) = unit.tests
+    def filtered? = false
+    def failed_before?(unit) = unit.failed
   end
 
-  def log(seconds = {})
-    FastRspec::Runner::RuntimeLog.new(nil).tap { |log| seconds.each { |id, value| log.record(id, value) } }
+  def unit(id, size, file: nil, failed: false) = Unit.new(id, Array.new(size) { |n| "test_#{n}" }, file, failed)
+
+  def log(entries = {})
+    Runner::RuntimeLog.new(nil).tap do |log|
+      entries.each do |unit, (seconds, *rest)|
+        failed, slow = rest
+        log.record(unit.group, Runner::RuntimeLog::Entry.new(seconds, unit.tests.size, failed || false, slow || {}))
+      end
+    end
   end
 
-  def order(units, log) = FastRspec::Runner::Scheduler.new(Driver.new(units), log).order
-
-  def test_heaviest_first_and_ties_keep_driver_order
-    units = [Unit.new('a', 1), Unit.new('b', 3), Unit.new('c', 1)]
-
-    assert_equal [1, 0, 2], order(units, log)
-  end
+  def scheduler(units, log) = Runner::Scheduler.new(Driver.new(units), log)
 
   def test_unknown_units_are_scaled_against_known_ones
-    units = [Unit.new('a', 10), Unit.new('b', 40), Unit.new('c', 5)]
-    # a ran at 0.1 s per weight, so b is worth 4 s and beats c's recorded 2 s.
-    assert_equal [1, 2, 0], order(units, log('a' => 1.0, 'c' => 0.5).tap { |l| l.record('c', 2.0) })
+    a = unit('a', 10)
+    c = unit('c', 10)
+
+    # A test takes 0.15 s on average.
+    plan = scheduler([a, unit('b', 30), c], log(a => 1.0, c => 2.0))
+
+    [1.0, 4.5, 2.0].each_with_index { |cost, index| assert_in_delta cost, plan.cost(index) }
   end
 
-  def test_runtime_log_round_trips_and_ignores_damage
-    Dir.mktmpdir do |dir|
-      path = File.join(dir, 'fast_rspec', 'runtime.log')
-      log = FastRspec::Runner::RuntimeLog.new(path)
-      log.record('spec/a_spec.rb[1]', 1.25)
-      log.save
-      File.binwrite(path, "garbage\n2.0\t\xFF\n", mode: 'a')
+  def test_what_failed_last_time
+    units = [unit('a', 1), unit('b', 1), unit('c', 1, failed: true), unit('d', 1)]
+    known = log(units[0] => 9.0, units[1] => [0.1, true], units[2] => 0.2)
 
-      assert_in_delta(1.25, FastRspec::Runner::RuntimeLog.new(path)['spec/a_spec.rb[1]'])
-    end
+    assert_equal [1, 2], scheduler(units, known).failed
   end
 
-  def test_an_unreadable_runtime_log_is_a_cache_miss
-    skip if Process.uid.zero?
+  def test_parts_of_a_group_are_worth_what_their_tests_take
+    whole = unit('whole', 4, file: 'f.rb')
+    slow = Unit.new('slow', %w[test_3], 'f.rb')
+    fast = Unit.new('fast', %w[test_0 test_1 test_2], 'f.rb')
+    plan = scheduler([fast, slow], log(whole => [10.0, false, { 'test_3' => 9.4 }]))
 
-    Dir.mktmpdir do |dir|
-      path = File.join(dir, 'runtime.log')
-      File.write(path, "1.0\ta\n")
-      File.chmod(0o000, path)
-
-      assert_nil(silently { FastRspec::Runner::RuntimeLog.new(path)['a'] })
-    end
+    assert_in_delta 9.4, plan.seconds(1)
+    assert_in_delta 0.6, plan.seconds(0)
   end
 
-  def test_a_damaged_row_is_skipped_whatever_the_internal_encoding
-    Dir.mktmpdir do |dir|
-      path = File.join(dir, 'runtime.log')
-      File.binwrite(path, "1.5\t\xFF\n2.5\tb\n")
-      code = 'p FastRspec::Runner::RuntimeLog.new(ARGV[0])["b"]'
-      lib = File.expand_path('../../../lib', __dir__)
-      ruby = [RbConfig.ruby, '-E', 'UTF-8:US-ASCII', "-I#{lib}", '-rfast_rspec', '-e', code, path]
-      # Without `bundle exec`'s variables: bundler itself cannot start under this encoding.
-      output = IO.popen({ 'RUBYOPT' => nil, 'BUNDLER_SETUP' => nil }, ruby, &:read)
+  def test_a_guess_is_not_passed_off_as_knowledge
+    a = unit('a', 1)
+    plan = scheduler([a, unit('b', 2)], log(a => 2.0))
 
-      assert_equal "2.5\n", output
-    end
+    refute_predicate plan, :measured?
+    assert_equal [2.0, nil], [plan.seconds(0), plan.seconds(1)]
+    assert_in_delta 6.0, plan.total
   end
 
-  def test_the_log_keeps_the_newest_entries
-    limit = FastRspec::Runner::RuntimeLog::LIMIT
-    Dir.mktmpdir do |dir|
-      path = File.join(dir, 'runtime.log')
-      File.write(path, (1..limit).map { |n| "1.0\told#{n}\n" }.join)
-      log = FastRspec::Runner::RuntimeLog.new(path)
-      log.record('new', 2.0)
-      log.save
+  # Otherwise one that was measured on a busy machine would keep it so for good.
+  def test_a_long_setup_keeps_a_run_serial_but_not_forever
+    units = Array.new(10) { |n| unit(n.to_s, 1) }
+    known = log(units.to_h { |unit| [unit, 0.1] })
+    known.replace(Runner::Ledger::SETUP, Runner::RuntimeLog::Entry.new(1.0, 1, false, {}))
+    pools = Array.new(12) { Runner.pool_for(Driver.new(units), scheduler(units, known), configuration).class }
 
-      assert_equal limit, File.foreach(path).count
-      assert_equal "2.0000\tnew\n", File.foreach(path).to_a.last
-    end
+    assert_equal Runner::SerialPool, pools.first
+    refute_equal Runner::SerialPool, pools.last
   end
 
-  def silently
-    stderr = $stderr
-    $stderr = StringIO.new
-    yield
-  ensure
-    $stderr = stderr
-  end
+  def configuration = Struct.new(:workers, :pool) { def workers_forced? = false }.new(8, :thread)
 
-  def test_no_tmp_directory_means_no_log_file
-    Dir.mktmpdir do |dir|
-      log = FastRspec::Runner::RuntimeLog.default(dir)
-      log.record('a', 1.0)
-      log.save
+  def test_cuts_by_time_and_leaves_a_long_test_alone
+    whole = unit('whole', 6)
+    estimates = Runner::Estimates.new(log(whole => [14.0, false, { 'test_2' => 10.0 }]), [whole.group])
 
-      assert_equal [], Dir.children(dir)
-    end
+    assert_equal [0..1, 2..2, 3..4, 5..5], estimates.cut(whole.group, whole.tests, 2.0)
   end
 end

@@ -37,11 +37,17 @@ module RSpec
           file
         end
 
-        # The tempfile library would take longer to load than the rest of RSpec's core. Workers
-        # are only forked where /tmp exists.
+        # The tempfile library would take longer to load than the rest of RSpec's core.
         def temporary_file
           name = "fast_rspec-#{Process.pid}-#{Random.urandom(8).unpack1('H*')}"
-          File.open(File.join(ENV['TMPDIR'] || '/tmp', name), File::RDWR | File::CREAT | File::EXCL, 0o600)
+          File.open(File.join(directory, name), File::RDWR | File::CREAT | File::EXCL, 0o600)
+        end
+
+        # Containers may have no /tmp, or none that can be written to.
+        def directory
+          places = [ENV.fetch('TMPDIR', nil), '/tmp', '/var/tmp', Dir.pwd].compact
+          places.find { |place| File.directory?(place) && File.writable?(place) } ||
+            raise(FastRspec::Error, "nowhere to keep what examples print: cannot write to #{places.join(', ')}")
         end
       end
     end

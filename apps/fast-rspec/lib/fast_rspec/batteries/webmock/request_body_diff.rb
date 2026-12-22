@@ -1,120 +1,75 @@
 # frozen_string_literal: true
 
-require 'json'
-
 module WebMock
-  # What to change in a JSON request body to get the stub's: ['-', path, value], ['+', path, value]
-  # and ['~', path, request value, stub value].
+  # Why a request's body does not match the one a stub or an assertion declares: field by field for
+  # JSON, line by line for other text.
   class RequestBodyDiff
-    # Array elements this alike are the same element, edited; anything less is another element.
-    SIMILARITY = 0.8
+    # In a failed assertion more than this says less than the list of requests it takes the place of.
+    MAX_VALUES = 127
+    MAX_LENGTH = 2000
+    UNREADABLE = Object.new.freeze
+    private_constant :UNREADABLE
 
     def initialize(request_signature, request_stub)
       @request_signature = request_signature
       @request_stub = request_stub
     end
 
+    # What to change in the request's JSON to get the stub's: ['-', path, value], ['+', path, value]
+    # and ['~', path, request value, stub value].
     def body_diff
-      return {} unless @request_signature.json_headers?
+      actual, expected = json_bodies
+      actual.equal?(UNREADABLE) ? {} : comparison.changes(actual, expected)
+    end
 
-      actual = parse(@request_signature.body)
-      expected = stub_body
-      actual.nil? || expected.nil? ? {} : diff('', actual, expected)
+    def formatted
+      actual, expected = json_bodies
+      return text_diff if actual.equal?(UNREADABLE)
+
+      JsonDiffText.new(comparison, expected, actual).to_s
+    end
+
+    # Nil when the difference is not in the body, or cannot be shown in a few lines.
+    def formatted_for_expectation
+      body = declared_body
+      return if [{}, []].include?(body) || JsonDiffText.matchers?(body)
+
+      text = formatted unless json_bodies.any? { |json| values_in(json) > MAX_VALUES }
+      text if text && text.length <= MAX_LENGTH
     end
 
     private
 
-    def stub_body
-      body = @request_stub.request_pattern&.body_pattern&.pattern
-      body.is_a?(Hash) ? body : parse(body)
+    def declared_body = @request_stub.request_pattern&.body_pattern&.pattern
+
+    # What a string declares has to match to the byte, so 1 and 1.0 differ there.
+    def comparison = JsonComparison.new(exact: declared_body.is_a?(String))
+
+    def json_bodies
+      body = declared_body
+      return [UNREADABLE] * 2 unless @request_signature.json_headers?
+
+      bodies = [parse(@request_signature.serialized_body),
+                body.is_a?(Hash) || body.is_a?(Array) ? body : parse(body)]
+      bodies.any? { |json| json.equal?(UNREADABLE) } ? [UNREADABLE] * 2 : bodies
     end
 
     def parse(body)
-      ::JSON.parse(body) if body.is_a?(String)
-    rescue ::JSON::ParserError
-      nil
+      body.is_a?(String) ? Util::Parsers::JSON.parse(body) : UNREADABLE
+    rescue Util::Parsers::ParseError
+      UNREADABLE
     end
 
-    def diff(path, before, after)
-      if before.is_a?(Hash) && after.is_a?(Hash) then diff_hashes(path, before, after)
-      elsif before.is_a?(Array) && after.is_a?(Array) then diff_arrays(path, before, after)
-      elsif before == after then []
-      else [['~', path, before, after]]
-      end
+    def text_diff
+      return if @request_signature.json_headers?
+
+      TextBodyDiff.new(declared_body, @request_signature.serialized_body, @request_signature.content_type).to_s
     end
 
-    def diff_hashes(path, before, after)
-      removed, common = before.keys.sort_by(&:to_s).partition { |key| !after.key?(key) }
-      added = (after.keys - common).sort_by(&:to_s)
-      removed.map { |key| ['-', join(path, key), before[key]] } +
-        common.flat_map { |key| diff(join(path, key), before[key], after[key]) } +
-        added.map { |key| ['+', join(path, key), after[key]] }
-    end
-
-    def join(path, key) = path.empty? ? key.to_s : "#{path}.#{key}"
-
-    def diff_arrays(path, before, after)
-      pairs = paired_indexes(before, after)
-      changes = pairs.flat_map { |old, new| diff("#{path}[#{old}]", before[old], after[new]) }
-      from = to = 0
-      [*pairs, [before.size, after.size]].each do |old, new|
-        (from...old).reverse_each { |index| changes << ['-', "#{path}[#{to + index - from}]", before[index]] }
-        (to...new).each { |index| changes << ['+', "#{path}[#{index}]", after[index]] }
-        from = old + 1
-        to = new + 1
-      end
-      changes
-    end
-
-    # Longest common subsequence of similar elements, as [index in before, index in after].
-    def paired_indexes(before, after)
-      alike = Hash.new { |cache, (i, j)| cache[[i, j]] = similar?(before[i], after[j]) }
-      lengths = [Array.new(after.size + 1, 0)]
-      (before.size - 1).downto(0) do |i|
-        lengths.unshift(longest_from(i, lengths.first, alike))
-      end
-      walk(lengths, alike)
-    end
-
-    # One row of the table: the longest pairing of before[index..] with each after[j..].
-    def longest_from(index, below, alike)
-      (below.size - 2).downto(0).with_object([0]) do |j, row|
-        row.unshift(alike[[index, j]] ? below[j + 1] + 1 : [below[j], row.first].max)
-      end
-    end
-
-    def walk(lengths, alike)
-      pairs = []
-      i = j = 0
-      while lengths[i][j].positive?
-        if alike[[i, j]]
-          pairs << [i, j]
-          i += 1
-          j += 1
-        elsif lengths[i + 1][j] >= lengths[i][j + 1]
-          i += 1
-        else
-          j += 1
-        end
-      end
-      pairs
-    end
-
-    def similar?(before, after)
-      return before == after unless [before, after].any? { |value| value.is_a?(Hash) || value.is_a?(Array) }
-
-      total = leaves(before) + leaves(after)
-      return true if total.zero?
-
-      changed = diff('', before, after).sum { |_, _, *values| values.sum { |value| leaves(value) } }
-      1 - (changed / total.to_f) >= SIMILARITY
-    end
-
-    def leaves(value)
-      case value
-      when nil, false then 0
-      when Hash then value.each_value.sum { |nested| leaves(nested) }
-      when Array then value.sum { |nested| leaves(nested) }
+    def values_in(json)
+      case json
+      when Hash then json.each_value.sum { |value| values_in(value) }
+      when Array then json.sum { |value| values_in(value) }
       else 1
       end
     end

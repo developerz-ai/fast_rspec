@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative 'percent'
+require_relative 'uri_joining'
 require_relative 'uri_variations'
 
 module WebMock
@@ -13,6 +14,8 @@ module WebMock
     #
     # Reads like Addressable::URI, which is what upstream hands to user callbacks.
     class URI
+      include URIJoining
+
       class InvalidURIError < StandardError; end
 
       # RFC 3986, appendix B.
@@ -42,6 +45,8 @@ module WebMock
           new(scheme:, path:, query:, fragment:, **split_authority(authority))
         end
 
+        def join(*uris) = uris.map { |uri| parse(uri) }.reduce(:join)
+
         # Ours as it is, with what it remembers; anything else parsed.
         def wrap(uri) = uri.is_a?(self) ? uri : parse(uri)
 
@@ -68,7 +73,10 @@ module WebMock
         end
 
         def sort_query_values(values)
-          sorted = values.sort
+          sorted = values.sort do |(key, value), (other_key, other_value)|
+            by_key = key <=> other_key
+            by_key.zero? ? compare_values(value, other_value) : by_key
+          end
           values.is_a?(Hash) ? sorted.to_h : sorted
         end
 
@@ -82,6 +90,13 @@ module WebMock
         def is_uri_localhost?(uri) = uri.respond_to?(:host) && LOCALHOSTS.include?(uri.host)
 
         private
+
+        # A name alone comes before the same name with a value.
+        def compare_values(value, other)
+          return (value.nil? ? 0 : 1) <=> (other.nil? ? 0 : 1) if value.nil? || other.nil?
+
+          (value <=> other) || 0
+        end
 
         def remember(key, normalized)
           normalized.normalized_string

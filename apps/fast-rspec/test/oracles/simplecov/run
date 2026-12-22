@@ -11,8 +11,9 @@
 #   ORACLE_FEATURES=1        run the cucumber features as well (needs Chrome, takes minutes);
 #                            their output goes to stderr and does not change the result line
 #
-# This script runs the spec suite exactly the way upstream's rake :spec task runs it
-# (default spec/**/*_spec.rb pattern, options from .rspec) and lets rspec's totals line
+# This script runs the spec suite the way upstream's rake :spec task runs it (default
+# spec/**/*_spec.rb pattern, options from .rspec), with test files in the report: 1.x, whose
+# defaults we have, leaves them out, and this suite measures its own. It lets rspec's totals line
 # decide: the counts are printed as `ORACLE RESULT pass=<n> fail=<n> skip=<n>`; exiting
 # without that line makes the runner classify the run as a skip whose reason is this output.
 set -euo pipefail
@@ -55,7 +56,7 @@ fi
 # can say where the suite hung.
 suite_status=0
 log="$workspace/oracle.log"
-bundle exec rspec 2>&1 | tee "$log" || suite_status=$?
+bundle exec rspec -r "$oracle/with_test_files" 2>&1 | tee "$log" || suite_status=$?
 
 # The totals line decides the counts. One shared helper owns the parsing
 # (test/oracles/support/totals.rb) so the unit suite can pin it: rspec's

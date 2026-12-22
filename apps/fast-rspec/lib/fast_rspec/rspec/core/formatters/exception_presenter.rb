@@ -44,7 +44,7 @@ module RSpec
         end
 
         def colorized_message_lines(colorizer = ConsoleCodes)
-          (failure_lines + shared_group_lines(colorizer)).map { |line| colorizer.wrap(line, @message_color) }
+          (failure_lines + shared_group_lines(colorizer)).map { |line| colorizer.wrap(line, message_color) }
         end
 
         def formatted_backtrace(exception = @exception)
@@ -82,6 +82,9 @@ module RSpec
         end
 
         private
+
+        # Private, but called by super_diff, which replaces the methods that print the message.
+        attr_reader :message_color
 
         # The number hangs in the margin of the first line; the others align with its text.
         def indent(lines, failure_number)

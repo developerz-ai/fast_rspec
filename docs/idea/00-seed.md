@@ -20,12 +20,12 @@ FastRspec: `gem 'fast_rspec'`. Done. RSpec and Minitest themselves are rebuilt l
 |---|---|
 | [01-overview.md](01-overview.md) | What / who / non-goals / the drop-in promise |
 | [02-architecture.md](02-architecture.md) | Layers, wrap-don't-rewrite, process tree |
-| [03-runner.md](03-runner.md) | Preload → pool → work-stealing → results |
+| [03-runner.md](03-runner.md) | Preload → pool → shared queue → results |
 | [04-rspec-adapter.md](04-rspec-adapter.md) | Our RSpec: build order, mechanics |
 | [05-minitest-adapter.md](05-minitest-adapter.md) | Our Minitest + `ActiveSupport::TestCase` |
 | [06-batteries.md](06-batteries.md) | Bundled gems, detection, defaults, off switches |
 | [07-isolation.md](07-isolation.md) | Per-worker DB / Redis / tmp / ports / sequences / seeds |
-| [08-performance.md](08-performance.md) | Every optimization, C ext vs PureRuby, bench rules |
+| [08-performance.md](08-performance.md) | Every optimization, bench rules |
 | [09-compat-oracles.md](09-compat-oracles.md) | Upstream suites as truth |
 | [10-testing-ci.md](10-testing-ci.md) | Own suite, demo apps, CI matrix |
 | [11-roadmap.md](11-roadmap.md) | Milestones |

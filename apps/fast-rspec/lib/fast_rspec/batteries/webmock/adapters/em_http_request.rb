@@ -9,13 +9,16 @@ module WebMock
       adapter_for :em_http_request
 
       class << self
-        def enable! = install(::EventMachine::WebMockHttpConnection, ::EventMachine::WebMockHttpClient)
+        def enable!
+          share_constants(OriginalHttpClient, ::EventMachine::WebMockHttpClient)
+          install(::EventMachine::WebMockHttpConnection, ::EventMachine::WebMockHttpClient)
+        end
 
         def disable! = install(OriginalHttpConnection, OriginalHttpClient)
 
         def build_webmock_response(client)
           header = client.response_header
-          response([header.status, header.http_reason], header, client.response)
+          response([header.status, header.http_reason], header.raw || {}, client.response) # without its CONTENT_TYPE
         end
 
         # The bytes a server would send; em-http parses them as it does any response.
@@ -128,7 +131,8 @@ module EventMachine # rubocop:disable Style/OneClassPerFile -- upstream's names 
       end
       uri = @req.uri.dup
       uri.query = encode_query(@req.uri, @req.query)[/\?(.*)/, 1]
-      WebMock::RequestSignature.new(@req.method, uri.to_s, body: signature_body(body), headers: head)
+      serialized_body = WebMock::Util::UploadBody.sent(body, head)
+      WebMock::RequestSignature.new(@req.method, uri.to_s, body: signature_body(body), serialized_body:, headers: head)
     end
 
     def signature_body(body)

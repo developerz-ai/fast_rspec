@@ -17,10 +17,10 @@ module RSpec
         end
 
         # @private
-        def run_examples(reporter)
+        def run_examples(reporter, examples = ordered_examples)
           world = RSpec.world
           passed = true
-          ordering_strategy.order(filtered_examples).each do |example|
+          examples.each do |example|
             break passed = false if world.wants_to_quit
 
             next if run_example(example, reporter)
@@ -30,6 +30,9 @@ module RSpec
           end
           passed
         end
+
+        # @private
+        def ordered_examples = ordering_strategy.order(filtered_examples)
 
         # @private
         # Instance variables set by `before(:context)`, copied to every example of the group.
@@ -110,7 +113,8 @@ module RSpec
         end
 
         def run_example(example, reporter)
-          instance = new(example)
+          instance = new(ExampleGroup::IN_EXAMPLE)
+          instance.instance_variable_set(:@__example, example)
           set_ivars(instance, before_context_ivars) unless before_context_ivars.empty?
           example.run(instance, reporter)
         end

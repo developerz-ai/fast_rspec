@@ -1,9 +1,10 @@
 name: Canary
 
-# Monthly look ahead: Ruby head, and the released Rubies a pull request skips.
+# Monthly look ahead: Ruby head and the released Rubies a pull request skips, Rails' main branch,
+# and the suites of the next RSpec 3.13 and Minitest, each held to the floor of its pin. RSpec's
+# main branch is version 4, which drops on purpose what a drop-in for 3.13 has to keep.
 # Not part of CI OK, so an upstream break never blocks a PR.
 # The developerz.ai `improve` checkup (.dz/schedules/improve.md) reads the latest run and fixes it.
-# Add Rails edge + rspec/minitest main once the demo apps land (docs/idea/11-roadmap.md).
 on:
   schedule:
     - cron: '0 4 1 * *'
@@ -17,20 +18,61 @@ env:
 
 defaults:
   run:
+    shell: bash # by name: then a failure inside a pipe counts
     working-directory: apps/fast-rspec
 
 jobs:
   rubies:
     name: Ruby ${{ matrix.ruby }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         ruby: [head, '3.3', '3.4']
     steps:
-      - uses: actions/checkout@v7
-      - uses: ruby/setup-ruby@v1
-        with: { ruby-version: '${{ matrix.ruby }}', bundler-cache: true }
-      - run: bundle exec rake compile test
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with: { ruby-version: '${{ matrix.ruby }}', bundler-cache: true, working-directory: apps/fast-rspec }
+      - run: bundle exec rake test
       - run: bundle exec rake smoke
+
+  rails:
+    name: Rails main
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with: { ruby-version: .ruby-version, bundler-cache: true, working-directory: apps/fast-rspec }
+      - run: RAILS_VERSION=main test/integration/rails/run
+
+  upstream:
+    name: Next / ${{ matrix.suite }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { suite: rspec-core, repository: rspec/rspec, branch: 3-13-maintenance }
+          - { suite: rspec-expectations, repository: rspec/rspec, branch: 3-13-maintenance }
+          - { suite: rspec-mocks, repository: rspec/rspec, branch: 3-13-maintenance }
+          - { suite: minitest-6, repository: minitest/minitest, branch: master }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with: { ruby-version: .ruby-version, bundler-cache: true, working-directory: apps/fast-rspec }
+      - name: Pin the oracle to the branch
+        run: git ls-remote --exit-code "https://github.com/$REPOSITORY" "refs/heads/$BRANCH" | cut -f1 | tee "test/oracles/$SUITE/.sha"
+        env:
+          BRANCH: ${{ matrix.branch }}
+          REPOSITORY: ${{ matrix.repository }}
+          SUITE: ${{ matrix.suite }}
+      - run: bundle exec rake test:oracles ORACLE=${{ matrix.suite }}
+      # The table only counts; what is new upstream shows in the failures.
+      - if: always()
+        run: tail -n 200 tmp/oracles/${{ matrix.suite }}.log

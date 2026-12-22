@@ -7,24 +7,31 @@ gem 'fast_rspec', path: File.expand_path('../../..', __dir__)
 # Upstream's development dependencies (webmock.gemspec), which its spec_helper and acceptance
 # specs require up front. The webmock gem itself is absent on purpose: its lib/ must never be
 # on the load path here, or a require path we lack would quietly test upstream's code.
-gem 'async-http', '>= 0.48.0'
-gem 'curb', '>= 0.7.16'
-gem 'em-http-request', '>= 1.0.2'
-gem 'em-synchrony', '>= 1.0.0'
 gem 'excon', '>= 0.27.5'
 gem 'http', '>= 0.8.0'
 gem 'httpclient', '>= 2.2.4'
 gem 'logger'
 gem 'minitest', '>= 5.0.0'
 gem 'ostruct'
-gem 'patron', '>= 0.4.18'
 gem 'rack', '> 1.6'
 gem 'rake'
 gem 'rspec', '>= 3.1.0'
 gem 'rspec-retry'
 gem 'test-unit', '>= 3.0.0'
-gem 'typhoeus', '>= 0.5.0'
 gem 'webrick'
+
+# The clients that upstream leaves out on JRuby, and the one that exists only there.
+if RUBY_ENGINE == 'jruby'
+  gem 'jruby-openssl'
+  gem 'manticore', '>= 0.5.1'
+else
+  gem 'async-http', '>= 0.48.0'
+  gem 'curb', '>= 0.7.16'
+  gem 'em-http-request', '>= 1.0.2'
+  gem 'em-synchrony', '>= 1.0.0'
+  gem 'patron', '>= 0.4.18'
+  gem 'typhoeus', '>= 0.5.0'
+end
 
 # Upstream's runtime dependency; the specs build Addressable URIs and templates themselves.
 gem 'addressable', '>= 2.8.0'

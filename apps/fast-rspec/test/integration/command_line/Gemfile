@@ -1,0 +1,13 @@
+# frozen_string_literal: true
+
+source 'https://rubygems.org'
+
+# What fast_rspec is compared with. Exact versions: upstream may word things anew in any release.
+minitest = ENV.fetch('MINITEST_VERSION', '6.1.0')
+gem 'minitest', minitest
+gem 'minitest-mock', '5.27.0' unless minitest.start_with?('5')
+gem 'rake', '13.4.2'
+gem 'rspec-core', '3.13.7'
+gem 'rspec-expectations', '3.13.6'
+gem 'rspec-mocks', '3.13.9'
+gem 'rspec-support', '3.13.8'

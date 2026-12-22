@@ -4,6 +4,8 @@ require 'open3'
 require 'rbconfig'
 
 class WebMockCompatTest < Minitest::Test
+  parallelize_me!
+
   LIB = File.expand_path('../../../lib', __dir__)
   PATHS = Dir.glob('webmock{.rb,/**/*.rb}', base: "#{LIB}/compat").map { |path| path.delete_suffix('.rb') }.freeze
   # These need their test framework, or define things at the top level of a cucumber run.
@@ -36,6 +38,11 @@ class WebMockCompatTest < Minitest::Test
     RUBY
 
     assert_equal 'green', out.lines.last.chomp
+  end
+
+  # Error messages and `be_an_instance_of(Net::HTTP)` show it.
+  def test_the_class_that_stands_in_for_net_http_has_its_name
+    assert_equal "Net::HTTP\n", ruby("require 'webmock'; WebMock.enable!; puts Net::HTTP")
   end
 
   # The clients' own code never runs: a file with the client's name stands in for it.

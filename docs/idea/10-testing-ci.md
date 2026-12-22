@@ -1,9 +1,67 @@
 # ✅ Testing & CI
 
-- Own suite: Minitest, run by FastRspec itself (dogfood).
-- Demo apps `demo/rails` + `demo/ruby`: RSpec + Minitest suites each, identical test files on `STACK=upstream` and `STACK=fast_rspec`; `bin/stacks` prints the matrix. Upstream green always; fast_rspec green per milestone; serial and parallel results must match.
-- CI demo acceptance job: `demo/{ruby,rails}/bin/stacks` on Ruby `.ruby-version`; upstream runs gate CI because `bin/stacks` exits non-zero on an upstream failure, while the fast_rspec stack is expected red until roadmap M3–M4 and never gates (`STRICT` is never set in CI).
-- Real Postgres, MySQL, SQLite, Redis services in CI. Never mock them.
-- CI matrix: CRuby 3.2 (floor) + latest, JRuby, TruffleRuby. Lint once on latest.
-- C ext ⇄ PureRuby parity test runs every case through both.
-- `bin/check` = what CI runs.
+The loop is `bin/test FILE` (seconds), `bin/check` (lint, the unit suite and the package), then CI (a few minutes, every engine). All three
+run only what a change can break, and `bin/changed` is the one place that knows what that is.
+
+## Suites
+
+| Suite | Proves | Runs on |
+|---|---|---|
+| `test/unit` | ours, on our own Minitest and runner. `rake test` first checks from outside that a failing test still fails (`test/canary`) | every PR that touches code: Ruby 3.2, 4.0, JRuby, TruffleRuby |
+| `rake smoke` | the built gem, installed alone, runs both frameworks | 4.0 |
+| `demo/{ruby,rails}/bin/stacks` | the same spec and test files pass on the upstream gems and on fast_rspec; `STRICT=1` in CI, so either failing fails | the pinned Ruby |
+| `test/oracles` | the upstream projects' own suites pass on our implementation, never fewer examples than `.floor` | the pinned Ruby, the suites whose implementation changed |
+| `test/integration/{isolation,rails}` | a database per worker on real PostgreSQL, MySQL, SQLite and Redis; `rails test`, rspec-rails and generators in a real app, Rails 8.1 and 7.2 | the pinned Ruby |
+| `test/integration/command_line` | `rspec` and `minitest` accept, print, exit with and leave behind what upstream's do, Minitest 6 and 5 | the pinned Ruby |
+
+Databases and Redis are never mocked.
+
+## Pull requests (`ci.yml`)
+
+- Branch protection requires one check, `CI OK`. It accepts a skipped job only where `bin/changed` proved that the
+  change cannot reach it. A push to `main` is judged by its own diff in the same way.
+- Every job should finish within 2.5 minutes. The rules that keep it so:
+  - **Tests that start processes say `parallelize_me!`.** Most of ours do nothing but start a Ruby and read its output,
+    so they can share a process. On CRuby that changes nothing; JRuby and TruffleRuby run every other class alone, one
+    test after another, and a start takes them seconds.
+  - **Long suites are shared among machines** with fast_rspec's own `FAST_RSPEC_PARTITION=1/3`: the unit tests on JRuby
+    and TruffleRuby, and the command-line comparison, which starts three processes per test. A new file is in some
+    part without anyone listing it, and `ci_workflow_test.rb` checks that no part is missing from the matrix. Every
+    part works out the whole plan and prints its checksum; the parts of one Ruby must print the same one. No runtime
+    log is restored there: two parts with different logs would make different plans and could skip a test. So the
+    parts are equal in tests, not in time; the slowest has a little under half of all starts.
+  - Nor is one restored for CRuby. With four workers the better order it allows saved less than a second of
+    simulated time, about what restoring and saving it costs. The big classes are cut up without it.
+  - **Test processes start without Bundler** (`test/test_helper.rb`). Loading it took a third more CPU time in each on
+    CRuby and more than twice as much on JRuby (22.6 s against 10.3 s for one `rspec`, on a busy machine, 2026-12-22).
+  - **JRuby's class archive is made from a test run**, not from the `ruby --version` that happens to come first. One
+    `rspec` start then takes 8.6 s of CPU time instead of 9.9 s (mean of three on a busy machine, 2026-12-22).
+  - **TruffleRuby compiles on one thread.** By default the compiler takes every core for processes that are gone before
+    it pays off: 2.1 s of CPU time for one `rspec` instead of 5.2 s, and 72 s instead of 103 s for tests that stay in
+    one process.
+  - **Oracles keep their checkout, bundle and lockfile** in a cache until the pin, the Gemfile or our Ruby changes.
+- WebMock's suite makes real requests to a status service. Its default host is gone, so CI starts the service that
+  WebMock's own CI uses. Any failure beyond the known ones (`KNOWN_FAILURES` in the suite's `run`) then fails the job,
+  above the floor too.
+- Actions are pinned to commits, moved by Dependabot two weeks after a release. Jobs get a read-only token, and no
+  checkout leaves it in the working copy. `actionlint` checks the workflows in the lint job.
+
+## Locally
+
+- `bin/setup` on a fresh clone: Ruby, the bundle inside `tmp/bundle`, the pre-commit lint hook.
+- `bin/check` runs its stages side by side and shows the output of those that fail, with the command to repeat each.
+  `bin/check fast` is lint and unit tests, `bin/check full` everything: the oracles, the demo apps and
+  the command-line comparison, too.
+- JRuby and TruffleRuby: `RBENV_VERSION=jruby-10.1.3.1 bin/setup`, then `bin/test` with the same variable.
+
+## Look ahead (`canary.yml`, monthly)
+
+Ruby head, 3.3 and 3.4; Rails' main branch; the suites of RSpec's 3.13 branch and Minitest's main branch, held to the
+floors of the pinned ones. It never blocks a pull request.
+
+## Releases (`release.yml`)
+
+Merging a change of `version.rb` releases it: all of CI runs on that commit whatever it changed, the gem is built and
+smoke-tested, signed with a Sigstore attestation and pushed through RubyGems' trusted publishing. The tag and the GitHub
+release come last, and only if RubyGems serves byte for byte what the commit builds. Each step first looks at what
+exists, so a failed run can be repeated from any point.

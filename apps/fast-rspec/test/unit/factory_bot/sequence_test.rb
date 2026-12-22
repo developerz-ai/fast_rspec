@@ -66,18 +66,25 @@ module FactoryBotTests
       assert_equal 'b', Thread.new { FactoryBot.generate(:letter) }.value
     end
 
-    def test_a_fresh_enumerator_runs_once_and_in_the_thread_that_draws
-      runs = []
+    def test_a_fresh_enumerator_runs_only_for_the_values_drawn
+      yielded = []
       letters = Enumerator.new do |yielder|
         %w[a b].each do |letter|
-          runs << Thread.current
+          yielded << letter
           yielder << letter
         end
       end
       define { sequence(:letter, letters) }
 
       assert_equal(%w[a b], Array.new(2) { FactoryBot.generate(:letter) })
-      assert_equal [Thread.current] * 2, runs
+      assert_equal %w[a b], yielded
+    end
+
+    def test_an_enumerator_that_refuses_to_be_copied_is_drawn_from
+      uncopyable = Class.new(Enumerator) { def initialize_copy(_other) = raise('no copies') }
+      define { sequence(:letter, uncopyable.new { |yielder| %w[a b].each { |letter| yielder << letter } }) }
+
+      assert_equal(%w[a b], Array.new(2) { FactoryBot.generate(:letter) })
     end
 
     def test_an_enumerator_advanced_beforehand_never_repeats_a_value

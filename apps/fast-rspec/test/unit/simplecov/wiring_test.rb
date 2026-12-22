@@ -37,6 +37,14 @@ class SimpleCovWiringTest < Minitest::Test
     end
   end
 
+  # Suites that run with --warnings would show each one, with a backtrace.
+  def test_loads_without_warnings
+    in_project do |run|
+      assert_empty run.call("require 'fast_rspec'; require 'simplecov'").err
+      assert_empty run.call("require 'fast_rspec'", 'FAST_RSPEC_COVERAGE' => '1').err.lines.grep(/warning/)
+    end
+  end
+
   # The app is loaded already when the helper asks for branches.
   def test_the_users_own_start_decides
     in_project do |run|

@@ -18,6 +18,21 @@ module WebMock
         strings.map(&:b).uniq
       end
 
+      # `{?q}` expands to a value with everything encoded that can be, which is not how a URI is
+      # normalized: "env%3Aproduction" and "env:production" are the same there.
+      def variations_with_encoded_query(uri)
+        return [] unless uri.query
+
+        normalized = normalize_uri(uri.dup)
+        query = normalized.query.to_s.split('&').map do |pair|
+          pair.split('=', 2).map { |part| Percent.encode(Percent.decode(part)) }.join('=')
+        end.join('&')
+        [normalized, normalized.omit(:port)].flat_map do |variation|
+          paths = variation.path == '/' ? ['/', ''] : [variation.path]
+          paths.map { |path| "#{variation.site}#{path}?#{query}" }
+        end
+      end
+
       private
 
       def schemeless?(uri, only_with_scheme) = uri.scheme == 'http' && !only_with_scheme

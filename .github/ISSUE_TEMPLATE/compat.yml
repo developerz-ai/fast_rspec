@@ -1,5 +1,5 @@
 name: Compatibility gap
-description: A flag, API, gem or config that works with stock rspec/minitest but not with fast_rspec
+description: A flag, API, gem or setting that works with the original gems but not with fast_rspec
 labels: [compat]
 body:
   - type: textarea
@@ -26,5 +26,6 @@ body:
     id: version
     attributes:
       label: Versions
+      placeholder: "fast_rspec 1.0.0, Ruby 4.0, webmock 3.26 before"
     validations:
       required: true

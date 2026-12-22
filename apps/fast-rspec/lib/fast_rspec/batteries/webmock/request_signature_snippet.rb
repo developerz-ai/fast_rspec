@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require 'pp'
-
 module WebMock
   # The parts of NetConnectNotAllowedError's message that help fix it.
   class RequestSignatureSnippet
@@ -9,7 +7,7 @@ module WebMock
 
     def initialize(request_signature)
       @request_signature = request_signature
-      @request_stub = RequestStub.from_request_signature(request_signature)
+      @request_stub = RequestStub.from_request_signature(repeatable(request_signature))
     end
 
     def stubbing_instructions
@@ -22,19 +20,48 @@ module WebMock
       stubs = StubRegistry.instance.request_stubs
       return if stubs.empty?
 
-      "registered request stubs:\n#{stubs.map { |stub| describe(stub) }.join}"
+      hint = JsonBodyHint.invalid_json_hint(stubs, request_signature, :stub) if WebMock.show_body_diff?
+      "registered request stubs:\n#{stubs.map { |stub| describe(stub) }.join}#{"\n\n#{hint}\n" if hint}"
     end
 
     private
 
-    def describe(stub)
-      text = "\n#{StubRequestSnippet.new(stub).to_s(false)}"
-      return text unless WebMock.show_body_diff?
+    # A stub pasted into a test should match the next request too. The User-Agent names the client's
+    # version, or Ruby's, and a boundary the client makes up is another one each time.
+    def repeatable(signature)
+      headers = signature.headers
+      multipart = headers&.key?('Content-Type') && signature.boundary_generated
+      return signature unless multipart || headers&.key?('User-Agent')
 
-      diff = RequestBodyDiff.new(request_signature, stub).body_diff
-      text += "\n\nBody diff:\n #{PP.pp(diff, +'')}" unless diff.empty?
-      text += "\n\n#{JsonBodyHint::STUB_HINT}\n" if JsonBodyHint.applies?(stub.request_pattern, request_signature)
-      text
+      headers = signature.headers_without_boundary if multipart
+      body = signature.serialized_body unless multipart
+      RequestSignature.new(signature.method, signature.uri, body:, headers: headers.except('User-Agent'))
+    end
+
+    def describe(stub)
+      notes = [body_diff(stub), slash_hint(stub), json_hint(stub)].compact
+      "\n#{StubRequestSnippet.new(stub).to_s(false)}#{notes.map { |note| "\n\n#{note}" }.join}"
+    end
+
+    # Of stubs for another method or URL the body is not what is wrong.
+    def body_diff(stub)
+      return unless WebMock.show_body_diff?
+
+      parts = PatternParts.of(stub)
+      return unless parts && PatternParts.with_body(parts) && PatternParts.same_endpoint?(parts, request_signature)
+
+      RequestBodyDiff.new(request_signature, stub).formatted
+    end
+
+    def slash_hint(stub)
+      difference = TrailingSlashHint.difference(stub, request_signature)
+      "#{TrailingSlashHint::STUB_HINTS[difference]}\n" if difference
+    end
+
+    def json_hint(stub)
+      return unless WebMock.show_body_diff? && JsonBodyHint.applies?(stub, request_signature)
+
+      "#{JsonBodyHint::STUB_HINT}\n"
     end
   end
 end

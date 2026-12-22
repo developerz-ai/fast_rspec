@@ -21,20 +21,25 @@ module Minitest
       @wire = FastRspec::Runner::Wire.new(UNIXSocket.new(Server.path(pid)))
     end
 
-    def start = @wire.send_message([:start])
+    def start = call(:start)
 
     def record(result)
       result.failures.map! { |failure| portable(failure) }
       file, = result.source_location
-      @wire.send_message([:result, file, result.klass, result.name, result.failures, result.assertions, result.time])
+      call(:result, file, result.klass, result.name, result.failures, result.assertions, result.time)
     end
 
     def report
-      @wire.send_message([:report])
+      call(:report)
       @wire.close
     end
 
     private
+
+    def call(*message)
+      @wire.send_message(message)
+      @wire.read_message
+    end
 
     # Exceptions may carry anything in their instance variables; the other side needs the text.
     def portable(failure)

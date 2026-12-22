@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require 'fast_rspec/batteries/simplecov/internals'
-
 module FastRspec
   module Batteries
     module SimpleCov
@@ -24,6 +22,7 @@ module FastRspec
           return if configured_by_user? || ::SimpleCov.running
 
           ::SimpleCov.running = true
+          ::SimpleCov.install_at_exit_hook
           ::SimpleCov.pid = Process.pid
           Measurement.start_early
         end

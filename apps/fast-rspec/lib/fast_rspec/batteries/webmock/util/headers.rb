@@ -3,9 +3,11 @@
 module WebMock
   module Util
     # Headers compare by normalized name, so `:content_type`, "content-type" and "Content-Type"
-    # are one header. Repeated values are sorted because their order is not significant here.
+    # are one header; "content_type" is another, as it is to a server. Repeated values are sorted
+    # because their order is not significant here.
     class Headers
       JOIN = ', '
+      ORDERED = %w[Set-Cookie Transfer-Encoding].freeze
 
       class << self
         def normalize_headers(headers)
@@ -16,7 +18,22 @@ module WebMock
           end
         end
 
-        def normalize_name(name) = name.to_s.tr('_', '-').split('-').map!(&:capitalize).join('-')
+        # A client applies cookies and undoes encodings in the order the server sent them.
+        def normalize_response_headers(headers)
+          normalized = normalize_headers(headers)
+          headers&.each do |name, values|
+            name = normalize_name(name)
+            next unless ORDERED.include?(name) && normalized.key?(name) && values.is_a?(Array)
+
+            normalized[name] = values.one? ? values.first.to_s : values.map(&:to_s)
+          end
+          normalized
+        end
+
+        def normalize_name(name)
+          name = name.is_a?(Symbol) ? name.to_s.tr('_', '-') : name.to_s
+          name.gsub(/[^-_]+/, &:capitalize)
+        end
 
         def sorted_headers_string(headers) = "{#{pairs(headers).join(', ')}}"
 
@@ -37,14 +54,16 @@ module WebMock
         end
 
         def pairs(headers)
-          normalize_headers(headers).map { |name, value| "'#{name}'=>#{inspect_value(value)}" }.sort
+          normalize_headers(headers).map do |name, value|
+            "'#{Text.utf8(name)}'=>#{Text.utf8(inspect_value(value))}"
+          end.sort
         end
 
         def inspect_value(value)
           case value
           when Regexp then value.inspect
-          when Array then "[#{value.map { |element| "'#{element}'" }.join(', ')}]"
-          else "'#{value}'"
+          when Array then "[#{value.map { |element| "'#{Text.utf8(element)}'" }.join(', ')}]"
+          else "'#{Text.utf8(value)}'"
           end
         end
       end

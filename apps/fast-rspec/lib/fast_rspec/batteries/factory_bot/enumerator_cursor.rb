@@ -8,7 +8,9 @@ module FactoryBot
   class EnumeratorCursor
     # Where JRuby and TruffleRuby keep a started enumerator's fiber.
     RUNNING = %i[@__generator__ @generator].freeze
-    private_constant :RUNNING
+    # Ruby's own, whatever a subclass made of `dup`. CRuby's refuses to copy a started one.
+    COPY = Enumerator.instance_method(:initialize_copy)
+    private_constant :RUNNING, :COPY
 
     def initialize(enumerator)
       @enumerator = enumerator
@@ -54,9 +56,9 @@ module FactoryBot
     def started?
       return true if RUNNING.any? { |name| @enumerator.instance_variable_get(name) }
 
-      @enumerator.dup
+      COPY.bind_call(@enumerator.class.allocate, @enumerator)
       false
-    rescue TypeError # CRuby does not copy one that is running
+    rescue TypeError
       true
     end
   end

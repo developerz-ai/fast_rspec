@@ -23,7 +23,7 @@ module RSpecCore
       def normalized
         out.gsub(/[\d.]+([eE]-\d+)? (seconds?|minutes?)/, 'T')
            .gsub(/"(run_time|duration|load_time)":[\d.eE-]+/, '"\1":T')
-           .gsub(/[\d.]+s</, 'Ts<').gsub(/duration = "[^"]*"/, 'T').gsub(/^Ran in parallel.*\n/, '')
+           .gsub(/[\d.]+s</, 'Ts<').gsub(/duration = "[^"]*"/, 'T').gsub(/^Ran in parallel.*\n.*\n/, '')
       end
     end
 
@@ -47,13 +47,16 @@ module RSpecCore
       end
     end
 
-    def rspec(dir, *, env: {})
+    # What passes only when it runs again, alone, does so for a reason, which a test has to expect.
+    def rspec(dir, *, env: {}, clashes: false)
       out, err, status = Open3.capture3(ENVIRONMENT.merge(env), RbConfig.ruby, EXECUTABLE, *, chdir: dir)
+      raise Minitest::Assertion, out + err if !clashes && (out + err).include?('passed alone')
+
       Result.new(out, err, status.exitstatus)
     end
 
-    def run_spec(content, *args, env: {})
-      with_specs('a_spec.rb' => content) { |dir| rspec(dir, 'a_spec.rb', *args, env: env) }
+    def run_spec(content, *args, **)
+      with_specs('a_spec.rb' => content) { |dir| rspec(dir, 'a_spec.rb', *args, **) }
     end
   end
 end

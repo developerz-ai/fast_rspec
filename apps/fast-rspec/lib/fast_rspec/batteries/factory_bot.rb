@@ -1,5 +1,14 @@
 # frozen_string_literal: true
 
+# These are there for any suite that loads upstream's.
+autoload :Delegator,       'delegate'
+autoload :SecureRandom,    'securerandom'
+autoload :SimpleDelegator, 'delegate'
+autoload :Singleton,       'singleton'
+autoload :Timeout,         'timeout'
+
+require 'fast_rspec/upstream'
+
 # Our implementation of factory_bot 6.6 under upstream's constant. ActiveSupport is never
 # required: its notifications, inflections and deprecations are used when the app loaded it.
 module FactoryBot

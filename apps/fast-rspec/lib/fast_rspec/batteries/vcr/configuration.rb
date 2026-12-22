@@ -12,6 +12,7 @@ module VCR
 
     define_hook :before_record
     define_hook :before_playback
+    define_hook :recompress_response
     define_hook :before_http_request
     define_hook :after_http_request, :prepend
     define_hook :preserve_exact_body_bytes
@@ -167,7 +168,7 @@ module VCR
     def request_filter_from(filter) = filter.is_a?(Symbol) ? ->(request) { request.public_send(filter) } : filter
 
     def register_built_in_hooks
-      before_playback(:recompress_response) do |interaction|
+      recompress_response(tag_filter_from(:recompress_response)) do |interaction|
         interaction.response.recompress if interaction.response.vcr_decompressed?
       end
       before_playback(:update_content_length_header) do |interaction|

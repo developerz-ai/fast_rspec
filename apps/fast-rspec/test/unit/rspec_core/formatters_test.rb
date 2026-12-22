@@ -3,7 +3,7 @@
 require 'test_helper'
 require_relative 'support/command'
 
-# golden/*.txt is what rspec-core 3.13.6 prints for golden/mixed_spec.rb with
+# golden/*.txt is what rspec-core 3.13.7 prints for golden/mixed_spec.rb with
 # golden/without_coderay.rb loaded, times replaced.
 class RSpecCoreFormattersTest < Minitest::Test
   include RSpecCore::Command
@@ -20,11 +20,18 @@ class RSpecCoreFormattersTest < Minitest::Test
   RECORDED_HERE = RUBY_ENGINE == 'ruby' && RUBY_VERSION >= '3.4'
   POOLS = { 'forked_workers' => 'fork', 'threads' => 'thread' }.freeze
 
+  # Upstream repeats the line once more for each formatter that has printed the failure before.
+  def test_a_second_formatter_names_the_shared_group_once
+    spec = "RSpec.shared_examples('x') { it('a') { raise 'b' } }\nRSpec.describe('g') { it_behaves_like 'x' }"
+
+    assert_equal 1, run_spec(spec, '-fd', '--out', 'doc.txt', '-fp').out.scan('Shared Example Group: "x"').size
+  end
+
   MODES.each do |name, args|
     define_method(:"test_#{name}_is_printed_as_by_rspec") do
       skip 'the files were recorded on CRuby 3.4+' unless RECORDED_HERE
 
-      assert_same_output(File.read(File.join(GOLDEN, "#{name}.txt")), run_mixed(*args), name)
+      assert_same_output(golden(name), run_mixed(*args), name)
     end
 
     # Whatever this Ruby prints serially, the workers print too.
@@ -34,12 +41,17 @@ class RSpecCoreFormattersTest < Minitest::Test
       define_method(:"test_#{name}_is_the_same_from_#{label}") do
         parallel = run_mixed(*args, env: { 'FAST_RSPEC_WORKERS' => '4', 'FAST_RSPEC_POOL' => pool })
 
-        assert_same_output(run_mixed(*args).normalized, parallel, name)
+        # Where the files were recorded, the test above holds the serial run to them.
+        serial = RECORDED_HERE ? golden(name) : run_mixed(*args).normalized
+
+        assert_same_output(serial, parallel, name)
       end
     end
   end
 
   private
+
+  def golden(name) = File.read(File.join(GOLDEN, "#{name}.txt"))
 
   def run_mixed(*args, env: {})
     with_specs('spec/mixed_spec.rb' => File.read(File.join(GOLDEN, 'mixed_spec.rb'))) do |dir|

@@ -97,6 +97,7 @@ module RSpec
 
         def included_in_collection?(item)
           return actual.match?(item) if Regexp === item && String === actual
+          return false if String === actual && !item.respond_to?(:to_str, true) # String#include? would raise
           return true if actual.include?(item)
 
           actual.respond_to?(:any?) && actual.any? { |value| values_match?(item, value) }

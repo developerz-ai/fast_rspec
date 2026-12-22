@@ -144,6 +144,8 @@ module RSpec
 
         # Whether any context hook matches the example without already applying to its group.
         def context_hooks_for_example?(example)
+          return false unless context_hooks?
+
           %i[before after].any? do |position|
             next unless @repositories[KEYS[position][:context]]&.relevant_to?(example)
 

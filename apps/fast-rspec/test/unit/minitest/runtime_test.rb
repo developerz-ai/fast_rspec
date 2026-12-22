@@ -37,6 +37,30 @@ class MinitestRuntimeTest < Minitest::Test
     %w[-e test_one] => 1, %w[-x /Alpha#/] => 1, %w[-n /one/ -x Beta#test_one] => 1
   }.freeze
 
+  # Either takes longer to load than all of Minitest.
+  def test_optparse_and_tmpdir_are_not_loaded_for_nothing
+    suite = "#{SUITE}\nMinitest.after_run { puts \"loaded: \#{$LOADED_FEATURES.join[/optparse|tmpdir|fileutils/]}.\" }"
+
+    assert_includes MinitestRuns.suite(suite).out, 'loaded: .'
+    assert_includes MinitestRuns.suite(suite, '-v').out, 'loaded: optparse.'
+  end
+
+  # Upstream loads them, and suites count on that.
+  def test_the_standard_library_is_there_without_a_require
+    code = <<~RUBY
+      $VERBOSE = true
+      class A < Minitest::Test
+        def test_a = Dir.mktmpdir('a') { |dir| FileUtils.touch(File.join(dir, 'b')) }
+        def test_b = assert_equal(Dir.tmpdir, File.dirname(Tempfile.new.path))
+        def test_c = [Dir::Tmpname, Etc.nprocessors, StringIO.new.read, OptionParser.new, SimpleDelegator.new(1)]
+      end
+    RUBY
+    run = MinitestRuns.suite(code)
+
+    assert_passed run
+    assert_equal '', run.err
+  end
+
   def test_name_filters
     FILTERS.to_a.product([true, false]) do |(args, count), legacy|
       # The Rails plugin, if discovery finds it, has another meaning for -e.
@@ -96,9 +120,18 @@ class MinitestRuntimeTest < Minitest::Test
       refute_includes MinitestRuns.suite(code, '--no-plugins', legacy: true).out, 'loud:'
       refute_includes MinitestRuns.suite(code).out, 'loud:'
       assert_includes MinitestRuns.suite("#{code}\nMinitest.load :loud", '--loud').out, 'loud: true'
-      # Rails loads its plugin by name even where discovery finds it too.
-      assert_equal 1, MinitestRuns.suite("#{code}\nMinitest.load :loud", legacy: true).out.scan('loud:').size
+      # Rails loads its plugin by name wherever that is possible, also where discovery finds it too.
+      by_name = "#{code}\nMinitest.load :loud if Minitest.respond_to?(:load)"
+
+      assert_equal 1, MinitestRuns.suite(by_name, legacy: true).out.scan('loud:').size
     end
+  end
+
+  def test_minitest6_repeats_the_option_that_does_nothing
+    run = MinitestRuns.suite(SUITE, '--no-plugins', '--seed', '3')
+
+    assert_includes run.out, "Run options: --no-plugins --seed 3\n"
+    assert_includes run.err, '--no-plugins is a no-op'
   end
 
   def test_expecting_nil_fails_but_only_warns_in_minitest5

@@ -6,21 +6,83 @@ module FastRspec
   module Runner
     # CRuby's pool: everything is loaded once in the parent and shared copy-on-write.
     class ForkPool
-      attr_reader :size
+      # Seconds it takes to compact and promote one object, and how many times that the workers
+      # have to run for, each, before it has paid off. Measured with heaps of 50,000 and 800,000.
+      WARMUP = 0.000_000_3
+      WORTH_WARMING_UP = 5
 
-      def initialize(size)
+      # What an unknown test is taken to last, in seconds, when that is all there is to go by.
+      GUESS = 0.005
+
+      # `verdicts` are those of the last run.
+      attr_reader :size, :verdicts
+
+      # At most `size` workers, and exactly that many (if there are units for them) if `all`.
+      def initialize(size, all: true)
         @size = size
+        @all = all
       end
 
       def run(driver, scheduler)
+        begun = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         Hooks.run(:before_fork, size)
-        # Compacts and promotes the loaded app so workers keep sharing its pages (Ruby 3.3+).
-        Process.warmup if Process.respond_to?(:warmup)
+        load_for_workers
+        prepare_heap(scheduler)
+        @temporary_files = temporary_files
         @parents = []
-        Supervisor.new(size, driver, scheduler) { |id| start(id, driver) }.run
+        @verdicts = Verdicts.new(driver, scheduler)
+        run_all(*scheduler.divide, begun)
       end
 
       private
+
+      # Or each of them would do it.
+      def load_for_workers = [Notes, Stopwatch, Wire, Worker]
+
+      def run_all(alone, shared, begun)
+        previous = trap('INT') { stop } # for the moments between one supervisor and the next
+        supervise(shared, Staffing.new(size, all: @all), begun: begun)
+        # In the order of a serial run, which one worker can afford.
+        supervise(alone, Staffing.new(1), alone: true) if alone.any?
+        confirm
+      rescue SignalException, StandardError
+        @verdicts.release
+        raise
+      ensure
+        trap('INT', previous || 'DEFAULT')
+      end
+
+      def stop
+        @verdicts.interrupted
+        raise Interrupt
+      end
+
+      def supervise(indexes, staffing, **)
+        supervisor = supervisor_of(indexes, staffing, **)
+        supervisor.run
+        while @verdicts.paused?
+          confirm
+          supervisor.run
+        end
+      end
+
+      def confirm
+        @verdicts.run_again { |index| supervisor_of([index], Staffing.new(1), alone: true).run }
+      end
+
+      def supervisor_of(indexes, staffing, **)
+        Supervisor.new(@verdicts, staffing, indexes, **) { |id| start(id, @verdicts.driver) }
+      end
+
+      # What was garbage or young when the workers were forked, each of them would have to deal with
+      # by itself, copying the pages it is on. Compacting on top of that takes long with a large
+      # heap: only for workers that run long enough to get it back.
+      def prepare_heap(scheduler)
+        seconds = scheduler.total(GUESS) / size
+        return GC.start if seconds < GC.stat(:heap_live_slots) * WARMUP * WORTH_WARMING_UP
+
+        Process.respond_to?(:warmup) ? Process.warmup : GC.start # new in Ruby 3.3
+      end
 
       # A child that kept a sibling's socket would hide that sibling's death from the parent, so
       # each child closes the parent ends that are open when it is forked.
@@ -31,36 +93,45 @@ module FastRspec
         Hooks.run(:each_fork)
         [$stdout, $stderr].each(&:flush)
         pid = Process.fork { child_main(id, driver, child) }
-        child.close
         [pid, Wire.new(parent)]
+      ensure
+        child&.close
+        parent&.close unless pid
       end
 
       def child_main(id, driver, socket)
-        trap('INT', 'IGNORE') # Ctrl-C reaches the whole group; the parent decides
+        trap('INT', 'IGNORE') # until the worker is ready for it
         # Several workers cannot share a prompt and would wait forever. A file or pipe stays.
         $stdin.reopen(File::NULL) if $stdin.tty?
         @parents.each(&:close)
         leave_parents_handlers_alone
         streams = [$stdout, $stderr].map(&:dup)
         Worker.new(id, driver, Wire.new(socket)).run
-        # A driver may have captured the output, which nobody collects after the last unit: what
-        # exit handlers print goes where it would have without one.
+      ensure
+        restore(streams) if streams
+      end
+
+      # A driver may have captured the output, which nobody collects after the last unit: what exit
+      # handlers print goes where it would have without one.
+      def restore(streams)
         [$stdout, $stderr].zip(streams) { |stream, original| stream.reopen(original) }
+      rescue IOError, Errno::EBADF
+        nil # a test has closed them
       end
 
       # Handlers run last in, first out: those that tests register come before this one, which
       # ends the process before the parent's (its reporter among them) get their turn.
       def leave_parents_handlers_alone
-        inherited = temporary_files
         worker = Process.pid
         at_exit do
           next if Process.pid != worker # a process some test has forked
 
           error = $! # rubocop:disable Style/SpecialGlobalVars -- the English name needs a require
-          warn error.full_message unless error.nil? || error.is_a?(SystemExit)
-          (temporary_files - inherited).each(&:close!) # `exit!` skips finalizers
+          # Not `warn`, on which some projects raise: then `exit!` would not be reached.
+          $stderr.puts(error.full_message) unless error.nil? || error.is_a?(SystemExit) # rubocop:disable Style/StderrPuts
+          (temporary_files - @temporary_files).each(&:close!) # `exit!` skips finalizers
           [$stdout, $stderr].each(&:flush)
-          exit!(error.nil? || (error.is_a?(SystemExit) && error.success?))
+          exit!(error.is_a?(SystemExit) ? error.status : error.nil?)
         end
       end
 

@@ -18,16 +18,27 @@ module WebMock
 
   module Util
     class HashKeysStringifier
-      def self.stringify_keys!(object, options = {})
-        case object
-        when Array
-          options[:deep] ? object.map { |element| stringify_keys!(element, options) } : object.dup
-        when Hash
-          object.to_h do |key, value|
-            [key.is_a?(Symbol) ? key.to_s : key, options[:deep] ? stringify_keys!(value, options) : value]
+      class << self
+        def stringify_keys!(object, options = {})
+          case object
+          when Array
+            options[:deep] ? object.map { |element| stringify_keys!(element, options) } : object.dup
+          when Hash
+            object.to_h do |key, value|
+              [key.is_a?(Symbol) ? key.to_s : key, options[:deep] ? stringify_keys!(value, options) : value]
+            end
+          else
+            options[:deep] ? stringify_matcher(object, options) : object
           end
-        else
-          object
+        end
+
+        private
+
+        # A parsed body or query has string keys at every level.
+        def stringify_matcher(object, options)
+          return object unless NestedMatchers.partial?(object)
+
+          NestedMatchers.map(object) { |expected| stringify_keys!(expected, options) }
         end
       end
     end
@@ -36,10 +47,13 @@ module WebMock
     class ValuesStringifier
       def self.stringify_values(value)
         case value
-        when String, Numeric, true, false then value.to_s
+        when Numeric, true, false then value.to_s
         when Hash then value.transform_values { |nested| stringify_values(nested) }
         when Array then value.map { |nested| stringify_values(nested) }
-        else value
+        else
+          return value unless NestedMatchers.partial?(value)
+
+          NestedMatchers.map(value) { |expected| stringify_values(expected) }
         end
       end
     end

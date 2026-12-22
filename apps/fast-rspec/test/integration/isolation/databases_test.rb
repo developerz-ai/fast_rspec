@@ -141,6 +141,66 @@ class DatabasesIsolationTest < Minitest::Test
     assert_equal([true], results.values.uniq)
   end
 
+  # A routine keeps the database as its author wrote it: without quotes, with spaces, in any case
+  # the server takes for the same, in the quotes its sql_mode allows.
+  def test_mysql_routines_write_to_the_clone_when_they_name_the_template
+    config = mysql('frs_routine_test')
+    results, template = in_project do
+      create_database(config)
+      define_users
+      connection = ActiveRecord::Base.connection
+      folds_case = connection.select_value('SELECT @@lower_case_table_names').to_i.positive?
+      database = folds_case ? 'FRS_Routine_Test' : 'frs_routine_test'
+      # As text, the name of a clone: it must not keep that clone from being used again.
+      connection.execute("CREATE PROCEDURE plain() INSERT INTO #{database} /* seed */ . users (name) " \
+                         "VALUES ('frs_routine_test_0')")
+      connection.execute("SET SESSION sql_mode = 'ANSI_QUOTES'")
+      connection.execute(%(CREATE PROCEDURE ansi() INSERT INTO "#{database}"."users" ("name") VALUES ('ann')))
+      results = Array.new(2) do |run|
+        sleep 1 if run == 1 # a clone's identity is the second it was made in
+        run_workers do
+          %w[plain ansi].each { |routine| ActiveRecord::Base.connection.execute("CALL #{routine}()") }
+          [User.order(:id).pluck(:name), clone_identity]
+        end
+      end
+      [results, User.count]
+    end
+
+    names, = results.flat_map(&:values).transpose
+
+    assert_equal([[%w[frs_routine_test_0 ann]], 0], [names.uniq, template])
+    assert_equal(results[0], results[1], 'an unchanged clone is used again')
+  end
+
+  def test_mysql_routines_may_prepare_sql_unless_it_names_the_template
+    config = mysql('frs_pre-pared_test')
+    results, message, template = in_project do
+      create_database(config)
+      define_users
+      connection = ActiveRecord::Base.connection
+      connection.execute("SET SESSION sql_mode = 'ANSI_QUOTES'")
+      connection.execute('CREATE PROCEDURE run(code TEXT) ' \
+                         'BEGIN SET @code = code; PREPARE s FROM @code; EXECUTE s; END')
+      connection.execute("SET SESSION sql_mode = ''")
+      connection.execute("CREATE PROCEDURE add_ann() CALL run('INSERT INTO users (name) VALUES (''ann'')')")
+      results = run_workers do
+        ActiveRecord::Base.connection.execute('CALL add_ann()')
+        User.pluck(:name)
+      end
+      connection.execute('DROP PROCEDURE run') # one in another database can prepare it, too
+      connection.execute(<<~SQL)
+        CREATE PROCEDURE add_bob() CALL run('INSERT INTO "frs_pre-pared_test".users (name) VALUES (1)')
+      SQL
+      error = assert_raises(FastRspec::Isolation::Error) do
+        run_workers { ActiveRecord::Base.connection.execute('CALL add_bob()') }
+      end
+      [results, error.message, User.count]
+    end
+
+    assert_equal([[%w[ann]], 0], [results.values.uniq, template])
+    assert_includes message, 'names it in a string, which may be SQL to run'
+  end
+
   def test_mysql_clones_views_triggers_and_generated_columns
     config = mysql('frs_objects_test')
     results = in_project do
@@ -336,21 +396,64 @@ class DatabasesIsolationTest < Minitest::Test
     assert_equal(['app_test.sqlite3'], (by_config.values + by_hook.values).uniq)
   end
 
+  # Its tests fail by themselves; those that need no database pass without a server, as they
+  # do in a serial run.
+  def test_an_unreachable_server_leaves_the_run_alone
+    _out, err = capture_subprocess_io do
+      in_project do
+        load_active_record
+        require 'sequel'
+        nowhere = { 'adapter' => 'trilogy', 'host' => '127.0.0.1', 'port' => 1, 'database' => 'app_test' }
+        ActiveRecord::Base.configurations = { 'test' => nowhere }
+        ActiveRecord::Base.establish_connection(:test)
+        Sequel.connect(adapter: 'trilogy', host: '127.0.0.1', port: 1, database: 'other_test', test: false)
+        run_workers
+      end
+    end
+
+    %w[app_test other_test].each { |name| assert_match(/workers share #{name}, which cannot be reached: ./, err) }
+  end
+
+  # What a unit that failed has written is not there when it runs again.
+  %i[fork thread].product(%i[postgres mysql sqlite]).each do |pool, engine|
+    define_method(:"test_a_second_run_gets_a_clean_#{engine}_database_#{pool}") do
+      config = send(engine, 'frs_again_test') unless engine == :sqlite
+      in_project do
+        config ? create_database(config) : connect_sqlite
+        define_users
+        work = lambda do |unit|
+          again = File.exist?("ran#{unit}")
+          FileUtils.touch("ran#{unit}")
+          raise "#{User.count} rows left" if again && User.any?
+
+          User.create!
+          raise 'at first' if unit == 3 && !again
+        end
+        run_workers(pool: pool, work: work)
+
+        assert_path_exists('ran3')
+      end
+    end
+  end
+
   def test_a_worker_that_replaces_a_crashed_one_gets_a_clean_database
-    counts = in_project do
+    crashed, strays = in_project do
       connect_sqlite
       define_users
+      own = 0 # in this process
       work = lambda do |unit|
         User.create!
+        own += 1
         next unless unit.zero? && !File.exist?('crashed')
 
         FileUtils.touch('crashed')
         exit!(1)
       end
-      run_workers(workers: 2, work: work) { User.count }
+      run_workers(workers: 2, work: work) { File.write('strays', "#{User.count - own}\n", mode: 'a') }
+      [File.exist?('crashed'), File.readlines('strays', chomp: true).uniq]
     end
 
-    assert_equal(8, counts.values.sum)
+    assert_equal([true, ['0']], [crashed, strays])
   end
 
   def test_each_worker_has_its_own_active_storage_root

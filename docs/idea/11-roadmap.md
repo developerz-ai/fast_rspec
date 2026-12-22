@@ -11,5 +11,5 @@
 | M5 | Wiring: upstream shoulda + capybara/cuprite (per-worker ports/browsers); our simplecov | system tests parallel; coverage = serial coverage |
 | M6 | Our factory_bot (after profiling `create` hot path) | factory_bot oracle ✅; win not measured yet |
 | M7 | Thread pool + sandbox for JRuby/TruffleRuby | unit suite green on both ✅; oracles there not run yet |
-| M8 | C ext hot paths, bench vs stock, `llms.txt`, 1.0 | numbers in `docs/benchmarks.md` |
+| M8 | bench vs stock, `llms.txt`, 1.0 | numbers in `docs/benchmarks.md` |
 | Later | `--stale` (test impact), `--failed`, `--partition i/n`, distributed queue | |

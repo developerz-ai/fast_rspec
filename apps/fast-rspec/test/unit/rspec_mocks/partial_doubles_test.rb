@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'open3'
+require 'rbconfig'
 require_relative 'support'
 
 class RSpecPartialDoublesTest < Minitest::Test
@@ -24,6 +26,56 @@ class RSpecPartialDoublesTest < Minitest::Test
     end
     assert_equal 'hi you', greeter.greet
     assert_equal [], greeter.singleton_methods(false)
+  end
+
+  # Kernel#inspect of Ruby 4.0 asks the object about a method of its own.
+  def test_inspecting_an_object_is_no_call_to_its_stubbed_respond_to
+    greeter = Greeter.new
+    assert_passes do
+      expect(greeter).to receive(:respond_to?).with(:greet).once.and_return(false)
+      greeter.inspect
+      raise 'not stubbed' if greeter.respond_to?(:greet)
+    end
+  end
+
+  def test_a_block_given_to_a_stubbed_method_is_no_reason_to_warn
+    skip 'Ruby 3.4 has that warning' unless Warning.respond_to?(:categories) &&
+                                            Warning.categories.include?(:strict_unused_block)
+
+    lib = File.expand_path('../../../lib', __dir__)
+    code = "require 'rspec/mocks/standalone'; o = Object.new; " \
+           'allow(o).to receive(:go).and_return(1); allow(o).to receive_messages(stop: 1); o.go { }; o.stop { }'
+    output, = Open3.capture2e(RbConfig.ruby, '-W:strict_unused_block', "-I#{lib}/compat", "-I#{lib}", '-e', code)
+
+    assert_equal '', output
+  end
+
+  def test_an_exception_may_come_with_its_cause
+    greeter = Greeter.new
+    cause = IOError.new('closed')
+    raised = nil
+    assert_passes do
+      allow(greeter).to receive(:greet).and_raise(ArgumentError, 'bad', cause:)
+      begin
+        greeter.greet
+      rescue ArgumentError => e
+        raised = e
+      end
+    end
+    assert_equal ['bad', cause], [raised.message, raised.cause]
+  end
+
+  def test_a_stubbed_constant_is_put_back_where_it_was_defined
+    skip 'const_set leaves no location on TruffleRuby' if RUBY_ENGINE == 'truffleruby'
+
+    before = Greeter.const_source_location(:LANGUAGE)
+    assert_passes do
+      stub_const("#{Greeter}::LANGUAGE", :fr)
+      raise 'not stubbed' unless Greeter::LANGUAGE == :fr
+    end
+    assert_passes { hide_const("#{Greeter}::LANGUAGE") }
+
+    assert_equal [:en, before], [Greeter::LANGUAGE, Greeter.const_source_location(:LANGUAGE)]
   end
 
   def test_visibility_is_kept

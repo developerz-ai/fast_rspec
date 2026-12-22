@@ -31,7 +31,8 @@ module RSpec
     private_constant :ConsecutiveImplementation
 
     class AndReturnImplementation < ConsecutiveImplementation
-      def call(*_args) = next_answer
+      # Without the `&`, Ruby 3.4 warns under -W:strict_unused_block that a block is ignored.
+      def call(*_args, &) = next_answer
     end
 
     class AndInvokeImplementation < ConsecutiveImplementation

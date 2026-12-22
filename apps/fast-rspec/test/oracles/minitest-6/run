@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# minitest 6 runs its suite the way 5 does. What differs is the checkout and the bundled version,
+# which is what puts fast_rspec's Minitest into its version 6 behaviour.
+exec "$(dirname "${BASH_SOURCE[0]}")/../minitest/run"

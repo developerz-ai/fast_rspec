@@ -6,7 +6,7 @@ module Minitest
   # for; with no minitest in the bundle there is nothing to stay behind for.
   locked = Gem.loaded_specs['minitest']&.version if defined?(Gem)
 
-  VERSION = locked && locked.segments.first < 6 ? '5.27.0' : '6.0.6'
+  VERSION = locked && locked.segments.first < 6 ? '5.27.0' : '6.1.0'
 
   # True when the app expects minitest 5 behaviour.
   LEGACY_API = VERSION.start_with?('5')

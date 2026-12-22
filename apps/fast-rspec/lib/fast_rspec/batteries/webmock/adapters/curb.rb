@@ -4,13 +4,34 @@ module WebMock
   module HttpLibAdapters
     class CurbAdapter < HttpLibAdapter
       OriginalCurlEasy = ::Curl::Easy
+      OriginalCurlMulti = ::Curl::Multi
+      # Older ones keep their list of handles in C, out of reach.
+      MULTI = OriginalCurlMulti.method_defined?(:_add) && OriginalCurlMulti.method_defined?(:requests)
+
+      # What is kept of a multipart field, whose content may change later.
+      Field = Struct.new(:name, :content, :content_type, :local_file, :remote_file) do
+        def self.of(field) = new(*members.map { |member| field.public_send(member) }).dup
+
+        def initialize_copy(source)
+          super
+          each_pair { |member, value| self[member] = value.dup if value.is_a?(String) }
+        end
+
+        def to_s = "#{name}=#{::URI.encode_uri_component(content.to_s)}"
+      end
 
       adapter_for :curb
 
       class << self
-        def enable! = replace_constant(::Curl, :Easy, ::Curl::WebMockCurlEasy)
+        def enable!
+          replace_constant(::Curl, :Easy, ::Curl::WebMockCurlEasy)
+          replace_constant(::Curl, :Multi, ::Curl::WebMockCurlMulti) if MULTI
+        end
 
-        def disable! = replace_constant(::Curl, :Easy, OriginalCurlEasy)
+        def disable!
+          replace_constant(::Curl, :Easy, OriginalCurlEasy)
+          replace_constant(::Curl, :Multi, OriginalCurlMulti) if MULTI
+        end
 
         # The reason phrase and headers of the last response in curl's output.
         def parse_header_string(text)
@@ -25,9 +46,19 @@ module WebMock
           [reason, headers.transform_values { |all| all.size == 1 ? all.first : all }]
         end
 
-        def build_webmock_response(easy)
-          reason, headers = parse_header_string(easy.header_str)
-          response([easy.response_code, reason], headers, easy.body_str)
+        # `received` is what went to the caller's blocks, which libcurl then does not keep.
+        def build_webmock_response(easy, received)
+          reason, headers = parse_header_string(received[:header] || easy.header_str.to_s)
+          response([easy.response_code, reason], headers, received[:body] || easy.body_str)
+        end
+
+        # Fields are copied; of anything else the list of requests keeps the text.
+        def recorded_fields(body)
+          case body
+          when Array then body.map { |field| recorded_fields(field) }
+          when ::Curl::PostField then Field.of(body)
+          else body
+          end
         end
       end
     end
@@ -41,12 +72,20 @@ module Curl # rubocop:disable Style/OneClassPerFile -- upstream's name for it
     ADAPTER = WebMock::HttpLibAdapters::CurbAdapter
     private_constant :ADAPTER
 
-    CALLBACKS = %i[success failure missing header body complete progress debug].freeze
+    CALLBACKS = %i[success failure missing redirect header body complete progress debug]
+                .select { |name| method_defined?(:"on_#{name}") }.freeze
+    MOST_REDIRECTS = 30 # libcurl's own limit
+    TIMED_OUT = 28
+    WRITE_FAILED = 23
+    private_constant :MOST_REDIRECTS, :TIMED_OUT, :WRITE_FAILED
 
     CALLBACKS.each do |name|
       define_method(:"on_#{name}") do |&block|
+        previous = webmock_callbacks[name]
         webmock_callbacks[name] = block
-        super(&block)
+        # That one is ours for good once a multi ran this handle.
+        super(&webmock_native_callback(name, block)) unless name == :complete && @webmock_completes
+        previous
       end
     end
 
@@ -80,14 +119,14 @@ module Curl # rubocop:disable Style/OneClassPerFile -- upstream's name for it
 
     def http_put(data = nil)
       @webmock_method = :put
-      @webmock_put_data = data if data
+      @webmock_put_data = webmock_upload(data) if data
       super
     end
     alias put http_put
 
     def put_data=(data)
       @webmock_method = :put
-      @webmock_put_data = data
+      @webmock_put_data = webmock_upload(data)
       super
     end
 
@@ -107,15 +146,21 @@ module Curl # rubocop:disable Style/OneClassPerFile -- upstream's name for it
     end
 
     def perform
-      @webmock_method ||= :get
       webmock_exchange { super }
     ensure
-      # A body given to http_post or http_patch is for that request only.
-      @webmock_method = @webmock_body = nil
+      webmock_forget_request
     end
 
     def reset
-      @webmock_response = nil
+      webmock_leave_queue
+      webmock_forget_request
+      webmock_callbacks.clear
+      @webmock_response = @webmock_transfer = @webmock_completes = nil
+      super
+    end
+
+    def close
+      webmock_leave_queue
       super
     end
 
@@ -132,8 +177,85 @@ module Curl # rubocop:disable Style/OneClassPerFile -- upstream's name for it
 
     def content_type = webmock_part(:content_type) { super }
 
+    def last_result = webmock_part(:result) { super }
+
     # An array body with chunked encoding stands for the chunks.
     def chunked_response? = webmock_part(:chunked) { false }
+
+    # For WebMockCurlMulti, which runs the same exchange in steps.
+    module Steps
+      # Whether `perform` is at work, on a multi of its own.
+      def webmock_performing? = @webmock_performing ? true : false
+
+      def webmock_signature
+        headers = webmock_headers
+        body = webmock_request_body
+        serialized_body = WebMock::Util::UploadBody.sent(body,
+                                                         headers) || (if multipart_form_post?
+                                                                        ADAPTER.recorded_fields(body)
+                                                                      end)
+        WebMock::RequestSignature.new(@webmock_method || :get, url, body:, serialized_body:, headers:)
+      end
+
+      # Takes the stubbed response as the handle's. Gives the address it redirects to, if that is to
+      # be followed.
+      def webmock_take(signature, stubbed)
+        @webmock_response = webmock_parts(signature, stubbed)
+        return if stubbed.should_timeout
+
+        webmock_debug_response(stubbed)
+        ADAPTER.stubbed(signature, stubbed)
+        location = stubbed.headers&.fetch('Location', nil)
+        webmock_absolute(location) if location && follow_location?
+      end
+
+      def webmock_too_many_redirects?(followed)
+        limit = max_redirects
+        followed >= (limit.nil? || limit.negative? ? MOST_REDIRECTS : limit)
+      end
+
+      # A multi reports what went wrong as libcurl does, `perform` gives the status.
+      def webmock_run_callbacks(result: nil, on_multi: false)
+        webmock_deliver_response unless result
+        @webmock_response[:result] = result if result
+        result = last_result
+        code = response_code
+        webmock_callbacks[:complete]&.call(self)
+        outcome = webmock_outcome(result, code)
+        block = webmock_callbacks[outcome] || return
+        return block.call(self) if outcome == :success
+
+        block.call(self, on_multi || result.positive? ? ::Curl::Easy.error(result) : code)
+      end
+
+      # Goes to another address for as long as libcurl is at it; `url` then is the caller's again.
+      def webmock_go_to(address)
+        @webmock_own_url ||= url
+        self.url = address
+      end
+
+      def webmock_return
+        self.url = @webmock_own_url if @webmock_own_url
+        @webmock_own_url = nil
+      end
+
+      # Before libcurl transfers for a multi. That ends with `on_complete`, whatever block it has then.
+      def webmock_watch(signature)
+        @webmock_response = nil
+        @webmock_transfer = signature
+        @webmock_received = {}
+        return if @webmock_completes
+
+        @webmock_completes = true
+        ADAPTER::OriginalCurlEasy.instance_method(:on_complete).bind_call(self) { webmock_completed }
+      end
+
+      # A body given to a request is for that one only.
+      def webmock_forget_request
+        @webmock_method = @webmock_body = @webmock_put_data = nil
+      end
+    end
+    include Steps
 
     private
 
@@ -143,75 +265,166 @@ module Curl # rubocop:disable Style/OneClassPerFile -- upstream's name for it
       @webmock_response ? @webmock_response[name] : yield
     end
 
-    def webmock_exchange
-      signature = webmock_signature
-      webmock_debug_request(signature)
-      stubbed = ADAPTER.answer(signature)
-      return webmock_replay(signature, stubbed) if stubbed
+    # libcurl keeps neither what `on_body` got nor what `on_header` did.
+    def webmock_native_callback(name, block)
+      return block unless block && %i[body header].include?(name)
 
-      @webmock_response = nil
-      result = yield
-      ADAPTER.performed(signature) { ADAPTER.build_webmock_response(self) }
-      result
-    end
-
-    def webmock_replay(signature, stubbed)
-      raise ::Curl::Err::TimeoutError if stubbed.should_timeout
-
-      stubbed.raise_error_if_any
-      @webmock_response = webmock_parts(stubbed)
-      webmock_debug_response(stubbed)
-      ADAPTER.stubbed(signature, stubbed)
-      location = stubbed.headers&.fetch('Location', nil)
-      return webmock_follow(location) if location && follow_location?
-
-      webmock_run_callbacks
-      true
-    end
-
-    def webmock_parts(stubbed)
-      headers = stubbed.headers || {}
-      lines = headers.map { |name, value| "#{name}: #{Array(value).join(', ')}" }
-      { body: stubbed.body, code: stubbed.status[0], content_type: headers['Content-Type'], effective_url: url,
-        chunked: headers['Transfer-Encoding'] == 'chunked' && stubbed.body.is_a?(Array),
-        header: "HTTP/1.1 #{stubbed.status[0]} #{stubbed.status[1]}\r\n#{lines.join("\r\n")}" }
-    end
-
-    # The caller's url stays what it was, as it does with libcurl.
-    def webmock_follow(location)
-      original_url = url
-      self.url = location
-      webmock_exchange { http(@webmock_method) }
-    ensure
-      self.url = original_url
-    end
-
-    def webmock_run_callbacks
-      call = ->(name, *args) { webmock_callbacks[name]&.call(*args) }
-      call[:progress, 0.0, 1.0, 0.0, 1.0]
-      header_str.lines.each { |line| call[:header, line] }
-      (chunked_response? ? body_str : [body_str]).each { |chunk| call[:body, chunk] }
-      call[:complete, self]
-      case response_code
-      when 200..299 then call[:success, self]
-      when 400..499 then call[:missing, self, response_code]
-      when 500..599 then call[:failure, self, response_code]
+      proc do |data|
+        (@webmock_received[name] ||= +''.b) << data if @webmock_received && WebMock::CallbackRegistry.any_callbacks?
+        block.call(data)
       end
     end
 
-    def webmock_signature
-      body = case @webmock_method.to_s.downcase
-             when 'post', 'patch' then @webmock_body || post_body
-             when 'put' then @webmock_put_data
-             end
-      WebMock::RequestSignature.new(@webmock_method, url, body:, headers: webmock_headers)
+    def webmock_exchange(followed = 0, &)
+      signature = webmock_signature
+      webmock_debug_request(signature)
+      stubbed = ADAPTER.answer(signature)
+      stubbed ? webmock_replay(signature, stubbed, followed, &) : webmock_perform(signature, &)
+    end
+
+    def webmock_perform(signature)
+      @webmock_response = nil
+      @webmock_received = {}
+      @webmock_performing = true
+      result = yield
+      ADAPTER.performed(signature) { ADAPTER.build_webmock_response(self, @webmock_received) }
+      result
+    ensure
+      @webmock_performing = false
+      @webmock_received = nil
+    end
+
+    def webmock_replay(signature, stubbed, followed, &native)
+      raise ::Curl::Err::TimeoutError if stubbed.should_timeout
+
+      stubbed.raise_error_if_any
+      if (address = webmock_take(signature, stubbed))
+        raise ::Curl::Err::TooManyRedirectsError if webmock_too_many_redirects?(followed)
+
+        return webmock_follow(address) { webmock_exchange(followed + 1, &native) }
+      end
+      webmock_run_callbacks
+      raise ::Curl::Err::WriteError if last_result == WRITE_FAILED && !webmock_callbacks[:failure]
+
+      true
+    end
+
+    def webmock_follow(address)
+      webmock_go_to(address)
+      yield
+    ensure
+      webmock_return
+    end
+
+    def webmock_completed
+      signature = @webmock_transfer
+      received = @webmock_received
+      @webmock_transfer = @webmock_received = nil
+      if signature
+        webmock_return
+        webmock_forget_request
+        ADAPTER.performed(signature) { ADAPTER.build_webmock_response(self, received) } if last_result.zero?
+      end
+      webmock_callbacks[:complete]&.call(self)
+    end
+
+    # A handle waiting for a stubbed response is not in libcurl's hands.
+    def webmock_leave_queue
+      queue = multi
+      queue.remove(self) if queue.respond_to?(:webmock_queued?) && queue.webmock_queued?(self)
+    end
+
+    def webmock_parts(signature, stubbed)
+      return { code: 0, header: '', effective_url: url, result: TIMED_OUT } if stubbed.should_timeout
+
+      headers = stubbed.headers || {}
+      streamed = stubbed.body_chunks && webmock_callbacks[:body]
+      { body: streamed ? nil : stubbed.body, code: stubbed.status[0], content_type: headers['Content-Type'],
+        effective_url: url, chunked: headers['Transfer-Encoding'] == 'chunked' && stubbed.body.is_a?(Array),
+        header: webmock_head(stubbed.status, headers), result: 0,
+        pieces: webmock_pieces(signature, stubbed), streamed: }
+    end
+
+    # Chunks are for a response that has a body on the wire.
+    def webmock_pieces(signature, stubbed)
+      silent = signature.method == :head || [204, 304].include?(stubbed.status[0])
+      stubbed.body_chunks && silent ? [] : stubbed.pieces.flatten(1)
+    end
+
+    # Cookies cannot share a line.
+    def webmock_head(status, headers)
+      lines = headers.flat_map do |name, value|
+        next Array(value).map { |cookie| "#{name}: #{cookie}" } if name == 'Set-Cookie'
+
+        "#{name}: #{Array(value).join(', ')}"
+      end
+      "HTTP/1.1 #{status[0]} #{status[1]}\r\n#{lines.join("\r\n")}"
+    end
+
+    # As it is given if it is complete.
+    def webmock_absolute(location)
+      return location if location.match?(%r{\A[a-z][a-z\d+.-]*://}i)
+
+      ::URI.join(url.include?('://') ? url : "http://#{url}", location).to_s
+    end
+
+    def webmock_deliver_response
+      webmock_callbacks[:progress]&.call(0.0, 1.0, 0.0, 1.0)
+      header_str.lines.each { |line| webmock_callbacks[:header]&.call(line) }
+      block = webmock_callbacks[:body] || return
+      @webmock_response[:pieces].each do |piece|
+        taken = block.call(piece)
+        next unless @webmock_response[:streamed] && taken.is_a?(Integer) && taken != piece.bytesize
+
+        return @webmock_response[:result] = WRITE_FAILED
+      end
+    end
+
+    def webmock_outcome(result, code)
+      return :failure if result.positive?
+
+      case code
+      when 200..299 then :success
+      when 300..399 then :redirect
+      when 400..499 then :missing
+      when 500..599 then :failure
+      end
+    end
+
+    # Streams and fields stay what they are; anything else is sent as the text it is now.
+    def webmock_upload(data)
+      case data
+      when nil then nil
+      when String then data.dup
+      when Array then multipart_form_post? ? data : data.join('&')
+      else data.respond_to?(:read) || multipart_form_post? ? data : data.to_s
+      end
+    end
+
+    def webmock_request_body
+      case @webmock_method.to_s.downcase
+      when 'post', 'patch' then @webmock_body || post_body
+      when 'put' then @webmock_put_data
+      end
     end
 
     def webmock_headers
-      named = headers.is_a?(Array) ? headers.to_h { |header| header.split(':', 2).map(&:strip) } : headers
+      pairs = headers.map { |name, value| value ? [name.to_s, value] : webmock_header(name) }
+      # The first one of these is the server's to believe.
+      agent, others = pairs.partition { |name, _| name.casecmp?('User-Agent') }
+      agent = agent.find(&:last) || ['User-Agent', useragent]
+      named = [*others, agent].to_h.compact
       return named unless username
 
       named.merge('Authorization' => WebMock::Util::Headers.basic_auth_header(username, password))
+    end
+
+    # `Name;` is a header without a value to libcurl. It ignores a line with neither sign.
+    def webmock_header(line)
+      name, value = line.split(':', 2)
+      return [name.strip, value.strip] if value
+
+      [line.delete_suffix(';').strip, line.end_with?(';') ? '' : nil]
     end
 
     # What libcurl reports while it works, with its message types: 0 text, 1 header in, 2 header
@@ -224,10 +437,11 @@ module Curl # rubocop:disable Style/OneClassPerFile -- upstream's name for it
       lines = ["#{signature.method.to_s.upcase} #{uri.path} HTTP/1.1", "Host: #{uri.hostname}",
                *webmock_headers.map { |name, value| "#{name}: #{value}" }]
       debug.call("#{lines.join("\r\n")}\r\n\r\n", 2)
-      return unless signature.body
+      body = signature.serialized_body
+      return unless body
 
-      size = signature.body.bytesize
-      debug.call("#{signature.body}\r\n", 4)
+      size = body.to_s.bytesize
+      debug.call("#{body}\r\n", 4)
       debug.call("upload completely sent off: #{size} out of #{size} bytes\r\n", 0)
     end
 
@@ -238,3 +452,5 @@ module Curl # rubocop:disable Style/OneClassPerFile -- upstream's name for it
     end
   end
 end
+
+require_relative 'curb_multi' if WebMock::HttpLibAdapters::CurbAdapter::MULTI

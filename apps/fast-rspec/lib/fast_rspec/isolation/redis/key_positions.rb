@@ -28,28 +28,29 @@ module FastRspec
         @lock = Mutex.new
 
         class << self
-          def of(command, client)
+          def of(command, link)
             name = command.first.upcase
             return (3...(3 + command[2].to_i)).to_a if COUNTED.include?(name)
 
-            spec = spec_for(name, command, client)
+            spec = spec_for(name, command, link)
             return [] unless spec
 
-            spec.movable ? ask_server(command, client) : spec.positions(command.size)
+            spec.movable ? ask_server(command, link) : spec.positions(command.size)
           end
 
           private
 
-          def spec_for(name, command, client)
-            load_specs(client) if @specs.empty?
+          def spec_for(name, command, link)
+            learn(name, link) unless @specs.key?(name)
             # Container commands (OBJECT ENCODING, XGROUP CREATE) keep a spec per subcommand.
             @specs["#{name}|#{command[1].to_s.upcase}"] || @specs[name]
           end
 
-          def load_specs(client)
-            specs = {}
-            client.call_v(%w[COMMAND]).each { |entry| add_spec(specs, entry) }
-            @lock.synchronize { @specs = specs.freeze }
+          # All commands at once would take as long as a hundred of them.
+          def learn(name, link)
+            specs = { name => nil }
+            Array(link.call('COMMAND', 'INFO', name)).compact.each { |entry| add_spec(specs, entry) }
+            @lock.synchronize { @specs = @specs.merge(specs).freeze }
           end
 
           def add_spec(specs, entry)
@@ -62,30 +63,27 @@ module FastRspec
           # The server names them but not their positions: an argument that equals a key yet is
           # something else (ZUNIONSTORE out 2 2 other) is told apart by asking about a stand-in.
           # Unknown positions would leave keys unprefixed, so any other failure is raised.
-          def ask_server(command, client)
-            keys = keys_of(command, client).tally
+          def ask_server(command, link)
+            keys = keys_of(command, link).tally
             candidates = (1...command.size).select { |position| keys.key?(command[position]) }
             seen = candidates.map { |at| command[at] }.tally
-            candidates.select { |at| seen[command[at]] <= keys[command[at]] || key_at?(command, at, client) }
+            candidates.select { |at| seen[command[at]] <= keys[command[at]] || key_at?(command, at, link) }
           end
 
-          def keys_of(command, client)
-            client.call_v(['COMMAND', 'GETKEYS', *command])
-          rescue ::RedisClient::CommandError, *redis_gem_errors => e
+          def keys_of(command, link)
+            link.call('COMMAND', 'GETKEYS', *command)
+          rescue *Redis.command_errors => e
             return [] if e.message.include?('no key arguments')
 
             raise Isolation::Error, "cannot tell which arguments of #{command.first} are keys: #{e.message}"
           end
 
           # A stand-in where a number belongs makes the command invalid: that argument is no key.
-          def key_at?(command, position, client)
-            client.call_v(['COMMAND', 'GETKEYS', *command.dup.tap { |probe| probe[position] = PROBE }]).include?(PROBE)
-          rescue ::RedisClient::CommandError, *redis_gem_errors
+          def key_at?(command, position, link)
+            link.call('COMMAND', 'GETKEYS', *command.dup.tap { |probe| probe[position] = PROBE }).include?(PROBE)
+          rescue *Redis.command_errors
             false
           end
-
-          # The redis gem re-raises redis-client's errors as its own.
-          def redis_gem_errors = defined?(::Redis::CommandError) ? [::Redis::CommandError] : []
         end
       end
     end

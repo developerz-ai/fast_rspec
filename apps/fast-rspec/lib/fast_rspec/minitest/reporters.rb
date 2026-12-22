@@ -90,7 +90,11 @@ module Minitest
 
     def start
       super
-      io.puts "Run options: #{options[:args]}", '', '# Running:', ''
+      # A line at a time: the IOs that plugins put here, minitest-rg's say, take no more.
+      io.puts "Run options: #{options[:args]}"
+      io.puts
+      io.puts '# Running:'
+      io.puts
 
       self.sync = io.respond_to?(:sync=)
       return unless sync

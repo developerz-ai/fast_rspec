@@ -8,6 +8,10 @@ module WebMock
       TIMINGS = %i[total_time starttransfer_time appconnect_time pretransfer_time connect_time
                    namelookup_time redirect_time].to_h { |name| [name, 0.0] }.freeze
 
+      FORM = 'application/x-www-form-urlencoded'
+      # With any of these libcurl sends cookies of its own.
+      COOKIE_ENGINE = %i[cookiefile cookiejar cookielist].freeze
+
       adapter_for :typhoeus
 
       BEFORE_CALLBACK = proc { |request| TyphoeusAdapter.before(request) }
@@ -32,9 +36,9 @@ module WebMock
           # Working out the URL builds a curl handle, so do it once.
           url = request.url
           signature = build_request_signature(request, url)
-          request.instance_variable_set(:@webmock_signature, signature)
           request.block_connection = false
           stubbed = answer(signature)
+          request.instance_variable_set(:@webmock_request, [signature, !stubbed.nil?])
           return true unless stubbed
 
           finish(request, stubbed, typhoeus_response(stubbed, url))
@@ -43,10 +47,12 @@ module WebMock
         end
 
         def after(typhoeus_response)
-          signature = typhoeus_response.request.instance_variable_get(:@webmock_signature)
-          return unless signature
+          request = typhoeus_response.request
+          signature, stubbed = request.instance_variable_get(:@webmock_request)
+          return unless signature # another library's callback answered it before us
 
-          if typhoeus_response.mock
+          request.instance_variable_set(:@webmock_request, nil)
+          if stubbed
             stubbed(signature, build_webmock_response(typhoeus_response))
           else
             performed(signature) { build_webmock_response(typhoeus_response) }
@@ -57,6 +63,7 @@ module WebMock
           options = request.options
           headers = options[:headers]
           headers['Authorization'] = Util::Headers.basic_auth_header(options[:userpwd]) if options[:userpwd]
+          headers = { **libcurl_headers(options), **headers.transform_keys(&:to_s) }
           body = options[:body]
           body = Util::QueryMapper.values_to_query(body) if body.is_a?(Hash)
           uri = Util::URI.normalize_uri(Util::URI.heuristic_parse(url))
@@ -64,6 +71,35 @@ module WebMock
         end
 
         private
+
+        # What libcurl adds for these options, unless the request has its own.
+        def libcurl_headers(options)
+          given = options[:headers].keys.map { |name| name.to_s.downcase }
+          added = {}
+          added['Content-Type'] = FORM if form?(options) && !given.include?('content-type')
+          if options[:cookie] && !given.include?('cookie') && COOKIE_ENGINE.none? { |name| options[name] }
+            added['Cookie'] = options[:cookie]
+          end
+          added
+        end
+
+        def form?(options)
+          body = options[:body]
+          return false if !body.is_a?(Hash) || options[:nobody]
+
+          method = (options[:method] || :get).to_sym
+          return method == :post if Util::QueryMapper.values_to_query(body).empty?
+
+          !%i[put head].include?(method) && !options[:multipart] && !file_in?(body)
+        end
+
+        def file_in?(value)
+          case value
+          when Hash then value.each_value.any? { |nested| file_in?(nested) }
+          when Array then value.any? { |nested| file_in?(nested) }
+          else value.respond_to?(:read) && value.respond_to?(:path)
+          end
+        end
 
         def build_webmock_response(real)
           response([real.code, real.status_message], real.headers, real.body)
@@ -73,9 +109,20 @@ module WebMock
           request.execute_headers_callbacks(response)
           if request.streaming?
             response.options[:response_body] = +''
-            request.on_body.each { |callback| callback.call(stubbed.body, response) }
+            stream(request, stubbed, response) unless stubbed.status[0] == 204
           end
           request.finish(response)
+        end
+
+        # A handler that returns :abort makes libcurl fail to write the rest.
+        def stream(request, stubbed, response)
+          aborted = stubbed.pieces.any? do |piece|
+            request.on_body.any? { |callback| callback.call(piece.dup, response) == :abort }
+          end
+          return unless aborted
+
+          response.options[:return_code] = :write_error
+          response.mock = false # a mock is a success whatever the return code
         end
 
         def typhoeus_response(stubbed, url)

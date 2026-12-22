@@ -8,6 +8,13 @@ module RSpec
       # Prints each deprecation once: at once when writing to a file, otherwise at the end,
       # grouped, so that they neither interrupt the progress output nor drown the results.
       class DeprecationFormatter
+        # Every run has one of these formatters, but few have something for it to print.
+        { 'messages' => %i[GeneratedDeprecationMessage SpecifiedDeprecationMessage],
+          'printers' => %i[DelayedPrinter ImmediatePrinter],
+          'streams' => %i[FileStream RaiseErrorStream] }.each do |file, constants|
+          constants.each { |name| autoload name, "fast_rspec/rspec/core/formatters/deprecation_formatter/#{file}" }
+        end
+
         Formatters.register self, :deprecation, :deprecation_summary
 
         RAISE_ERROR_CONFIG_NOTICE = <<~NOTICE
@@ -42,7 +49,7 @@ module RSpec
         end
 
         def deprecation_summary(_notification)
-          printer.deprecation_summary
+          printer.deprecation_summary if count.positive?
         end
 
         # @private
@@ -68,7 +75,3 @@ module RSpec
     end
   end
 end
-
-require_relative 'deprecation_formatter/messages'
-require_relative 'deprecation_formatter/printers'
-require_relative 'deprecation_formatter/streams'

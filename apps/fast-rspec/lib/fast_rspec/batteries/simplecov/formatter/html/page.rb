@@ -51,7 +51,7 @@ module SimpleCov
         def header
           tabs = lists.map do |name, files|
             "<button type=\"button\" role=\"tab\" data-tab=\"#{tab_id(name)}\">#{h(name)} " \
-              "<small>#{files.covered_percent.round(2)}%</small></button>"
+              "<small>#{primary_percent(files).floor(2)}%</small></button>"
           end
           generated = Time.now.iso8601
           <<~HTML

@@ -42,21 +42,23 @@ module Minitest
       self.seed = options[:seed]
       srand(seed)
       FastRspec::Batteries.install!(seed: seed) if pooled
+      @partition = FastRspec::Runner::Partition.take if pooled
 
       reporter = build_reporter(options)
       finished = execute(reporter, options, pooled)
       reporter.report
-      report_reproduction(options[:io]) if pooled
+      report_aftermath(options[:io]) if pooled
 
       # A plugin may have replaced the summary, and then nothing here knows the count.
       summary = reporter.reporters.grep(SummaryReporter).first
-      return empty_run!(options) if finished && summary&.count&.zero?
+      return @partition ? true : empty_run!(options) if finished && summary&.count&.zero?
 
       finished && reporter.passed?
     end
 
     def process_args(args = [])
-      CommandLine.new(args) { |opts, options| add_plugin_options(opts, options) }.options
+      plugins = method(:add_plugin_options) if extensions.any?
+      CommandLine.new(args, &plugins).options
     end
 
     def empty_run!(options)
@@ -74,6 +76,7 @@ module Minitest
     # parallel ones share.
     def __run(reporter, options)
       suites = Runnable.runnables.shuffle
+      suites = partitioned(suites, options) if @partition
       parallel, serial = suites.partition { |suite| suite.run_order == :parallel }
       suites = serial + parallel
       return parallel_executor.run_suites(suites, reporter, options) if @pooled
@@ -91,6 +94,13 @@ module Minitest
     def clock_time = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
     private
+
+    # The classes that are for this machine, if several divide the suite among them.
+    def partitioned(suites, options)
+      require_relative 'pool/planner'
+      units = FastRspec::MinitestPool::Planner.new(options).whole_units(suites)
+      @partition.select(units) { |unit| [unit.group, unit.names] }.map(&:klass)
+    end
 
     def run_at_exit
       error = $! # rubocop:disable Style/SpecialGlobalVars -- the English name needs a require
@@ -112,15 +122,12 @@ module Minitest
 
     # minitest 5 finds plugins by itself; in 6 they are opt-in.
     def prepare_plugins(args)
-      declined = args.delete('--no-plugins')
-      return (warn '--no-plugins is a no-op' if declined) unless legacy_api?
+      return unless legacy_api?
 
-      load_plugins unless declined || ENV['MT_NO_PLUGINS']
+      load_plugins unless args.delete('--no-plugins') || ENV['MT_NO_PLUGINS']
     end
 
     def add_plugin_options(opts, options)
-      return if extensions.empty?
-
       opts.separator ''
       opts.separator "Known extensions: #{extensions.join(', ')}"
       each_plugin_hook(:options) { |receiver, hook| receiver.public_send(hook, opts, options) }
@@ -152,9 +159,12 @@ module Minitest
       @pooled = false
     end
 
-    def report_reproduction(io)
-      line = parallel_executor.reproduction if parallel_executor.respond_to?(:reproduction)
-      io.puts '', line if line
+    def report_aftermath(io)
+      lines = parallel_executor.aftermath if parallel_executor.respond_to?(:aftermath)
+      return if lines.nil? || lines.empty?
+
+      io.puts
+      io.puts lines.join("\n")
     end
 
     def suggest_names(filter)

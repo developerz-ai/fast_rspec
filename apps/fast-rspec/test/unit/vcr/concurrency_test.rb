@@ -79,7 +79,7 @@ class VCRConcurrencyTest < Minitest::Test
     hooks = VCR::LibraryHooks.new
     disabled = hooks.exclusively_enabled(:faraday) do
       worker = Thread.new do
-        ThreadGroup.new.add(Thread.current)
+        FastRspec::WorkerGroup.enter
         hooks.disabled?(:webmock)
       end
       [hooks.disabled?(:webmock), worker.value]

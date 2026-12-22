@@ -7,8 +7,11 @@ require 'tmpdir'
 
 # What happens where an upstream gem is still in the bundle.
 class UpstreamConflictTest < Minitest::Test
+  parallelize_me!
+
   ROOT = File.expand_path('../..', __dir__)
   PATHS = ["-I#{ROOT}/lib/compat", "-I#{ROOT}/lib"].freeze
+  RUNNING_MINITEST = 'module Minitest; VERSION = "5.27.0"; @@installed_at_exit = true; class Runnable; end; end'
 
   # A gem such as rspec-its brings rspec-core along, which Bundler may put ahead of us.
   def test_the_rspec_command_is_ours_whatever_comes_first_on_the_load_path
@@ -19,14 +22,110 @@ class UpstreamConflictTest < Minitest::Test
     end
   end
 
+  # `bundle exec rspec` may find the command of an rspec-core that another gem brought along.
+  def test_upstreams_rspec_command_hands_over_to_ours_with_its_arguments
+    command = <<~RUBY
+      module RSpec
+        def self.world = Struct.new(:example_groups).new([])
+        module Core; class Runner; def run = nil; end; end
+      end
+      Gem.loaded_specs['fast_rspec'] = Gem::Specification.new('fast_rspec') unless ARGV.include?('without_gem')
+      ARGV.grep(/_spec/).each { |file| load file }
+    RUBY
+    with_upstream('rspec' => command) do |dir|
+      %w[fast_rspec webmock].each do |feature|
+        File.write("#{dir}/a_spec.rb", "require '#{feature}'\nRSpec.describe('handed over') { it('runs') {} }")
+        out, status = Open3.capture2e(RbConfig.ruby, *PATHS, "#{dir}/rspec", '-fd', "#{dir}/a_spec.rb")
+
+        assert_predicate status, :success?, out
+        assert_match(/^handed over\n  runs$.*^1 example, 0 failures$/m, out)
+      end
+
+      # The oracles run our batteries under upstream's RSpec, with nothing but the load path.
+      File.write("#{dir}/a_spec.rb", "require 'webmock'\nputs 'still upstream'")
+      out, = Open3.capture2e(RbConfig.ruby, *PATHS, "#{dir}/rspec", "#{dir}/a_spec.rb", 'without_gem')
+
+      assert_equal "still upstream\n", out
+    end
+  end
+
   def test_a_run_under_upstreams_rspec_is_refused_with_a_reason
     upstream = 'module RSpec; module Core; class Runner; def run = nil; end; end; end'
     with_upstream('upstream.rb' => upstream) do |dir|
       out, status = Open3.capture2e(RbConfig.ruby, *PATHS, "-I#{dir}", '-rupstream', '-e', "require 'fast_rspec'")
 
       refute_predicate status, :success?
-      assert_includes out, 'bundle binstubs fast_rspec --force'
+      assert_includes out, "make `require 'fast_rspec'` the first line of spec/spec_helper.rb"
     end
+  end
+
+  # Bundler puts minitest ahead of us where only a gem that sorts after us needs it.
+  def test_the_doctor_knows_the_order_bundler_gives_the_load_path
+    out = in_bundle(<<~RUBY)
+      before = $LOAD_PATH.dup
+      served = $LOAD_PATH.resolve_feature_path('minitest').last
+      require 'fast_rspec/base'
+      bundle = FastRspec::Doctor::Bundle.current
+      derived = bundle.load_path.filter_map { |gem, path| path unless gem == 'bundler' } # there from the start
+      p served.include?('/vendor/minitest/'), bundle.ahead, before & derived == derived
+    RUBY
+
+    assert_equal "true\n[\"minitest\", \"simplecov\"]\ntrue\n", out
+  end
+
+  # A suite written for Minitest 5 loses `stub` and more when that line goes.
+  def test_a_line_for_minitest_5_decides_how_ours_behaves_with_and_without_a_lockfile
+    script = <<~RUBY
+      require 'fast_rspec'
+      require 'minitest'
+      bundle = FastRspec::Doctor::Bundle.current
+      p [bundle.deciding, bundle.unrequired, Minitest::VERSION, Minitest.respond_to?(:legacy_api?)]
+    RUBY
+    { "gem 'minitest', '~> 5.0', path: 'vendor'" => [], "gem 'minitest', '< 6', path: 'vendor', require: false" =>
+      %w[minitest] }.each do |line, unrequired|
+      with_bundle(line) do |run|
+        2.times { assert_equal "#{[%w[minitest], unrequired, '5.27.0', true]}\n", run.call(script), line }
+      end
+    end
+  end
+
+  def test_a_run_on_upstreams_minitest_ends_with_the_remedy
+    plugins = "Gem.find_files('minitest/*_plugin.rb').each { |file| require file }"
+    ["require 'minitest/autorun'; #{plugins}", "require 'factory_bot'; require 'minitest/autorun'"].each do |start|
+      out = in_bundle("#{start}; puts 'ran'")
+
+      assert_match(/\Aran\nfast_rspec: upstream minitest is.* the first line of .*test_helper\.rb\. .*\n\z/, out)
+    end
+  end
+
+  # Under upstream's framework these may be all that is loaded of us.
+  def test_every_part_that_works_without_our_frameworks_brings_the_warning_along
+    %w[simplecov webmock vcr faker factory_bot database_cleaner/core rspec/mocks].each do |feature|
+      out, = Open3.capture2e(RbConfig.ruby, *PATHS, '-r', feature, '-e', 'p FastRspec::Upstream')
+
+      assert_equal "FastRspec::Upstream\n", out, feature
+    end
+  end
+
+  def test_nobody_hears_of_us_without_us_in_the_bundle
+    script = "require 'minitest/autorun'; require '#{ROOT}/lib/compat/minitest/fast_rspec_plugin'"
+    with_upstream('minitest/autorun.rb' => RUNNING_MINITEST) do |dir|
+      out, = Open3.capture2e(Bundler.unbundled_env, RbConfig.ruby, "-I#{dir}", '-e', script, unsetenv_others: true)
+
+      assert_empty out
+    end
+  end
+
+  # What our workers cover would be missing from the report of upstream's SimpleCov.
+  def test_a_battery_that_upstream_loaded_first_is_reported_and_left_alone
+    out = in_bundle(<<~RUBY)
+      require 'simplecov'
+      require 'fast_rspec/base'
+      FastRspec::Batteries.install!(seed: 1)
+      p SimpleCov::UPSTREAM
+    RUBY
+
+    assert_match(/\Afast_rspec: simplecov came from upstream's gem.* missing from its report\. .*\ntrue\n\z/, out)
   end
 
   # Minitest 5 finds and loads our plugin files; they must not bring our Minitest in on top.
@@ -54,6 +153,37 @@ class UpstreamConflictTest < Minitest::Test
   end
 
   private
+
+  # A bundle of path gems, so nothing is installed: ours, and one that needs what we replace.
+  def in_bundle(script) = with_bundle { |run| run.call(script) }
+
+  # `lines` are more of the Gemfile. The first run writes the lockfile, later ones find it.
+  def with_bundle(lines = '')
+    files = { 'Gemfile' => "gem 'fast_rspec', path: '#{ROOT}'\ngem 'reporters', path: 'vendor'\n#{lines}",
+              'vendor/reporters/reporters.gemspec' => gemspec('reporters', needs: %w[minitest simplecov]),
+              'vendor/minitest/minitest.gemspec' => gemspec('minitest', version: '5.27.0'),
+              'vendor/minitest/lib/minitest.rb' => RUNNING_MINITEST,
+              'vendor/minitest/lib/minitest/autorun.rb' => "require 'minitest'",
+              'vendor/simplecov/simplecov.gemspec' => gemspec('simplecov'),
+              'vendor/simplecov/lib/simplecov.rb' => 'module SimpleCov; UPSTREAM = true; end' }
+    with_upstream(files) do |dir|
+      env = Bundler.unbundled_env.merge('BUNDLE_GEMFILE' => "#{dir}/Gemfile")
+      yield lambda { |script|
+        Open3.capture2e(env, RbConfig.ruby, '-rbundler/setup', '-e', script, unsetenv_others: true, chdir: dir).first
+      }
+    end
+  end
+
+  def gemspec(name, version: '1.0.0', needs: [])
+    <<~RUBY
+      Gem::Specification.new do |spec|
+        spec.name = '#{name}'
+        spec.version = '#{version}'
+        spec.summary = spec.author = 'test'
+        #{needs.map { |gem| "spec.add_dependency '#{gem}'" }.join("\n  ")}
+      end
+    RUBY
+  end
 
   def with_upstream(files)
     Dir.mktmpdir do |dir|

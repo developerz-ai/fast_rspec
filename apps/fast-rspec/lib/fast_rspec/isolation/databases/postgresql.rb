@@ -25,6 +25,8 @@ module FastRspec
             )
         SQL
 
+        OF_DATABASE = 'JOIN pg_database ON pg_database.oid = setdatabase WHERE setrole = 0 AND datname ='
+
         SCHEMA_QUERIES = [
           <<~SQL,
             SELECT nspname, relname, relkind, attname, format_type(atttypid, atttypmod), attnotnull,
@@ -52,7 +54,8 @@ module FastRspec
           'SELECT enumtypid::regtype::text, enumlabel, enumsortorder FROM pg_enum',
           'SELECT extname, extversion FROM pg_extension',
           'SELECT seqrelid::regclass::text, seqtypid, seqstart, seqincrement, seqmax, seqmin, seqcache, seqcycle ' \
-          'FROM pg_sequence'
+          'FROM pg_sequence',
+          "SELECT unnest(setconfig) FROM pg_db_role_setting #{OF_DATABASE} current_database()"
         ].freeze
 
         private
@@ -75,9 +78,12 @@ module FastRspec
             # A killed worker's session may still be on the old clone (FORCE needs PostgreSQL 13).
             force = server_version(session) >= 130_000 ? ' WITH (FORCE)' : ''
             session.execute("DROP DATABASE IF EXISTS #{target}#{force}")
-            clone(session, target)
+            clone(session, target).tap { |done| copy_settings(session, target) if done }
           end
-          load_schema(name) unless cloned
+          return load_schema(name) unless cloned
+
+          # All of them: a table may be empty and its sequence not at the start.
+          @connector.session(name) { |session| truncate(session, tables(session)) } unless @rows
         end
 
         # PostgreSQL gives sessions on the template five seconds to leave before it refuses.
@@ -89,6 +95,19 @@ module FastRspec
           raise unless e.message.match?(/ObjectInUse|being accessed by other users/)
 
           false
+        end
+
+        # What ALTER DATABASE ... SET says is kept outside of the database. The session is over after
+        # this, so it may take on the settings: written out, some would need quotes and some none.
+        def copy_settings(session, target)
+          query = "SELECT unnest(setconfig) FROM pg_db_role_setting #{OF_DATABASE} #{session.quote(@template)}"
+          session.rows(query).flatten.each do |setting|
+            name, value = setting.split('=', 2)
+            session.rows("SELECT set_config(#{session.quote(name)}, #{session.quote(value)}, false)")
+            session.execute("ALTER DATABASE #{target} SET #{name} FROM CURRENT")
+          rescue StandardError => e
+            Isolation.debug("#{target} goes without #{setting}: #{e.message}") # a superuser's
+          end
         end
 
         # PostgreSQL 15 copies block by block through its log by default. That is quicker for a

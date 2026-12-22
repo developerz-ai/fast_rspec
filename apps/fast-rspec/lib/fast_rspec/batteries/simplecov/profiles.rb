@@ -1,20 +1,36 @@
 # frozen_string_literal: true
 
+require 'fast_rspec/batteries/simplecov/namespace'
+
 module SimpleCov
   # Named configuration blocks: `SimpleCov.start 'rails'`.
   class Profiles < Hash
     def define(name, &blk)
       name = name.to_sym
-      raise "SimpleCov Profile '#{name}' is already defined" if self[name]
+      raise ConfigurationError, "SimpleCov Profile '#{name}' is already defined" if self[name]
 
       self[name] = blk
     end
 
-    def load(name)
-      name = name.to_sym
-      raise "Could not find SimpleCov Profile called '#{name}'" unless key?(name)
+    def load(name) = ::SimpleCov.configure(&fetch_proc(name))
 
-      ::SimpleCov.configure(&self[name])
+    def fetch_proc(name)
+      name = name.to_sym
+      require_profile(name) unless key?(name)
+      fetch(name) { raise ConfigurationError, "Could not find SimpleCov Profile called '#{name}'" }
+    end
+
+    private
+
+    # A gem may bring one as simplecov/profiles/<name> or simplecov-profile-<name>.
+    def require_profile(name)
+      require "simplecov/profiles/#{name}"
+    rescue LoadError
+      begin
+        require "simplecov-profile-#{name}"
+      rescue LoadError
+        nil # fetch_proc says so
+      end
     end
   end
 end

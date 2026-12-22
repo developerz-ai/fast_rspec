@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative 'collector'
+require_relative 'comparison'
 require_relative 'packet'
 require_relative 'settings'
 require_relative 'third_party'
@@ -11,7 +12,7 @@ module FastRspec
     class Driver
       attr_reader :units
 
-      # Ids of the units the first failing worker had run, the failing one last.
+      # The units the first failing worker had run, the failing one last.
       attr_reader :failing_sequence
 
       # Stands in for a test class when a worker dies outside of any test.
@@ -22,44 +23,90 @@ module FastRspec
         @reporter = reporter
         @options = options
         @test_hooks = ThirdParty::TestHooks.find
+        @positions = {}.compare_by_identity
       end
 
-      def run(config)
-        Runner.run(self, config: config)
+      def run(config, log)
+        scheduler = Runner::Scheduler.new(self, log, confirm: config.confirm_failures)
+        @pool = Runner.pool_for(self, scheduler, config)
+        @threads = @pool.is_a?(Runner::ThreadPool)
+        @beside_tests = @pool.is_a?(Runner::ForkPool) ? ThirdParty.move_to_workers(@reporter) : []
+        Runner.run(self, scheduler, @pool)
       ensure
         @test_hooks&.restore
       end
 
+      # What became of the units that failed; nil after a serial run.
+      def verdicts = @pool&.verdicts
+
       def interrupted? = @interrupted
 
-      def id(unit) = "minitest #{unit.id}"
+      def id(unit) = unit.id
+      def group(unit) = unit.group
+      # A class that runs itself its own way may have no tests we know of.
+      def weight(unit) = [unit.names.size, 1].max
+      def tests(unit) = unit.names
+      def filtered? = @options.values_at(:include, :filter, :exclude).any?
 
-      def weight(unit) = unit.names.size
+      # Classes are always shuffled.
+      def random_order? = true
+
+      # Only the runtime log knows.
+      def failed_before?(_unit) = false
 
       # `parallelize_me!` is the only way a Minitest suite says that its tests share a process
       # with others. Without it a test may stub Time, capture $stdout or set ENV unannounced.
       def exclusive?(unit)
+        return false unless @threads
+
         !(unit.klass <= ::Minitest::Parallel::Test) || !%i[random parallel].include?(unit.klass.run_order)
       end
+
+      # The option is Rails' and minitest-fail-fast's.
+      def fail_fast? = MinitestPool.fail_fast || @options[:fail_fast] ? true : false
 
       # No worker id: a serial run. Then the user's reporters are right here, and hear about each
       # test as it happens, in upstream's order.
       def boot(worker_id)
         @serial = worker_id.nil?
+        @pid = Process.pid
         @test_hooks&.silence unless @serial
       end
 
-      def call(unit)
-        return Packet.dump(*collect(unit)) unless @serial
-
+      def call(unit, notes)
         # Slices only make sense between workers.
-        unit.klass.run_suite(@reporter, @options) if unit.leading
+        return run_here(unit) if @serial
+
+        collector = @collecting = Collector.new(@reporter)
+        collect(unit, collector)
+        @collecting = nil
+        notes.cut_short! if collector.stopped?
+        collector.results.each do |result|
+          take_note(result, notes)
+          @beside_tests.each { |reporter| reporter.record(result) }
+        end
+        Packet.dump(collector.results, collector.unannounced)
+      end
+
+      def stop_early = @collecting&.stop
+
+      def shutdown
+        @beside_tests.each(&:report)
         nil
       end
 
-      def shutdown; end
-
       def finished(_payload, _worker); end
+
+      # Classes are reported as they come in.
+      def held(_unit, _soon); end
+
+      def compare(unit, first, second)
+        comparison = Comparison.new(unit, first, second)
+        [comparison.packet, comparison.failed?, comparison.cleared]
+      end
+
+      # Upstream says nothing before the end.
+      def interrupted; end
 
       def result(unit, payload, worker)
         return :stop if @interrupted
@@ -79,22 +126,38 @@ module FastRspec
         report(unit, unit.names.map { |name| failed_result(unit.klass, name, error) }, [], worker)
       end
 
+      # Classes come in as they are done, those that ran again last. What is listed at the end is in
+      # the order of a serial run.
+      def sort_failures
+        order = @units.each_with_index.with_object({}.compare_by_identity) { |(unit, index), all| all[unit] = index }
+        @reporter.reporters.grep(::Minitest::StatisticsReporter).each do |reporter|
+          reporter.results.sort_by!.with_index { |result, index| [order.fetch(@positions[result], order.size), index] }
+        end
+      end
+
       private
+
+      def run_here(unit)
+        unit.klass.run_suite(@reporter, @options) if unit.leading
+        nil
+      end
 
       # Upstream lets SystemExit, signals and errors outside of tests end the run. Here that
       # would take only this worker down, and its results with it: they fail the test instead.
-      def collect(unit)
-        collector = Collector.new(@reporter.io)
+      def collect(unit, collector)
         remaining = nil
         begin
           remaining ? unit.run(collector, @options, only: remaining) : unit.run(collector, @options)
+        rescue Collector::Stopped
+          nil # what has been collected is the result
         rescue Exception => e # rubocop:disable Lint/RescueException
+          raise if Process.pid != @pid # a process that the test forked
+
           culprit = collector.running
           remaining = unit.names - collector.results.map(&:name) - [culprit]
           blame(collector, unit.klass, culprit ? [culprit] : remaining, e)
           retry if culprit && remaining.any?
         end
-        [collector.results, collector.unannounced]
       end
 
       # Once every test has reported, what raised is the class's own, minitest-hooks' after_all say.
@@ -116,6 +179,11 @@ module FastRspec
           result.time = 0.0
           result.failures << ::Minitest::UnexpectedError.new(error)
         end
+      end
+
+      def take_note(result, notes)
+        notes.failed! unless result.passed? || result.skipped?
+        notes.took(result.name, result.time) if result.time
       end
 
       def report_worker_death(error, worker)
@@ -141,7 +209,8 @@ module FastRspec
       # A reporter stops the run by raising Interrupt, as `rails test --fail-fast` does.
       def report(unit, results, unannounced, worker)
         results.each_with_index do |result, index|
-          @failing_sequence ||= worker.history.map(&:id) unless result.passed? || result.skipped?
+          @positions[result] = unit unless result.passed?
+          @failing_sequence ||= worker.history.dup unless result.passed? || result.skipped?
           record(unit.klass, result, announce: !unannounced.include?(index))
         end
         :stop if MinitestPool.fail_fast && @failing_sequence

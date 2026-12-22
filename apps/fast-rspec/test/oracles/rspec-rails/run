@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Oracle suite runner for rspec-rails: runs the upstream spec suite against
+# fast_rspec's compat shims. The runner injects ORACLE_SRC, FAST_RSPEC_ROOT,
+# ORACLE_NAME, BUNDLE_GEMFILE (this oracle's overlay Gemfile) and
+# RUBYOPT=-rcompat_shadow; run scripts never touch RUBYOPT or the bundle.
+# Once the suite completes, the counts parsed from rspec's totals line are
+# printed as `ORACLE RESULT pass=<n> fail=<n> skip=<n>`; exiting without that
+# line makes the runner classify the run as a skip whose reason is this output.
+set -euo pipefail
+
+# rspec puts ./lib at the front of the load path, which from the checkout would be
+# upstream's own implementation. Running from a directory that has everything but
+# lib/ leaves fast_rspec's shims as the only rspec-rails there is.
+workspace="$(mktemp -d)"
+trap 'rm -rf "$workspace"' EXIT
+tar -C "$ORACLE_SRC" --exclude=./lib --exclude=./.git --exclude=./tmp --exclude=./coverage -cf - . | tar -C "$workspace" -xf -
+cd "$workspace"
+
+# The suite output is streamed into a log file while it runs: a suite the
+# runner kills on timeout leaves its partial output behind, so the skip reason
+# can say where the suite hung.
+suite_status=0
+log="$workspace/oracle.log"
+# The skipped files, each with its reason.
+excluded="$(sed -n 's/^\(spec[^ ]*\) .*/\1/p' "${BASH_SOURCE[0]%/*}/skip.txt" | paste -sd, -)"
+# One worker: the generator specs all write to the directory tmp/ and delete it.
+FAST_RSPEC_WORKERS=1 bundle exec rspec --exclude-pattern "$excluded" 2>&1 | tee "$log" || suite_status=$?
+
+# The totals line decides the counts. One shared helper owns the parsing
+# (test/oracles/support/totals.rb) so the unit suite can pin it: rspec's
+# totals line is "12 examples, 0 failures" / "5 examples, 1 failure, 2 pending" /
+# "2 examples, 0 failures, 1 error occurred outside of examples" - errors
+# outside of examples (e.g. a spec file that failed to load) fold into
+# failures so silently missing specs never read as a pass. The LAST totals
+# line wins: suites echo totals-line-shaped literals in failure output when
+# they fail.
+# The helper is plain Ruby, so RUBYOPT is cleared: it must not run inside the
+# shadowed bundle.
+totals_status=0
+RUBYOPT= ruby "$FAST_RSPEC_ROOT/test/oracles/support/totals.rb" \
+  --dialect rspec \
+  --oracle "${ORACLE_NAME:-?}" "$log" || totals_status=$?
+
+# A parsed totals line must never hide a non-zero upstream exit: the runner
+# records the status this script returns as the run's upstream_exit, so
+# returning 0 after a failed suite would report a clean pass in results.json.
+# A failure to parse totals (no totals line, or nothing executed) is just as
+# fatal as a failed suite: returning 0 would make a crash that emitted no
+# `ORACLE RESULT` look like a clean pass.
+if ((totals_status > 0)); then
+  exit "$((suite_status > 0 ? suite_status : totals_status))"
+fi
+exit "$suite_status"

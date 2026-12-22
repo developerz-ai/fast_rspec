@@ -6,7 +6,7 @@ module FactoryBot
   # A named recipe for instances of a class. Compiled on first use, because parents, traits
   # and classes may be defined after it.
   class Factory
-    OPTIONS = %i[class parent aliases traits].freeze
+    OPTIONS = %i[class parent aliases traits automatically_define_enum_traits].freeze
     # Compiling reaches into parents and shared traits, so one lock covers all factories. It is
     # reentrant: resolving a class may load code that uses factories.
     COMPILE_LOCK = Monitor.new
@@ -16,11 +16,17 @@ module FactoryBot
 
     def initialize(name, options = {})
       reject_unknown(options)
+      enum_traits = options[:automatically_define_enum_traits]
+      unless [true, false, nil].include?(enum_traits)
+        raise ArgumentError, 'automatically_define_enum_traits must be true or false'
+      end
+
       @name = name.respond_to?(:to_sym) ? name.to_sym : Naming.underscore(name.to_s).to_sym
       @parent_name = options[:parent]
       @aliases = options[:aliases] || []
       @class_name = options[:class]
-      @definition = Definition.new(@name, options[:traits] || [], uri_manager: UriManager.new(names))
+      @definition = Definition.new(@name, options[:traits] || [], uri_manager: UriManager.new(names),
+                                                                  automatically_define_enum_traits: enum_traits)
       @variants = {}
     end
 
@@ -85,6 +91,7 @@ module FactoryBot
     def build_blueprint
       parent_blueprint = parent.compile
       inherit_parent_traits
+      definition.inherit_enum_setting(parent.definition)
       definition.compile(build_class)
       Blueprint.new(definition, build_class, parent_blueprint)
     end

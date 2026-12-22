@@ -150,7 +150,11 @@ module RSpec
 
       def install_proxy_method(target, visibility)
         method_double = self
+        asked_by_inspect = method_name == :respond_to?
         target.__send__(:define_method, method_name) do |*args, &block|
+          # Since Ruby 4.0 Kernel#inspect asks this, which is not a call the example made.
+          next super(*args, &block) if asked_by_inspect && caller_locations(1, 1).first&.label == 'Kernel#inspect'
+
           method_double.proxy_method_invoked(self, *args, &block)
         end
         target.__send__(:ruby2_keywords, method_name)

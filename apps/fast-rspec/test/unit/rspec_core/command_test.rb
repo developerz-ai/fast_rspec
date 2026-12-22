@@ -28,6 +28,14 @@ class RSpecCoreCommandTest < Minitest::Test
     assert_equal 9, run_spec('raise "load"', '--error-exit-code', '9').status
   end
 
+  # Upstream means to take 0 for `--no-fail-fast`, but compares it with a string.
+  def test_a_failure_limit_of_zero_stops_like_one
+    spec = "RSpec.describe('g') { it('a') {}; 3.times { it('b') { raise 'x' } } }"
+
+    assert_includes run_spec(spec, '--fail-fast=0').out, '2 examples, 1 failure'
+    assert_includes run_spec(spec, '--no-fail-fast').out, '4 examples, 3 failures'
+  end
+
   # A configuration setting only: upstream has no command line flag for it.
   def test_fail_if_no_examples
     spec = "RSpec.configure { |c| c.fail_if_no_examples = true }\n#{SPEC}"

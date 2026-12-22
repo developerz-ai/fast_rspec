@@ -41,6 +41,17 @@ class RSpecCoreFiltersTest < Minitest::Test
     assert_equal "[0, false]\n", out
   end
 
+  # Upstream's webmock is a gem like any other, and its frames are shown.
+  def test_the_batteries_are_not_in_backtraces
+    out = run_spec(<<~RUBY).out
+      require 'webmock/rspec'
+      RSpec.describe('g') { it('a') { Net::HTTP.get(URI('http://a.test/')) } }
+    RUBY
+
+    assert_includes out, 'Real HTTP connections are disabled'
+    assert_equal ['./a_spec.rb:2'], out.scan(/^ +# (\S+:\d+):in/).flatten
+  end
+
   # Only this gem's own lib/compat is hidden, not a project's.
   def test_a_projects_lib_compat_stays_in_backtraces
     spec = "require_relative 'lib/compat/parser'\nRSpec.describe('g') { it('e') { parse } }\n"

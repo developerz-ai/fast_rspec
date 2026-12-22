@@ -80,25 +80,40 @@ module WebMock
     attr_accessor :requested_signatures
 
     def initialize
+      @lock = Mutex.new
       reset!
     end
 
+    # Waits for a request that is being recorded, and returns the new counter.
     def reset!
-      @requested_signatures = Util::HashCounter.new
+      @lock.synchronize do
+        @executed = []
+        @requested_signatures = Util::HashCounter.new
+      end
     end
 
+    def put(signature)
+      @lock.synchronize { @executed << @requested_signatures.put(signature) }
+      nil
+    end
+
+    # In the order they were made, repeats included.
+    def executed_requests = @lock.synchronize { @executed.dup }.map(&:recorded).freeze
+
     def times_executed(request_pattern)
-      requested_signatures.select { |signature| request_pattern.matches?(signature) }.values.sum
+      # A stub's block is asked again what it was asked then, with the file or stream itself.
+      live = PatternParts.of(request_pattern)&.any?(&:for_stub)
+      requested_signatures.select do |signature|
+        request_pattern.matches?(signature.serialized? && !live ? signature.recorded : signature)
+      end.values.sum
     end
 
     def to_s
       return 'No requests were made.' if requested_signatures.hash.empty?
 
-      text = +''
-      requested_signatures.each do |signature, times|
-        text << "#{signature} was made #{times} time#{'s' unless times == 1}\n"
-      end
-      text
+      totals = Hash.new(0)
+      requested_signatures.each { |signature, times| totals[signature.to_s] += times }
+      totals.map { |text, times| "#{text} was made #{times} time#{'s' unless times == 1}\n" }.join
     end
 
     def scoped_copy = self.class.send(:new)
@@ -113,7 +128,8 @@ module WebMock
 
       def callbacks = instance.list
 
-      def any_callbacks? = !callbacks.empty?
+      # With a client's name, those that want to hear of its requests.
+      def any_callbacks?(lib = nil) = callbacks.any? { |callback| !callback[:options][:except]&.include?(lib) }
 
       def reset
         instance.list = []

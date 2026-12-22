@@ -5,8 +5,6 @@ description: Debug a test that passes serially but fails (or flakes) under fast_
 
 # Debug parallel-only failures
 
-> The pool, runner and isolation layer are planned, not implemented yet (see `AGENTS.md`). `FAST_RSPEC_WORKERS`, `FAST_RSPEC_POOL` and `FAST_RSPEC_DISABLE_EXT` are the only env knobs read today; this procedure is the target workflow.
-
 ## 1. Classify
 ```bash
 FAST_RSPEC_WORKERS=1 <cmd>          # serial: passes? → parallel-only

@@ -8,13 +8,17 @@ module FastRspec
       autoload :Clones,            'fast_rspec/isolation/databases/clones'
       autoload :Mysql,             'fast_rspec/isolation/databases/mysql'
       autoload :Postgresql,        'fast_rspec/isolation/databases/postgresql'
+      autoload :Runs,              'fast_rspec/isolation/databases/runs'
       autoload :SequelStore,       'fast_rspec/isolation/databases/sequel_store'
       autoload :SQLite,            'fast_rspec/isolation/databases/sqlite'
+      autoload :Urls,              'fast_rspec/isolation/databases/urls'
       autoload :UserNames,         'fast_rspec/isolation/databases/user_names'
       autoload :WorkerHandler,     'fast_rspec/isolation/databases/worker_handler'
 
-      # Signs that a parallelize_setup block chooses the worker's database itself.
-      USER_SETUP = /establish_connection|connects_to|create_and_load_schema|_database\s*=|CREATE DATABASE/i
+      # Signs that a parallelize_setup block chooses the worker's database itself: it assigns or
+      # extends a name, or connects to something. To connect without saying to what is to reconnect.
+      USER_SETUP = /establish_connection\b(?![ \t]*(?:\(\s*\)|[;}]|$))|connects_to|create_and_load_schema|
+                    CREATE\ DATABASE|database\w*['"]?\]?\s*(?:(?:\+|\|\|)?=(?![=~])|<<)/ix
 
       ENGINES = {
         'postgresql' => :Postgresql, 'postgis' => :Postgresql, 'postgres' => :Postgresql,
@@ -23,6 +27,17 @@ module FastRspec
       }.freeze
 
       class << self
+        # True in a run that Rails itself would divide: its workers load the schema into databases of
+        # its own naming, and rows that somebody left in the test database never reach them. Any other
+        # suite would run on that database, and may count on what it finds there.
+        attr_accessor :schema_only
+
+        # Whether a test database of Active Record holds any.
+        def rows?
+          Isolation.enabled?(:databases) && !configured_by_user? && defined?(::ActiveRecord::Base) &&
+            ActiveRecordStore.new.rows?
+        end
+
         def applies? = stores.any?
 
         def configured_by_user? = ParallelizeSetup.mentions?(USER_SETUP) || rails_opt_out?
@@ -42,7 +57,10 @@ module FastRspec
         def disconnect = stores.each(&:disconnect)
 
         def boot(id)
-          @stores.each { |store| store.boot(id) } if @active
+          return unless @active
+
+          names = @stores.map { |store| store.boot(id) }
+          Urls.move(names.reduce({}, :merge)) unless Isolation.threads?
         end
 
         def release(id)
@@ -50,6 +68,11 @@ module FastRspec
 
           @stores.each { |store| store.release(id) }
           @clones.release(id)
+        end
+
+        # A suite may well pass without its server. Tests that need it fail with the same error.
+        def report_unreachable(database, error)
+          warn("fast_rspec: workers share #{database}, which cannot be reached: #{error.message.lines.first&.chomp}")
         end
 
         # While true, Rails' own per-worker database setup must stay out of the way.
@@ -61,9 +84,10 @@ module FastRspec
         end
 
         # The names ActiveRecord::TestDatabases gives, so code written against them keeps working.
-        def clone_name(template, id)
+        # `run` is what Runs numbers it.
+        def clone_name(template, id, run = 1)
           rails_dash = defined?(::ActiveRecord) && ::ActiveRecord.gem_version < Gem::Version.new('8.1.0.a')
-          "#{template}#{rails_dash ? '-' : '_'}#{id}"
+          "#{template}#{"_run#{run}" if run > 1}#{rails_dash ? '-' : '_'}#{id}"
         end
 
         private

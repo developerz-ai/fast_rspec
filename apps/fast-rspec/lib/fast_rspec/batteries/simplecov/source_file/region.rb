@@ -43,22 +43,26 @@ module SimpleCov
       def report = [type, coverage]
     end
 
+    # +info+ is Coverage's key: owner, name, start line and column, end line and column. Methods
+    # made in C have no lines, and nothing to cover.
     class Method < Region
-      SINGLETON = /\A#<Class:(.+)>\z/
+      attr_reader :source_file, :class_name, :method_name, :start_col, :end_col
 
-      attr_reader :owner, :name
-
-      def initialize(owner:, name:, **)
-        super(**)
-        @owner = owner
-        @name = name
+      def initialize(source_file, info, coverage)
+        @source_file = source_file
+        @class_name, @method_name, start_line, @start_col, end_line, @end_col = info
+        super(start_line: start_line, end_line: end_line, coverage: coverage)
+        skipped! if lines.empty?
       end
 
-      # "Foo#bar", or "Foo.bar" for a singleton method.
-      def to_s
-        singleton = owner[SINGLETON, 1]
-        singleton ? "#{singleton}.#{name}" : "#{owner}##{name}"
+      def lines
+        start_line && end_line ? source_file.lines[(start_line - 1)..(end_line - 1)] || [] : []
       end
+
+      def overlaps_with?(line_range) = start_line && end_line ? super : false
+
+      # "Foo#bar", for singleton methods too.
+      def to_s = "#{class_name}##{method_name}"
     end
   end
 end

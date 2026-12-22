@@ -11,7 +11,10 @@ module SimpleCov
       def read(path)
         source = File.binread(path)
         encoding = declared_encoding(source)
-        return source.force_encoding(Encoding::UTF_8).lines if encoding == Encoding::UTF_8
+        if encoding == Encoding::UTF_8
+          lines = source.force_encoding(encoding).lines
+          return source.valid_encoding? ? lines : lines.map(&:scrub)
+        end
 
         # Split first: replacing bytes must not move a line break.
         source.force_encoding(encoding).lines.map do |line|

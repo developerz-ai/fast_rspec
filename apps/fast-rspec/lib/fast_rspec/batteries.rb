@@ -11,7 +11,7 @@ module FastRspec
     autoload :DatabaseCleaner, 'fast_rspec/batteries/database_cleaner/wiring'
     autoload :FactoryBot,      'fast_rspec/batteries/factory_bot/wiring'
     autoload :Faker,           'fast_rspec/batteries/faker/wiring'
-    autoload :SimpleCov,       'fast_rspec/batteries/simplecov/wiring'
+    autoload :SimpleCov,       'fast_rspec/batteries/simplecov/internals'
     autoload :VCR,             'fast_rspec/batteries/vcr/wiring'
     autoload :WebMock,         'fast_rspec/batteries/webmock/wiring'
 
@@ -49,7 +49,9 @@ module FastRspec
       end
 
       # Coverage only counts files loaded after it starts, so it cannot wait for `install!`.
-      def start_coverage = wire(:simplecov, SimpleCov::Wiring)
+      def start_coverage
+        wire(:simplecov, SimpleCov::Wiring) unless Upstream.loaded_batteries.include?(:simplecov)
+      end
 
       # Before the first file of the suite; `frontend` is :rspec or :minitest.
       def prepare(frontend)
@@ -62,14 +64,14 @@ module FastRspec
       def install!(seed:)
         FastRspec.configuration.seed = seed
         Isolation.install!
-        NAMES.each { |name, constant| wire(name, const_get(constant)::Wiring) }
+        foreign = Upstream.loaded_batteries.reject { |name| FastRspec.configuration.disabled?(name) }
+        Upstream.warn_about_batteries(foreign) if foreign.any?
+        NAMES.except(*foreign).each { |name, constant| wire(name, const_get(constant)::Wiring) }
         Wiring::Capybara.isolate_workers if defined?(::Capybara) && !FastRspec.configuration.disabled?(:capybara)
       end
 
       # Threads share Ruby's own generator, but Faker can have one per thread.
-      def seed_thread(seed)
-        ::Faker::Config.random = Random.new(seed) if defined?(::Faker) && !Faker::Wiring.configured_by_user?
-      end
+      def seed_thread(seed) = defined?(::Faker) && Faker::Wiring.seed_thread(seed)
 
       private
 

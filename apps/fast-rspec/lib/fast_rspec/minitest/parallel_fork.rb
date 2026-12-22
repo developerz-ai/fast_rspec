@@ -14,7 +14,8 @@ module Minitest
 
     # Runs in each worker process before its first test, with the worker's number, from 0. Threads
     # share their connections and constants with the parent, so nothing is to be set up in them.
-    def after_parallel_fork(_number = nil, &)
+    def after_parallel_fork(_number = nil, &block)
+      FastRspec::Isolation::ParallelizeSetup.after_parallel_fork = block
       parent = Process.pid
       FastRspec::Runner::Hooks.on(:worker_boot, :minitest_parallel_fork) do |id|
         yield(id) unless Process.pid == parent

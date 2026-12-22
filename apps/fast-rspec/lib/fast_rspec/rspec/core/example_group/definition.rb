@@ -21,6 +21,10 @@ module RSpec
           fdescribe: { focus: true }, fcontext: { focus: true }
         }.freeze
 
+        # Shared by all examples without any, which is most of them.
+        NO_METADATA = {}.freeze
+        private_constant :NO_METADATA
+
         # nil on ExampleGroup itself. Whoever gets the hash may change it, so the examples
         # defined so far, which must not see that, take their copies first.
         def metadata
@@ -61,6 +65,8 @@ module RSpec
 
         def define_example_method(name, extra_metadata = {})
           redefine_singleton_method(name) do |description = nil, *args, &block|
+            next Example.new(self, description, NO_METADATA, block) if block && args.empty? && extra_metadata.empty?
+
             metadata = Metadata.build_hash_from(args)
             metadata[:skip] = Pending::NOT_YET_IMPLEMENTED unless block
             metadata.update(extra_metadata)
@@ -72,9 +78,9 @@ module RSpec
           redefine_singleton_method(name) do |description = nil, *args, &block|
             extra = args.last.is_a?(Hash) ? extra_metadata.merge(args.pop) : extra_metadata.dup
             args << extra
-            next create_child_group(children, description, args, &block) unless equal?(ExampleGroup)
+            next subclass(self, description, args, children, &block) unless equal?(ExampleGroup)
 
-            as_top_level(name) { create_child_group(RSpec.world.example_groups, description, args, &block) }
+            as_top_level(name) { subclass(self, description, args, RSpec.world.example_groups, &block) }
           end
           DSL.expose_example_group_alias(name)
         end
@@ -119,6 +125,17 @@ module RSpec
         end
 
         # @private
+        # Suites that test macros build groups with it that the world never hears of.
+        def subclass(parent, description, args, registration_collection, &block)
+          group = Class.new(parent)
+          group.set_it_up(description, args, registration_collection, &block)
+          group.module_exec(&block) if block
+          # After the body, so that `let` wins over methods of modules included by it.
+          MemoizedHelpers.define_helpers_on(group)
+          group
+        end
+
+        # @private
         def set_it_up(description, args, registration_collection, &)
           ensure_example_groups_are_configured
           registration_collection << self
@@ -148,15 +165,6 @@ module RSpec
         def redefine_singleton_method(name, &)
           singleton_class.__send__(:remove_method, name) if singleton_class.method_defined?(name, false)
           define_singleton_method(name, &)
-        end
-
-        def create_child_group(registration_collection, description, args, &block)
-          group = Class.new(self)
-          group.set_it_up(description, args, registration_collection, &block)
-          group.module_exec(&block) if block
-          # After the body, so that `let` wins over methods of modules included by it.
-          MemoizedHelpers.define_helpers_on(group)
-          group
         end
 
         def as_top_level(name)

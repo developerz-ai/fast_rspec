@@ -250,8 +250,8 @@ module RSpec
     class PartialDoubleProxy < Proxy
       def original_method_handle_for(message)
         message = AnyInstance::Recorder.alias_for(message) if observed_by_any_instance?(message)
-        Support.method_handle_for(object, message)
-      rescue NameError
+        Support.method_handle_if_any(object, message)
+      rescue NameError # a BasicObject has no `class` to look for recorders of
         nil
       end
 

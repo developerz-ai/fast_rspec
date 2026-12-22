@@ -34,6 +34,12 @@ if [[ "${ORACLE_RSPEC:-fast_rspec}" == upstream ]]; then
 else
   export RUBYOPT="$shims $RUBYOPT"
 fi
+# Some 160 examples make real requests to HTTP_STATUS_SERVICE. Its default, httpstat.us, no longer
+# answers, so without a service of your own they fail, each after three attempts, and the floor
+# allows for that. CI runs the one upstream's CI has. To do the same:
+#   docker run -d --rm -p 127.0.0.1:80:80 -e ASPNETCORE_URLS=http://+:80 \
+#     ghcr.io/aaronpowell/httpstatus:f1c763d1f33cd10566f18ec190fc853895bdbdd7
+#   HTTP_STATUS_SERVICE=http://127.0.0.1 bin/rake test:oracles ORACLE=webmock
 # Serial, as upstream runs it: the examples share one server and its port.
 export FAST_RSPEC_WORKERS=1
 echo "runner: ${ORACLE_RSPEC:-fast_rspec} rspec"
@@ -45,7 +51,9 @@ cd "$workspace"
 # Upstream WebMock itself loads every HTTP client installed, and the specs of these three rely on
 # it. Ours leaves loading a client to the application, so that is done here: after WebMock, which
 # also puts the adapters for late-loaded clients to the test.
-clients=(-r excon -r http -r async/http)
+clients=(-r excon -r http)
+# Upstream leaves async-http out on JRuby.
+[[ "$(RUBYOPT='' ruby -e 'print RUBY_ENGINE')" == jruby ]] || clients+=(-r async/http)
 suite_status=0
 log="$workspace/oracle.log"
 bundle exec rspec -r ./spec/spec_helper.rb "${clients[@]}" "$@" 2>&1 | tee "$log" || suite_status=$?
@@ -61,9 +69,10 @@ bundle exec rspec -r ./spec/spec_helper.rb "${clients[@]}" "$@" 2>&1 | tee "$log
 # The helper is plain Ruby, so RUBYOPT is cleared: it must not run inside the
 # shadowed bundle.
 totals_status=0
-RUBYOPT= ruby "$FAST_RSPEC_ROOT/test/oracles/support/totals.rb" \
+totals="$(RUBYOPT='' ruby "$FAST_RSPEC_ROOT/test/oracles/support/totals.rb" \
   --dialect rspec \
-  --oracle "${ORACLE_NAME:-?}" "$log" || totals_status=$?
+  --oracle "${ORACLE_NAME:-?}" "$log")" || totals_status=$?
+echo "$totals"
 
 # A parsed totals line must never hide a non-zero upstream exit: the runner
 # records the status this script returns as the run's upstream_exit, so
@@ -73,6 +82,15 @@ RUBYOPT= ruby "$FAST_RSPEC_ROOT/test/oracles/support/totals.rb" \
 # `ORACLE RESULT` look like a clean pass.
 if ((totals_status > 0)); then
   exit "$((suite_status > 0 ? suite_status : totals_status))"
+fi
+
+# With the service every example passes but those KNOWN_FAILURES counts, so the floor, some 160 lower,
+# would hide a regression. ../webmock-6/run sets its own; here it is what webmock 6 does another way,
+# see docs/idea/parity-divergences.md. About one run in a hundred has one more: "a recursive post request"
+# is reset by the suite's own server, which reads one byte and closes. It does that without WebMock too.
+failed="${totals##*fail=}"
+if [[ -n "${HTTP_STATUS_SERVICE:-}" ]] && ((${failed%% *} > ${KNOWN_FAILURES:-38})); then
+  echo "ORACLE AUXILIARY FAILED the spec suite, which has no other failures with HTTP_STATUS_SERVICE set"
 fi
 
 # Skipped when a part of the spec suite was asked for by hand.

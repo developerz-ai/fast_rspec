@@ -9,6 +9,9 @@ require 'fast_rspec/rspec/support'
 require 'fast_rspec/rspec/support/caller_filter'
 require 'fast_rspec/rspec/support/ruby_features'
 
+# Suites use it without a `require`, as rspec-core loads it.
+autoload :StringIO, 'stringio'
+
 RSpec::Support.define_optimized_require_for_rspec(:core) { |file| require "fast_rspec/rspec/#{file}" }
 
 module RSpec
@@ -16,6 +19,7 @@ module RSpec
     autoload :ExampleStatusPersister, 'fast_rspec/rspec/core/example_status_persister'
     autoload :Profiler,               'fast_rspec/rspec/core/profiler'
     autoload :DidYouMean,             'fast_rspec/rspec/core/did_you_mean'
+    autoload :Invocations,            'fast_rspec/rspec/core/invocations'
     autoload :ProjectInitializer,     'fast_rspec/rspec/core/project_initializer'
     autoload :MultipleExceptionError, 'fast_rspec/rspec/core/multiple_exception_error'
 
@@ -30,7 +34,7 @@ end
   version time warnings set flat_map filter_manager dsl notifications reporter
   hooks memoized_helpers metadata metadata_filter pending formatters ordering
   world backtrace_formatter ruby_project output_wrapper configuration option_parser configuration_options runner
-  invocations example shared_example_group example_group
+  example shared_example_group example_group
 ].each { |file| require "fast_rspec/rspec/core/#{file}" }
 
 # The namespace of the framework. `RSpec.describe` defines a group, `RSpec.configure` yields

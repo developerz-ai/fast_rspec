@@ -25,6 +25,7 @@ module Minitest
 
     def options
       given = @args.dup
+      warn '--no-plugins is a no-op' if !Minitest.legacy_api? && @args.delete('--no-plugins')
       parse
       given -= @args
       @options[:seed] ||= default_seed.tap { |seed| given << '--seed' << seed.to_s }
@@ -41,6 +42,9 @@ module Minitest
     end
 
     def parse
+      # OptionParser takes longer to load than the rest of Minitest.
+      return if @args.empty? && @plugins.nil?
+
       parser = OptionParser.new { |opts| define(opts) }
       parser.parse!(@args)
     rescue OptionParser::InvalidOption => e
@@ -84,9 +88,6 @@ module Minitest
       opts.on('-v', '--verbose', 'Verbose. Print each name as they run.') { @options[:verbose] = true }
       opts.on('-q', '--quiet', 'Quiet. Show no dots while processing files.') { @options[:quiet] = true }
       opts.on('--show-skips', 'Show skipped at the end of run.') { @options[:show_skips] = true }
-      opts.on('-S', '--skip CODES', String, 'Skip reporting of certain types of results (eg E).') do |codes|
-        @options[:skip] = codes.chars
-      end
     end
 
     def define_filters(opts)
@@ -103,6 +104,9 @@ module Minitest
         @options[:exclude] = pattern
       end
       define_alias(opts, 'e' => 'x')
+      opts.on('-S', '--skip CODES', String, 'Skip reporting of certain types of results (eg E).') do |codes|
+        @options[:skip] = codes.chars
+      end
     end
 
     def define_bisect(opts)
@@ -120,8 +124,8 @@ module Minitest
     end
 
     def define_warnings(opts)
-      flag = Minitest.legacy_api? ? '-W[error]' : '-W[<error>]'
-      opts.on(flag, String, 'Turn Ruby warnings into errors') do |category|
+      flag, period = Minitest.legacy_api? ? ['-W[error]', nil] : ['-W[<error>]', '.']
+      opts.on(flag, String, "Turn Ruby warnings into errors#{period}") do |category|
         @options[:Werror] = true
         [nil, 'error', 'all'].include?(category) ? raise_on_warnings : enable_warning(category.to_sym)
       end

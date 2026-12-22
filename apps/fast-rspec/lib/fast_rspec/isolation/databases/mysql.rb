@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'fast_rspec/isolation/databases/mysql_definition'
 require 'fast_rspec/isolation/databases/server_engine'
 
 module FastRspec
@@ -10,6 +11,8 @@ module FastRspec
       class Mysql < ServerEngine
         MAX_NAME = 64
         NAME_UNIT = 'characters'
+        # An id of 0 must be copied as it is.
+        COPYING_MODE = 'NO_AUTO_VALUE_ON_ZERO'
         MIGRATION_TABLES = %w[schema_migrations ar_internal_metadata schema_info].freeze
         # Asked of servers with the column they read: CHECK constraints came with MySQL 8.0.16
         # and MariaDB 10.2, and only MySQL can stop enforcing one.
@@ -32,11 +35,15 @@ module FastRspec
           'SELECT table_name, constraint_name, column_name, referenced_table_name, referenced_column_name ' \
           'FROM information_schema.key_column_usage WHERE table_schema = %<db>s ORDER BY 1, 2, ordinal_position',
           'SELECT constraint_name, update_rule, delete_rule ' \
-          'FROM information_schema.referential_constraints WHERE constraint_schema = %<db>s ORDER BY 1',
-          'SELECT table_name, view_definition FROM information_schema.views WHERE table_schema = %<db>s ORDER BY 1',
-          'SELECT trigger_name, event_object_table, action_timing, event_manipulation, action_statement ' \
+          'FROM information_schema.referential_constraints WHERE constraint_schema = %<db>s ORDER BY 1'
+        ].freeze
+        # The last column is SQL, which may name the database, the one before the sql_mode it is for.
+        DEFINITION_QUERIES = [
+          "SELECT table_name, '' AS sql_mode, view_definition " \
+          'FROM information_schema.views WHERE table_schema = %<db>s ORDER BY 1',
+          'SELECT trigger_name, event_object_table, action_timing, event_manipulation, sql_mode, action_statement ' \
           'FROM information_schema.triggers WHERE trigger_schema = %<db>s ORDER BY 1',
-          'SELECT routine_name, routine_type, routine_definition ' \
+          'SELECT routine_name, routine_type, sql_mode, routine_definition ' \
           'FROM information_schema.routines WHERE routine_schema = %<db>s ORDER BY 1, 2'
         ].freeze
 
@@ -82,31 +89,48 @@ module FastRspec
         # does not fire them.
         def replay(session, name)
           tables = tables(session, @template) + (MIGRATION_TABLES & all_tables(session, @template))
-          tables.each { |table| session.execute(ddl(session, 'TABLE', table, 1)) }
+          # Ids go on after the rows that are copied, as in a clone that is used again.
+          tables.each do |table|
+            session.execute(show_create(session, 'TABLE', table)[1].sub(/^(\) ENGINE=\w+) AUTO_INCREMENT=\d+/, '\1'))
+          end
           copy_rows(session, @seeded + (MIGRATION_TABLES & tables))
           routines(session).each { |routine, type| create(session, type, routine, name) }
           create_views(session, name)
           triggers(session).each { |trigger| create(session, 'TRIGGER', trigger, name) }
         end
 
-        # Tables may be created and emptied in any order without foreign key checks, and an id
-        # of 0 must be copied as it is.
+        # Tables may be created and emptied in any order without foreign key checks.
         def within(name)
           @connector.session(name) do |session|
             session.execute('SET SESSION foreign_key_checks = 0')
-            session.execute("SET SESSION sql_mode = 'NO_AUTO_VALUE_ON_ZERO'")
+            use_modes(session, COPYING_MODE)
             yield session
           end
         end
 
-        def ddl(session, type, name, column)
-          session.rows("SHOW CREATE #{type} #{template_ref(session, name)}").first[column]
+        def use_modes(session, modes) = session.execute("SET SESSION sql_mode = #{session.quote(modes)}")
+
+        def show_create(session, type, name)
+          session.rows("SHOW CREATE #{type} #{template_ref(session, name)}").first
         end
 
-        # Unlike tables, these may spell out the database of everything they mention.
+        # Unlike tables, these may spell out the database of everything they mention. Routines and
+        # triggers run under the sql_mode they were created with, which the server lists first.
         def create(session, type, object, name)
-          sql = ddl(session, type, object, type == 'VIEW' ? 1 : 2)
-          session.execute(sql.gsub("#{session.quote_name(@template)}.", "#{session.quote_name(name)}."))
+          _, *modes, sql = show_create(session, type, object).first(type == 'VIEW' ? 2 : 3)
+          sql = requalify(sql, modes.join, from: @template, to: session.quote_name(name))
+          modes.empty? ? session.execute(sql) : with_modes(session, modes.first) { session.execute(sql) }
+        end
+
+        def requalify(sql, modes, from:, to:)
+          MysqlDefinition.new(from, modes: modes, folds_case: @folds_case, strict: from == @template).requalify(sql, to)
+        end
+
+        def with_modes(session, modes)
+          use_modes(session, modes)
+          yield
+        ensure
+          use_modes(session, COPYING_MODE)
         end
 
         def template_ref(session, name) = "#{session.quote_name(@template)}.#{session.quote_name(name)}"
@@ -157,11 +181,13 @@ module FastRspec
 
         def database_names(session) = session.rows('SELECT schema_name FROM information_schema.schemata').flatten
 
-        # A view's definition names its database, which is the one thing meant to differ.
+        # A definition's own database is the one thing meant to differ between clones.
         def schema_rows(session, database)
-          (SCHEMA_QUERIES + optional_queries(session)).map do |query|
-            session.rows(format(query, db: session.quote(database)))
-                   .map { |row| row.map { |value| value.to_s.gsub("`#{database}`.", '') } }
+          rows = ->(query) { session.rows(format(query, db: session.quote(database))).map { |row| row.map(&:to_s) } }
+          (SCHEMA_QUERIES + optional_queries(session)).map(&rows) + DEFINITION_QUERIES.map do |query|
+            rows.call(query).map do |*attributes, modes, sql|
+              [*attributes, modes, requalify(sql, modes, from: database, to: '')]
+            end
           end
         end
 

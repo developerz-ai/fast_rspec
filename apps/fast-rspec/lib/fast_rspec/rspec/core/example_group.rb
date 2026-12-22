@@ -22,7 +22,7 @@ module RSpec
       end
 
       # Not state of the example, so not to be copied from `before(:context)` to examples.
-      INTERNAL_INSTANCE_VARIABLES = %i[@__inspect_output @__memoized].freeze
+      INTERNAL_INSTANCE_VARIABLES = %i[@__example @__inspect_output @__memoized].freeze
 
       Definition::EXAMPLE_METHODS.each { |name, metadata| define_example_method(name, metadata) }
       Definition::EXAMPLE_GROUP_METHODS.each { |name, metadata| define_example_group_method(name, metadata) }
@@ -44,8 +44,11 @@ module RSpec
         def respond_to_missing?(*) = super
       end
 
-      # Libraries read this variable to tell examples from context hooks.
-      # Given an example, it is asked for a description only when one is shown.
+      # What the instance of an example is given for `inspect_output`. Its description is asked
+      # for when one is shown, which is hardly ever: see `inspect`.
+      IN_EXAMPLE = 'example'
+
+      # Libraries read this variable, a string, to tell examples from context hooks.
       def initialize(inspect_output = nil)
         @__inspect_output = inspect_output
         super()
@@ -54,8 +57,7 @@ module RSpec
       def described_class = self.class.described_class
 
       def inspect
-        output = @__inspect_output
-        output = output.inspect_output if output.is_a?(Example)
+        output = @__example ? @__example.inspect_output : @__inspect_output
         "#<#{self.class} #{output || '(no description provided)'}>"
       end
 

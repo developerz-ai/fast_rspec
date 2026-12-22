@@ -4,6 +4,8 @@ require 'open3'
 require 'rbconfig'
 
 class WebMockWiringTest < Minitest::Test
+  parallelize_me!
+
   LIB = File.expand_path('../../../lib', __dir__)
 
   def test_what_may_go_out_stays_as_the_suite_has_it

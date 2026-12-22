@@ -3,12 +3,7 @@
 # What `require 'minitest'` loads: the runtime, Minitest::Test and its assertions. The spec
 # DSL, mocks, benchmarks and plugins have their own require paths, as upstream.
 
-# Suites lean on the stdlib that upstream happens to load; autoload keeps that working for free.
-autoload :Etc,          'etc'
-autoload :OptionParser, 'optparse'
-autoload :StringIO,     'stringio'
-autoload :Tempfile,     'tempfile'
-
+require_relative 'minitest/stdlib'
 require_relative 'base'
 require_relative 'minitest/version'
 require_relative 'minitest/compress'

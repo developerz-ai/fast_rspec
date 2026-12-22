@@ -25,11 +25,9 @@ class DevScriptFixtureTest < Minitest::Test
       echo "#{label} bundle $*" >> "$SCRIPT_LOG"
       if [ "$*" = "$FAIL_COMMAND" ]; then exit 37; fi
     BASH
-    stub(directory, 'ruby', <<~BASH)
-      echo "#{label} ruby" >> "$SCRIPT_LOG"
-      printf '%s' "$TEST_ENGINE"
-    BASH
     stub(directory, 'gem', %(echo "#{label} gem $*" >> "$SCRIPT_LOG"))
+    # Asked for a setting it has none; giving it one works.
+    stub(directory, 'git', %(echo "#{label} git $*" >> "$SCRIPT_LOG"; [ $# -gt 2 ]))
   end
 
   def mise_stub(directory)
@@ -60,14 +58,13 @@ class DevScriptFixtureTest < Minitest::Test
 
   def copy_scripts(root)
     FileUtils.mkdir_p("#{root}/bin/support")
-    %w[setup dev stop rake gem-smoke support/env.sh].each do |name|
+    %w[setup dev stop rake test support/env.sh].each do |name|
       FileUtils.cp(File.expand_path("../../../../bin/#{name}", __dir__), "#{root}/bin/#{File.dirname(name)}")
     end
   end
 
   def system_stubs(directory)
-    %w[bash dirname date env].each { |name| File.symlink(executable(name), File.join(directory, name)) }
-    stub(directory, 'dpkg', 'exit 0')
+    %w[bash dirname find sort].each { |name| File.symlink(executable(name), File.join(directory, name)) }
   end
 
   def fixture_environment(system_bin, selected_bin)
@@ -75,15 +72,14 @@ class DevScriptFixtureTest < Minitest::Test
       'PATH' => system_bin, 'SELECTED_BIN' => selected_bin,
       'SCRIPT_LOG' => File.join(@root, 'commands.log'),
       'APP_DIR' => File.join(@root, 'apps/fast-rspec'),
-      'TEST_ENGINE' => 'ruby', 'FAIL_COMMAND' => '',
+      'FAIL_COMMAND' => '',
       'BASH_ENV' => nil, 'ENV' => nil, 'RBENV_VERSION' => nil, 'BUNDLE_PATH' => nil, 'CI' => '1'
     }
   end
 
-  def with_fixture(mise: false, engine: 'ruby', failure: '')
+  def with_fixture(mise: false, failure: '')
     Dir.mktmpdir('dev-scripts') do |root|
       prepare_fixture(root, mise)
-      @environment['TEST_ENGINE'] = engine
       @environment['FAIL_COMMAND'] = failure
       yield
     end
@@ -108,7 +104,7 @@ end
 class SetupScriptTest < DevScriptFixtureTest
   def test_absent_mise_uses_system_ruby
     with_fixture do
-      assert_equal [0, ['system bundle install', 'system ruby', 'system bundle exec rake compile']], run_script('setup')
+      assert_equal [0, ['system bundle install']], run_script('setup')
     end
   end
 
@@ -121,6 +117,15 @@ class SetupScriptTest < DevScriptFixtureTest
     end
   end
 
+  def test_a_developers_clone_gets_the_pre_commit_hook
+    with_fixture do
+      @environment['CI'] = nil
+
+      assert_equal ['system git config core.hooksPath', 'system git config core.hooksPath .githooks'],
+                   run_script('setup').last.last(2)
+    end
+  end
+
   def test_a_ruby_from_rbenv_is_enough
     with_fixture(mise: true) do
       @environment['RBENV_VERSION'] = '4.0.10'
@@ -129,10 +134,9 @@ class SetupScriptTest < DevScriptFixtureTest
     end
   end
 
-  def test_mise_selects_bundle_ruby_and_rake
+  def test_mise_selects_the_bundler
     with_fixture(mise: true) do
-      assert_equal [0, ['mise install', 'mise env --shell bash', 'selected bundle install',
-                        'selected ruby', 'selected bundle exec rake compile']], run_script('setup')
+      assert_equal [0, ['mise install', 'mise env --shell bash', 'selected bundle install']], run_script('setup')
     end
   end
 
@@ -148,25 +152,9 @@ class SetupScriptTest < DevScriptFixtureTest
     end
   end
 
-  def test_bundle_install_failure_stops_before_compilation
+  def test_bundle_install_failure_is_propagated
     with_fixture(failure: 'install') do
       assert_equal [37, ['system bundle install']], run_script('setup')
-    end
-  end
-
-  def test_compile_failure_is_propagated
-    with_fixture(failure: 'exec rake compile') do
-      assert_equal [37, ['system bundle install', 'system ruby', 'system bundle exec rake compile']],
-                   run_script('setup')
-    end
-  end
-
-  def test_alternate_engines_skip_compilation
-    %w[jruby truffleruby].each do |engine|
-      with_fixture(mise: true, engine: engine) do
-        assert_equal [0, ['mise install', 'mise env --shell bash', 'selected bundle install',
-                          'selected ruby']], run_script('setup')
-      end
     end
   end
 end
@@ -192,5 +180,38 @@ end
 class RakeScriptTest < DevScriptFixtureTest
   def test_rake_delegates_from_the_app_dir
     with_fixture { assert_equal [0, ['system bundle exec rake test:oracles']], run_script('rake', 'test:oracles') }
+  end
+end
+
+class TestScriptTest < DevScriptFixtureTest
+  def test_paths_are_taken_from_the_gem_and_from_the_repository
+    with_test_files do
+      command = 'system bundle exec ruby exe/minitest test/unit/a_test.rb:3 -n . test/unit/b_test.rb'
+
+      assert_equal [0, [command]],
+                   run_script('test', 'apps/fast-rspec/test/unit/a_test.rb:3', '-n', '.', 'test/unit/b_test.rb')
+    end
+  end
+
+  def test_without_a_path_everything_runs
+    with_test_files do
+      assert_equal [0, ['system bundle exec ruby exe/minitest --seed 1 test/unit/a_test.rb test/unit/b_test.rb']],
+                   run_script('test', '--seed', '1')
+    end
+  end
+
+  def test_a_mistyped_path_does_not_run_everything
+    with_test_files { assert_equal [66, []], run_script('test', 'test/unit/c_test.rb') }
+  end
+
+  private
+
+  def with_test_files
+    with_fixture do
+      directory = File.join(@environment.fetch('APP_DIR'), 'test/unit')
+      FileUtils.mkdir_p(directory)
+      %w[a_test.rb b_test.rb].each { |name| FileUtils.touch(File.join(directory, name)) }
+      yield
+    end
   end
 end

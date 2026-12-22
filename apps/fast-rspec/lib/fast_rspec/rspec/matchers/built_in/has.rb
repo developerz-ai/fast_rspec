@@ -71,8 +71,10 @@ module RSpec
         end
 
         def failure_to_respond_explanation
-          " but `#{predicate}` is a private method" if @actual.private_methods.include?(predicate)
+          " but `#{predicate}` is a private method" if private_predicate?
         end
+
+        def private_predicate? = @actual.private_methods.include?(predicate)
       end
 
       class Has < DynamicPredicate

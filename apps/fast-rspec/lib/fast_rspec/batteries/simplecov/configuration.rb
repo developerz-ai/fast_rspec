@@ -3,58 +3,63 @@
 require 'fast_rspec/batteries/simplecov/namespace'
 
 module SimpleCov
-  # The settings DSL. SimpleCov itself extends it; a plain object may include it.
+  # The settings DSL. SimpleCov itself extends it; a plain object may include it. It has the names
+  # of 0.22 and of 1.x: an old name does what its replacement does, and says so once.
   module Configuration
-    autoload :Criteria,   'fast_rspec/batteries/simplecov/configuration/criteria'
-    autoload :Thresholds, 'fast_rspec/batteries/simplecov/configuration/thresholds'
+    base = 'fast_rspec/batteries/simplecov/configuration'
+    autoload :CoverageCriterion, "#{base}/coverage_criterion"
+    autoload :Criteria,          "#{base}/criteria"
+    autoload :Filters,           "#{base}/filters"
+    autoload :Formatting,        "#{base}/formatting"
+    autoload :Merging,           "#{base}/merging"
+    autoload :Records,           "#{base}/records"
+    autoload :Thresholds,        "#{base}/thresholds"
+    autoload :Unprovided,        "#{base}/unprovided"
 
     include Criteria
+    include Filters
+    include Formatting
+    include Merging
+    include Records
     include Thresholds
+    include Unprovided
 
-    attr_writer :filters, :groups, :formatter, :print_error_status
+    attr_writer :command_name
 
     # Every setting that takes an optional value reads without one and writes with one.
     def root(root = nil)
-      return @root if defined?(@root) && root.nil?
+      self.root = root if root || !defined?(@root)
+      @root
+    end
 
-      @coverage_path = nil
+    # nil is the working directory.
+    def root=(root)
+      @coverage_path = nil unless @coverage_path_chosen
       @root = File.expand_path(root || Dir.getwd)
     end
 
     def coverage_dir(dir = nil)
-      return @coverage_dir if defined?(@coverage_dir) && dir.nil?
+      self.coverage_dir = dir if dir || !defined?(@coverage_dir)
+      @coverage_dir
+    end
 
-      @coverage_path = nil
+    def coverage_dir=(dir)
+      @coverage_path = nil unless @coverage_path_chosen
+      @coverage_dir_chosen = true if dir
       @coverage_dir = dir || 'coverage'
     end
 
-    # Absolute, and created on first use.
-    def coverage_path
-      @coverage_path ||= File.expand_path(coverage_dir, root).tap do |path|
-        require 'fileutils'
-        FileUtils.mkdir_p(path)
-      end
+    # Absolute. Whoever writes there creates it, except when it is chosen here.
+    def coverage_path(path = nil)
+      self.coverage_path = path if path
+      @coverage_path ||= File.expand_path(coverage_dir, root)
     end
 
-    # Files matching the glob are reported even when nothing loads them; nil turns it off.
-    def track_files(glob)
-      @tracked_files = glob
-    end
-
-    def tracked_files
-      @tracked_files if defined?(@tracked_files)
-    end
-
-    def filters = @filters ||= []
-
-    def groups = @groups ||= {}
-
-    def add_filter(filter_argument = nil, &filter_proc)
-      filters << parse_filter(filter_argument, filter_proc)
-    end
-
-    def add_group(group_name, filter_argument = nil, &filter_proc)
-      groups[group_name] = parse_filter(filter_argument, filter_proc)
+    def coverage_path=(path)
+      require 'fileutils'
+      @coverage_path_chosen = true
+      @coverage_path = File.expand_path(path)
+      FileUtils.mkdir_p(@coverage_path)
     end
 
     # Keys this suite's entry in .resultset.json.
@@ -68,90 +73,51 @@ module SimpleCov
       @project_name ||= File.basename(root).capitalize.tr('_', ' ')
     end
 
-    def formatter(formatter = nil)
-      return @formatter if defined?(@formatter) && formatter.nil?
-
-      @formatter = formatter ||
-                   raise('No formatter configured. Please specify a formatter using ' \
-                         'SimpleCov.formatter = SimpleCov::Formatter::SimpleFormatter')
-    end
-
-    def formatters=(formatters)
-      @formatter = Formatter::MultiFormatter.new(formatters)
-    end
-
-    def formatters = Array(formatter)
-
-    def print_error_status
-      defined?(@print_error_status) ? @print_error_status : true
-    end
-
-    def nocov_token(token = nil)
-      return @nocov_token if defined?(@nocov_token) && token.nil?
-
-      @nocov_token = token || 'nocov'
-    end
-    alias skip_token nocov_token
-
     def profiles = @profiles ||= Profiles.new
 
     def adapters
-      warn "#{caller(1..1).first}: [DEPRECATION] #adapters is deprecated. Use #profiles instead."
+      Deprecation.warn('#adapters is deprecated. Use #profiles instead.')
       profiles
     end
 
-    def configure(&)
-      FastRspec::Batteries::SimpleCov::Dsl.evaluate(self, &)
+    # A block with a parameter gets the configuration and keeps its own self.
+    def configure(&block)
+      raise ArgumentError, 'configuration block required' unless block
+
+      block.parameters.empty? ? FastRspec::Batteries::SimpleCov::Dsl.evaluate(self, &block) : yield(self)
+      self
     end
 
-    # Without a block: what to run at exit, which is nothing when coverage never started.
+    # Without a block: what to run at exit, which is nothing when there is nothing to report.
     def at_exit(&block)
-      return proc {} unless running || block
-
       @at_exit = block if block
-      @at_exit ||= proc { ::SimpleCov.result.format! }
+      return @at_exit if @at_exit
+      return proc {} unless active_session?
+
+      @at_exit = proc do
+        result = ::SimpleCov.result
+        result.format! if result && ::SimpleCov.merge_finalization_owner?
+      end
     end
 
-    def enable_for_subprocesses(value = nil)
-      return @enable_for_subprocesses if defined?(@enable_for_subprocesses) && value.nil?
+    def active_session? = ::SimpleCov.result? || coverage_running?
 
-      @enable_for_subprocesses = value || false
-    end
+    def coverage_running? = defined?(Coverage) ? Coverage.running? : false
 
-    def enabled_for_subprocesses? = enable_for_subprocesses
-
-    # Runs in every child made by Process.fork once enable_for_subprocesses is on. The child
-    # reports quietly under its own name and is merged by the parent.
+    # Runs in every child process once merge_subprocesses is on. The child reports quietly under
+    # its own name and is merged by the parent. The name has the child's number, not its pid: the
+    # next run's children must replace these entries, not add to them. Suites that call this for
+    # their own workers pass a name, which 0.22 used and they may look for.
     def at_fork(&block)
       @at_fork = block if block
-      @at_fork ||= lambda do |pid|
-        ::SimpleCov.command_name "#{::SimpleCov.command_name} (subprocess: #{pid})"
-        ::SimpleCov.print_error_status = false
+      @at_fork ||= lambda do |name_or_pid|
+        child = name_or_pid.is_a?(String) ? name_or_pid : ::SimpleCov.subprocess_serial
+        ::SimpleCov.command_name "#{::SimpleCov.command_name} (subprocess: #{child})"
+        ::SimpleCov.print_errors false
         ::SimpleCov.formatter Formatter::SimpleFormatter
         ::SimpleCov.minimum_coverage 0
         ::SimpleCov.start
       end
-    end
-
-    def use_merging(use = nil)
-      @use_merging = use unless use.nil?
-      @use_merging = true unless defined?(@use_merging) && @use_merging == false
-      @use_merging
-    end
-
-    # Seconds a stored result stays mergeable.
-    def merge_timeout(seconds = nil)
-      @merge_timeout = seconds if seconds.is_a?(Integer)
-      @merge_timeout ||= 600
-    end
-
-    private
-
-    def parse_filter(filter_argument, filter_proc)
-      filter = filter_argument || filter_proc
-      raise ArgumentError, 'Please specify either a filter or a block to filter with' unless filter
-
-      Filter.build_filter(filter)
     end
   end
 end

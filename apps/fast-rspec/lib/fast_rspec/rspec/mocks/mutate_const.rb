@@ -54,6 +54,7 @@ module RSpec
           raise ArgumentError, "`stub_const` requires a String, but you provided a #{constant_name.class.name}"
         end
 
+        WorkerState.current.claim_what_is_shared
         defined = recursive_const_defined?(constant_name) do |parent, name|
           raise "Cannot stub constant #{name} on #{parent} since #{parent} is not a module."
         end
@@ -63,6 +64,7 @@ module RSpec
       end
 
       def self.hide(constant_name)
+        WorkerState.current.claim_what_is_shared
         mutate(ConstantHider.new(constant_name))
         nil
       end
@@ -108,6 +110,17 @@ module RSpec
         def take_original
           @context = recursive_const_get(@context_parts.join('::'))
           @original_value = get_const_defined_on(@context, @const_name)
+          @original_location = @context.const_source_location(@const_name, false)
+        end
+
+        # Module#const_source_location then still tells where it was written.
+        def restore_original
+          file, line = @original_location
+          return @context.const_set(@const_name, original_value) unless file
+
+          # rubocop:disable-next Style/EvalWithLocation -- the original's place is the point
+          @context.module_eval('->(name, value) { const_set(name, value) }', file, line)
+                  .call(@const_name, original_value)
         end
       end
 
@@ -124,7 +137,7 @@ module RSpec
         end
 
         def reset
-          @context.const_set(@const_name, original_value) if @defined
+          restore_original if @defined
         end
       end
 
@@ -143,7 +156,7 @@ module RSpec
         def reset
           @transferred.each { |name| remove_const(@mutated_value, name) }
           remove_const(@context, @const_name)
-          @context.const_set(@const_name, original_value)
+          restore_original
         end
 
         private

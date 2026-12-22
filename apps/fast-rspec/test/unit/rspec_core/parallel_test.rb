@@ -48,6 +48,26 @@ class RSpecCoreParallelTest < Minitest::Test
     end
   end
 
+  # For suites whose files share a directory, a port or the like.
+  def test_exclusive_groups_and_examples_run_alone
+    spec = <<~RUBY
+      RSpec.configure do |c|
+        c.around do |example|
+          running = "run \#{example.full_description}"
+          File.write(running, '')
+          sleep 0.05
+          example.metadata[:alone] = Dir['run*'].size == 1
+          example.run
+          File.delete(running)
+        end
+      end
+      4.times { |i| RSpec.describe("g\#{i}") { it('a') {} } }
+      RSpec.describe('group', exclusive: true) { it('a') { |e| expect(e.metadata[:alone]).to be true } }
+      RSpec.describe('group with one') { it('a', exclusive: true) { |e| expect(e.metadata[:alone]).to be true } }
+    RUBY
+    each_pool(spec) { |result| assert_includes result.out, '6 examples, 0 failures' }
+  end
+
   def test_stubs_on_the_described_class_do_not_reach_other_threads
     spec = <<~RUBY
       class Clock; def self.now = :real; end
@@ -71,6 +91,21 @@ class RSpecCoreParallelTest < Minitest::Test
       assert_includes result.out, '0 examples, 0 failures, 1 error occurred outside of examples'
       assert_equal 1, result.status
     end
+  end
+
+  # The handlers of the parent must not run in a worker, whatever happens to the worker's own.
+  def test_an_exit_handler_that_raises_where_warnings_do_too
+    skip unless POOLS.include?('fork')
+
+    spec = <<~RUBY
+      def Warning.warn(*, **) = raise('a warning')
+      at_exit { puts "handler of \#{Process.pid == PARENT ? 'the parent' : 'the parent in a worker'}" }
+      PARENT = Process.pid
+      #{groups('it(%q(a)) { at_exit { raise %q(late) } if i == 1 }')}
+    RUBY
+    out = run_spec(spec, env: workers('fork')).out
+
+    assert_equal ['handler of the parent'], out.scan(/^handler of .*/)
   end
 
   # `exit 0` must not make an unfinished run look like a success.
@@ -119,6 +154,21 @@ class RSpecCoreParallelTest < Minitest::Test
     each_pool(spec) do |result|
       assert_equal %w[out0 out1 out2 out3], result.out.scan(/out\d/)
       assert_equal %w[err0 err1 err2 err3], result.err.scan(/err\d/)
+    end
+  end
+
+  # tty-screen asks for the size of the terminal this way, for one.
+  def test_examples_can_use_the_output_as_a_stream
+    each_pool(groups(<<~RUBY)) do |result|
+      it('a') do
+        expect { $stderr.ioctl(0, 0) }.to raise_error(SystemCallError)
+        expect($stdout.fileno).to be_an Integer
+        expect(IO.select(nil, [$stdout], nil, 0)).to be_an Array
+        system('echo', "from \#{i}", out: $stdout)
+      end
+    RUBY
+      assert_includes result.out, '4 examples, 0 failures'
+      assert_equal 4, result.out.scan(/from \d/).size
     end
   end
 

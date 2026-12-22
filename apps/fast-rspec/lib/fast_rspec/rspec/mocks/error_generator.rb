@@ -243,8 +243,5 @@ module RSpec
 
       def times(count) = "#{count} time#{'s' unless count == 1}"
     end
-
-    # For failures that concern no object in particular.
-    def self.error_generator = @error_generator ||= ErrorGenerator.new
   end
 end

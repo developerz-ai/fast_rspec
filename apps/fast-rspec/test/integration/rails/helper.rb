@@ -29,9 +29,11 @@ module RailsAppHelper
 
   def read(path) = File.read(File.join(@app, path))
 
+  # As if not from a test: the worker that this one runs in has a number, and tells what its tests
+  # start to use one worker.
   def run_command(*command, env: {})
     env = { 'RAILS_ENV' => 'test', 'RUBYOPT' => "-r#{__dir__}/shim.rb", 'PARALLEL_WORKERS' => nil,
-            'FAST_RSPEC_WORKERS' => nil }.merge(env)
+            'FAST_RSPEC_WORKERS' => nil, 'TEST_ENV_NUMBER' => nil }.merge(env)
     Outcome.new(*Open3.capture2e(env, *command, chdir: @app))
   end
 

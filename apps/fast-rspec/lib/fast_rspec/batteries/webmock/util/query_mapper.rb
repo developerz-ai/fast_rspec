@@ -24,7 +24,7 @@ module WebMock
           return pairs if notation == :flat_array
 
           values = pairs.each_with_object({}) { |(key, value), result| send(:"add_#{notation}", result, key, value) }
-          values.transform_values { |value| value.is_a?(Hash) ? lists_from_indexes(value) : value }
+          values.transform_values { |value| lists_from_indexes(value) }
         end
 
         def values_to_query(values, options = {})
@@ -90,13 +90,16 @@ module WebMock
           parents.inject(result) { |node, name| node[name] ||= {} }[last] = value
         end
 
-        # "a[b][][c]" reads as a, then the list b, then c in that list's current element.
+        # "a[b][][c]" reads as a, then the list b, then c in that list's current element. One that
+        # runs into a plain value is ignored: `a=1` has no `a[b]`.
         def add_subscript(result, key, value)
-          *parents, last = subscripts(key)
-          return result[key] = value unless last
-
-          node = parents.inject(result) { |current, (name, list)| descend(current, name, list) }
-          node.is_a?(Array) ? store_in_list(node, *last, value) : store_in_hash(node, *last, value)
+          names = subscripts(key)
+          node = result
+          names[0..-2].each_with_index do |(name, list), depth|
+            node = descend(node, name, list, names.drop(depth))
+            return result unless node
+          end
+          node.is_a?(Array) ? store_in_list(node, *names.last, value) : store_in_hash(node, *names.last, value)
         end
 
         # In bytes, as keys need not be valid UTF-8.
@@ -106,39 +109,52 @@ module WebMock
           end
         end
 
-        def descend(node, name, list)
-          if node.is_a?(Array)
-            holder = node.find { |element| element.is_a?(Hash) && element.key?(name) }
-            node << (holder = {}) unless holder
-          else
-            holder = node
-          end
+        def descend(node, name, list, names)
+          holder = node.is_a?(Array) ? current_element(node, names) : node
           nested = holder[name]
           return nested if nested.is_a?(Hash) || nested.is_a?(Array)
 
-          holder[name] = list ? [] : {}
+          holder[name] = list ? [] : {} if nested.nil?
         end
 
-        # A repeated name starts the list's next element, a new one belongs to the current element.
+        # The list's last element, or a new one when that has a value under these names already.
+        def current_element(list, names)
+          return list.last if list.last.is_a?(Hash) && !taken?(list.last, *names)
+
+          list << {}
+          list.last
+        end
+
+        def taken?(node, (name, list), *names)
+          return false unless node.key?(name)
+
+          nested = node[name]
+          return true if names.empty?
+          return taken?(nested, *names) if nested.is_a?(Hash)
+
+          !nested.nil? && !(list && nested.is_a?(Array))
+        end
+
         def store_in_list(node, name, list, value)
-          element = node.reverse_each.find { |candidate| candidate.is_a?(Hash) }
-          value = [value] if list
-          element.nil? || element.key?(name) ? node << { name => value } : element[name] = value
+          current_element(node, [[name, list]])[name] = list ? [value] : value
         end
 
         def store_in_hash(node, name, list, value)
           return node[name] = value unless list
 
-          node[name] = [] unless node[name].is_a?(Array)
+          node[name] = [node[name]].compact unless node[name].is_a?(Array)
           node[name] << value unless value.nil?
         end
 
         # "a[0]=x&a[1]=y" is a list written out with its indexes.
-        def lists_from_indexes(hash)
-          nested = hash.transform_values { |value| value.is_a?(Hash) ? lists_from_indexes(value) : value }
+        def lists_from_indexes(value)
+          return value.map { |element| lists_from_indexes(element) } if value.is_a?(Array)
+          return value unless value.is_a?(Hash)
+
+          nested = value.transform_values { |element| lists_from_indexes(element) }
           return nested if nested.empty? || !nested.each_key.all? { |key| key.b.match?(/\A\d+\z/) }
 
-          nested.sort.map(&:last)
+          nested.sort_by { |key, _| [key.to_i, key] }.map(&:last)
         end
       end
     end

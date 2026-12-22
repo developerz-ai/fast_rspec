@@ -68,8 +68,8 @@ module Minitest
         @run.call
       end
 
-      # One line that replays the failing worker's sequence, or nil.
-      def reproduction = @run&.reproduction
+      # Lines about what failed, and how to repeat it.
+      def aftermath = @run ? @run.aftermath : []
 
       private
 

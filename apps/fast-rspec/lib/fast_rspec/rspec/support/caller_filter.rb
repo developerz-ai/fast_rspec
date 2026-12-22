@@ -23,15 +23,13 @@ module RSpec
     FRAMES_OF_UPSTREAM = 2
     private_constant :FRAMES_OF_UPSTREAM
 
-    # Walks the stack in growing slices: the answer is nearly always within the first few frames.
-    def self.first_non_rspec_line(skip_frames = 3, increment = 5)
-      start = [skip_frames - FRAMES_OF_UPSTREAM, 1].max
-      while (frames = caller_locations(start, increment))
-        found = frames.find { |frame| !IGNORE_REGEX.match?(frame.path) }
-        return found.to_s if found
-
-        start += increment
-        increment *= 2
+    # Runs for every `receive`, so it looks at one frame at a time: the answer is nearly always
+    # within the first few. Upstream takes slices, whose size is the second argument.
+    def self.first_non_rspec_line(skip_frames = 3, _increment = 5)
+      to_skip = skip_frames - FRAMES_OF_UPSTREAM - 1
+      Thread.each_caller_location do |frame|
+        next to_skip -= 1 if to_skip.positive?
+        return frame.to_s unless IGNORE_REGEX.match?(frame.path)
       end
       raise 'No non-lib lines in stack'
     end

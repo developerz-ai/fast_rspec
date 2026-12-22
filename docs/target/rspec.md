@@ -1,7 +1,7 @@
 # Compat target: RSpec
 
-As of 2026-10, rspec 3.13.x (rspec-core 3.13.6, rspec-expectations 3.13.5, rspec-mocks 3.13.8, rspec-support 3.13.6), rspec-rails 8.0.4.
-Source paths below are relative to each gem's root (`gem contents rspec-core`). `core/` = `rspec-core-3.13.6/lib/rspec/core/`.
+As of 2026-10, rspec 3.13.x (rspec-core 3.13.7, rspec-expectations 3.13.6, rspec-mocks 3.13.9, rspec-support 3.13.8), rspec-rails 8.0.4.
+Source paths below are relative to each gem's root (`gem contents rspec-core`). `core/` = `rspec-core-3.13.7/lib/rspec/core/`.
 
 **Rule:** every public surface listed here behaves byte-identically under `fast_rspec` vs stock `rspec`, except where a row in §7 says "documented divergence". We drive `RSpec::Core::Runner` / `Configuration` / `World` / `Reporter`; we never reimplement them.
 
@@ -20,7 +20,7 @@ Source paths below are relative to each gem's root (`gem contents rspec-core`). 
 | `--order TYPE[:SEED]` (`defined`, `rand`, `random`, `random:SEED`, `recently-modified`, custom) | `:order` | 59 | parent picks seed, forwards |
 | `--seed SEED` | `:order = "rand:SEED"` | 68 | same seed to every worker |
 | `--bisect[=verbose]` | `:bisect`, `:runner = Invocations::Bisect` | 72 | hard case §7 |
-| `--[no-]fail-fast[=COUNT]` | `:fail_fast` (true→1, false/0→false) | 78 | global count across workers §7 |
+| `--[no-]fail-fast[=COUNT]` | `:fail_fast` (true→1, false→false; `=0` stops after the first failure, like 1) | 78 | global count across workers §7 |
 | `--failure-exit-code CODE` | `:failure_exit_code` | 93 | parent exit |
 | `--error-exit-code CODE` | `:error_exit_code` | 98 | parent exit |
 | `-X`, `--[no-]drb` / `--drb-port PORT` | `:drb`, `:drb_port` | 103, 108 | legacy (spork); passthrough to stock serial path |

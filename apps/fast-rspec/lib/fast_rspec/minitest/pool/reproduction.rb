@@ -2,14 +2,19 @@
 
 module FastRspec
   module MinitestPool
-    # The one line that repeats, in one process and in order, what the failing worker ran.
+    # The one line that repeats, in one process and in order, what a worker ran.
     class Reproduction
+      SERIAL = 'Passes with FAST_RSPEC_WORKERS=1, a serial run? Then tests that ran at the same time share a ' \
+               'file, a port or other state.'
+      PASSED = 'Passed without the other workers: what failed shares a file, a port or other state with tests ' \
+               'that ran at the same time. FAST_RSPEC_WORKERS=1 runs the suite serially.'
+
       VARIABLE = 'FAST_RSPEC_SEQUENCE'
       SEPARATOR = '|'
       PLAIN = %r{\A[\w@%+=:,./-]+\z}
 
-      # The sequence this run was asked to repeat.
-      def self.requested = ENV[VARIABLE]&.split(SEPARATOR)&.map { |id| id.gsub('%7C', SEPARATOR) }
+      # The sequence this run was asked to repeat, and nothing that its tests may start.
+      def self.requested = ENV.delete(VARIABLE)&.split(SEPARATOR)&.map { |id| id.gsub('%7C', SEPARATOR) }
 
       def initialize(sequence, workers:, options:)
         @sequence = sequence
@@ -18,7 +23,7 @@ module FastRspec
       end
 
       def to_s
-        # Slices depend on the number of workers.
+        # A machine with a single core would not start the pool, which reads the sequence.
         environment = { 'FAST_RSPEC_WORKERS' => @workers.to_s, 'SEED' => @options[:seed].to_s,
                         VARIABLE => @sequence.map { |id| id.gsub(SEPARATOR, '%7C') }.join(SEPARATOR) }
         "Reproduce: #{environment.map { |name, value| "#{name}=#{quote(value)}" }.join(' ')} #{command}"
@@ -27,7 +32,8 @@ module FastRspec
       private
 
       def command
-        prefix = 'bundle exec ' if ENV['BUNDLE_GEMFILE'] && ENV['RUBYOPT'].to_s.include?('bundler/setup')
+        # RUBYOPT would say so, too, unless the suite cleared it for the processes that it starts.
+        prefix = 'bundle exec ' if ENV['BUNDLE_GEMFILE'] && defined?(::Bundler)
         "#{prefix}#{original_command}"
       end
 

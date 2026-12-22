@@ -13,6 +13,7 @@ module CoverageProject
   Run = Struct.new(:out, :err, :status, :dir) do
     def resultset = JSON.parse(File.read(File.join(dir, 'coverage/.resultset.json')))
     def last_run = JSON.parse(File.read(File.join(dir, 'coverage/.last_run.json')))
+    def json = JSON.parse(File.read(File.join(dir, 'coverage/coverage.json')))
     def report = File.read(File.join(dir, 'coverage/index.html'))
   end
 
@@ -46,7 +47,7 @@ module CoverageProject
 
   def run_script(dir, script, env)
     env = { 'HOME' => '/nonexistent', 'COVERAGE' => nil, 'RUBYOPT' => nil, 'PARALLEL_TEST_GROUPS' => nil,
-            'TEST_ENV_NUMBER' => nil, 'CC_TEST_REPORTER_ID' => nil }.merge(env)
+            'TEST_ENV_NUMBER' => nil, 'NO_COLOR' => '1' }.merge(env)
     command = [RbConfig.ruby, '-W', "-I#{LIB}/compat", "-I#{LIB}", '-Ilib', '-e', script]
     out, err, status = Open3.capture3(env, *command, chdir: dir)
     Run.new(out, err, status, dir)

@@ -11,6 +11,7 @@ module FastRspec
              fast_rspec doctor   what a run would use here, and what is left of the old stack
 
         -n, --workers N   worker count (1 = serial; default: every core)
+        --partition I/N   run only part I of N, for a suite that N machines share
         -v, --version     print the version
         -h, --help        this text
 
@@ -43,6 +44,8 @@ module FastRspec
       return Doctor.new(out: @out).run if @args == ['doctor'] && !File.exist?('doctor')
 
       extract_workers
+      return bad_partition unless extract_partition
+
       suites = suites_to_run
       return usage_error if suites.empty?
 
@@ -71,6 +74,11 @@ module FastRspec
       64
     end
 
+    def bad_partition
+      warn "fast_rspec: --partition takes a part such as 2/5\n\n#{USAGE}"
+      64
+    end
+
     # Minitest's own `-n NAME` stays Minitest's: only a number makes it a worker count.
     def extract_workers
       index = @args.index { |arg| arg.match?(/\A(-n|--workers=?)\d+\z/) } ||
@@ -79,6 +87,17 @@ module FastRspec
 
       flag = @args.delete_at(index)
       ENV['FAST_RSPEC_WORKERS'] = flag[/\d+\z/] || @args.delete_at(index)
+    end
+
+    # Returns false if what is given is no part of anything.
+    def extract_partition
+      index = @args.index { |arg| arg.match?(/\A--partition(=|\z)/) }
+      return true unless index
+
+      flag = @args.delete_at(index)
+      value = flag.include?('=') ? flag.split('=', 2).last : @args.delete_at(index)
+      ENV[Runner::Partition::VARIABLE] = value
+      Runner::Partition.valid?(value.to_s)
     end
 
     def default_suites

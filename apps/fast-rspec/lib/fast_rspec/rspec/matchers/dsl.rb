@@ -13,9 +13,9 @@ module RSpec
       # The new matcher's messages read `new_name` where the original's read `old_name`, unless
       # the block rewords them.
       def alias_matcher(new_name, old_name, options = {}, &description_override)
-        old_words = EnglishPhrasing.split_words(old_name)
-        new_words = EnglishPhrasing.split_words(new_name)
-        description_override ||= ->(description) { description.gsub(old_words, new_words) }
+        description_override ||= lambda do |description|
+          description.gsub(EnglishPhrasing.split_words(old_name), EnglishPhrasing.split_words(new_name))
+        end
 
         define_method(new_name) do |*args, &block|
           matcher = __send__(old_name, *args, &block)

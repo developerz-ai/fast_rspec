@@ -11,8 +11,9 @@ gem 'rake'
 # activerecord + sqlite3 for the acceptance specs, mirroring upstream's own
 # Gemfile at this pin.
 gem 'activerecord'
+gem 'activerecord-jdbcsqlite3-adapter', platforms: :jruby
 gem 'ostruct' # required by the specs; not a default gem since Ruby 4.0
 gem 'rspec'
 gem 'rspec-its'
 gem 'simplecov'
-gem 'sqlite3'
+gem 'sqlite3', platforms: :ruby

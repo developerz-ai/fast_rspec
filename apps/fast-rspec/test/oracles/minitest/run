@@ -7,14 +7,23 @@
 # printed as `ORACLE RESULT pass=<n> fail=<n> skip=<n>`; exiting without that
 # line makes the runner classify the run as a skip whose reason is this output.
 set -euo pipefail
-cd "$ORACLE_SRC"
+
+# minitest 6's server tests load lib/ by path, past any load path. So the suite runs in a copy
+# whose lib/ holds our compat paths in place of the library; lib/hoe is a fixture of its tests.
+workspace="$(mktemp -d)"
+trap 'rm -rf "$workspace"' EXIT
+tar -C "$ORACLE_SRC" --exclude=./lib/minitest --exclude=./lib/minitest.rb --exclude=./.git --exclude=./tmp -cf - . | tar -C "$workspace" -xf -
+mkdir -p "$workspace/lib"
+for path in minitest minitest.rb; do
+  ln -s "$FAST_RSPEC_ROOT/lib/compat/$path" "$workspace/lib/$path"
+done
+cd "$workspace"
 
 # The suite output is streamed into a log file while it runs: a suite the
 # runner kills on timeout leaves its partial output behind, so the skip reason
 # can say where the suite hung.
 suite_status=0
-log="$(mktemp)"
-trap 'rm -f "$log"' EXIT
+log="$workspace/oracle.log"
 bundle exec rake 2>&1 | tee "$log" || suite_status=$?
 
 # The totals line decides the counts. One shared helper owns the parsing

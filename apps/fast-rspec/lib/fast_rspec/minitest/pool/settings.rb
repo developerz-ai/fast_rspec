@@ -7,6 +7,13 @@ module FastRspec
       # processes, and that they learn of dead ones.
       attr_accessor :whole_classes, :fail_fast, :on_crash
 
+      # Set for Rails' `parallelize`, which deals out the tests of every class one by one: a class may
+      # be split however small it is.
+      attr_accessor :split_classes
+
+      # Modules whose way to run a class is Minitest's, whatever it looks like.
+      attr_accessor :transparent
+
       # Called for the number of workers, unless FastRspec was told one.
       attr_accessor :worker_count
 

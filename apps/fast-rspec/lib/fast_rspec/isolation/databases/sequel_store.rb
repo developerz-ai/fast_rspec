@@ -43,6 +43,8 @@ module FastRspec
             key = self.class.key(database)
             clones.register(key, Connector.new(database), database.opts[:database].to_s)
             clones.known?(key)
+          rescue ::Sequel::DatabaseConnectionError => e
+            Databases.report_unreachable(database.opts[:database], e)
           end
         end
 
@@ -63,10 +65,12 @@ module FastRspec
             return
           end
 
-          @databases.each do |database|
-            name = @clones.provision(self.class.key(database), id)
+          @databases.to_h do |database|
+            key = self.class.key(database)
+            name = @clones.provision(key, id)
             database.disconnect
             database.opts[:database] = name
+            [key, name]
           end
         end
 

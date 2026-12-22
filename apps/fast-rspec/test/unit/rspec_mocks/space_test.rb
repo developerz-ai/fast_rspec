@@ -75,14 +75,87 @@ class RSpecMocksSpaceTest < Minitest::Test
     assert_nil idle.value
   end
 
+  class Clock
+    def self.now = :real
+    def tick = :real
+  end
+  SETTING = :real
+
+  # Overlapping, they would put back each other's replacements.
+  def test_pool_workers_replace_what_they_share_one_after_the_other
+    overlapping { |value| allow(Clock).to receive(:now).and_return(value) }
+    overlapping { |value| allow_any_instance_of(Clock).to receive(:tick).and_return(value) }
+    overlapping { |value| stub_const("#{RSpecMocksSpaceTest}::SETTING", value) }
+
+    assert_equal %i[real real real], [Clock.now, Clock.new.tick, SETTING]
+  end
+
+  def test_pool_workers_replace_methods_of_env_one_after_the_other
+    overlapping { |value| allow(ENV).to receive(:fetch).and_return(value) }
+
+    assert_equal ENV.to_h['PATH'], ENV.fetch('PATH', nil)
+  end
+
+  def test_pool_workers_do_not_wait_for_each_other_over_objects_of_their_own
+    finish = Queue.new
+    busy = held_worker(finish) { allow(Clock).to receive(:now) }
+    other = held_worker(Queue.new << true) do
+      allow(Clock.new).to receive(:tick)
+      class_double(Clock, now: 1).now
+    end
+
+    assert_nil other.value
+    finish << true
+
+    assert_nil busy.value
+  end
+
+  # `Thread#kill` runs no `after` hooks here, as the example never gets to its end.
+  def test_a_worker_that_is_gone_holds_nobody_up
+    pool_thread do
+      RSpec::Mocks.setup
+      RSpec::Mocks.allow_message(Clock, :hour) { 1 }
+    end.join
+
+    assert pool_thread { failure { allow(Clock).to receive(:minute) } }.join(20)
+  ensure
+    Clock.singleton_class.remove_method(:hour)
+  end
+
   private
+
+  # Two workers do the same; the second starts within the first one's example and ends after it.
+  def overlapping(&example)
+    finish_first = Queue.new
+    finish_second = Queue.new
+    entered = Queue.new
+    first = held_worker(finish_first) { instance_exec(:first, &example) }
+    second = pool_thread do
+      failure do
+        instance_exec(:second, &example)
+        entered << true
+        finish_second.pop
+      end
+    end
+
+    assert_nil entered.pop(timeout: 0.1)
+    finish_first << true
+    [first.value, entered.pop, finish_second << true, second.value]
+  end
+
+  def pool_thread
+    Thread.new do
+      FastRspec::WorkerGroup.enter
+      yield
+    end
+  end
 
   # Runs an example as the thread pool does, in a thread group of its own, and keeps the
   # example open until `finish` is pushed.
   def held_worker(finish, &example)
     started = Queue.new
     thread = Thread.new do
-      ThreadGroup.new.add(Thread.current)
+      FastRspec::WorkerGroup.enter
       failure do
         instance_exec(&example)
         started << true

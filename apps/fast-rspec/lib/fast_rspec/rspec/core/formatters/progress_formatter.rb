@@ -11,7 +11,7 @@ module RSpec
         Formatters.register self, :example_passed, :example_pending, :example_failed, :start_dump
 
         def example_passed(_notification)
-          output.print ConsoleCodes.wrap('.', :success)
+          output.print dot
         end
 
         def example_pending(_notification)
@@ -25,6 +25,11 @@ module RSpec
         def start_dump(_notification)
           output.puts
         end
+
+        private
+
+        # Whether to use colors is settled by the first: finding out asks the terminal.
+        def dot = @dot ||= ConsoleCodes.wrap('.', :success)
       end
     end
   end

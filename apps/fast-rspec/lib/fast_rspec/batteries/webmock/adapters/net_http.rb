@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative 'net_http_request'
 require_relative 'net_http_response'
 
 # Stands in for the connection until a request really goes out.
@@ -31,34 +32,6 @@ class StubSocket
 end
 
 module WebMock # rubocop:disable Style/OneClassPerFile -- StubSocket is upstream's global
-  module NetHTTPUtility
-    module_function
-
-    def get_uri(net_http, path = nil)
-      host = net_http.address
-      host = "[#{host}]" if host.include?(':') && !host.start_with?('[')
-      "#{net_http.use_ssl? ? 'https' : 'http'}://#{host}:#{net_http.port}#{path}"
-    end
-
-    # Also settles the request's body, as sending it would: an argument, a stream or its own.
-    def request_signature_from_request(net_http, request, body = nil)
-      if request.body_stream
-        body = request.body_stream.read
-        request.body_stream = nil
-      end
-      request.set_body_internal(body.respond_to?(:read) ? body.read : body)
-      RequestSignature.new(request.method, get_uri(net_http, request_path(request)),
-                           body: request.body, headers: request.to_hash)
-    end
-
-    # Requests through a proxy, and those built from a URI object, carry more than the path.
-    def request_path(request)
-      path = request.path
-      path = path.request_uri if path.respond_to?(:request_uri)
-      path.start_with?('http') ? Util::URI.heuristic_parse(path).request_uri : path
-    end
-  end
-
   module HttpLibAdapters
     class NetHttpAdapter < HttpLibAdapter
       OriginalNetHTTP = ::Net::HTTP
@@ -78,16 +51,39 @@ module WebMock # rubocop:disable Style/OneClassPerFile -- StubSocket is upstream
                    net_http_response.body)
         end
 
+        # Whether something wants to see the whole response, which then cannot be streamed.
+        def recorded? = CallbackRegistry.any_callbacks?(lib)
+
         def net_http_response(webmock_response, uri)
           code = webmock_response.status[0].to_s
           response = ::Net::HTTPResponse.send(:response_class, code).new('1.0', code, webmock_response.status[1])
           webmock_response.headers&.each do |name, values|
             Array(values).each { |value| response.add_field(name, value) }
           end
-          response.instance_variable_set(:@body, code == '204' ? nil : webmock_response.body)
-          response.instance_variable_set(:@read, true)
           response.uri = uri
+          response
+        end
+
+        # Has the response read its body from `pieces`, in the block if there is one.
+        def deliver_body(response, pieces)
           response.extend(::Net::WebMockHTTPResponse)
+          unread = true
+          response.reading_body(NetHTTPBody.new(response, pieces), true) do
+            next unless block_given?
+
+            yield response
+            unread = !response.read?
+          end
+          response.webmock_body_unread = unread
+          response
+        end
+
+        # Net::HTTP reads none for these. A stub may declare one all the same.
+        def assign_body(response, body)
+          response.extend(::Net::WebMockHTTPResponse)
+          response.body = response.code == '204' ? nil : body
+          yield response if block_given?
+          response
         end
 
         private
@@ -98,15 +94,10 @@ module WebMock # rubocop:disable Style/OneClassPerFile -- StubSocket is upstream
           share_constants(OriginalNetHTTP, @stand_in)
           verbose = $VERBOSE
           $VERBOSE = nil # HTTPSession, an alias older Rubies have, is deprecated
+          replace_constant(::Net, :HTTP, wanted) # first: it names the class
           replace_constant(::Net, :HTTPSession, wanted) if ::Net.const_defined?(:HTTPSession, false)
-          replace_constant(::Net, :HTTP, wanted)
         ensure
           $VERBOSE = verbose
-        end
-
-        # Libraries define constants inside whichever class is Net::HTTP at the time.
-        def share_constants(from, to)
-          (from.constants(false) - to.constants(false)).each { |name| to.const_set(name, from.const_get(name)) }
         end
       end
 
@@ -123,7 +114,9 @@ module WebMock # rubocop:disable Style/OneClassPerFile -- StubSocket is upstream
           stubbed = NetHttpAdapter.answer(signature)
           return respond(stubbed, signature, request, &block) if stubbed
 
-          deliver(request, signature, block) { super(request, nil, &nil) }
+          deliver(request, signature, block) { |reader| super(request, nil, &reader) }
+        ensure
+          NetHTTPMultipartForm.release(request)
         end
 
         private
@@ -149,7 +142,7 @@ module WebMock # rubocop:disable Style/OneClassPerFile -- StubSocket is upstream
           do_start(connect: true)
         end
 
-        def respond(stubbed, signature, request)
+        def respond(stubbed, signature, request, &)
           @socket&.close # left open by an earlier, real request
           @socket = StubSocket.new
           NetHttpAdapter.stubbed(signature, stubbed)
@@ -157,8 +150,11 @@ module WebMock # rubocop:disable Style/OneClassPerFile -- StubSocket is upstream
 
           stubbed.raise_error_if_any
           response = NetHttpAdapter.net_http_response(stubbed, request.uri)
-          yield response if block_given?
-          response
+          return NetHttpAdapter.assign_body(response, stubbed.body, &) unless response.class.body_permitted?
+
+          response.decode_content = request.decode_content && request.response_body_permitted?
+          response.body_encoding = response_body_encoding if respond_to?(:response_body_encoding)
+          NetHttpAdapter.deliver_body(response, stubbed.pieces, &)
         end
 
         def deliver(request, signature, block, &)
@@ -168,11 +164,22 @@ module WebMock # rubocop:disable Style/OneClassPerFile -- StubSocket is upstream
           end
 
           connect_for_real
+          return yield(block) if block && !NetHttpAdapter.recorded?
+
           response = yield
           NetHttpAdapter.performed(signature) { NetHttpAdapter.response_from(response) }
-          response.extend(::Net::WebMockHTTPResponse)
-          block&.call(response)
-          response
+          return NetHttpAdapter.assign_body(response, response.body) unless block
+
+          again(response, &block)
+        end
+
+        # The body has been read for the callbacks; the block gets the response as if it had not.
+        def again(response, &)
+          body = response.body
+          return NetHttpAdapter.assign_body(response, body, &) if body.nil?
+
+          response.instance_variable_set(:@read, false)
+          NetHttpAdapter.deliver_body(response, [body], &)
         end
 
         def connected

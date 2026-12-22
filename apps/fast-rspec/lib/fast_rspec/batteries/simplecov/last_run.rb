@@ -10,14 +10,23 @@ module SimpleCov
       def last_run_path = File.join(::SimpleCov.coverage_path, '.last_run.json')
 
       def read
-        return unless File.exist?(last_run_path)
+        json = File.exist?(last_run_path) ? File.read(last_run_path) : ''
+        return if json.strip.empty?
 
-        json = File.read(last_run_path)
-        JSON.parse(json, symbolize_names: true) unless json.strip.empty?
+        last_run = JSON.parse(json, symbolize_names: true)
+        last_run.is_a?(Hash) ? last_run : invalid
+      rescue JSON::ParserError
+        invalid
       end
 
       def write(json)
-        File.write(last_run_path, "#{JSON.pretty_generate(json)}\n")
+        AtomicFile.write(last_run_path, "#{JSON.pretty_generate(json)}\n")
+      end
+
+      private
+
+      def invalid
+        warn '[SimpleCov]: Warning! Parsing JSON content of .last_run.json failed, ignoring the previous run'
       end
     end
   end

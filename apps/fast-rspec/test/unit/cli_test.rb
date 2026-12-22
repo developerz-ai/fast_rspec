@@ -39,7 +39,38 @@ class CLITest < Minitest::Test
     end
   end
 
+  def test_partition_flag_forms
+    in_project('test/a_test.rb') do
+      [['--partition', '2/5'], ['--partition=2/5']].each do |args|
+        assert_equal ['2/5', ['-v']], partition(*args, '-v')
+      end
+      assert_equal [nil, ['-v']], partition('-v')
+    end
+  end
+
+  def test_what_is_no_partition_is_a_usage_error
+    in_project('test/a_test.rb') do
+      [%w[--partition 6/5], %w[--partition=0/5], %w[--partition]].each do |args|
+        status = nil
+        _out, err = capture_io { partition(*args) { |cli| status = cli.run } }
+
+        assert_equal 64, status
+        assert_includes err, '--partition takes a part such as 2/5'
+      end
+    end
+  end
+
   private
+
+  # What the environment and the arguments are afterwards.
+  def partition(*args)
+    before = ENV.delete('FAST_RSPEC_PARTITION')
+    cli = FastRspec::CLI.new(args, out: StringIO.new)
+    block_given? ? yield(cli) : cli.send(:extract_partition)
+    [ENV.fetch('FAST_RSPEC_PARTITION', nil), cli.instance_variable_get(:@args)]
+  ensure
+    ENV['FAST_RSPEC_PARTITION'] = before
+  end
 
   def suites(*args)
     cli = FastRspec::CLI.new(args, out: StringIO.new)

@@ -26,9 +26,16 @@ module FastRspec
           ::SQLite3::ForkSafety.suppress_warnings! if defined?(::SQLite3::ForkSafety)
         end
 
-        def initialize(connector, template)
+        # Those of a schema, as Rails sees it: none that belong to a virtual table.
+        TABLES = "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND name NOT LIKE " \
+                 "'sqlite\\_%' ESCAPE '\\' AND name NOT IN ('schema_migrations', 'ar_internal_metadata')"
+
+        # Without `rows` a clone has the template's schema only.
+        def initialize(connector, template, run = 1, rows: true)
           @connector = connector
           @template = template
+          @run = run
+          @rows = rows
         end
 
         # An in-memory database dies with its connection, so it is written to disk for the
@@ -43,16 +50,27 @@ module FastRspec
           end
         end
 
+        # Of tables that belong to the app.
+        def rows?
+          @connector.current do |session|
+            tables(session).any? { |table| session.rows("SELECT 1 FROM #{session.quote_name(table)} LIMIT 1").any? }
+          end
+        end
+
         # A URI's query stays at the end, where it does not change which file is meant.
         def provision(id)
           file, query = @name.split('?', 2)
-          name = [Databases.clone_name(file, id), query].compact.join('?')
+          name = [Databases.clone_name(file, id, @run), query].compact.join('?')
           copy(path(name))
+          empty(name) unless @rows
           name
         end
 
         def ensure_named(name)
-          copy(path(name)) unless name == @template || File.exist?(path(name))
+          return if name == @template || File.exist?(path(name))
+
+          copy(path(name))
+          empty(name) unless @rows
         end
 
         def release(name) = delete(path(name))
@@ -67,6 +85,18 @@ module FastRspec
           delete(target)
           FileUtils.cp(@source, target)
           FileUtils.cp("#{@source}-wal", "#{target}-wal") if File.size?("#{@source}-wal")
+        end
+
+        def tables(session) = session.rows(TABLES).flatten
+
+        # Ids start over as well.
+        def empty(name)
+          @connector.session(name) do |session|
+            session.execute('PRAGMA foreign_keys = OFF')
+            tables(session).each { |table| session.execute("DELETE FROM #{session.quote_name(table)}") }
+            counted = session.rows("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_sequence'").any?
+            session.execute('DELETE FROM sqlite_sequence') if counted
+          end
         end
 
         def delete(file) = FileUtils.rm_f(SIDE_FILES.map { |suffix| "#{file}#{suffix}" })

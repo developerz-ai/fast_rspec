@@ -3,11 +3,11 @@
 module FactoryBot
   # A named value of a factory, computed by a block that runs on the evaluator.
   class Attribute
-    attr_reader :name, :ignored
+    attr_reader :name, :transient
 
-    def initialize(name, ignored)
+    def initialize(name, transient)
       @name = name.to_sym
-      @ignored = ignored
+      @transient = transient
     end
 
     def to_proc = -> {}

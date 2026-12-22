@@ -7,47 +7,58 @@ module SimpleCov
   module Lifecycle
     # `pid` is the process that reports; a forked child must not.
     # `external_at_exit` hands the exit behavior to someone else (Minitest's plugin).
-    attr_accessor :running, :pid, :external_at_exit
-    alias external_at_exit? external_at_exit
+    attr_accessor :running, :pid, :process_start_time, :external_at_exit
+
+    def external_at_exit? = external_at_exit ? true : false
 
     def start(profile = nil, &)
+      warn_about_start_in_config_file if FastRspec::Batteries::SimpleCov::ConfigFiles.loading?
       FastRspec::Batteries::SimpleCov::Measurement.configured!
       initial_setup(profile, &)
-      FastRspec::Batteries::SimpleCov::ForkTracking.install if enabled_for_subprocesses?
-      make_parallel_tests_available
-
-      @result = nil
-      self.pid = Process.pid
-      start_coverage_measurement
+      start_tracking
+      install_at_exit_hook
     end
 
-    # Merges stored results, typically of several CI jobs, and reports on them.
-    def collate(result_filenames, profile = nil, ignore_timeout: true, &)
-      raise 'There are no reports to be merged' if result_filenames.empty?
+    # Measuring alone: no setup, and nothing at exit.
+    def start_tracking
+      validate_coverage_criteria!
+      FastRspec::Batteries::SimpleCov::ForkTracking.install if enabled_for_subprocesses?
+      RunIdentity.prepare
+
+      @result = nil
+      self.running = true
+      self.pid = Process.pid
+      self.process_start_time = Time.now
+      FastRspec::Batteries::SimpleCov::Measurement.start(coverage_criteria, eval: coverage_for_eval_enabled?)
+    end
+
+    # Merges stored results, typically of several CI jobs, and reports on them. +processes+ is for
+    # upstream, which can fork for this.
+    def collate(result_filenames, profile = nil, ignore_timeout: true, processes: 1, &) # rubocop:disable Lint/UnusedMethodArgument
+      raise ArgumentError, 'There are no reports to be merged' if result_filenames.empty?
 
       initial_setup(profile, &)
       @result = ResultMerger.merge_and_store(*result_filenames, ignore_timeout: ignore_timeout)
+      @collating_result = true
       run_exit_tasks!
+    ensure
+      @collating_result = false
     end
 
-    # This run's coverage, merged with other suites' stored results when use_merging is on.
+    def collating_result? = @collating_result ? true : false
+
+    # This run's coverage, merged with other suites' stored results when merging is on.
     def result
       return @result if result?
 
-      process_coverage_result if running
-      if use_merging
-        wait_for_other_processes
-        ResultMerger.store_result(@result) if result?
-        @result = ResultMerger.merged_result
-      end
+      process_coverage_result if coverage_running?
+      store_and_merge if merging
       @result
     ensure
       self.running = false
     end
 
-    def result?
-      defined?(@result) && @result
-    end
+    def result? = @result ? true : false
 
     def clear_result
       @result = nil
@@ -57,33 +68,53 @@ module SimpleCov
       FileList.new(files.reject { |file| filters.any? { |filter| filter.matches?(file) } })
     end
 
-    # Group name => FileList, with whatever no group claimed under "Ungrouped".
-    def grouped(files)
-      return {} if groups.empty?
+    # Group name => FileList of the groups that have files, with whatever no group claimed under
+    # "Ungrouped".
+    def grouped(files, groups: self.groups)
+      return {} if GroupNames.validate!(groups).empty?
 
       members = groups.transform_values { |filter| files.select { |file| filter.matches?(file) } }
       claimed = members.values.flatten.to_h { |file| [file, true] }
-      others = files.reject { |file| claimed.key?(file) }
-      members['Ungrouped'] = others unless others.empty?
-      members.transform_values { |list| FileList.new(list) }
+      members[GroupNames::UNGROUPED] = files.reject { |file| claimed.key?(file) }
+      members.reject { |_name, list| list.empty? }.transform_values { |list| FileList.new(list) }
     end
 
     def load_profile(name) = profiles.load(name)
 
     def load_adapter(name)
-      warn "#{caller(1..1).first}: [DEPRECATION] #load_adapter is deprecated. Use #load_profile instead."
+      Deprecation.warn('#load_adapter is deprecated. Use #load_profile instead.')
       load_profile(name)
     end
 
-    # Under parallel_tests only the last process reports.
-    def final_result_process?
-      !defined?(::ParallelTests) || !ENV['TEST_ENV_NUMBER'] || ::ParallelTests.last_process?
+    # Oneshot lines are lines by the time they are statistics.
+    def coverage_statistics_key(criterion) = criterion == :oneshot_line ? :line : criterion
+
+    # Shared by the workers of a run, and each one's own.
+    def run_id = RunIdentity.current
+    def worker_id = RunIdentity.worker_id
+
+    # What forked children are numbered by.
+    def subprocess_serial = @subprocess_serial ||= 0
+
+    def next_subprocess_serial!
+      @subprocess_serial = subprocess_serial + 1
     end
 
-    def wait_for_other_processes
-      return unless defined?(::ParallelTests) && final_result_process?
+    def forked_subprocess? = @forked_subprocess ? true : false
 
-      ::ParallelTests.wait_for_other_processes_to_finish
+    # Called in the child: it has its own exit to report at.
+    def mark_forked_subprocess!
+      @forked_subprocess = true
+      @at_exit_hook_installed = false
+      self.external_at_exit = false
+    end
+
+    def install_at_exit_hook
+      return if @at_exit_hook_installed
+
+      @at_exit_hook_installed = true
+      report_after_minitest if minitest_runs_at_exit? && !forked_subprocess?
+      Kernel.at_exit { at_exit_behavior unless external_at_exit? }
     end
 
     private
@@ -91,34 +122,49 @@ module SimpleCov
     def initial_setup(profile, &block)
       load_profile(profile) if profile
       configure(&block) if block
-      self.running = true
     end
 
-    def start_coverage_measurement
-      FastRspec::Batteries::SimpleCov::Measurement.start(coverage_criteria, eval: coverage_for_eval_enabled?)
+    # `require 'minitest/autorun'` before SimpleCov.start: exit hooks run last to first, so ours
+    # would come before the tests.
+    def minitest_runs_at_exit?
+      return false unless defined?(::Minitest) && ::Minitest.respond_to?(:after_run)
+
+      ::Minitest.class_variable_defined?(:@@installed_at_exit) && ::Minitest.class_variable_get(:@@installed_at_exit)
+    end
+
+    def report_after_minitest
+      self.external_at_exit = true
+      ::Minitest.after_run { at_exit_behavior }
     end
 
     def process_coverage_result
-      raw = FastRspec::Batteries::SimpleCov::Measurement.collect
-      @result = Result.new(add_not_loaded_files(raw))
+      ViewCoverage.compile_unrendered if view_coverage?
+      coverage = FastRspec::Batteries::SimpleCov::Measurement.collect
+      tracked = UnloadedFiles.tracked - coverage.keys
+      # Merging adds them later: another suite's result may have loaded them.
+      unloaded = merging ? {} : UnloadedFiles.simulate(tracked)
+      @result = Result.new(coverage.merge(unloaded), not_loaded_files: unloaded.keys, tracked_files: tracked,
+                                                     run_id: RunIdentity.current, worker_id: RunIdentity.worker_id,
+                                                     report: !merging)
     end
 
-    # Tracked files nothing loaded count as fully missed.
-    def add_not_loaded_files(result)
-      return result unless tracked_files
+    def store_and_merge
+      ResultMerger.store_result(@result) if result?
+      return unless merge_finalization_owner?
 
-      missing = Dir[tracked_files].map { |file| File.expand_path(file) }.reject { |path| result.key?(path) }
-      result.merge(missing.to_h { |path| [path, SimulateCoverage.call(path)] })
+      wait_for_other_processes
+      @result = ResultMerger.merged_result
     end
 
-    def make_parallel_tests_available
-      return if defined?(::ParallelTests)
-      return unless ENV['TEST_ENV_NUMBER'] && ENV['PARALLEL_TEST_GROUPS']
+    def warn_about_start_in_config_file
+      return if @config_file_start_warned
 
-      require 'parallel_tests'
-    rescue LoadError
-      warn 'SimpleCov guessed you were running inside parallel tests but couldn\'t load it. ' \
-           'Please file a bug report with us!'
+      @config_file_start_warned = true
+      warn '[DEPRECATION] Calling `SimpleCov.start` from `.simplecov` is deprecated and will be removed in a ' \
+           'future release. `.simplecov` should contain configuration only; move the `SimpleCov.start` call into ' \
+           'your `spec_helper.rb` / `test_helper.rb`. Coverage tracking still begins for backward compatibility, ' \
+           'but a future release will require the explicit `SimpleCov.start` from a test helper. ' \
+           'See https://github.com/simplecov-ruby/simplecov/issues/581.'
     end
   end
 end

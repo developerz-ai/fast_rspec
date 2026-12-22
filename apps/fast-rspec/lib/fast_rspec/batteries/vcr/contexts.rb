@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'fast_rspec/worker_group'
 require 'monitor'
 
 module VCR
@@ -9,8 +10,7 @@ module VCR
 
   # Which cassettes and switches a thread sees: its own, on top of those of its root thread. The
   # root is the main thread, or, when a pool runs tests on several threads at once, the worker
-  # thread that started this one. Ruby has no "parent thread", but a thread joins its creator's
-  # ThreadGroup, so that is what identifies the worker.
+  # thread that started this one.
   class Contexts
     Context = Struct.new(:turned_off, :ignore_cassettes, :cassettes, :linked) do
       def turned_on? = !(linked || self).turned_off
@@ -36,9 +36,10 @@ module VCR
     def isolate!
       @lock.synchronize do
         thread = Thread.current
-        ThreadGroup.new.add(thread) if thread.group == ThreadGroup::Default
+        group = FastRspec::WorkerGroup.current
+        group = FastRspec::WorkerGroup.enter if group == ThreadGroup::Default
         root = @contexts[MainThread]
-        @roots[thread.group] = thread
+        @roots[group] = thread
         @contexts[thread] = Context.new(root.turned_off, root.ignore_cassettes, [], nil)
       end
     end
@@ -52,7 +53,10 @@ module VCR
 
     private
 
-    def root_of(thread) = @roots[thread.group] || MainThread
+    def root_of(thread)
+      group = thread == Thread.current ? FastRspec::WorkerGroup.current : thread.group
+      @roots[group] || MainThread
+    end
 
     def child_of(context) = Context.new(context.turned_off, context.ignore_cassettes, [], context)
 

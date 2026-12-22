@@ -6,6 +6,8 @@ require 'rbconfig'
 
 # Every public require path must reach our implementation and nothing of upstream's.
 class RSpecLibrariesLoadingTest < Minitest::Test
+  parallelize_me!
+
   LIB = File.expand_path('../../../lib', __dir__)
   COMPAT = File.join(LIB, 'compat')
   LIBRARIES = %w[support expectations matchers mocks].freeze
@@ -41,6 +43,34 @@ class RSpecLibrariesLoadingTest < Minitest::Test
       puts $LOADED_FEATURES.grep(%r{support/differ|/pp\\.rb|ripper|/erb|optparse})
     RUBY
     assert_equal '', loaded
+  end
+
+  def test_the_caller_is_the_first_line_outside_of_our_files
+    output = ruby(<<~RUBY)
+      require 'rspec/support/caller_filter'
+      def skipping(count) = RSpec::CallerFilter.first_non_rspec_line(count)
+      puts RSpec::CallerFilter.first_non_rspec_line
+      puts skipping(3)
+      puts skipping(4)
+    RUBY
+
+    assert_equal %w[-e:3 -e:2 -e:5], output.scan(/^-e:\d+/)
+  end
+
+  def test_a_method_handle_is_nil_only_if_the_object_has_none_either
+    handles = ruby(<<~RUBY).lines(chomp: true)
+      require 'rspec/support'
+      proxy = Class.new { def method(name) = name == :there ? 1.method(:succ) : super }.new
+      puts RSpec::Support.method_handle_if_any(proxy, :there).call
+      p RSpec::Support.method_handle_if_any(proxy, :missing)
+      begin
+        RSpec::Support.method_handle_for(proxy, :missing)
+      rescue NameError => e
+        p e.name
+      end
+    RUBY
+
+    assert_equal %w[2 nil :missing], handles
   end
 
   private

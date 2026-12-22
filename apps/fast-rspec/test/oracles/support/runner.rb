@@ -276,6 +276,12 @@ module Oracles
     end
   end
 
+  # What sets the files of one Ruby implementation apart from another's: floors, lockfiles, logs
+  # and results. CRuby's names have no suffix.
+  module Engine
+    def self.suffix(engine) = engine == 'ruby' ? '' : ".#{engine}"
+  end
+
   # Runs one oracle: bundle-installs the overlay Gemfile, executes the run
   # script, classifies the outcome into a Row. Checkout, install and
   # crash/timeout failures classify as blocked unless skip.txt accepts them;
@@ -286,12 +292,13 @@ module Oracles
     # What a run script prints for each suite it runs beside the counted one that fails.
     AUXILIARY_LINE = /\AORACLE AUXILIARY FAILED (.+)\z/
 
-    def initialize(name:, pin:, root:, env:, io:)
+    def initialize(name:, pin:, root:, env:, io:, engine:)
       @name = name
       @pin = pin
       @root = File.expand_path(root)
       @env = env
       @io = io
+      @engine = engine
       @timeout = Integer(env.fetch('ORACLE_TIMEOUT', Runner::DEFAULT_TIMEOUT))
     end
 
@@ -310,7 +317,7 @@ module Oracles
     private
 
     def install(src)
-      log = File.join(tmp_dir, "#{@name}-install.log")
+      log = output_path('-install.log')
       status = Shell.run(child_env(src), %w[bundle install], chdir: @root, log: log, timeout: @timeout)
       return nil if status.is_a?(Process::Status) && status.success?
 
@@ -320,27 +327,28 @@ module Oracles
     end
 
     def finish(src)
-      log = File.join(tmp_dir, "#{@name}.log")
+      log = output_path('.log')
       FileUtils.rm_f(leaks_path)
       script = File.join(oracle_dir, 'run')
       status = Shell.run(child_env(src, shadow: true), [script], chdir: @root, log: log, timeout: @timeout)
-      counts = result_counts(log)
+      counts, failed, last_line = read_log(log)
       # These fail the run however it ended: a leak is our defect, a failed auxiliary suite too.
       leak = leak_reason
-      gating = leak || (failed_auxiliaries(log) unless @compat_reason)
-      return uncounted_row(log, status, gating) unless counts && status != :timeout
+      auxiliary = "auxiliary suite(s) failed: #{failed.join(', ')}" if failed.any? && !@compat_reason
+      gating = leak || auxiliary
+      return uncounted_row(log, status, last_line, gating) unless counts && status != :timeout
 
       gating ||= unexplained_exit(counts, status) unless @compat_reason
       @compat_reason ||= leak
       counted_row(counts, status, status.exitstatus, gating: gating)
     end
 
-    def uncounted_row(log, status, gating)
+    def uncounted_row(log, status, last_line, gating)
       if status == :timeout
         return unavailable_row('timeout', "run timed out after #{@timeout}s (#{log})", gating: gating)
       end
 
-      unavailable_row('run', "no ORACLE RESULT after #{ending(status)}: #{Shell.tail(log)}",
+      unavailable_row('run', "no ORACLE RESULT after #{ending(status)}: #{Shell.clip(last_line)}",
                       upstream_exit: status.exitstatus, gating: gating)
     end
 
@@ -366,11 +374,6 @@ module Oracles
       [what, (floor_note(pass) if floor), gating].compact.join('; ')
     end
 
-    def failed_auxiliaries(log)
-      failed = File.readlines(log, chomp: true).filter_map { |line| line.strip[AUXILIARY_LINE, 1] }
-      "auxiliary suite(s) failed: #{failed.join(', ')}" if failed.any?
-    end
-
     # Counted failures below the floor are known ones; a failed exit beyond them is not, and
     # neither is a run that was killed, whose totals may not be its last word.
     def unexplained_exit(counts, status)
@@ -379,7 +382,7 @@ module Oracles
       'no counted failure explains the exit' if counts[1].zero? && !status.success?
     end
 
-    def leaks_path = File.join(tmp_dir, "#{@name}.leaks")
+    def leaks_path = output_path('.leaks')
 
     def leak_reason
       return unless File.exist?(leaks_path)
@@ -392,20 +395,31 @@ module Oracles
       return "floor #{floor} held" if pass == floor
       return "regressed: #{floor} passed before" if pass < floor
 
-      "above the floor of #{floor}: raise test/oracles/#{@name}/.floor to #{pass}"
+      "above the floor of #{floor}: raise test/oracles/#{@name}/#{File.basename(floor_path)} to #{pass}"
     end
 
     def floor
-      path = File.join(oracle_dir, '.floor')
-      @floor ||= Integer(File.read(path).strip, 10) if File.file?(path)
+      @floor ||= Integer(File.read(floor_path).strip, 10) if File.file?(floor_path)
     end
 
-    def result_counts(log)
-      line = File.readlines(log, chomp: true).reverse.map(&:strip).find { |entry| RESULT_LINE.match?(entry) }
-      match = line&.match(RESULT_LINE)
-      return unless match
+    def floor_path = File.join(oracle_dir, ".floor#{suffix}")
 
-      [match[1].to_i, match[2].to_i, match[3].to_i]
+    # CRuby's floors are kept for every suite. Elsewhere nobody should take a run for a gate that is none.
+    def missing_floor = ("no floor for #{@engine}" unless floor || suffix.empty?)
+
+    # The last totals, the auxiliary suites that failed and the last line with text, in one pass
+    # that keeps nothing else: a suite can print a lot before it times out.
+    def read_log(log)
+      counts = nil
+      failed = []
+      last = nil
+      File.foreach(log, chomp: true) do |line|
+        last = line unless line.empty?
+        text = line.strip
+        failed << text[AUXILIARY_LINE, 1] if text.match?(AUXILIARY_LINE)
+        counts = text.match(RESULT_LINE).captures.map(&:to_i) if text.match?(RESULT_LINE)
+      end
+      [counts, failed, last]
     end
 
     def row(counts)
@@ -418,7 +432,8 @@ module Oracles
       # keep their raw counts for diagnosis, but a rate there would claim
       # compatibility evidence the run never produced.
       pct = COMPLETED_VERDICTS.include?(verdict) ? (pass * 100.0 / (pass + fail + skip)).floor : nil
-      attrs = counts.merge(name: @name, pin: @pin.sha, pct: pct, floor: floor)
+      reason = [counts.fetch(:reason), missing_floor].compact.join('; ')
+      attrs = counts.merge(name: @name, pin: @pin.sha, pct: pct, floor: floor, reason: (reason unless reason.empty?))
       Row.new(**attrs)
     end
 
@@ -463,12 +478,23 @@ module Oracles
       env['ORACLE_LEAKS'] = leaks_path
       env['FAST_RSPEC_ROOT'] = @root
       env['ORACLE_NAME'] = @name
-      env['BUNDLE_GEMFILE'] = File.join(oracle_dir, 'Gemfile')
+      env['BUNDLE_GEMFILE'] = gemfile
       # A bundle of its own: in the machine's gems, the dev bundle or another oracle's bundle, our
       # `rspec` command would replace upstream's. The path keeps `/lib/ruby/` in it, which rspec's
       # backtrace filter looks for.
       env['BUNDLE_PATH'] = File.expand_path("../../tmp/bundle/oracle-#{@name}/lib", @root)
       env
+    end
+
+    # Bundler keeps the lockfile beside the Gemfile, and each implementation resolves to other gems.
+    def gemfile
+      overlay = File.join(oracle_dir, 'Gemfile')
+      return overlay if suffix.empty?
+
+      output_path('.gemfile').tap do |path|
+        FileUtils.mkdir_p(tmp_dir)
+        File.write(path, "eval_gemfile #{overlay.dump}\n")
+      end
     end
 
     # With gems kept inside the repository `bundle exec` points these there, and Bundler itself,
@@ -482,9 +508,13 @@ module Oracles
       key == 'RUBYOPT' || key.start_with?('BUNDLE_') || key.start_with?('BUNDLER_')
     end
 
+    def suffix = Engine.suffix(@engine)
+
     def oracle_dir = File.join(@root, 'test', 'oracles', @name)
 
     def tmp_dir = File.join(@root, 'tmp', 'oracles')
+
+    def output_path(ending) = File.join(tmp_dir, "#{@name}#{suffix}#{ending}")
   end
 
   # Discovers test/oracles/<name>/ dirs, runs each pinned suite and reports one
@@ -493,7 +523,7 @@ module Oracles
   class Runner
     # rspec releases from its monorepo (github.com/rspec/rspec): the split
     # repos are archived and stopped at 3.13.2/3.13.3, so the rspec oracles
-    # pin a monorepo tag (rspec-core-v3.13.6, ...) and run the component
+    # pin a monorepo tag (rspec-core-v3.13.7, ...) and run the component
     # directory from that checkout.
     REMOTES = {
       'minitest' => 'minitest/minitest',
@@ -519,10 +549,11 @@ module Oracles
       ['skip', 5, :rjust], ['%', 5, :rjust], ['verdict', 8, :ljust], ['reason', 0, nil]
     ].freeze
 
-    def initialize(app_root, env: ENV, io: $stdout)
+    def initialize(app_root, env: ENV, io: $stdout, engine: RUBY_ENGINE)
       @root = File.expand_path(app_root)
       @env = env
       @io = io
+      @engine = engine
       @timeout = resolve_timeout
     end
 
@@ -559,7 +590,7 @@ module Oracles
     end
 
     def suite(name, pin)
-      Suite.new(name: name, pin: pin, root: @root, env: @env, io: @io)
+      Suite.new(name: name, pin: pin, root: @root, env: @env, io: @io, engine: @engine)
     end
 
     def oracle_dir(name) = File.join(@root, 'test', 'oracles', name)
@@ -582,15 +613,17 @@ module Oracles
     end
 
     def write_results(rows)
-      FileUtils.mkdir_p(File.join(@root, 'tmp', 'oracles'))
-      File.write(File.join(@root, 'tmp', 'oracles', 'results.json'), "#{JSON.pretty_generate(rows.map(&:to_h))}\n")
+      FileUtils.mkdir_p(File.dirname(results_path))
+      File.write(results_path, "#{JSON.pretty_generate(rows.map(&:to_h))}\n")
     end
+
+    def results_path = File.join(@root, 'tmp', 'oracles', "results#{Engine.suffix(@engine)}.json")
 
     def print_table(rows, summary)
       lines = ['', header]
       rows.each { |row| lines << table_row(row) }
       lines << summary.to_s
-      lines << "#{rows.size} suites → #{File.join(@root, 'tmp', 'oracles', 'results.json')}"
+      lines << "#{rows.size} suites → #{results_path}"
       @io.puts(lines.join("\n"))
     end
 

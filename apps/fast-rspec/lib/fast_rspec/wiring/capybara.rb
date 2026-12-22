@@ -101,9 +101,24 @@ module FastRspec
         return unless port
 
         ::Capybara.server_port = Isolation.port(port, id)
-        ::Capybara.app_host = ::Capybara.app_host&.sub(/:#{port}\b/, ":#{::Capybara.server_port}")
+        ::Capybara.app_host = moved(::Capybara.app_host, port)
+        allow_server(port)
       end
       private_class_method :move_server
+
+      # A suite that blocks the network may have named the server's port as the exception.
+      def allow_server(port)
+        return unless defined?(::WebMock::Config)
+
+        config = ::WebMock::Config.instance
+        config.allow = Array(config.allow).map { |place| moved(place, port) } if config.allow
+      end
+      private_class_method :allow_server
+
+      def moved(place, port)
+        place.is_a?(String) ? place.sub(/:#{port}\b/, ":#{::Capybara.server_port}") : place
+      end
+      private_class_method :moved
 
       # Set by capybara/rails, not by the suite.
       def default_save_path?

@@ -36,14 +36,24 @@ module IsolationHelper
     end
 
     def id(unit) = "unit #{unit}"
+    def group(unit) = FastRspec::Runner::Group.new('isolation_test.rb', id(unit))
     def weight(_unit) = 1
+    def tests(unit) = [id(unit)]
+    def filtered? = false
+    def random_order? = false
+    def failed_before?(_unit) = false
     def exclusive?(_unit) = false
+    def fail_fast? = false
+    def held(_unit, _soon) = nil
     def boot(_id) = nil
 
-    def call(unit)
+    def compare(_unit, first, second) = [second, !second.nil?, (first unless second)]
+
+    def call(unit, notes)
       @work.call(unit)
       nil
     rescue StandardError => e
+      notes.failed!
       "#{e.class}: #{e.message} #{e.backtrace.first(3)}"
     end
 
@@ -51,6 +61,8 @@ module IsolationHelper
     def result(_unit, payload, _slot) = (@failures << payload if payload)
     def crashed(_unit, reason, _slot) = @failures << reason
     def finished(payload, slot) = @results[slot.id] = payload
+    def interrupted = nil
+    def stop_early = nil
   end
 
   # A scenario changes process-global state (connections, ENV, hooks), so it gets a process and
@@ -84,7 +96,8 @@ module IsolationHelper
     FastRspec.configuration.workers = workers
     FastRspec.configuration.pool = pool
     driver = Driver.new(units, work, report)
-    FastRspec::Runner.run(driver)
+    log = FastRspec::Runner::RuntimeLog.new(nil)
+    FastRspec::Runner.run(driver, FastRspec::Runner::Scheduler.new(driver, log))
     raise driver.failures.join("\n") if driver.failures.any?
 
     driver.results
@@ -119,7 +132,7 @@ module IsolationHelper
   def create_database(config)
     load_active_record
     name = config.fetch('database')
-    raise ArgumentError, "#{name} is not a name of this suite's" unless name.match?(/\Afrs_\w+_test\z/)
+    raise ArgumentError, "#{name} is not a name of this suite's" unless name.match?(/\Afrs_[\w-]+_test\z/)
 
     maintenance = config['adapter'] == 'postgresql' ? 'postgres' : nil
     ActiveRecord::Base.establish_connection(config.merge('database' => maintenance))

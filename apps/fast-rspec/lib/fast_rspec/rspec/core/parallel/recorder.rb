@@ -8,6 +8,8 @@ module RSpec
         # An error that no example can be blamed for.
         def self.error_event(description) = [:non_example_error, "\nAn error occurred while #{description}\n"]
 
+        def self.error?(event) = event.first == :non_example_error
+
         # With `transfer` results are made ready to be sent to another process.
         def initialize(configuration, captured_output, listeners, transfer:)
           @configuration = configuration
@@ -17,7 +19,9 @@ module RSpec
           @events = []
           @indexes = {}.compare_by_identity
           @metadata_before = nil
+          @started = {}.compare_by_identity
           @failures = 0
+          @interrupted = @between_examples = false
         end
 
         def record(unit)
@@ -26,11 +30,20 @@ module RSpec
           [unit.examples, unit.groups].each { |list| list.each_with_index { |item, i| @indexes[item] = i } }
           yield self
         ensure
-          # The process goes on with other units, which may come before this one in serial order.
-          RSpec.world.wants_to_quit = false if fail_fast_limit_met?
-          # Threads leave their results on the very examples that the parent is to report, which
-          # with `--fail-fast` it may never do.
-          unit.examples.each(&:forget_result) unless @transfer
+          # The process goes on with other units, which may come before this one in serial order. If
+          # the suite itself asked to stop, the parent has to know.
+          if @transfer && RSpec.world.wants_to_quit && !@interrupted
+            add(:quit) unless fail_fast_limit_met?
+            RSpec.world.wants_to_quit = false
+          end
+          # Threads run the very examples that the parent is to report. With `--fail-fast` it may never
+          # do that, and if the unit has failed it runs again.
+          @started.each { |example, metadata| example.forget_run(metadata) } unless @transfer
+        end
+
+        # After Ctrl-C: the example that is running is the last one of this process.
+        def interrupt
+          @interrupted = RSpec.world.wants_to_quit = true
         end
 
         # Records what the block causes and returns it.
@@ -41,7 +54,8 @@ module RSpec
           end
           events = @events
           @events = []
-          events
+          # A string costs a tenth of what as many numbers cost to send.
+          events.each { |event| event[1] = event[1].pack('q*') if event.first == :uneventful_passes }
         end
 
         def example_group_started(group)
@@ -55,13 +69,17 @@ module RSpec
         end
 
         def example_started(example)
-          @metadata_before = example.metadata.dup if example.metadata_built?
-          add(:example_started, @indexes[example])
+          @metadata_before = example.metadata.dup if example.metadata_touched?
+          @started[example] = @metadata_before unless @transfer
+          # Nobody can have printed anything since the example before it finished.
+          take_output unless @between_examples
+          @events << [:example_started, @indexes[example]]
           @listeners.tell(:example_started, example)
         end
 
         def example_finished(example)
-          add_result(example) unless uneventful_pass?(example) && merge_with_start(example)
+          add_result(example) unless uneventful_pass?(example) && add_uneventful_pass(example)
+          @between_examples = @listeners.none?
           @listeners.tell(:example_finished, example)
         end
 
@@ -126,13 +144,16 @@ module RSpec
           example.execution_result.status == :passed && Result.changes_in(example, @metadata_before).all?(&:empty?)
         end
 
-        # Not if anything happened since the start: that has to be replayed in between.
-        def merge_with_start(example)
+        # In place of its start, unless anything happened since: that has to be replayed in between.
+        # One event for as many of them as follow each other.
+        def add_uneventful_pass(example)
           take_output
           return false unless @events.last.first == :example_started
 
-          times = example.execution_result.then { |result| [result.started_at, result.finished_at] }
-          @events[-1] = [:uneventful_pass, @events.last.last, *times.map { |time| nanoseconds(time) }]
+          _, index = @events.pop
+          @events << [:uneventful_passes, []] unless @events.last&.first == :uneventful_passes
+          result = example.execution_result
+          @events.last.last.push(index, nanoseconds(result.started_at), nanoseconds(result.finished_at))
         end
 
         def nanoseconds(time) = (time.to_i * 1_000_000_000) + time.nsec
@@ -143,6 +164,7 @@ module RSpec
         end
 
         def take_output
+          @between_examples = false
           @captured_output.take { |stream, text| @events << [:output, stream, text] }
         end
       end

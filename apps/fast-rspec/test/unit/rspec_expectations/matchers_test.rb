@@ -36,6 +36,14 @@ class RSpecMatchersTest < Minitest::Test
     assert_fails('later') { expect(1).to eq(2), -> { 'later' } }
   end
 
+  def test_a_string_includes_nothing_but_strings_and_patterns
+    assert_passes { expect('a1').to include('a', /\d/) }
+    assert_passes { expect('a1').not_to include(1) }
+    assert_fails(%(expected "a1" to include {a: 1}\nDiff:\n@@ -1 +1 @@\n-:a => 1,\n+"a1"\n)) do
+      expect('a1').to include({ a: 1 })
+    end
+  end
+
   def test_predicates
     assert_passes { expect([]).to be_empty }
     assert_fails('expected `[1].empty?` to be truthy, got false') { expect([1]).to be_empty }

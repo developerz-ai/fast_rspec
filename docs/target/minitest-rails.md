@@ -144,7 +144,7 @@ Marshal-safety is **still enforced at capture time** in both: `Test#capture_exce
 |---|---|
 | `MiniTest` / `MiniTest::Unit::TestCase` namespaces deleted | old suites using `MiniTest::` break under MT6 regardless of us — not ours to fix |
 | Expectations removed from `Object` — only `_(x)`, `value(x)`, `expect(x)` | `x.must_equal` fails on MT6 |
-| `minitest/mock` extracted → `minitest-mock` gem | `as/testing/method_call_assertions.rb:3` does `require "minitest/mock"` |
+| `minitest/mock` extracted → `minitest-mock` gem, no longer loaded by `minitest/autorun` | `as/testing/method_call_assertions.rb:3` does `require "minitest/mock"`; our autorun loads our mock under both majors |
 | `assert_equal nil, x` → error (use `assert_nil`); 6.0.3 also `assert_same nil, x` | |
 | `assert_send` removed; `Test#class_name` removed | |
 | `__run`→`run_all_suites`; `Runnable.run`→`run_suite`+`filter_runnable_methods`; `run_one_method`→`run`; `Minitest.run_one_method` removed | adapter must branch on version |
