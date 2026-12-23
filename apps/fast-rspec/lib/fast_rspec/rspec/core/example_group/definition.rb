@@ -41,17 +41,17 @@ module RSpec
         def own_metadata = @metadata
 
         # @private
-        # What the examples have of it, also when they build theirs late: the name of a shared group
-        # is set once its body is through.
-        def inheritable_metadata
-          return own_metadata unless @named_late
+        # What the example with this index has of it, also when it builds its own late: the name of a
+        # shared group is set once its body is through, so only for examples that are added later.
+        def inheritable_metadata(index)
+          return own_metadata if @last_unnamed.nil? || index > @last_unnamed
 
           own_metadata.dup.tap { |copy| copy.delete(:shared_group_name) }
         end
 
         # @private
         def shared_group_name=(name)
-          @named_late = !own_metadata.key?(:shared_group_name)
+          @last_unnamed = next_runnable_index_for(nil) unless own_metadata.key?(:shared_group_name)
           own_metadata[:shared_group_name] = name
         end
 

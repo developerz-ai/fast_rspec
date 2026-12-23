@@ -199,6 +199,19 @@ class RSpecCoreLifecycleTest < Minitest::Test
     assert_includes result.out, '1 example, 0 failures'
   end
 
+  def test_it_is_metadata_of_examples_that_are_added_later
+    result = run_spec(<<~RUBY)
+      RSpec.configure { |c| c.before(:example, :shared_group_name) { |example| puts "hook for \#{example.description}" } }
+      RSpec.shared_examples('shared') { it('inside') {} }
+      RSpec.describe('g') do
+        it_behaves_like('shared').it('added') { |example| puts example.metadata[:shared_group_name] }
+      end
+    RUBY
+
+    assert_includes result.out, '2 examples, 0 failures'
+    assert_equal ['hook for added', 'shared'], result.out.scan(/hook for \w+|^shared$/)
+  end
+
   # Not from when somebody first asks: that may be an example that works in another directory.
   def test_paths_in_metadata_are_those_from_when_the_example_was_defined
     shared = <<~RUBY

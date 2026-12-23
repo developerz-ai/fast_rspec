@@ -20,7 +20,7 @@ module RSpec
 
       def take(thing, worker)
         @mutex.synchronize do
-          wait_for(thing, worker) unless [nil, worker].include?(@holders[thing])
+          wait_for(thing, worker) unless free?(thing, worker)
           @holders[thing] = worker
         end
       end
@@ -36,9 +36,12 @@ module RSpec
 
       private
 
+      def free?(thing, worker) = [nil, worker].include?(@holders[thing])
+
+      # An example may have several threads that wait: one of them gets it for all.
       def wait_for(thing, worker)
-        @wanted[worker] = thing
-        while @holders.key?(thing)
+        until free?(thing, worker)
+          @wanted[worker] = thing
           raise ThreadError, <<~MESSAGE.tr("\n", ' ') if waits_for?(@holders[thing], worker)
             Tests that run at the same time replace methods of the same objects in a different order,
             so each waits for the other. This one gives up.
@@ -51,9 +54,14 @@ module RSpec
         @wanted.delete(worker)
       end
 
+      # Itself or by way of others, some of whom may just have closed a circle without this worker.
       def waits_for?(holder, worker)
-        holder = @holders[@wanted[holder]] until holder.nil? || holder.equal?(worker)
-        !holder.nil?
+        seen = []
+        until holder.nil? || holder.equal?(worker) || seen.include?(holder)
+          seen << holder
+          holder = @holders[@wanted[holder]]
+        end
+        holder.equal?(worker)
       end
 
       def bury_the_dead

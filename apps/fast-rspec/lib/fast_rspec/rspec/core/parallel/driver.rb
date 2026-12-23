@@ -14,7 +14,8 @@ module RSpec
             \s*\.(?:to|not_to|to_not)[\s(]+(?:receive|have_received) |
           (?<![\w.:])(?:(?:::)?[A-Z]\w*(?:::[A-Z]\w*)*|described_class)(?:\.(?!new\b)\w+)+\s*(?:\|\||<<)?=(?![=~>]) |
           \bENV\[[^\]]+\]\s*(?:\|\|)?=(?![=~>]) | \bENV\.(?:update|replace|delete|store)\b |
-          \bDir\.chdir\b | \$std(?:out|err)\s*=(?![=~>]) | \b(?:travel(?:_to)?|freeze_time)\b | \bTimecop\.
+          \bDir\.chdir\b | \$std(?:out|err)\s*=(?![=~>]) | (?:\$std(?:out|err)|\bSTD(?:OUT|ERR))\.reopen\b |
+          \b(?:travel(?:_to)?|freeze_time)\b | \bTimecop\.
         /x
 
         # In the table that `example_status_persistence_file_path` names.

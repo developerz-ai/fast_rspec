@@ -145,6 +145,58 @@ class RSpecMocksSpaceTest < Minitest::Test
     assert_equal %i[real real], clocks.map(&:tick)
   end
 
+  # One of the two gets the claim for their example, and the other has it then.
+  def test_threads_of_one_example_that_wait_at_the_same_time
+    finish = Queue.new
+    busy = held_worker(finish) { allow(Clock).to receive(:now) }
+    outcomes = nil
+    waiting = pool_thread do
+      failure do
+        threads = [Thread.new { stub_const("#{RSpecMocksSpaceTest}::SETTING", 2) },
+                   Thread.new { allow(Clock).to receive_messages(now: 3) }]
+        outcomes = [*threads.map(&:value), Clock.now]
+      end
+    end
+    sleep 0.05
+    finish << true
+    [busy, waiting].each(&:value)
+
+    assert_equal [[2, { now: 3 }, 3], :real, :real], [outcomes, SETTING, Clock.now]
+  end
+
+  class Ghost
+    def self.method_missing(name, *) = name == :missing ? self : super
+    def self.respond_to_missing?(*) = false
+  end
+
+  class Poltergeist < Ghost; end
+
+  def test_a_missing_method_that_another_worker_has_replaced_is_missing_for_who_was_called
+    finish = Queue.new
+    busy = held_worker(finish) { allow(Ghost).to receive(:missing).and_return(1) }
+
+    assert_equal [Ghost, Poltergeist], pool_thread { [Ghost.missing, Poltergeist.missing] }.value
+  ensure
+    finish << true
+    busy.join
+  end
+
+  # The other has replaced the inherited method before this one does so for all instances.
+  def test_any_instance_reaches_an_object_that_another_worker_has_stubbed
+    finish = Queue.new
+    busy = held_worker(finish) { allow(WALL_CLOCK).to receive(:tick).and_return(1) }
+    answer = nil
+    outcome = pool_thread do
+      failure do
+        expect_any_instance_of(Clock).to receive(:tick).and_return(2)
+        Thread.new { finish << true }
+        answer = WALL_CLOCK.tick
+      end
+    end.value
+
+    assert_equal [nil, 2, nil, :real], [outcome, answer, busy.value, WALL_CLOCK.tick]
+  end
+
   def test_pool_workers_do_not_wait_for_each_other_over_objects_of_their_own
     finish = Queue.new
     busy = held_worker(finish) { allow(Clock).to receive(:now) }

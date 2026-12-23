@@ -46,7 +46,7 @@ module RSpec
       # @private
       # One of the user's own metadata values, without building the hash for it.
       def tag(key, default = nil)
-        source = @metadata || (@user_metadata.key?(key) ? @user_metadata : @example_group_class.inheritable_metadata)
+        source = @metadata || (@user_metadata.key?(key) ? @user_metadata : inherited_metadata)
         source.fetch(key, default)
       end
 
@@ -55,7 +55,7 @@ module RSpec
       def tag?(key)
         return @metadata.key?(key) || key == :example_group if @metadata
 
-        @user_metadata.key?(key) || @example_group_class.inheritable_metadata.key?(key) ||
+        @user_metadata.key?(key) || inherited_metadata.key?(key) ||
           Metadata::RESERVED_KEYS.include?(key)
       end
 
@@ -159,6 +159,8 @@ module RSpec
         metadata
       end
 
+      def inherited_metadata = @example_group_class.inheritable_metadata(@index)
+
       # Derived metadata has to be applied as configured now, and without a block the caller
       # is the only source of the location.
       def build_metadata_now_or_later
@@ -173,7 +175,7 @@ module RSpec
       end
 
       def build_metadata
-        hash = Metadata::ExampleHash.create(@example_group_class.inheritable_metadata, @user_metadata, @index,
+        hash = Metadata::ExampleHash.create(inherited_metadata, @user_metadata, @index,
                                             @description_argument, @example_block)
         hash[:execution_result] = execution_result
         hash[:shared_group_inclusion_backtrace] = @inclusion_backtrace

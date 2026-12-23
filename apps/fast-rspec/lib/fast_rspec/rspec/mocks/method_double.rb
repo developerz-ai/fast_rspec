@@ -61,15 +61,6 @@ module RSpec
 
       def stranger_calls? = @proxy.stranger_calls?
 
-      # For a caller that the replacement does not concern. It can be another object if this is
-      # a class: its subclasses get the replacement too.
-      ruby2_keywords def call_original(receiver, *, &)
-        original = original_implementation_callable
-        return original.call(*, &) if receiver.equal?(object) || !(Method === original)
-
-        original.unbind.bind_call(receiver, *, &)
-      end
-
       def restore_original_method
         return unless @method_is_proxied
 
@@ -161,13 +152,17 @@ module RSpec
 
       def install_proxy_method(target, visibility)
         method_double = self
+        own = @method_stasher.original_method&.unbind
         asked = :instance_variables_to_inspect if method_name == :respond_to?
         target.__send__(:define_method, method_name) do |*args, &block|
           # Since Ruby 4.0 Kernel#inspect asks this, which is not a call the example made.
           next super(*args, &block) if asked && args.first == asked
-          next method_double.call_original(self, *args, &block) if method_double.stranger_calls?
+          next method_double.proxy_method_invoked(self, *args, &block) unless method_double.stranger_calls?
+          # What was there before, for `self`: a subclass has the replacement too. An inherited method
+          # may be one that the caller itself has replaced since.
+          next own.bind_call(self, *args, &block) if own
 
-          method_double.proxy_method_invoked(self, *args, &block)
+          defined?(super) ? super(*args, &block) : method_missing(__method__, *args, &block)
         end
         target.__send__(:ruby2_keywords, method_name)
         target.__send__(visibility, method_name)

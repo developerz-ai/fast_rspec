@@ -36,7 +36,8 @@ class RSpecCoreProcessWideTest < Minitest::Test
       changes = [
         'expect(Clock).to receive(:now)', 'expect(::Clock.main).not_to(receive(:now))', 'expect(Clock).to have_received(:now)',
         "expect(described_class)\n  .to receive_messages(now: 1)", "expect(\n  Clock\n).to_not receive(:now)",
-        'allow(Clock).to receive(:now)', 'Clock.zone = :utc', '::App::Clock.config.zone ||= 1', "ENV['TZ'] = 'UTC'", "ENV['TZ'] ||= 'UTC'", '$stdout = StringIO.new'
+        'allow(Clock).to receive(:now)', 'Clock.zone = :utc', '::App::Clock.config.zone ||= 1', "ENV['TZ'] = 'UTC'", "ENV['TZ'] ||= 'UTC'", '$stdout = StringIO.new',
+        '$stdout.reopen(file)', "STDERR.reopen '/dev/null', 'w'"
       ]
       RSpec.describe('changes') do
         it('are') { expect(changes.grep_v(RSpec::Core::Parallel::Driver::PROCESS_WIDE)).to eq [] }
