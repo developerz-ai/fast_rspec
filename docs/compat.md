@@ -55,6 +55,9 @@ Ruby. Some of upstream's specs fail there on upstream's own code, so only the la
 `RBENV_VERSION=jruby-10.1.3.1 bin/rake test:oracles ORACLE=minitest` runs a suite there, after `bin/setup` with the same
 variable. Each engine has a floor of its own, `.floor.jruby` and `.floor.truffleruby`; the monthly canary runs those that have one.
 
+On JRuby three more of rspec-core's specs, about "a named (rather than anonymous) module", fail on both if they come after one
+with a syntax error in its spec file: that makes JRuby load prism, which adds a module without a name to every object.
+
 rspec-core's suite does not load on TruffleRuby as it is: its helper turns on a warning category that this Ruby does not
 know. For both runs a file loaded before it ignores that.
 
