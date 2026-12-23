@@ -40,11 +40,11 @@ class CommandProcessTest < Minitest::Test
   end
 
   def test_rails_runs_its_own_tests
-    rails = "puts \"rails \#{ARGV} \#{Process.pid} \#{$PROGRAM_NAME}\"\nexit 3\n"
+    rails = "puts \"rails \#{ARGV} \#{Process.pid} \#{File.basename($0)}\"\nexit 3 if $0 == __FILE__\n"
     in_project('bin/rails' => rails, 'test/a_test.rb' => '') do
       out, status = command('test/a_test.rb')
 
-      assert_equal [3, %(rails ["test", "test/a_test.rb"] #{status.pid} bin/rails\n)], [status.exitstatus, out]
+      assert_equal [3, %(rails ["test", "test/a_test.rb"] #{status.pid} rails\n)], [status.exitstatus, out]
     end
   end
 
@@ -56,6 +56,22 @@ class CommandProcessTest < Minitest::Test
       assert_equal 0, status.exitstatus
       assert_equal 2, (processes - [status.pid.to_s]).uniq.size
       assert_equal 1, command('FAIL' => '1').last.exitstatus
+    end
+  end
+
+  # By an editor or a CI system that knows of no other process. RSpec finishes the example that is running.
+  { 'TERM' => 'SIGTERM', 'INT' => 130 }.each do |signal, ending|
+    define_method(:"test_two_suites_are_told_of_a_sig#{signal.downcase}") do
+      skip unless Process.respond_to?(:fork)
+
+      spec = <<~RUBY
+        RSpec.configure { |c| c.after(:suite) { File.write('cleaned', '') } }
+        2.times { |i| RSpec.describe(i.to_s) { it('a') { File.write("up\#{i}", ''); sleep 0.5 } } }
+      RUBY
+      in_project('spec/a_spec.rb' => spec, 'test/a_test.rb' => "File.write('second', '')") do
+        assert_equal ending, interrupted(signal)
+        assert_equal %w[cleaned up0], Dir['{cleaned,second,up*}']
+      end
     end
   end
 
@@ -77,6 +93,18 @@ class CommandProcessTest < Minitest::Test
   end
 
   private
+
+  # The exit status, or the name of the signal, of a command without a terminal that gets it once a test runs.
+  def interrupted(signal)
+    command = Process.fork do
+      Process.setsid
+      exec({ 'FAST_RSPEC_WORKERS' => '1' }, RbConfig.ruby, "#{EXE}/fast_rspec", %i[out err] => 'out')
+    end
+    sleep 0.02 until File.exist?('up0') || Process.wait(command, Process::WNOHANG)
+    Process.kill(signal, command)
+    status = Process.wait2(command).last
+    status.signaled? ? "SIG#{Signal.signame(status.termsig)}" : status.exitstatus
+  end
 
   def command(*, **env)
     # The worker that this test runs in has a number, and coverage is reported by the first one only.

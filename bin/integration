@@ -22,8 +22,10 @@ while [ $# -gt 0 ]; do
 done
 [ ${#suites[@]} -gt 0 ] || suites=(databases rails-8.1 rails-7.2)
 
-label="fast_rspec.integration=$$"
+# The host as well: another one may use the same Docker.
+label="fast_rspec.integration=$HOSTNAME:$$"
 clean_up() {
+  stop_stages
   rm -rf "$logs"
   [ -z "${containers:-}" ] || docker ps -aq --filter "label=$label" | xargs docker rm -f >/dev/null
 }

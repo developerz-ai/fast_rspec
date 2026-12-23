@@ -43,6 +43,7 @@ class CommandLineHelperTest < Minitest::Test
   {
     'the environment' => ['ruby a.rb', {}, { 'SEED' => '7' }],
     'an argument' => ['ruby a.rb SEED=7', {}, {}],
+    'a short option' => ['ruby a.rb -s 7', {}, {}],
     'an order' => ['ruby a.rb --order rand:7', {}, {}],
     'a file' => ['ruby a.rb', { '.rspec' => '--seed 7' }, {}]
   }.each do |place, (command, files, env)|

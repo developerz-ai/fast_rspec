@@ -58,7 +58,7 @@ module CommandLineHelper
     /^(?:Ran in parallel\.|The first failure came back|The worker with the first failure).*\n/ => '',
     /^\n(?:Passes with FAST_RSPEC_WORKERS=1.*\n)?Reproduce: .*\n/ => ''
   }.freeze
-  GIVEN_SEED = /seed[ =]+\d|rand(?:om)?:\d/i
+  GIVEN_SEED = /seed[ =]+\d|rand(?:om)?:\d|(?:\A|\s)-s ?\d/i
 
   SPEC_SUITE = {
     'spec/spec_helper.rb' => '',

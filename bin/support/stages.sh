@@ -2,7 +2,7 @@
 # Sourced by the bin/ scripts that run several commands side by side: `stage NAME COMMAND...` starts
 # one in the background, `settle` waits for all of them and shows the output of those that failed.
 logs="$(mktemp -d)"
-names=() pids=() commands=() failed=()
+names=() pids=() commands=() failed=() reporter=
 
 stage() {
   local name="$1"; shift
@@ -29,8 +29,21 @@ report_progress() {
   done
 }
 
+# A process after all that it has started.
+stop_tree() {
+  local child
+  for child in $(pgrep -P "$1" || true); do stop_tree "$child"; done
+  kill "$1" 2>/dev/null || true
+}
+
+# What is still running, for a script that has to leave before its stages are done.
+stop_stages() {
+  local pid
+  for pid in $reporter ${pids[@]+"${pids[@]}"}; do stop_tree "$pid"; done
+}
+
 settle() {
-  local i name tally reporter
+  local i name tally
   [ ${#pids[@]} -gt 0 ] || return 0
   report_progress 2>/dev/null &
   reporter=$!
@@ -47,10 +60,9 @@ settle() {
     fi
   done
   # With the `sleep` it is in, which would otherwise hold on to our output for up to a minute.
-  pkill -P "$reporter" 2>/dev/null || true
-  kill "$reporter" 2>/dev/null || true
+  stop_tree "$reporter"
   wait "$reporter" 2>/dev/null || true
-  names=() pids=() commands=()
+  names=() pids=() commands=() reporter=
 }
 
 verdict() {

@@ -6,6 +6,8 @@
 export BUNDLE_PATH="$PWD/../../tmp/bundle/lib" # in CI, too
 bundle_dir="$PWD/tmp/$1_integration/$(tr -cd '0-9a-z._' <<<"$2")"
 mkdir -p "$bundle_dir"
-sed "s#path: '../../..'#path: '$PWD'#" "test/integration/$1/Gemfile" > "$bundle_dir/Gemfile"
+# Whole at once, as another run may be reading it.
+sed "s#path: '../../..'#path: '$PWD'#" "test/integration/$1/Gemfile" > "$bundle_dir/Gemfile.$$"
+mv "$bundle_dir/Gemfile.$$" "$bundle_dir/Gemfile"
 export BUNDLE_GEMFILE="$bundle_dir/Gemfile"
 bundle check >/dev/null || bundle install

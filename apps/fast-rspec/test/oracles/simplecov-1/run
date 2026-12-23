@@ -92,6 +92,9 @@ else
     if [[ "$file" == spec/sandbox/* ]]; then all+=("$file"); else all[0]+=" $file"; fi
   done < <(find spec -name '*_spec.rb' -not -path 'spec/sandbox/*' | sort; LC_ALL=C ls -S spec/sandbox/*_spec.rb)
   part="${ORACLE_PART:-1/1}" processes=()
+  if ! [[ "$part" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || ((BASH_REMATCH[1] > BASH_REMATCH[2])); then
+    echo "ORACLE_PART=$part is no part such as 1/2" >&2; exit 64
+  fi
   for index in "${!all[@]}"; do
     if ((index % ${part#*/} == ${part%/*} - 1)); then processes+=("${all[index]}"); fi
   done

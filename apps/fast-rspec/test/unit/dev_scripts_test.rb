@@ -3,6 +3,7 @@
 require 'test_helper'
 require 'fileutils'
 require 'open3'
+require 'socket'
 require 'tmpdir'
 
 class DevScriptFixtureTest < Minitest::Test
@@ -205,11 +206,13 @@ class DevAndStopScriptTest < DevScriptFixtureTest
     end
   end
 
-  # Both are named after the script that started them. This process is one that is still there.
+  # Both are named after the script that started them. This process is one that is still there. What another
+  # host has started on the same Docker cannot be told to be dead.
   def test_stop_clears_up_after_killed_runs_and_no_others
     with_fixture do
       dead = Process.wait2(spawn('true')).first
-      list('docker', 'ps', "a1 #{dead}", "b2 #{Process.pid}")
+      host = Socket.gethostname
+      list('docker', 'ps', "a1 #{host}:#{dead}", "b2 #{host}:#{Process.pid}", "c3 another-host:#{dead}")
       list('systemctl', '--user list-units', *[Process.pid, dead].map { |script| "fast_rspec-#{script}.scope loaded" })
       status, log = run_script('stop')
 

@@ -2,7 +2,7 @@
 # one-command stop, run by developerz.ai when a session ends — owned by this repository's maintainers. One command; adjust as the repo grows.
 # Clears up after runs that were killed: processes (see support/limits.sh) and the throwaway servers of
 # bin/integration, which hold nothing but test data. Both carry the number of the script that started
-# them, so a run that is still going keeps its own.
+# them, so a run that is still going keeps its own, and so does one on another host with the same Docker.
 set -euo pipefail
 running() { kill -0 "$1" 2>/dev/null; }
 
@@ -16,5 +16,6 @@ fi
 command -v docker >/dev/null || exit 0
 docker ps -a --filter label=fast_rspec.integration --format '{{.ID}} {{.Label "fast_rspec.integration"}}' |
   while read -r container script; do
-    running "$script" || docker rm -f "$container" >/dev/null
+    [ "${script%:*}" = "$HOSTNAME" ] || continue
+    running "${script##*:}" || docker rm -f "$container" >/dev/null
   done

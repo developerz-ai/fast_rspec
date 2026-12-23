@@ -143,10 +143,11 @@ module FastRspec
       Upstream::CommandLine.given = [*directories.map { |directory| "-I#{directory}" }, script, *args]
       $LOAD_PATH.unshift(*directories.map { |directory| File.expand_path(directory) })
       ARGV.replace(args)
-      $PROGRAM_NAME = script
+      script = File.expand_path(script)
+      $PROGRAM_NAME = script # as `__FILE__` is there, for a script that compares them
       Process.setproctitle("ruby #{Upstream::CommandLine.given.join(' ')}")
       Batteries.start_coverage if ENV.key?('FAST_RSPEC_COVERAGE')
-      load(File.expand_path(script))
+      load(script)
       0
     end
 
@@ -156,21 +157,50 @@ module FastRspec
     def run_apart(suite)
       unless Process.respond_to?(:fork)
         directories, script, args = command(suite)
-        return system(RbConfig.ruby, *directories.map { |directory| "-I#{directory}" }, script, *args)
+        return wait_for(Process.spawn(RbConfig.ruby, *directories.map { |directory| "-I#{directory}" }, script, *args))
       end
 
-      wait_for(Process.fork { exit start(suite) })
+      wait_for(Process.fork do
+        heed_first_sigterm
+        exit start(suite)
+      end)
     end
 
-    # Ctrl-C reaches the suite as well, which then says what has run.
+    # The suite says what has run, and cleans up. The next one does not start.
     def wait_for(suite)
-      interrupted = false
-      previous = trap('INT') { interrupted = true }
+      ended_by = nil
+      # Ctrl-C reaches the suite as well, and a second one would stop it at once.
+      previous = { 'INT' => !terminal?, 'TERM' => true }.to_h do |signal, pass_on|
+        [signal, trap(signal) { (ended_by = signal) && pass_on && signal_to(suite, signal) }]
+      end
       status = Process.wait2(suite).last
-      exit 130 if interrupted
+      exit 130 if ended_by == 'INT'
+      raise SignalException, 'SIGTERM' if ended_by
+
       status.success?
     ensure
-      trap('INT', previous)
+      previous&.each { |signal, handler| trap(signal, handler) }
+    end
+
+    def signal_to(suite, signal)
+      Process.kill(signal, suite)
+    rescue Errno::ESRCH
+      nil # it has just ended
+    end
+
+    def terminal?
+      File.open('/dev/tty') { true }
+    rescue SystemCallError
+      false
+    end
+
+    # Whoever signals the whole group, as `timeout` does, reaches the suite twice, as we pass it on. The second
+    # would cut short what the first has begun.
+    def heed_first_sigterm
+      trap('TERM') do
+        trap('TERM') { nil }
+        raise SignalException, 'SIGTERM'
+      end
     end
 
     # Directories for the load path, the program and its arguments.

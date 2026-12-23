@@ -14,7 +14,7 @@ class IntegrationScriptTest < Minitest::Test
       info) [ -z "$NO_DOCKER" ] ;;
       run) echo "start $(echo "$*" | sed 's/.*--name fast_rspec-[0-9]*-\([^ ]*\) .*/\1/')" >> "$LOG" ;;
       port) case "$2" in *-redis-4) echo 127.0.0.1:4 ;; *) echo 127.0.0.1:5 ;; esac ;;
-      ps) echo "$*" | grep -q 'label=fast_rspec.integration=[0-9]' && printf 'a1\nb2\n' ;;
+      ps) echo "$*" | grep -q 'label=fast_rspec.integration=.*:[0-9]' && printf 'a1\nb2\n' ;;
       rm) echo "remove $3 $4" >> "$LOG" ;;
     esac
   SH

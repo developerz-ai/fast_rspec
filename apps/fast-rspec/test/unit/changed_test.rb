@@ -49,6 +49,7 @@ class ChangedTest < Minitest::Test
 
   def test_what_starts_the_integration_suites_runs_them
     assert_equal areas(integration: true), changed('bin/integration')
+    assert_equal areas(integration: true), changed('bin/support/env.sh')
     assert_equal areas(integration: true, command_line: true), changed('apps/fast-rspec/test/integration/setup.sh')
   end
 

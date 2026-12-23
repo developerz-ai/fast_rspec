@@ -3,6 +3,7 @@
 require 'test_helper'
 require 'fileutils'
 require 'open3'
+require 'timeout'
 require 'tmpdir'
 
 # bin/check against stubbed tools: which stages run, and that no failure is lost.
@@ -67,6 +68,22 @@ class CheckTest < Minitest::Test
     assert_equal 0, status.exitstatus
   end
 
+  # All of them write to the same output, so its reader would wait for whoever is left.
+  def test_a_check_that_is_told_to_stop_takes_its_stages_along
+    Dir.mktmpdir('check-test-') do |root|
+      fixture(root)
+      env = environment(root, slow: 'exec rake test').merge('CHECK_SLEEP' => '60')
+      Open3.popen2e(env, 'bash', "#{root}/bin/check", 'fast', chdir: root, unsetenv_others: true) do |_in, out, check|
+        log = env.fetch('CHECK_LOG')
+        sleep 0.02 until File.exist?(log) && File.read(log).include?('exec rake test')
+        Process.kill('TERM', check.pid)
+        Timeout.timeout(20) { out.read }
+
+        assert_equal 130, check.value.exitstatus
+      end
+    end
+  end
+
   def test_unknown_mode_is_a_usage_error
     commands, _output, status = run_check('ful')
 
@@ -87,13 +104,17 @@ class CheckTest < Minitest::Test
   def run_check(mode = nil, failure: '', slow: '', code: true)
     Dir.mktmpdir('check-test-') do |root|
       fixture(root)
-      log = File.join(root, 'commands.log')
-      env = { 'PATH' => "#{root}/stubs:/usr/bin:/bin", 'HOME' => root, 'TMPDIR' => root, 'CHECK_LOG' => log,
-              'CHECK_FAIL' => failure, 'CHECK_CODE' => code.to_s, 'CHECK_SLOW' => slow,
-              'STAGES_REPORT_SECONDS' => '0.5', 'FAST_RSPEC_DEV_LIMITS' => 'off' }
+      env = environment(root, failure: failure, slow: slow, code: code)
+      log = env.fetch('CHECK_LOG')
       output, status = Open3.capture2e(env, 'bash', "#{root}/bin/check", *mode, chdir: root, unsetenv_others: true)
       [File.exist?(log) ? File.readlines(log, chomp: true) : [], output, status]
     end
+  end
+
+  def environment(root, failure: '', slow: '', code: true)
+    { 'PATH' => "#{root}/stubs:/usr/bin:/bin", 'HOME' => root, 'TMPDIR' => root,
+      'CHECK_LOG' => File.join(root, 'commands.log'), 'CHECK_FAIL' => failure, 'CHECK_CODE' => code.to_s,
+      'CHECK_SLOW' => slow, 'STAGES_REPORT_SECONDS' => '0.5', 'FAST_RSPEC_DEV_LIMITS' => 'off' }
   end
 
   def fixture(root)
@@ -104,7 +125,7 @@ class CheckTest < Minitest::Test
     logged = <<~SH
       echo "$command" >> "$CHECK_LOG"
       printf 'output of %s\n#{TALLY}\n' "$command"
-      [ "$command" != "$CHECK_SLOW" ] || { echo "    a_test.rb:1:in 'block'"; sleep 2; }
+      [ "$command" != "$CHECK_SLOW" ] || { echo "    a_test.rb:1:in 'block'"; sleep "${CHECK_SLEEP:-2}"; }
       [ "$command" != "$CHECK_FAIL" ]
     SH
     script(root, 'stubs/bundle', "command=\"${STRICT:+STRICT=$STRICT }$*\"\n#{logged}")

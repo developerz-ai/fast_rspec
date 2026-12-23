@@ -10,7 +10,8 @@ bin="$(cd "$(dirname "$0")" && pwd)"
 . "$bin/support/limits.sh"
 . "$bin/support/env.sh"
 . "$bin/support/stages.sh"
-trap 'rm -rf "$logs"' EXIT
+trap 'stop_stages; rm -rf "$logs"' EXIT
+trap 'exit 130' INT TERM
 
 command -v bundle >/dev/null || { echo "bin/check: bundler missing — environment, not a verdict" >&2; exit 75; }
 
