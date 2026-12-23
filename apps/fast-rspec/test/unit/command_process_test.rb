@@ -9,6 +9,7 @@ require 'tmpdir'
 # `fast_rspec` as a program: in which process a suite runs, and what is left of the command there.
 class CommandProcessTest < Minitest::Test
   EXE = File.expand_path('../../exe', __dir__)
+  COMMAND = [RbConfig.ruby, "#{EXE}/fast_rspec", { %i[out err] => 'out' }].freeze
 
   SPEC = <<~'RUBY'
     RSpec.describe('a') do
@@ -21,6 +22,20 @@ class CommandProcessTest < Minitest::Test
         path = %w[lib test].all? { |name| $LOAD_PATH.include?(File.expand_path(name)) }
         puts "test in #{Process.pid}: #{File.basename($PROGRAM_NAME)} #{path}"
         flunk if ENV['FAIL']
+      end
+    end
+  RUBY
+
+  # Its examples wait for a SIGINT, and then for another one.
+  PATIENT = <<~'RUBY'
+    RSpec.configure { |c| c.after(:suite) { File.write('cleaned', '') } }
+    2.times do |i|
+      RSpec.describe(i.to_s) do
+        it('a') do
+          File.write("up#{i}", '')
+          500.times { RSpec.world.wants_to_quit ? break : sleep(0.02) }
+          sleep 0.3
+        end
       end
     end
   RUBY
@@ -59,17 +74,15 @@ class CommandProcessTest < Minitest::Test
     end
   end
 
-  # By an editor or a CI system that knows of no other process. RSpec finishes the example that is running.
-  { 'TERM' => 'SIGTERM', 'INT' => 130 }.each do |signal, ending|
-    define_method(:"test_two_suites_are_told_of_a_sig#{signal.downcase}") do
+  # By an editor or a CI system that knows of no other process, or all of them at once, by Ctrl-C or `timeout`.
+  # RSpec finishes the example that is running. A second SIGINT would end it at once.
+  { 'a_sigterm' => ['TERM', 1, false], 'a_sigint' => ['INT', 1, false], 'a_sigint_in_a_terminal' => ['INT', 1, true],
+    'a_sigint_for_the_group' => ['INT', -1, false], 'ctrl_c' => ['INT', -1, true] }.each do |name, how|
+    define_method(:"test_two_suites_are_told_of_#{name}") do
       skip unless Process.respond_to?(:fork)
 
-      spec = <<~RUBY
-        RSpec.configure { |c| c.after(:suite) { File.write('cleaned', '') } }
-        2.times { |i| RSpec.describe(i.to_s) { it('a') { File.write("up\#{i}", ''); sleep 0.5 } } }
-      RUBY
-      in_project('spec/a_spec.rb' => spec, 'test/a_test.rb' => "File.write('second', '')") do
-        assert_equal ending, interrupted(signal)
+      in_project('spec/a_spec.rb' => PATIENT, 'test/a_test.rb' => "File.write('second', '')") do
+        assert_equal how.first == 'INT' ? 130 : 'SIGTERM', interrupted(*how)
         assert_equal %w[cleaned up0], Dir['{cleaned,second,up*}']
       end
     end
@@ -111,20 +124,28 @@ class CommandProcessTest < Minitest::Test
 
   private
 
-  # How a command ends that gets the signal once a test runs.
-  def interrupted(signal)
-    command = start
+  # How a command ends that gets the signal once a test runs, by itself or, if `whom` is -1, with its group.
+  def interrupted(signal, whom, terminal)
+    *ends, command = terminal ? start_in_terminal : start
     sleep 0.02 until File.exist?('up0') || Process.wait(command, Process::WNOHANG)
-    Process.kill(signal, command)
+    Process.kill(signal, whom * command)
     wait_for(command)
+  ensure
+    ends&.each(&:close)
   end
 
   # Without a terminal, and as the first process of a group.
   def start(env = {})
     Process.fork do
       Process.setsid
-      exec({ 'FAST_RSPEC_WORKERS' => '1', **env }, RbConfig.ruby, "#{EXE}/fast_rspec", %i[out err] => 'out')
+      exec({ 'FAST_RSPEC_WORKERS' => '1', **env }, *COMMAND)
     end
+  end
+
+  # The two ends of the terminal and the process, which is the first of a group here, too.
+  def start_in_terminal
+    require 'pty' # which TruffleRuby does not have
+    PTY.spawn({ 'FAST_RSPEC_WORKERS' => '1' }, *COMMAND)
   end
 
   # The exit status, or the name of the signal, once all of the group are gone.

@@ -16,9 +16,9 @@ module FastRspec
         .*\.(?:(?:must|wont)_(?:be|equal|include|match|output|raise|respond_to|throw)|path_(?:must|wont)_exist)
       /x
 
-      # Or those in a variable or a list, whatever is in it.
-      LOADS_PLUGINS = /^[^#\n]*\bMinitest\.load(?:_plugins\b|[ (]+[^ (:'"])/
-      LOADS_BY_NAME = /^[^#\n]*\bMinitest\.load[ (]+((?:[:'"]\w+['"]?[,\s]*)+)/
+      # Or those in a variable or a list, whatever is in it. The names may be on the next lines.
+      LOADS_PLUGINS = /^[^#\n]*\bMinitest\.load(?:_plugins\b|[ (][\s(\\]*[^\s(\\:'"])/
+      LOADS_BY_NAME = /^[^#\n]*\bMinitest\.load[ (][\s(\\]*((?:[:'"]\w+['"]?[,\s\\]*)+)/
       REGISTERS = /\bMinitest\.(?:register_plugin|load)\b/
       # Rails loads its own.
       KNOWN = [*BUILT_IN, 'fast_rspec', 'railties'].freeze

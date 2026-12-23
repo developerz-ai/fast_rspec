@@ -106,11 +106,20 @@ module FastRspec
       # The command that started this process, with our program in place of upstream's.
       def own_command
         name = File.basename($PROGRAM_NAME)
-        command = CommandLine.current || ([$PROGRAM_NAME, *ARGV] if name == 'rspec')
+        command = CommandLine.current || ([*load_path_options, $PROGRAM_NAME, *ARGV] if name == 'rspec')
         place = CommandLine.place_of(name, command) if command && %w[minitest rspec].include?(name)
         program = File.expand_path($PROGRAM_NAME)
         command[place] = hands_over?(program) ? program : File.expand_path("../../exe/#{name}", __dir__) if place
         command
+      end
+
+      # What `ruby -I` has put ahead, where the system does not tell: all but Ruby's own directories and those that
+      # the gems and RUBYLIB bring along again.
+      def load_path_options
+        again = Gem.loaded_specs.each_value.flat_map(&:full_require_paths) +
+                ENV['RUBYLIB'].to_s.split(File::PATH_SEPARATOR)
+        ahead = $LOAD_PATH.take_while { |directory| directory != RbConfig::CONFIG['sitelibdir'] }
+        (ahead - again).map { |directory| "-I#{directory}" }
       end
 
       # As a `bin/rspec` of the project's does with `load Gem.bin_path('rspec-core', 'rspec')`. It may set up something

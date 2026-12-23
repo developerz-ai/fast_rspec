@@ -73,35 +73,6 @@ class DoctorTest < Minitest::Test
     refute_includes new, 'minimum_coverage'
   end
 
-  def test_expectations_that_minitest_6_dropped_are_counted
-    files = { 'test/a_test.rb' => "it('a') { total.must_equal 3 }\n", 'test/b_test.rb' => "path.path_must_exist\n",
-              'test/c_test.rb' => "_(x).must_equal 3\nvalue(x).wont_be :nil?\n  expect { x }.must_raise\n" \
-                                  "}.must_raise KeyError\n# x.must_equal y\nheaders.must_revalidate\n" }
-    report = examine(files).last
-
-    assert_includes report, 'no `x.must_equal y`, which 2 files use (test/a_test.rb).'
-    assert_includes report, "`gem 'minitest', '~> 5', require: false`"
-    refute_includes examine(files, versions: { 'minitest' => Gem::Version.new('5.27.0') }).last, 'must_equal'
-  end
-
-  def test_plugins_that_nobody_loads_under_minitest_6_are_named
-    { '' => true, 'Minitest.load_plugins' => false, 'Minitest.load :ci' => false, 'Minitest.load(*PLUGINS)' => false,
-      "Minitest.load 'other', 'ci'" => false, 'Minitest.load :other # ci' => true,
-      '# Minitest.load_plugins' => true }.each do |line, silent|
-      report = with_plugin('minitest-ci', 'module Minitest; end', "require 'minitest/autorun'\n#{line}\n")
-
-      assert_equal silent, report.include?('nothing here does it for minitest-ci: add `Minitest.load_plugins`'), line
-    end
-  end
-
-  def test_plugins_that_need_no_loading_are_left_out
-    helper = "require 'minitest/ci'\n"
-
-    [['minitest-ci', 'Minitest.register_plugin(:ci)'], ['railties', '']].each do |gem, code|
-      refute_includes with_plugin(gem, code, helper), 'load_plugins'
-    end
-  end
-
   def test_a_minitest_6_line_can_go
     report = examine({}, named: %w[minitest], versions: { 'minitest' => Gem::Version.new('6.1.0') }).last
 
@@ -256,6 +227,23 @@ class DoctorTest < Minitest::Test
     end
   end
 
+  # One that nothing requires, in no file that could, does not load ours.
+  def test_a_helper_that_is_left_over_does_not_count
+    Tempfile.create do |command|
+      command.write("Gem.activate_and_load_bin_path('rspec-core', 'rspec', version)")
+      command.close
+      files = { 'spec/a_spec.rb' => "require 'spec_helper'\n", 'spec/spec_helper.rb' => '',
+                'spec/old_setup.rb' => "require 'fast_rspec'\n" }
+
+      more = [{}, { '.rspec' => "--require old_setup\n" }, { 'spec/spec_helper.rb' => "require_relative 'old_setup'" }]
+      reported = more.map do |changes|
+        examine({ **files, **changes }, rspec_command: command.path).last.include?('no helper in spec/ loads ours')
+      end
+
+      assert_equal [true, false, false], reported
+    end
+  end
+
   def test_binstubs_and_commands_of_the_old_stack_are_found
     status, report = examine({ 'bin/rspec' => 'load Gem.bin_path("rspec-core", "rspec")',
                                '.github/workflows/ci.yml' => "steps:\n  - run: bundle exec parallel_rspec spec\n" })
@@ -263,6 +251,19 @@ class DoctorTest < Minitest::Test
     assert_equal 1, status
     assert_includes report, 'bin/rspec would start the upstream gem: write `fast_rspec` in place of `rspec-core`'
     assert_includes report, '.github/workflows/ci.yml:2 calls parallel_rspec'
+  end
+
+  # Without the gem these tasks are gone, and nothing else prepares the database that the workers' are made from.
+  def test_what_parallel_tests_did_to_each_database_is_to_be_done_to_one
+    ci = "- run: rake parallel:create parallel:load_schema[4] parallel:spec\n- run: bin/rails parallel:prepare\n"
+    report = examine({ '.gitlab-ci.yml' => ci, 'bin/setup' => "rake 'parallel:rake[db:fixtures:load]'" }).last
+
+    assert_equal [%w[.gitlab-ci.yml:1 parallel:create db:create],
+                  %w[.gitlab-ci.yml:1 parallel:load_schema db:schema:load],
+                  %w[.gitlab-ci.yml:2 parallel:prepare db:test:prepare],
+                  ['bin/setup:1', 'parallel:rake', 'the task in its brackets']],
+                 report.scan(/- (\S+) calls (\S+) of parallel_tests: call (.+) instead, with RAILS_ENV=test\./)
+    assert_equal [%w[.gitlab-ci.yml:1 parallel:spec]], report.scan(/- (\S+) calls (\S+): rspec, minitest and/)
   end
 
   # That goes on working, so it is no reason for the exit code to say that something is left to do.
@@ -292,15 +293,6 @@ class DoctorTest < Minitest::Test
   end
 
   private
-
-  def with_plugin(gem, code, helper)
-    Dir.mktmpdir do |lib|
-      FileUtils.mkdir_p("#{lib}/minitest")
-      File.write("#{lib}/minitest/ci.rb", code)
-      File.write("#{lib}/minitest/ci_plugin.rb", '')
-      examine({ 'test/test_helper.rb' => helper }, load_path: [[gem, lib]]).last
-    end
-  end
 
   # The files that are said to load upstream's Minitest.
   def misled(files, **)

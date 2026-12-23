@@ -77,6 +77,22 @@ class LookoutTest < Minitest::Test
     assert_equal [1, 0], [err.scan('has been running').size, err.scan('still running').size]
   end
 
+  # Nothing tells us, so it is called: once, and nobody waits for the answer. A thread in each worker that listens
+  # for the question would do away with that, and with Ruby's error for a test that waits for ever.
+  def test_a_test_that_sets_a_handler_for_the_signal_gets_it_once
+    skip unless Process.respond_to?(:fork)
+
+    spec = <<~RUBY
+      #{HANGING}
+      RSpec.describe('a') { it { trap('URG') { File.write('theirs', 'x', mode: 'a') }; sleep 2 } }
+      RSpec.describe('b') { it { sleep 2.5; expect(File.read('theirs')).to eq('x') } }
+    RUBY
+    status, err = run_in_files('a_spec.rb', spec, 'fork', EXECUTABLE)
+
+    assert_equal 0, status, err
+    refute_match(/a_spec\.rb\[1\] is still running/, err)
+  end
+
   def test_a_notice_does_not_stick_to_a_row_of_dots
     lookout = Runner::Lookout.new(PoolFixtures::Driver.new([1]), nil)
     out = StringIO.new

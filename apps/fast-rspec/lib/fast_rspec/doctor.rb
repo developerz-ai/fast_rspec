@@ -30,6 +30,8 @@ module FastRspec
     TEST_HELPERS = '{,*/,*/*/}test/test_helper.rb'
     TEST_FILES = [TEST_HELPERS, SUITES['minitest']].freeze
     RSPEC_FILES = %w[Rakefile lib/tasks/**/*.rake spec/**/*_spec.rb].freeze
+    # What can load a helper in spec/.
+    SPEC_LOADERS = %w[.rspec{,-local} Rakefile lib/tasks/**/*.rake spec/**/*.rb].freeze
     RSPEC_AUTORUN = %r{^\s*require ['"]rspec/autorun['"]}
     RSPEC_TASK = %r{^\s*require ['"]rspec/core/rake_task['"]}
     # The task that loads Minitest ahead of the test files, unless its `test_prelude` says otherwise.
@@ -66,7 +68,7 @@ module FastRspec
 
     def run
       todo = [*gems_to_change, coverage_threshold, coverage_never_started, *upstream_binstubs, upstream_command,
-              *misled_files, minitest_task, *minitest_six, *parallel_commands].compact
+              *misled_files, minitest_task, *minitest_six, *parallel_commands, *parallel_setups].compact
       @out.puts(environment, '', *suites, *ci, *deciders, *kept_gems, *unused_gems, *tools.hints, '')
       @out.puts(todo.empty? ? 'Nothing left to do.' : ['To do:', *todo.map { |item| "  - #{item}" }])
       todo.empty? ? 0 : 1
@@ -283,7 +285,16 @@ module FastRspec
 
     def ahead?(gem) = @bundle.without(replaced).ahead.include?(gem)
 
-    def helper_loads_ours? = files('spec/*.rb').any? { |file| loads_ours?(file) }
+    def helper_loads_ours? = files('spec/*.rb').any? { |file| loads_ours?(file) && loaded?(file) }
+
+    # What no other file mentions is a leftover.
+    def loaded?(helper)
+      return true if helper.match?(HELPER)
+
+      name = File.basename(helper, '.rb').b
+      (files(SPEC_LOADERS) - [helper]).any? { |file| read(file).include?(name) }
+    end
+
     def test_helper_loads_ours? = files(TEST_HELPERS).any? { |file| loads_ours?(file) }
     def loads_ours?(file) = read(file).match?(LOADS_OURS)
 
@@ -294,6 +305,14 @@ module FastRspec
     def parallel_commands
       @commands.parallel_runners.map do |line, command|
         "#{line} calls #{command}: rspec, minitest and rails test run on every core themselves"
+      end
+    end
+
+    # Without the gem the task is gone, and with it the database that the workers' are made from.
+    def parallel_setups
+      @commands.parallel_setups.map do |line, task, once|
+        "#{line} calls #{task} of parallel_tests: call #{once} instead, with RAILS_ENV=test. Each worker gets a " \
+          'database of its own, made from that one'
       end
     end
 

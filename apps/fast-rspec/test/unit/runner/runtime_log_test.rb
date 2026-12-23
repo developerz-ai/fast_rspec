@@ -163,6 +163,24 @@ class RuntimeLogTest < Minitest::Test
     end
   end
 
+  # NFS does not lock directories. What is lost there, if two runs save in the same milliseconds, are the times and
+  # marks of one of them. The next run has them again.
+  def test_a_run_that_gets_no_lock_saves_what_it_has_all_the_same
+    in_project("2.0\t1\t-\tb_spec.rb\t1\n") do |root, path|
+      directory = File.open(File.dirname(path)) # rubocop:disable Style/FileOpen -- the log closes it
+      def directory.flock(*) = raise(Errno::ENOLCK)
+      open = File.method(:open) # by which TruffleRuby reads and writes whole files, too
+      unlockable = lambda do |name, *rest, **options, &block|
+        name == directory.path ? directory : open.call(name, *rest, **options, &block)
+      end
+      said = silently { File.stub(:open, unlockable) { run_of(root, [[A, 1, 1.0]]) } }
+
+      assert_predicate directory, :closed?
+      assert_equal(['', 1.0, 2.0], [said, *[A, B].map { |group| log_in(root)[group]&.seconds }])
+      assert_equal %w[runtime.log], Dir.children(File.dirname(path))
+    end
+  end
+
   DAMAGE = [
     "garbage\n", "1.0\t1\t-\tb_\0spec.rb\t1\n", "1.0\t1\t-\t~nobody_of_this_name/b_spec.rb\t1\n",
     "2.0\t./old_format_spec.rb[1]\n", "2.0\t3\t-\t\xFF\t1\n", "\t9.9\tof a line that made no sense\n",

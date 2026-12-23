@@ -10,6 +10,8 @@ module FastRspec
       JAVA_MAIN = /\Aorg\.jruby\.(?:main\.)?Main\z/
       # Options of Ruby whose value may be the next word, alone or behind others: `-wI lib`.
       WORD_FOLLOWS = /\A-[acdlnpsvwy]*[CEIXr]\z/
+      # Those that can be given once more. The process is in the directory behind `-C` by now.
+      REPEATABLE = /\A-[acdlnpsvwy]*[EIr]\z/
       # Options of Minitest, RSpec, Rails and `m` that nothing comes after, and those with a number.
       PLAIN = /\A(?:-[bpqrvw]|--(?:backtrace|no-plugins|pride|quiet|verbose|warnings)|--(?:line|seed)=\d+)\z/
       NUMBER_FOLLOWS = /\A(?:-[ls]|--(?:line|seed))\z/
@@ -28,7 +30,7 @@ module FastRspec
           own = read(Process.pid)
           return if own.empty? || own == read(Process.ppid)
 
-          own.size > 1 ? ruby_arguments(own) : parse(own.first)
+          own.size > 1 ? without_directory(ruby_arguments(own)) : parse(own.first)
         end
 
         # Whether the system tells at all, which Windows does not.
@@ -45,12 +47,12 @@ module FastRspec
         # gives the process. ARGV still has them, unless the program changed it. Then there is nothing to
         # start over with if words may be one argument: `-n '/a b/'` in pieces selects other tests.
         def parse(line, program: $PROGRAM_NAME, argv: ARGV)
-          before, after = line.b.split(/(?:\A| )#{Regexp.escape(program.b)}(?: |\z)/n, 2)
+          before, after = around(program.b, line.b)
           return unless after
 
           options = ruby_arguments(before.split)
           given = argv.join(' ').b.rstrip
-          return unless options.all? { |option| option.start_with?('-') }
+          return unless options?(options)
 
           if program == '-e'
             return unless after.end_with?(given)
@@ -64,6 +66,28 @@ module FastRspec
         end
 
         private
+
+        # `-C DIR` has had its effect: from there a relative directory would lead somewhere else.
+        def without_directory(words)
+          options = [nil, *words].each_cons(2).take_while do |before, word|
+            word.start_with?('-') || before&.match?(WORD_FOLLOWS)
+          end
+          place = options.index { |before, word| word.start_with?('-C') && !before&.match?(WORD_FOLLOWS) }
+          return words unless place
+
+          words.take(place) + without_directory(words.drop(words[place] == '-C' ? place + 2 : place + 1))
+        end
+
+        # Behind `-S`, where Ruby looks for the program in PATH, stands its name only.
+        def around(program, line)
+          whole, name = [program, File.basename(program)].map { |text| Regexp.escape(text) }
+          line.split(/(?:(?:\A| )#{whole}|(?<= -S) #{name})(?: |\z)/n, 2)
+        end
+
+        # Whether these are surely options and their values: `-I my lib` is not.
+        def options?(words)
+          [nil, *words].each_cons(2).all? { |before, word| word.start_with?('-') || before&.match?(REPEATABLE) }
+        end
 
         # Whether these are surely as many arguments. After any other option may come a name, which may go
         # on in the next word: `--name=adds 2`.

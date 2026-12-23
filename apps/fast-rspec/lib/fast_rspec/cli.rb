@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'io/wait'
 require 'rbconfig'
 
 module FastRspec
@@ -33,6 +34,9 @@ module FastRspec
                      --drb-port -f --format -o --out --deprecation-out --default-path -P --pattern
                      --exclude-pattern -e --example -E --example-matches -t --tag
                      -s -S --skip -n --name -i --include -x --exclude].freeze
+
+    # Seconds that one process of a group may notice a signal later than another, on a busy machine.
+    BYSTANDER_SECONDS = 1
 
     def initialize(argv, out: $stdout)
       @args = argv.dup
@@ -157,15 +161,13 @@ module FastRspec
     # One that is told to end says what has run, and cleans up. The next one does not start.
     def run_apart(suite)
       running = early = ended_by = nil
-      # Ctrl-C reaches the suite as well, and a second one would stop it at once.
-      previous = { 'INT' => !terminal?, 'TERM' => true }.to_h do |signal, pass_on|
-        handler = trap(signal) do
-          ended_by = signal
-          running ? pass_on && signal_to(running, signal) : early = signal
-        end
-        [signal, handler]
+      bystander = start_bystander
+      previous = trap_both do |signal|
+        ended_by = signal
+        running ? pass_on(signal, running, bystander) : early = signal
       end
       running = launch(suite) do
+        bystander.close
         trap('INT', previous['INT'])
         heed_first_sigterm
         signal_to(Process.pid, early) if early # the handler above got it, in this process or before the fork
@@ -173,8 +175,25 @@ module FastRspec
       signal_to(running, early) if early
       Process.wait2(running).last.success?
     ensure
+      bystander&.close
       previous&.each { |signal, handler| trap(signal, handler) }
       end_by(ended_by) if ended_by
+    end
+
+    # The handlers there were before.
+    def trap_both = %w[INT TERM].to_h { |signal| [signal, trap(signal) { yield signal }] }
+
+    # Ctrl-C reaches the suite as well, and a second SIGINT would stop it at once. One that somebody has sent to this
+    # process alone has to be passed on. Nothing tells the two apart but a process that only the first of them ends.
+    def start_bystander
+      IO.popen('cat', 'r+')
+    rescue Errno::ENOENT
+      File.open(File::NULL) # as if it had been hit: on Windows Ctrl-C reaches all processes of the console
+    end
+
+    # The bystander has nothing to say, so there is something to read only once it is gone.
+    def pass_on(signal, suite, bystander)
+      signal_to(suite, signal) unless signal == 'INT' && bystander.wait_readable(BYSTANDER_SECONDS)
     end
 
     def end_by(signal)
@@ -199,12 +218,6 @@ module FastRspec
       Process.kill(signal, suite)
     rescue Errno::ESRCH
       nil # it has just ended
-    end
-
-    def terminal?
-      File.open('/dev/tty') { true }
-    rescue SystemCallError
-      false
     end
 
     # Whoever signals the whole group, as `timeout` does, reaches the suite twice, as we pass it on. The second

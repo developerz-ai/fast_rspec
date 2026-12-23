@@ -218,7 +218,8 @@ module FastRspec
       end
 
       # Another run that ends now has to wait, or what the first of them adds would be lost when the second
-      # writes. Some network drives have no locks: there that is a risk to take.
+      # writes. Some network drives have no locks, and NFS none for directories. There that is a risk to take: the
+      # file is whole all the same, and the next run measures again.
       def lock_directory
         directory = File.open(File.dirname(@path)) # rubocop:disable Style/FileOpen -- `save` closes it
         directory.flock(File::LOCK_EX)

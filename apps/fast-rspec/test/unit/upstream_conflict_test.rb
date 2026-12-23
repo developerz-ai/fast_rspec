@@ -116,19 +116,16 @@ class UpstreamConflictTest < Minitest::Test
     end
   end
 
-  # What comes after an option that may have a name, attached or not, may belong to it.
-  def test_which_titles_can_be_taken_apart
-    require 'fast_rspec/upstream/command_line'
-    parse = ->(words) { FastRspec::Upstream::CommandLine.parse("ruby m #{words}", program: 'm', argv: []) }
-    file = __FILE__
-    whole = ["#{file}:12", "-v #{file} #{file}:3", "-l 4 #{file}", "--seed 7 --verbose #{file}", "--seed=7 #{file}",
-             "-r #{__dir__}", "#{__dir__} #{file}"]
-    unclear = ['--example=returns 404', '--name=adds 2', '-nadds 2', '--name=is -v', "--name=/a|b/ #{file}",
-               "-n 2 #{file}", "-n #{file} -v", 'one two', "-l #{file} #{file}", 'missing_test.rb other_test.rb']
-
-    assert_equal(whole.map { |words| ['m', *words.split] }, whole.map(&parse))
-    assert_equal [nil], unclear.map(&parse).uniq
-  end
+  # What macOS has instead of /proc is `ps`, which shows no quotes, and Windows has nothing.
+  WITHOUT_PROC = {
+    'no_proc.rb' => <<~'RUBY', 'no_ps.rb' => <<~RUBY
+      File.singleton_class.prepend(Module.new do
+        def binread(path, *) = path.to_s.match?(%r{\A/proc/\d+/cmdline}) ? raise(Errno::ENOENT, path) : super
+      end)
+    RUBY
+      IO.singleton_class.prepend(Module.new { def popen(*) = raise(Errno::ENOENT, 'ps') })
+    RUBY
+  }.freeze
 
   # The options of `ruby -I support -S rspec`, which upstream's Rake task takes, too.
   def test_the_handed_over_rspec_command_keeps_the_options_for_ruby
@@ -139,11 +136,19 @@ class UpstreamConflictTest < Minitest::Test
       end
       load 'a_spec.rb'
     RUBY
-    spec = "require 'fast_rspec'\nrequire 'late'\nRSpec.describe('a') { it('runs') { expect($VERBOSE).to be true } }"
-    with_bundle('', 'rspec' => upstream, 'a_spec.rb' => spec, 'support/rspec/late.rb' => '') do |run|
-      # Not the program, for all their name.
-      [%w[-Isupport/rspec], %w[-I support/rspec]].each do |path|
-        assert_includes run.call('-w', *path, 'rspec', 'a_spec.rb'), "\n1 example, 0 failures\n"
+    spec = "require 'fast_rspec'\nrequire 'late'\nRSpec.describe('a') { it('runs') { puts \"-w \#{$VERBOSE}\" } }"
+    files = { 'rspec' => upstream, 'a_spec.rb' => spec, 'support/a_spec.rb' => spec, 'support/rspec/late.rb' => '' }
+    with_bundle('', **files, **WITHOUT_PROC) do |run|
+      # `support/rspec` is not the program, for all its name.
+      { %w[-w -Isupport/rspec] => true, %w[-w -I support/rspec] => true, %w[-r./no_proc -w -I support/rspec] => true,
+        %w[-r./no_proc -r./no_ps -w -I support/rspec] => false }.each do |options, all|
+        out = run.call(*options, 'rspec', 'a_spec.rb')
+
+        assert_includes out, "\n1 example, 0 failures\n"
+        assert_includes out, "-w #{all}\n"
+      end
+      [%w[-C support], %w[-Csupport]].each do |directory|
+        assert_includes run.call('-w', *directory, '-I', 'rspec', '../rspec', 'a_spec.rb'), "-w true\n"
       end
     end
   end
