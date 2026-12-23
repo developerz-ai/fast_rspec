@@ -64,6 +64,35 @@ class RSpecCoreDividedGroupsTest < Minitest::Test
     RSpec.describe('short') { it('a') {} }
   RUBY
 
+  # A group whose own examples and some of a nested group's run on the same worker, while the other is busy with
+  # the first group.
+  NESTED = <<~RUBY
+    def ran(what) = warn("ran \#{Process.pid}-\#{Thread.current.object_id} \#{what}")
+    RSpec.describe('busy', order: :defined) { it('a') { sleep 1.5 } }
+    RSpec.describe('long', order: :random) do
+      4.times { |n| it("own \#{n}") { ran(100 + n) } }
+      describe('nested') { 30.times { |n| it("no. \#{n}") { ran(n); sleep 0.01; expect(n).not_to eq(17) } } }
+    end
+  RUBY
+
+  # The id of the group with its own examples would bring in the nested ones that a filter has left out.
+  def test_the_command_does_not_bring_back_nested_examples_that_were_left_out
+    with_specs('a_spec.rb' => NESTED) do |dir|
+      env = { 'FAST_RSPEC_WORKERS' => '2', 'FAST_RSPEC_CONFIRM' => '0' }
+      first = rspec(dir, 'a_spec.rb', '-e', 'busy', '-e', 'own', '-e', 'no. 1', '-e', 'no. 2', env: env)
+      ran = ran_until_the_failure(first)
+
+      assert_equal %w[100 101 102 103], ran.first(4).sort
+      assert_equal ran, ran_until_the_failure(repeat(dir, first))
+    end
+  end
+
+  # Runs the command that the run has printed.
+  def repeat(dir, run)
+    variables, arguments = run.out[/failure alone: (.*)$/, 1].split(' rspec ').map(&:shellsplit)
+    rspec(dir, *arguments, env: variables.to_h { |pair| pair.split('=', 2) })
+  end
+
   # What the worker with the failure, a process or a thread, had run when it came to that.
   def ran_until_the_failure(run)
     all = run.err.scan(/^ran (\S+) (\d+)$/)
@@ -79,10 +108,7 @@ class RSpecCoreDividedGroupsTest < Minitest::Test
         first = rspec(dir, 'a_spec.rb', '--seed', '5', env: env)
         next if first.status.zero?
 
-        variables, arguments = first.out[/failure alone: (.*)$/, 1].split(' rspec ').map(&:shellsplit)
-        again = rspec(dir, *arguments, env: variables.to_h { |pair| pair.split('=', 2) })
-
-        assert_equal ran_until_the_failure(first), ran_until_the_failure(again)
+        assert_equal ran_until_the_failure(first), ran_until_the_failure(repeat(dir, first))
         true
       end
     end

@@ -52,7 +52,7 @@ module FastRspec
         # measures, in which nothing is to be left of an earlier plan.
         def default(root = Dir.pwd)
           part = Partition.taken
-          return new(in_tmp(root, part.log_name), root: root, base: shared(root), anew: part.files, part: part) if part
+          return new(in_tmp(root, part.log_name), root: root, base: local(root), anew: part.files, part: part) if part
 
           local(root)
         end
@@ -64,9 +64,10 @@ module FastRspec
           new(path || cache.path, root: root, base: timings(root), cache: cache)
         end
 
-        # What machines that divide the suite among them go by, which has to be the same for all of them.
-        # So without timings in the repository it is a log that each was given, and none from a cache.
-        def shared(root = Dir.pwd) = timings(root) || new(in_tmp(root, 'runtime.log'), root: root)
+        # What machines that divide the suite among them go by. It has to be the same for all of them, or some
+        # tests would run on none. So it is what comes with the code, or nothing: one of them may have run the
+        # suite before, or have a tmp/ from a cache.
+        def shared(root = Dir.pwd) = timings(root) || new(nil, root: root)
 
         private
 
@@ -113,14 +114,19 @@ module FastRspec
         [logged, @fresh].all? { |files| files.each_key.all?(Ledger::SETUP.file) } && (@base.nil? || @base.empty?)
       end
 
-      # Seconds and number of tests by directory, of all that is known. For runs with new groups only, as it
-      # goes through everything.
+      # Seconds and number of tests by directory with all that is below it, of all that is known. For runs with
+      # new groups only, as it goes through everything.
       def directories
         @directories ||= begin
-          sums = Hash.new { |all, directory| all[directory] = [0.0, 0] }
-          @base&.directories&.each { |directory, sum| sums[directory] = sum.dup }
-          [logged, @fresh].each do |files|
-            files.each { |file, groups| add_up(groups, sums[File.dirname(file)]) unless file == Ledger::SETUP.file }
+          sums = @base ? @base.directories.transform_values(&:dup) : {}
+          entries_by_directory.each do |directory, entries|
+            seconds = entries.sum(&:seconds)
+            tests = entries.sum(&:tests)
+            with_those_above(directory) do |path|
+              sum = sums[path] ||= [0.0, 0]
+              sum[0] += seconds
+              sum[1] += tests
+            end
           end
           sums
         end
@@ -169,10 +175,19 @@ module FastRspec
 
       private
 
-      def add_up(groups, sum)
-        groups.each_value do |entry|
-          sum[0] += entry.seconds
-          sum[1] += entry.tests
+      def entries_by_directory
+        files = [*logged, *@fresh].reject { |file, _| file == Ledger::SETUP.file }
+        files.group_by { |file, _| File.dirname(file) }
+             .transform_values { |of_directory| of_directory.flat_map { |_, groups| groups.values } }
+      end
+
+      def with_those_above(directory)
+        loop do
+          yield directory
+          parent = File.dirname(directory)
+          break if parent == directory
+
+          directory = parent
         end
       end
 

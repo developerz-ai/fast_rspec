@@ -63,6 +63,19 @@ class UserCacheTest < Minitest::Test
     end
   end
 
+  # On Windows a drive may be gone, and nothing is above it.
+  def test_a_place_on_a_drive_that_is_not_there
+    code = <<~RUBY
+      def File.exist?(_path) = false
+      def File.directory?(_path) = false
+      p FastRspec::Runner::UserCache.new('/project', { 'XDG_CACHE_HOME' => '/cache' }).path
+    RUBY
+    code = "Timeout.timeout(20) { #{code} }"
+    out, = Open3.capture2e(RbConfig.ruby, "-I#{ROOT}/lib", '-rtimeout', '-rfast_rspec/base', '-e', code)
+
+    assert_equal "nil\n", out
+  end
+
   # As generators and the tests of gem templates make them, each in a directory with a new name.
   def test_nothing_is_kept_of_a_temporary_project
     in_home do |root, home|

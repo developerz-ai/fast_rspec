@@ -32,9 +32,10 @@ module FastRspec
         # As in `2/5`, or nil.
         def part(variables = ENV)
           index, total, first = system(variables)
-          return unless index && variables.key?(index) && variables.key?(total)
+          index, total = variables.values_at(index, total) if index
+          return unless [index, total].all?(/\A\d+\z/)
 
-          "#{variables[index].to_i - first + 1}/#{variables[total]}"
+          "#{index.to_i - first + 1}/#{total}"
         end
 
         # Why there is none.
@@ -44,7 +45,7 @@ module FastRspec
           index, total = system(variables)
           return "nothing here says which part `auto` is. Name it, as in #{Partition::VARIABLE}=2/5" unless index
 
-          "`auto` goes by #{index} and #{total}, and they are not both set: this job is not one of several"
+          "`auto` goes by #{index} and #{total}, and they are not both numbers: this job is not one of several"
         end
 
         private

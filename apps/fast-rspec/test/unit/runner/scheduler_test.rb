@@ -101,6 +101,17 @@ class SchedulerTest < Minitest::Test
     [9.0, 0.2, 0.15, 0.15, 3.1, 3.575].each_with_index { |cost, index| assert_in_delta cost, plan.cost(index) }
   end
 
+  # As after all files have moved. Looking through all that is known for each took 16 s.
+  def test_many_new_directories_beside_many_known_ones
+    files = Array.new(6000) { |n| "#{n.odd? ? 'spec' : 'test'}/part#{n % 40}/of#{n}/a.rb" }
+    known, new = files.partition { |file| file.start_with?('spec') }
+    known = log(known.to_h { |file| [unit(file, 1, file: file), 0.5] })
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+    assert_in_delta 1500.0, scheduler(new.map { |file| unit(file, 1, file: file) }, known).total
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5
+  end
+
   # The everyday case in development: a new file, run alone. The start of workers is no neighbour.
   def test_a_new_group_is_worth_workers_only_by_what_is_known_of_others
     new = Array.new(4) { |n| unit(n.to_s, 1, file: "spec/new#{n}.rb") }

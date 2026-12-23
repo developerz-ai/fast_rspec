@@ -250,14 +250,14 @@ class RuntimeLogTest < Minitest::Test
     end
   end
 
-  # The same commit gives the same plan everywhere, whatever a machine has measured itself.
-  def test_a_divided_suite_goes_by_the_timings_alone_if_there_are_any
+  # The same commit gives the same plan everywhere, whatever a machine has measured itself or has in its tmp/.
+  def test_a_divided_suite_goes_by_the_timings_alone
     in_project("1.0\t1\t-\ta_spec.rb\t1\n1.0\t1\t-\tb_spec.rb\t1\n") do |root, _path|
       shared = [Log.shared(root)]
       write(File.join(root, Log::TIMINGS), "9.0\t1\t-\ta_spec.rb\t1\n")
       shared << Log.shared(root)
 
-      assert_equal([[1.0, 1.0], [9.0, nil]], shared.map { |log| [A, B].map { |group| log[group]&.seconds } })
+      assert_equal([[nil, nil], [9.0, nil]], shared.map { |log| [A, B].map { |group| log[group]&.seconds } })
     end
   end
 end

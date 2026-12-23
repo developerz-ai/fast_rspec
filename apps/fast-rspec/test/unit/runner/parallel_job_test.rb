@@ -34,6 +34,14 @@ class ParallelJobTest < Minitest::Test
     assert_includes Job.help(unknown), 'FAST_RSPEC_PARTITION=2/5'
   end
 
+  # A blank number would be the first part on each of the machines, with all others left out.
+  def test_a_number_that_is_none_is_no_part
+    circle = { 'CIRCLECI' => 'true', 'CIRCLE_NODE_INDEX' => '2', 'CIRCLE_NODE_TOTAL' => '3' }
+    broken = [{ 'CIRCLE_NODE_INDEX' => '' }, { 'CIRCLE_NODE_INDEX' => 'x' }, { 'CIRCLE_NODE_TOTAL' => '' }]
+
+    assert_equal([nil], broken.map { |variables| Job.part(circle.merge(variables)) }.uniq)
+  end
+
   def test_github_actions_gets_the_lines_to_paste
     help = Job.help('GITHUB_ACTIONS' => 'true')
 

@@ -47,19 +47,16 @@ module FastRspec
 
           id = ids.fetch(suite) { suite.to_s }
           # What the class is filed under does not depend on which of its tests this machine has.
-          Unit.new(id, Runner::Group.new(file_of(suite, suite.__filter(@options)), id), suite, names, false, true)
+          all = @options[:__parts] ? suite.filter_runnable_methods(@options.except(:__parts)) : names
+          Unit.new(id, Runner::Group.new(file_of(suite, all), id), suite, names, false, true)
         end
       end
 
-      # For one of several machines, one for each class of which it runs anything. From then on the class has
-      # only those tests, whoever runs it.
+      # For one of several machines, one for each class of which it runs anything.
       def units_of(partition, suites)
         chunks = ->(unit) { unit.names.sort.zip if divisible?(unit) && never_ordered?(unit.klass) }
         partition.select(whole_units(suites), chunks: chunks) { |unit| [unit.group, unit.names] }.map do |unit, names|
-          next unit unless names
-
-          unit.names &= names
-          unit.klass.__part = names
+          unit.names &= names if (unit.part = !names.nil?)
           unit
         end
       end

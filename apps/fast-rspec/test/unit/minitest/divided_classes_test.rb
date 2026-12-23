@@ -50,6 +50,34 @@ class MinitestDividedClassesTest < Minitest::Test
     assert_equal([true, true, false], machines.map { |count| count > 1 })
   end
 
+  # In whichever part it is: with one test each, the first class would be for part 1 of 3 and the second for 2.
+  RUNS_IN_A_RUN = <<~RUBY
+    class Long < Minitest::Test; 60.times { |n| define_method("test_\#{n}") {} }; end
+    class Outer < Minitest::Test
+      def test_runs_in_a_run
+        all = Minitest::Runnable.runnables.dup
+        inner = %w[A B].map { |name| Class.new(Minitest::Test) { define_method(:test_it) { warn "inner \#{name}" } } }
+        Minitest::Runnable.runnables.replace(inner)
+        Minitest.run(['--quiet'])
+        Minitest::Runnable.runnables.replace(all)
+        Long.run_suite(count = Minitest::StatisticsReporter.new(StringIO.new, {}).tap(&:start))
+        warn "Long has \#{count.count}"
+      end
+    end
+  RUBY
+
+  def test_a_run_that_a_test_starts_is_not_divided
+    [0, 3].each do |workers|
+      runs = (1..3).map do |number|
+        MinitestRuns.suite(RUNS_IN_A_RUN, workers: workers, env: { 'FAST_RSPEC_PARTITION' => "#{number}/3" })
+      end
+
+      said = runs.flat_map { |run| run.err.scan(/inner .|Long has \d+/) }
+
+      assert_equal ['Long has 60', 'inner A', 'inner B'], said.sort, runs.map { |run| run.err + run.out }.join
+    end
+  end
+
   # A slice of a worker has positions among the tests that this machine has of the class.
   def test_the_command_for_a_failure_in_a_divided_class_repeats_what_the_worker_ran
     first = (1..5).lazy.map { |number| part(number, 'FAILS' => '7') }.find { |run| !run.success? }

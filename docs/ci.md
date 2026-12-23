@@ -110,6 +110,7 @@ Give it the logs of one run, all of them: a class that several parts have divide
 
 - A suite that runs in one process, as Rails suites without `parallelize` do, keeps no log of a normal run. For that one, `fast_rspec --partition 1/1` measures all of it, and `fast_rspec timings tmp/fast_rspec/partition-1-of-1.log` does the rest.
 - **What it holds:** one line for each test class or top-level group, and the slow tests of the few longest, by which these are divided.
+- **Nothing else counts for who runs what.** A log in `tmp/` may be on one of the machines only, from a cache say, and then some tests would run on none. If you do not want to commit the file, have a job before the tests hand the same one to all parts.
 - **When to do it again:** when a part says that it was much more work than planned. New files need nothing: until then they count as much as others in their directory.
 - **On which machine:** any. If it is twice as fast as the last one, nothing changes, as only proportions matter. A line changes when its class takes a quarter more or less of the suite's time than before, so there are few diffs and few merge conflicts.
 - A new checkout, on CI or on a laptop, plans its first run by this file, too.
@@ -136,6 +137,16 @@ Each part reports the coverage of its own tests. SimpleCov puts them together in
       - uses: actions/download-artifact@v8
         with: { pattern: coverage-*, path: parts }
       - run: bundle exec ruby collate.rb
+
+  # In place of the job of this name above, or coverage that is too low would not keep anybody from merging.
+  # If a part fails, `coverage` is skipped, and that is no success either.
+  tests:
+    name: Tests
+    needs: coverage
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.coverage.result }}" = success
 ```
 
 ```ruby

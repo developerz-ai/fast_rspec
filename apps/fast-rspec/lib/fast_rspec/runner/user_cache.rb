@@ -60,8 +60,11 @@ module FastRspec
         File.directory?(existing) && File.writable?(existing)
       end
 
-      # From ours upwards.
-      def missing = Enumerator.produce(directory) { |path| File.dirname(path) }.take_while { |path| !File.exist?(path) }
+      # From ours upwards. Even the topmost can be, if that is a drive.
+      def missing
+        Enumerator.produce(directory) { |path| File.dirname(path) }
+                  .take_while { |path| !File.exist?(path) && path != File.dirname(path) }
+      end
 
       def make(path)
         Dir.mkdir(path, 0o700)

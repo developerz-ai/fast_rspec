@@ -59,17 +59,13 @@ module FastRspec
       end
 
       def nearest(directory)
+        known = @log.directories
         parent = File.dirname(directory)
-        top = parent == directory
-        seconds, tests = sums { |other| top || other == directory || other.start_with?("#{directory}/") }
-        return seconds / tests if tests.positive?
+        # Above a file outside of the project may be nothing that is known, and then all there is counts.
+        seconds, tests = known[directory] || (known.values.max_by(&:last) if parent == directory)
+        return seconds / tests if tests&.positive?
 
-        top ? 1.0 : nearest(parent)
-      end
-
-      def sums
-        chosen = @log.directories.select { |directory, _| yield directory }.values
-        [chosen.sum(0.0, &:first), chosen.sum(&:last)]
+        parent == directory ? 1.0 : nearest(parent)
       end
 
       # What a test of the group takes, by its name.

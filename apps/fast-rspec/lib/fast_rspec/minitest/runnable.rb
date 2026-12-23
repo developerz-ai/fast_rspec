@@ -42,16 +42,10 @@ module Minitest
 
       def test_order = :random
 
-      # The names of the tests that this machine runs, if a class is divided among several.
-      attr_writer :__part
-
       def filter_runnable_methods(options = {})
-        names = __filter(options)
-        @__part ? names & @__part : names
-      end
-
-      def __filter(options)
         names = runnable_methods
+        # The tests that this machine runs, by class, of those that are divided among several.
+        names &= options[:__parts].fetch(self, names) if options[:__parts]
         names &= options[:only_methods] if options[:only_methods]
         options.values_at(:include, :filter).each { |pattern| names = __matching(names, pattern) if pattern }
         names -= __matching(names, options[:exclude]) if options[:exclude]

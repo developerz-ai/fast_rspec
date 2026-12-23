@@ -44,7 +44,7 @@ module Minitest
       self.seed = options[:seed]
       srand(seed)
       FastRspec::Batteries.install!(seed: seed) if pooled
-      @partition = FastRspec::Runner::Partition.take if pooled
+      @partition = partition = (FastRspec::Runner::Partition.take if pooled)
 
       reporter = build_reporter(options)
       finished = execute(reporter, options, pooled)
@@ -53,7 +53,7 @@ module Minitest
 
       # A plugin may have replaced the summary, and then nothing here knows the count.
       summary = reporter.reporters.grep(SummaryReporter).first
-      return @partition ? true : empty_run!(options) if finished && summary&.count&.zero?
+      return partition ? true : empty_run!(options) if finished && summary&.count&.zero?
 
       finished && reporter.passed?
     end
@@ -78,7 +78,7 @@ module Minitest
     # parallel ones share.
     def __run(reporter, options)
       suites = Runnable.runnables.shuffle
-      suites = partitioned(suites, reporter, options) if @partition
+      suites, options = partitioned(suites, reporter, options) if @partition
       parallel, serial = suites.partition { |suite| suite.run_order == :parallel }
       suites = serial + parallel
       return parallel_executor.run_suites(suites, reporter, options) if @pooled
@@ -97,14 +97,17 @@ module Minitest
 
     private
 
-    # The classes that are for this machine, if several divide the suite among them.
+    # The classes that are for this machine, if several divide the suite among them, and the options that say
+    # which of their tests. That goes for this run only, and for none that its tests start.
     def partitioned(suites, reporter, options)
+      partition = @partition
+      @partition = nil
       require_relative 'pool/planner'
       require_relative 'pool/part_times'
       parallel_executor.get_ready(options) if parallel_executor.respond_to?(:get_ready)
-      units = FastRspec::MinitestPool::Planner.new(options).units_of(@partition, suites)
-      reporter << FastRspec::MinitestPool::PartTimes.new(@partition, units, options)
-      units.map(&:klass)
+      units = FastRspec::MinitestPool::Planner.new(options).units_of(partition, suites)
+      reporter << FastRspec::MinitestPool::PartTimes.new(partition, units, options)
+      [units.map(&:klass), options.merge(__parts: units.select(&:part).to_h { |unit| [unit.klass, unit.names] })]
     end
 
     def run_at_exit
