@@ -79,25 +79,23 @@ in their title).
 
 2026-12-23, each project's own suite on its own test stack and on fast_rspec, in turns on the same machine:
 `ruby 4.0.10`, 8 cores, 8 workers. The same tests with the same results on all, compared by name. Median of 3
-rounds, after one that does not count; 7 rounds for the two parallel ways on PostgreSQL. CPU is that of all
-processes but the database server.
+rounds, after one that does not count; 7 rounds for the two parallel ways on PostgreSQL.
 
-| Project | Test stack | Wall | CPU |
-|---|---|---|---|
-| [magik](https://github.com/developerz-ai/magik) (`9a6740a`), Minitest, 465 tests | one process | 45.7 s | 48 s |
-| | fast_rspec | 18.6 s | 46 s |
-| [ruby2html](https://github.com/sebyx07/ruby2html) (`cefd960`), RSpec, 2,244 examples | one process | 178.5 s | 192 s |
-| | its own gate: four `rspec` at once | 54.8 s | 188 s |
-| | fast_rspec | 33.2 s | 185 s |
-| [better_structure_sql](https://github.com/sebyx07/better_structure_sql) (`a75cc38`), RSpec, 1,956 examples, SQLite | one process | 106.0 s | 93 s |
-| | its own parallel runner | 34.8 s | 105 s |
-| | fast_rspec | 22.8 s | 109 s |
-| the same on PostgreSQL | one process | 328.4 s | 158 s |
-| | its own parallel runner | 61.6 s | 177 s |
-| | fast_rspec | 67.5 s | 189 s |
+| Project | Test stack | Wall |
+|---|---|---|
+| [magik](https://github.com/developerz-ai/magik) (`9a6740a`), Minitest, 465 tests | one process | 45.7 s |
+| | fast_rspec | 18.6 s |
+| [ruby2html](https://github.com/sebyx07/ruby2html) (`cefd960`), RSpec, 2,244 examples | one process | 178.5 s |
+| | its own gate: four `rspec` at once | 54.8 s |
+| | fast_rspec | 33.2 s |
+| [better_structure_sql](https://github.com/sebyx07/better_structure_sql) (`a75cc38`), RSpec, 1,956 examples, SQLite | one process | 106.0 s |
+| | its own parallel runner | 34.8 s |
+| | fast_rspec | 22.8 s |
+| the same on PostgreSQL | one process | 328.4 s |
+| | its own parallel runner | 61.6 s |
+| | fast_rspec | 67.5 s |
 
-- **Against one process** these suites took between a fifth and two fifths of the time. That is the work of 8 cores: the
-  CPU time is about the same, and up to a fifth higher with a database.
+- **Against one process** these suites took between a fifth and two fifths of the time, on 8 cores.
 - **Against a parallel runner made for the project** it is 1.5× and 1.7× as fast in two cases. On PostgreSQL that runner
   is ahead by a tenth, and both vary: 59 to 76 s, and 65 to 92 s with fast_rspec.
 - fast_rspec and the runner of better_structure_sql knew from earlier runs how long the tests take. A first run, or one
