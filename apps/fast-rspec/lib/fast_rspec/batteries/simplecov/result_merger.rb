@@ -36,7 +36,7 @@ module SimpleCov
 
       # Replaces this suite's entry of an earlier run. What another worker of this run has stored under the
       # same name is added to. As in simplecov 1.3.2, so is what any other process has since this one began:
-      # it may be a subprocess, which has a run id of its own.
+      # it may be a subprocess, which has a run id of its own. Two runs side by side look just like that.
       def store_result(result)
         synchronize_resultset do
           command_name, data = result.to_hash.first

@@ -11,6 +11,8 @@ class SimpleCovLifecycleTest < Minitest::Test
 
   START = "require 'simplecov'; SimpleCov.command_name 'suite'; "
 
+  # Stream, words and rounding are those of simplecov 1.3.2. 0.22 wrote `Line Coverage: 71.43% (5 / 7)` to stdout. We
+  # cannot know which of the two a project had before, being in its bundle in place of either.
   def test_reports_stores_and_remembers_a_run
     in_project do |run|
       result = run.call("#{START} SimpleCov.start; require 'calculator'; Calculator.new.sign(1)")

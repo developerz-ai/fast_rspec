@@ -62,8 +62,10 @@ What a project notices that comes from the older major. Everything it calls stil
   such as `%r{/models/}` no longer meets a directory at the top level.
 - The summary goes to stderr instead of stdout, in 1.x's words, and cuts percentages to two decimals where 0.22
   rounded them: 5 of 7 lines are `71.42%`, not `71.43%`. Nothing passes or fails because of that. 0.22 already cut them
-  for `minimum_coverage` and in `.last_run.json`. `coverage.json` has 1.3's schema, with relative paths. Empty groups are
-  not listed. `project_filename` has no slash in front.
+  for `minimum_coverage` and in `.last_run.json`. What looks for `(71.43%) covered` or `Line Coverage: 71.43%` in the
+  log of a CI job needs a new pattern, such as `/Line coverage: .*\((\d+\.\d+)%\)/`.
+- `coverage.json` has 1.3's schema, with relative paths. Empty groups are not listed. `project_filename` has no slash in
+  front.
 - Contradictory settings raise `SimpleCov::ConfigurationError`.
 - A configuration block no longer sees the instance variables around it: `minimum_coverage @floor` sets no limit. With a
   parameter it does: `SimpleCov.start { |config| config.minimum_coverage @floor }`.
@@ -80,17 +82,23 @@ What a project notices that comes from the older major. Everything it calls stil
 
 ## The 33 failures of simplecov 0.22's suite
 
-Its floor was 389 of 390 while we did as 0.22 does, and is 357 since we do as 1.x does. To see that nothing else was
-lost, its suite also ran on the real simplecov 1.3.2 (2026-12-22): 31 of the 33 fail there as well. `simplecov_spec.rb`
-does not even load there, as it asks for `coverage_start_arguments_supported?`; it ran without that condition.
+Its floor was 389 of 390 while we did as 0.22 does, and is 357 since we do as 1.x does. The table names every example
+that fails: the 32 between the two floors, and `result_merger_spec:243`, which failed before.
+
+To see that nothing else was lost, the suite also ran on the real simplecov 1.3.2 (2026-12-23). 31 of the 33 fail there
+as well, all but the two of the last row. `simplecov_spec.rb` does not even load there, as it asks for
+`coverage_start_arguments_supported?`; it ran without that condition. Nine more fail there and pass here, because we kept
+what they are about: `coverage_criterion` (`configuration_spec:162`, `:166`, `:172`, `:178`, `:185`, `:225`),
+`MultiFormatter[]` (`multi_formatter_spec:10`), patterns that begin with a slash (`filters_spec:47`), and the `rails`
+profile for who looks it up before anything has loaded it (`defaults_spec:34`).
 
 | Specs of 0.22 | Failures | What 1.3.2 changed |
 |---|---|---|
-| `return_codes_spec` "prints nothing to STDERR" (4) | 4 | The summary goes to stderr |
+| `return_codes_spec[1:1:1:1:2]`, `[1:1:2:1:2]`, `[1:1:3:1:2:2]`, `[1:1:4:1:2:2]` | 4 | The summary goes to stderr, where they expect nothing |
 | `coverage_for_eval_spec:21` | 1 | The same: it looks for the summary on stdout |
 | `result_merger_spec:79`, `:118`, `:123`, `:142`, `:162`, `results_combiner_spec:89` | 6 | A line that one result calls irrelevant and the other uncovered is uncovered. It was irrelevant |
 | `result_merger_spec:71` | 1 | `.resultset.json` is written on one line, the spec counts more than 50 |
-| `result_merger_spec:208` | 1 | `store_result` takes a result only, not a hash of any shape |
+| `result_merger_spec:208` | 1 | An entry that is no result, `{ 'a' => [1] }`, is left out when the file is read. Ours raises when it is to be stored |
 | `result_merger_spec:243` | 1 | Nothing: it opens `"\|command"`, which Ruby 4.0 removed. This one failed before, too |
 | `source_file_spec:28` | 1 | `project_filename` has no slash in front |
 | `source_file_spec:176` | 1 | No warning about more coverage data than lines, a defect of Ruby 1.9 |
@@ -98,8 +106,9 @@ does not even load there, as it asks for `coverage_start_arguments_supported?`; 
 | `last_run_spec:31` | 1 | A `.last_run.json` that holds a list is not one: it reads as `nil` |
 | `minimum_coverage_by_file_check_spec:20`, `:26` | 2 | The check asks the result for its files; the spec's double answers another method |
 | `default_formatter_spec:11`, `:22` | 2 | `Formatter.from_env`, for a service of CodeClimate that is gone, is not there |
-| `simplecov_spec:24`, `:34`, `:39`, `:44`, `:49`, `:54`, `:86`, `:91`, `:96` | 9 | They expect private methods to be called a given number of times, in a given order |
-| `simplecov_spec:329`, `:335` | 2 | Nothing: they call the private `start_coverage_measurement`, which only we do not have |
+| `simplecov_spec:24`, `:34`, `:39`, `:44`, `:49`, `:54` | 6 | They switch merging off by stubbing `use_merging`, and `SimpleCov.result` now asks `merging`. Calling `use_merging false` still works |
+| `simplecov_spec:86`, `:91`, `:96` | 3 | They pretend to measure by stubbing `running`; now Ruby's `Coverage` is asked |
+| `simplecov_spec:329`, `:335` | 2 | Nothing: they call the private `start_coverage_measurement`, which only we do not have. That lines are measured, and branches where they are asked for, is in `simplecov/lifecycle_test.rb` |
 
 ## The 730 failures of simplecov 1.3.2's suite
 

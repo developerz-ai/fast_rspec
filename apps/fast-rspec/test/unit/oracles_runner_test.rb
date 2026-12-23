@@ -1028,6 +1028,42 @@ class OracleResultsTest < OracleFixtureTest
   end
 end
 
+class OracleKnownFailuresTest < Minitest::Test
+  ORACLES = File.expand_path('../oracles', __dir__)
+  LEDGER = File.expand_path('../../../../docs/idea/parity-divergences.md', __dir__)
+  SIMPLECOV_0_EXAMPLES = 390
+
+  # Its floor is as low as it is on purpose. It may not go lower for an example that nobody has explained.
+  def test_every_example_that_the_floor_of_simplecov_0_leaves_out_is_in_the_ledger
+    table = File.read(LEDGER)[/^## The \d+ failures of simplecov 0\.22's suite$.*?(?=^## )/m]
+    rows = table.scan(/^\| (`.+?) \| (\d+) \|/).to_h { |examples, count| [examples, Integer(count)] }
+
+    assert_equal(rows, rows.to_h { |examples, _count| [examples, examples.scan(/:\d+`|\[[\d:]+\]/).size] })
+    assert_equal SIMPLECOV_0_EXAMPLES - Integer(File.read("#{ORACLES}/simplecov/.floor")), rows.values.sum
+  end
+
+  # The suite of simplecov 1 cannot load without some of upstream's private classes. Only those it lists get an empty
+  # one: a private constant of ours stays private, and a name that nobody has stays unknown.
+  def test_the_stand_ins_for_simplecov_1_hide_no_other_constant
+    Dir.mktmpdir do |dir|
+      File.write("#{dir}/helper.rb", "require 'simplecov/no_defaults'; require 'rspec/core'")
+      code = <<~RUBY
+        p SimpleCov::SourceFile::RubyDataParser.instance_methods(false)
+        [-> { SimpleCov::Baseline::KEYS }, -> { SimpleCov::Unheard }].each do |look_up|
+          look_up.call
+        rescue NameError => e
+          puts e.name
+        end
+      RUBY
+      lib = File.expand_path('../../lib', __dir__)
+      out, err, = Open3.capture3(RbConfig.ruby, "-I#{lib}/compat", "-I#{lib}", "-I#{dir}",
+                                 '-r', "#{ORACLES}/simplecov-1/spec_setup", '-e', code)
+
+      assert_equal "[]\nKEYS\nUnheard\n", out, err
+    end
+  end
+end
+
 # The oracle run scripts parse the upstream suite's totals line through
 # test/oracles/support/totals.rb: the unit suite pins that parsing so a wrong
 # regex cannot ship unnoticed and turn a failing suite into a skip.
