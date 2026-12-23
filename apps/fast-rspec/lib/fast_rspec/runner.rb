@@ -151,7 +151,7 @@ module FastRspec
         return true unless scheduler.measured?
 
         staffing = Staffing.new(size)
-        work = [scheduler.total, scheduler.tests_in_total]
+        work = [scheduler.total_at_worst, scheduler.tests_in_total]
         return true if staffing.worth_dividing?(*work, scheduler.setup)
 
         scheduler.doubt_setup if staffing.worth_dividing?(*work)

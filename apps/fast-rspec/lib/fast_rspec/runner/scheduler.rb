@@ -4,6 +4,9 @@ module FastRspec
   module Runner
     # What the runtime log knows about the units of a run, and has the log learn from it.
     class Scheduler
+      # Seconds that a test may well take of which nothing is known, one with a browser say.
+      LONG = 1.0
+
       # `confirm` says whether units that fail run again, alone, and whether those that passed that
       # way in one of the last runs are kept apart from the start.
       def initialize(driver, log, confirm: true)
@@ -46,6 +49,14 @@ module FastRspec
       # How long the units take that need not run alone, with `guess` for each test if nothing at all
       # has been measured.
       def total(guess = 1) = divisible.sum { |index| @costs[index] } * (@estimates.measured? ? 1 : guess)
+
+      # The same, if tests of a directory that has never been measured take long. A first run of the system tests
+      # is not to be taken for a short one because the models are fast.
+      def total_at_worst
+        divisible.sum do |index|
+          @estimates.strange?(@groups[index]) ? [@costs[index], @tests[index] * LONG].max : @costs[index]
+        end
+      end
 
       def tests_in_total = divisible.sum { |index| @tests[index] }
 

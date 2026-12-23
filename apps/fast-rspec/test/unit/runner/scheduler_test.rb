@@ -116,11 +116,23 @@ class SchedulerTest < Minitest::Test
   def test_a_new_group_is_worth_workers_only_by_what_is_known_of_others
     new = Array.new(4) { |n| unit(n.to_s, 1, file: "spec/new#{n}.rb") }
     setup = { Unit.new('setup', %w[x], '.') => 0.01 }
-    pools = [{}, setup, { unit('a', 1) => 0.01 }, { unit('a', 1) => 1.0 }].map do |known|
-      Runner.pool_for(Driver.new(new), scheduler(new, log(known)), configuration).class
-    end
+    neighbour = unit('a', 1, file: 'spec/a.rb')
+    pools = [{}, setup, { neighbour => 0.01 }, { neighbour => 1.0 }].map { |known| pool(new, log(known)) }
 
     assert_equal [Runner::ThreadPool, Runner::ThreadPool, Runner::SerialPool, Runner::ThreadPool], pools
+  end
+
+  # `rails test` measures the models, and then the system tests run for the first time.
+  def test_a_new_directory_may_take_long
+    known = log(unit('a', 100, file: 'test/models/a.rb') => 1.0)
+    known.replace(Runner::Ledger::SETUP, Runner::RuntimeLog::Entry.new(10.0, 1, false, {}))
+    many, few = [82, 6].map { |count| Array.new(count) { |n| unit(n.to_s, 1, file: "test/system/#{n}.rb") } }
+
+    assert_equal [Runner::ThreadPool, Runner::SerialPool], [pool(many, known), pool(few, known)]
+
+    many.each { |unit| known.record(unit.group, Runner::RuntimeLog::Entry.new(0.01, 1, false, {})) }
+
+    assert_equal Runner::SerialPool, pool(many, known), 'now it is known'
   end
 
   # A look at the neighbours goes through all there is, which can be 10,000 files.
@@ -141,6 +153,8 @@ class SchedulerTest < Minitest::Test
     assert_equal Runner::SerialPool, pools.first
     refute_equal Runner::SerialPool, pools.last
   end
+
+  def pool(units, log) = Runner.pool_for(Driver.new(units), scheduler(units, log), configuration).class
 
   def configuration = Struct.new(:workers, :pool) { def workers_forced? = false }.new(8, :thread)
 

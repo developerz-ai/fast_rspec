@@ -14,6 +14,9 @@ module FastRspec
 
       def known?(group) = !@log[group].nil?
 
+      # Whether nothing is known of the others in its directory either.
+      def strange?(group) = !known?(group) && !@log.directories.key?(File.dirname(group.file))
+
       # Of `count` tests of the group. The block returns their names, should it matter which.
       def seconds(group, count)
         entry = @log[group]

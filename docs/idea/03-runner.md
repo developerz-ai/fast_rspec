@@ -33,7 +33,7 @@ No refork from a worker that has run units (Puma's `fork_worker`): what its test
 |---|---|---|
 | workers | at most one per core, by CPU affinity and cgroup quota (v1, v2); fewer if the work is not worth them or the free memory would not hold a copy of the parent for each; 1 inside a worker or a parallel_tests process | `-n N`, `FAST_RSPEC_WORKERS`: exactly N |
 | pool | fork (CRuby), thread (JRuby/Truffle) | `FAST_RSPEC_POOL=fork\|thread` |
-| small suite | serial when the runtime log says, of its tests or their neighbours, that a second worker would not pay | asking for a worker count (`-n`, `FAST_RSPEC_WORKERS`) forces |
+| small suite | serial when the runtime log says, of its tests or their neighbours, that a second worker would not pay; tests in a directory that is new to it count with a second each | asking for a worker count (`-n`, `FAST_RSPEC_WORKERS`) forces |
 | fail fast | honored across workers (broadcast stop) | `--fail-fast` |
 | failures | run again, alone, before they count | `FAST_RSPEC_CONFIRM=0`, `FastRspec.configure { \|c\| c.confirm_failures = false }` |
 | part of the suite | all of it | `--partition I/N`, `FAST_RSPEC_PARTITION=I/N`; `auto` for the number of the CI job |
