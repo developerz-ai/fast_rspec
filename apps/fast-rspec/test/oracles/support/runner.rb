@@ -638,12 +638,19 @@ module Oracles
 
     def results_path = File.join(@root, 'tmp', 'oracles', "results#{Engine.suffix(@engine)}.json")
 
+    # With the end of the log of a suite that got worse, which names what failed: on CI nobody has the file.
     def print_table(rows, summary)
-      lines = ['', header]
+      lines = rows.select(&:regression?).flat_map { |row| ['', "The end of #{row.name}'s log:", *last_lines(row)] }
+      lines.push('', header)
       rows.each { |row| lines << table_row(row) }
       lines << summary.to_s
       lines << "#{rows.size} suites → #{results_path}"
       @io.puts(lines.join("\n"))
+    end
+
+    def last_lines(row)
+      log = File.join(@root, 'tmp', 'oracles', "#{row.name}#{Engine.suffix(@engine)}.log")
+      File.exist?(log) ? File.readlines(log, chomp: true).last(60).map { |line| "    #{line.scrub}" } : []
     end
 
     def header

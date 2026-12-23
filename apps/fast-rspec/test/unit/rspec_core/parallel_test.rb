@@ -164,6 +164,7 @@ class RSpecCoreParallelTest < Minitest::Test
         expect { $stderr.ioctl(0, 0) }.to raise_error { |error| expect(error).not_to be_a NoMethodError }
         expect($stdout.fileno).to be_an Integer
         expect(IO.select(nil, [$stdout], nil, 0)).to be_an Array
+        expect { $stdout.read }.to raise_error(IOError)
         system('echo', "from \#{i}", out: $stdout)
       end
     RUBY

@@ -51,7 +51,7 @@ module RSpec
         end
 
         def capture
-          self.buffer = StringIO.new
+          self.buffer = StringIO.new(+'', 'w')
           yield
         ensure
           self.buffer = nil

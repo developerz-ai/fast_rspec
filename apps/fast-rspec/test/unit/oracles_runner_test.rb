@@ -517,6 +517,19 @@ class OraclesRunnerTest < OracleFixtureTest
     assert_equal [0, 'fail'], [status, row['verdict']]
   end
 
+  def test_a_suite_that_got_worse_shows_the_end_of_its_log
+    script = "#!/bin/sh\necho 'rspec ./a_spec.rb:3 # a b'\necho 'ORACLE RESULT pass=1 fail=1 skip=0'\n"
+    { 1 => false, 2 => true }.each do |floor, shown|
+      Dir.mktmpdir do |root|
+        build_oracle(root, 'beta', sha: local_pin(root, 'beta'), run: script)
+        File.write(File.join(root, 'test/oracles/beta/.floor'), "#{floor}\n")
+        _status, _rows, output = run_runner(root)
+
+        assert_equal shown, output.include?("The end of beta's log:\n    rspec ./a_spec.rb:3 # a b\n"), output
+      end
+    end
+  end
+
   def test_missing_examples_are_a_regression_even_when_nothing_failed
     status, row = run_with_floor('alpha', PASS_SCRIPT, 1_000)
 
