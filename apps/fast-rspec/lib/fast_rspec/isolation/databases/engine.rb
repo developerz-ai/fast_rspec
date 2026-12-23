@@ -24,6 +24,9 @@ module FastRspec
         # The database that a configuration without a name leads to; nil if that is none.
         def self.default_name(_connector) = nil
 
+        # The name of the template, for telling the user which clones were left out.
+        def template_name = @template
+
         # `connector.session(database) { |session| }` yields an object answering execute(sql),
         # rows(sql), quote(string) and quote_name(identifier). Without `rows` a clone has the
         # template's schema only.
@@ -40,7 +43,8 @@ module FastRspec
 
         def user_name(id) = @namers.lazy.filter_map { |namer| namer.call(id) }.first
 
-        def name(id) = user_name(id) || clone_name(id, @run)
+        # No derived name without a lock: two runs could then name and use one another's clones.
+        def name(id) = user_name(id) || (clone_name(id, @run) if locked?)
 
         def server = identity[0...-1]
 
@@ -55,18 +59,19 @@ module FastRspec
             clear(unfinished) if unfinished.any?
             Array.new(workers) { |id| place(clone_name(id, run)) }.all? { |name| free?(name) }
           end
+          @locked = !@run.nil?
         end
 
-        # Whether the clones would be used again, but have names that no later run will ask for. Copies of
-        # files are made for every run anyway.
-        def unlisted? = false
+        # No run without an ownership lock may make or use clones: another run could be using their
+        # names at the same time.
+        def locked? = user_name(0) ? true : @locked != false
 
         # Once the databases that the user named are there.
         def share = (Runs.share(identity) if user_name(0))
 
         # Databases with the name of a clone that were made by something else while the tests ran.
         def strangers(workers)
-          return [] if user_name(0)
+          return [] if user_name(0) || !locked?
 
           foreign(Array.new(workers) { |id| place(name(id)) })
         end

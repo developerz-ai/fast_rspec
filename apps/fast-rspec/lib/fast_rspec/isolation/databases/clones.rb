@@ -43,58 +43,65 @@ module FastRspec
         # Lets other runs go on that wait for those.
         def share = engines.each(&:share)
 
-        # In the worker: clean copies of the templates.
-        def provision(id) = @lock.synchronize { make(engines.reject { |engine| engine.user_name(id) }, id) }
+        # In the worker: clean copies of the templates. A run with no ownership lock has no clones of
+        # its own, so nothing is copied and no derived name is handed to a worker.
+        def provision(id) = @lock.synchronize { make(usable(id), id) }
 
         # The names of a worker's databases, by key.
-        def names(id) = @names[id] ||= @engines.transform_values { |engine| engine.name(id) }
+        def names(id) = @names[id] ||= @engines.transform_values { |engine| engine.name(id) if usable?(engine, id) }
 
         # What a worker has for a database on the same server as the one with this key, which may have no clone
         # itself: then the server is known by its address, or not at all. Another may have one of that name.
         def neighbour(key, database, id)
           home = @engines[key] || @engines.find { |known, _engine| known[0..3] == key[0..3] }&.last or return
 
-          engines.find { |engine| engine.server == home.server && engine.place == engine.place(database) }&.name(id)
+          usable(id).find { |engine| engine.server == home.server && engine.place == engine.place(database) }&.name(id)
         end
 
         # What tells whether a database is one of a worker's clones, and what to sign it with if a test
         # has made it again: engine, server, name and label.
         def signatures(id)
-          engines.filter_map do |engine|
+          usable(id).filter_map do |engine|
             name = engine.place(engine.name(id))
             [engine.class.name, engine.server.drop(1), name, engine.label(name)] unless name == engine.place
           end
         end
 
         # In the parent, when the workers are gone.
-        def strangers = engines.flat_map { |engine| engine.strangers(@workers) }
+        def strangers = usable(0).flat_map { |engine| engine.strangers(@workers) }
 
         # Likewise.
-        def discard = engines.each { |engine| engine.discard(@workers) }
+        def discard = usable(0).each { |engine| engine.discard(@workers) }
 
         # By the worker when it leaves, or for one that could not.
         def release(id)
-          @lock.synchronize { engines.each { |engine| engine.release(id) unless engine.user_name(id) } }
+          @lock.synchronize { usable(id).each { |engine| engine.release(id) unless engine.user_name(id) } }
         end
 
         private
 
         def engines = @engines.values.uniq
 
+        # A clone can only be used by a run that owns its lock. A database the user named is not a
+        # clone, and stays usable.
+        def usable?(engine, id) = engine.user_name(id) || engine.locked?
+
+        def usable(id) = engines.select { |engine| usable?(engine, id) }
+
         # Of files there is nothing to say: their copies are made for every run anyway.
         def mention_obstacle
           reason = "there is no place for the lock by which runs know of each other (#{Runs.obstacle})."
-          own, named = [:unlisted?.to_proc, ->(engine) { engine.user_name(0) }].map do |kind|
-            engines.select(&kind).map { |engine| engine.name(0) }.join(', ')
+          blocked, named = engines.partition { |engine| !engine.locked? }.map do |group|
+            group.map { |engine| engine.user_name(0) || engine.template_name }.uniq.join(', ')
           end
-          unless own.empty?
-            Runner.say("#{reason} This one makes databases that no other uses, #{own} and so on, and drops them at " \
-                       'its end, which takes longer than to use them again.')
+          unless blocked.empty?
+            Runner.say("#{reason} Clone databases are not made or used: #{blocked}. Tests that need them fail; " \
+                       'give the run a writable temporary directory to isolate them.')
           end
           return if named.empty?
 
-          Runner.say("#{reason} Should another be using #{named}, as TEST_ENV_NUMBER names it in database.yml, tests " \
-                     'of both see what the other writes.')
+          Runner.say("#{reason} Should another be using #{named}, as TEST_ENV_NUMBER names it in database.yml, " \
+                     'tests of both see what the other writes.')
         end
 
         def engine(adapter, connector, template, rows)

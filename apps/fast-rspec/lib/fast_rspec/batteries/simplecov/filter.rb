@@ -51,16 +51,29 @@ module SimpleCov
 
     def path_only? = true
 
+    # The 0.22 names (`add_filter`, `add_group`) treated a string as a substring wherever it
+    # occurred. The replacements (`skip`, `group`) match whole path names instead.
+    def legacy? = false
+
     private
 
     def pattern
       @pattern ||= begin
         name = filter_argument.delete_prefix('/')
-        starts = name.include?('.') && !name.include?('/') ? '' : '(?:\A|/)'
-        ends = name.end_with?('/') ? '' : '(?=[/.]|\z)'
-        /#{starts}#{Regexp.escape(name)}#{ends}/
+        if legacy?
+          /#{Regexp.escape(filter_argument)}/
+        else
+          starts = name.include?('.') && !name.include?('/') ? '' : '(?:\A|/)'
+          ends = name.end_with?('/') ? '' : '(?=[/.]|\z)'
+          /#{starts}#{Regexp.escape(name)}#{ends}/
+        end
       end
     end
+  end
+
+  # What `add_filter` and `add_group` used to mean by a string.
+  class LegacyStringFilter < StringFilter
+    def legacy? = true
   end
 
   # Sees the path from the project root, 'app/models/user.rb'. In 0.22 it began with a slash, so a

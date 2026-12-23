@@ -27,6 +27,41 @@ class IsolationTest < Minitest::Test
     end
   end
 
+  # Two runs with no lock to own must not meet at derived clone names.
+  def test_no_lock_refuses_to_make_or_name_clones
+    runs = Isolation::Databases::Runs
+    template = template_name
+    session = MysqlSession.new('0', { template => nil })
+    systmpdir = Etc.systmpdir
+    place = blocked_tmpdir
+    Etc.define_singleton_method(:systmpdir) { place }
+
+    engine = Isolation::Databases::Mysql.new(session, template)
+    engine.prepare
+    clones = no_lock_clones(engine)
+    clones.claim(2)
+
+    assert_nil(runs.number(engine.identity))
+    assert_equal([false, { mysql: nil }], [engine.locked?, clones.names(0)])
+    assert_empty(engine.instance_variable_get(:@made) || {})
+  ensure
+    Etc.define_singleton_method(:systmpdir) { systmpdir }
+    FileUtils.remove_entry(@blocked_tmpdir) if @blocked_tmpdir
+  end
+
+  def blocked_tmpdir
+    @blocked_tmpdir = Dir.mktmpdir
+    path = File.join(@blocked_tmpdir, 'a_file_not_a_directory')
+    File.write(path, '')
+    path
+  end
+
+  def no_lock_clones(engine)
+    Isolation::Databases::Clones.new.tap do |clones|
+      clones.instance_variable_set(:@engines, { mysql: engine })
+    end
+  end
+
   def test_slots_leave_serial_runs_alone
     assert_equal([9887, 'files'], [Isolation.port(9887, nil), Isolation.name('files', nil)])
     assert_equal([9889, 'files_2'], [Isolation.port(9887, 2), Isolation.name('files', 2)])
@@ -144,6 +179,36 @@ class IsolationTest < Minitest::Test
 
       assert_equal(["file:#{template}#{name[/[-_]0/]}?mode=rw", 'rows', 'rows'],
                    [name, File.read(template), File.read(SQLite.path(name))])
+    end
+  end
+
+  # A database that appears at the shared path after `foreign?` looked there must not be unlinked
+  # when the copy is published.
+  def test_a_sqlite_clone_appearing_before_publication_is_left_alone
+    Dir.mktmpdir do |dir|
+      template = File.join(dir, 'app_test.sqlite3')
+      File.write(template, 'rows')
+      engine = sqlite_engine(template)
+      target = SQLite.path(engine.name(0))
+      foreign = engine.method(:foreign?)
+      engine.define_singleton_method(:foreign?) do |file|
+        File.write(target, 'somebody else') if file == target && !File.exist?(target)
+        foreign.call(file)
+      end
+
+      error = assert_raises(Isolation::Error) { engine.provision(0) }
+
+      assert_match(/not a copy that fast_rspec has made/, error.message)
+      assert_equal('somebody else', File.read(target))
+    end
+  end
+
+  def sqlite_engine(template)
+    session = Object.new.tap { |stub| stub.define_singleton_method(:rows) { |_sql| [] } }
+    connector = Object.new.tap { |stub| stub.define_singleton_method(:current) { |&block| block.call(session) } }
+    SQLite.new(connector, template).tap do |engine|
+      engine.prepare
+      engine.claim(1, [engine])
     end
   end
 

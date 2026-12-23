@@ -85,9 +85,13 @@ module SimpleCov
     # Any runner that numbers its workers the same way.
     class GenericAdapter < Base
       class << self
-        def active? = !forced_off? && ENV.key?('TEST_ENV_NUMBER')
+        # `_sys` is parallel_tests' name for the unsuffixed project, i.e. this suite itself, not a
+        # worker whose report another process waits for.
+        def active? = !forced_off? && ENV.key?('TEST_ENV_NUMBER') && worker_number?
 
         def first_worker? = ['', '1'].include?(ENV.fetch('TEST_ENV_NUMBER', nil))
+
+        def worker_number? = ENV.fetch('TEST_ENV_NUMBER', '').match?(/\A\d*\z/)
 
         def expected_worker_count = group_count
       end

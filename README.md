@@ -60,7 +60,7 @@ bundle exec rake test      # plain Ruby + Minitest
 bundle exec fast_rspec     # RSpec, Minitest or both, whichever the project has
 ```
 
-Apart from that one first line, no spec, test, helper or support file has to change. What you configured yourself wins over every default below, and no default changes what a passing test does: nothing cleans your database, blocks requests or swaps a job queue unless the project asks for it.
+Apart from that one first line, no spec, test, helper or support file has to change for the batteries and the runner. What you configured yourself wins over every default below, and no default changes what a passing test does: nothing cleans your database, blocks requests or swaps a job queue unless the project asks for it. A few tools need one line in a config to run in parallel: i18n-tasks and Thor mark the files or groups they share with `exclusive: true`; see `docs/compat.md`.
 
 ## What's included
 

@@ -13,9 +13,6 @@ module FastRspec
       # The file that is the lock also has the names of what its run is making and nobody could tell from
       # somebody else's yet. Whoever gets the lock next knows by them what a killed run has left.
       module Runs
-        # Numbers for runs that find no place for a lock. No other run counts that far.
-        UNLISTED = (100_000..999_999)
-
         @locks = {}
         @shared = {}
 
@@ -36,9 +33,11 @@ module FastRspec
             number, = @locks[identity] = (1..).lazy.filter_map { |run| lock(path, run, &free) }.first
             number
           rescue SystemCallError => e
+            # Without an ownership lock there is no way to tell runs apart. Provisioning clones here
+            # would let two runs drop or empty the same databases, so no run number is issued at all.
             @obstacle = e.message
-            number, = @locks[identity] = [unlisted(&free), nil]
-            number
+            @locks[identity] = [nil, nil]
+            nil
           end
 
           # For databases that all runs share. True for a run that has them to itself, and nil if nothing tells.
@@ -93,13 +92,6 @@ module FastRspec
             rescue RuntimeError
               next
             end
-          end
-
-          # Not by Kernel#rand: runs with the same seed would get the same.
-          def unlisted
-            random = Random.new
-            number = random.rand(UNLISTED) until number && yield(number, [])
-            number
           end
 
           # The file stays open, which is what holds the lock; workers inherit it.

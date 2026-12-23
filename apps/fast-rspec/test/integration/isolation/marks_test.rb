@@ -529,22 +529,26 @@ class MarksTest < Minitest::Test
   end
 
   ENGINES.each do |engine|
-    define_method(:"test_two_#{engine}_runs_without_a_place_for_a_lock_share_nothing") do
-      runs, left = in_project do
+    define_method(:"test_two_#{engine}_runs_without_a_place_for_a_lock_make_no_clones") do
+      runs, left, refuses = in_project do
         template(engine, "frs_placeless_#{engine}_test")
         runs = runs_without_a_place_for_a_lock(2)
         there = engine == 'sqlite' ? sqlite_files : existing(ActiveRecord::Base.connection)
-        [runs, there.grep(/frs_placeless_#{engine}/)]
+        refused = runs.map { |run| run[1].include?('Clone databases are not made or used') }
+        [runs, there.grep(/frs_placeless_#{engine}/), refused]
       end
-      results, said = runs.transpose
-      databases, users = results.flat_map(&:values).transpose
+      _results, said = runs.transpose
 
-      assert_equal(4, databases.uniq.size)
-      assert_equal([1], users.uniq)
-      assert_equal(1, left.size, left)
-      next assert_equal(['', ''], said) if engine == 'sqlite' # whose copies last for one run anyway
+      assert_equal([true, true], refuses)
+      assert_equal(1, left.size, left) # only the template, never a clone of another run
+      assert_equal(['no place for the lock'], said.map do |message|
+        message.include?('no place for the lock') ? 'no place for the lock' : message
+      end)
+      next if engine == 'sqlite'
 
-      said.each { |message| assert_match(/no place for the lock .*no_directory.* that no other uses, frs_pl/, message) }
+      said.each do |message|
+        assert_match(/Clone databases are not made or used: frs_placeless_#{engine}_test/, message)
+      end
     end
   end
 

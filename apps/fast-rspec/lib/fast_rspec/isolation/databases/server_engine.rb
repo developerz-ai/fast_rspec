@@ -37,10 +37,8 @@ module FastRspec
           check_complete(name, foreign?(name))
         end
 
-        def unlisted? = Runs::UNLISTED.cover?(@run)
-
         def discard(workers)
-          return unless unlisted?
+          return unless locked?
 
           session(self.class::MAINTENANCE) do |session|
             Array.new(workers) { |id| place(name(id)) }.each do |name|

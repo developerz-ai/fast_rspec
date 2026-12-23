@@ -15,9 +15,10 @@ module SimpleCov
 
       def add_filter(filter_argument = nil, &filter_proc)
         example = filter_proc ? 'SimpleCov.skip { ... }' : "SimpleCov.skip #{filter_argument.inspect}"
-        Deprecation.replaced('add_filter',
-                             "`SimpleCov.skip` (same arguments, same behavior). Example: `#{example}`")
-        skip(filter_argument, &filter_proc)
+        replacement = '`SimpleCov.skip` (same arguments, but a string now matches whole path names). ' \
+                      "Example: `#{example}`"
+        Deprecation.replaced('add_filter', replacement)
+        filters << build_legacy_filter(filter_argument, filter_proc)
       end
 
       # True when a filter was added with this very argument.
@@ -73,9 +74,11 @@ module SimpleCov
 
       def add_group(group_name, filter_argument = nil, &filter_proc)
         example = filter_proc ? "#{group_name.inspect} { ... }" : "#{group_name.inspect}, #{filter_argument.inspect}"
-        Deprecation.replaced('add_group', '`SimpleCov.group` (same arguments, same behavior). ' \
-                                          "Example: `SimpleCov.group #{example}`")
-        group(group_name, filter_argument, &filter_proc)
+        Deprecation.replaced('add_group', '`SimpleCov.group` (same arguments, but a string now matches ' \
+                                          "whole path names). Example: `SimpleCov.group #{example}`")
+        filter = build_legacy_filter(filter_argument, filter_proc)
+        groups.merge!(GroupNames.validate!({ GroupNames.normalize(group_name) => filter }))
+        filter
       end
 
       private
@@ -85,6 +88,14 @@ module SimpleCov
         raise ArgumentError, 'Please specify either a filter or a block to filter with' unless filter
 
         Filter.build_filter(filter)
+      end
+
+      # The old names take the old substring rule for strings; blocks and other types are unchanged.
+      def build_legacy_filter(filter_argument, filter_proc)
+        filter = filter_argument || filter_proc
+        raise ArgumentError, 'Please specify either a filter or a block to filter with' unless filter
+
+        filter.is_a?(String) ? LegacyStringFilter.new(filter) : Filter.build_filter(filter)
       end
 
       def parse_cover(matcher)

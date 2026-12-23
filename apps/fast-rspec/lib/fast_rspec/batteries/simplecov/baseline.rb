@@ -80,7 +80,10 @@ module SimpleCov
 
     def raised(file, now)
       entries.fetch(file).merge(now) do |_criterion, floor, reached|
-        Floor.new(percent: [floor.percent, reached.percent].max, missed: [floor.missed, reached.missed].compact.min)
+        # A floor without a missed limit must stay that way: allowing misses here would let the
+        # same regression pass the next run.
+        missed = floor.missed.nil? ? nil : [floor.missed, reached.missed].compact.min
+        Floor.new(percent: [floor.percent, reached.percent].max, missed: missed)
       end
     end
 

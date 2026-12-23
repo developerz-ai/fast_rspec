@@ -62,7 +62,9 @@ rspec-core's suite does not load on TruffleRuby as it is: its helper turns on a 
 know. For both runs a file loaded before it ignores that.
 
 These gems' suites ran there too, on upstream and on ours with one worker and with four threads, the same seed, outcomes
-compared one by one:
+compared one by one. i18n-tasks and Thor are among them: their suites need files or groups marked `exclusive: true` to
+run in parallel, so their failures are not caused by our runner. This is a comparison of suites, not a claim that every
+gem works untouched in parallel.
 
 | Suite | Engine | Tests | One worker | Four threads |
 |---|---|---|---|---|

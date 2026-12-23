@@ -148,23 +148,51 @@ module FastRspec
         # next run might delete somebody else's. One that is killed in between leaves it empty.
         def own_directory(file) = "#{file}.fast_rspec_#{SecureRandom.hex(8)}".tap { |path| Dir.mkdir(path, 0o700) }
 
-        # In place of a copy of ours. Whoever has made a database there since then keeps it: unlike a rename, a
-        # link fails if there is a file.
+        # A file that may have been replaced after `foreign?` looked at it is moved aside first, never
+        # unlinked. Its mark is checked at the new name, then an exclusive link either wins the name or
+        # leaves the file that appeared there alone and puts ours back. The moving and linking happen
+        # in a directory reserved for this attempt; no other run writes there.
         def publish(unfinished, target)
-          remove(target)
-          link(unfinished, target)
+          directory = own_directory(target)
+          Runs.begin(identity, directory)
+          aside = File.join(directory, File.basename(target))
+          held = SUFFIXES.reverse.filter_map do |suffix|
+            File.rename("#{target}#{suffix}", "#{aside}#{suffix}")
+          rescue Errno::ENOENT
+            false
+          end
+          ours = !held.empty? && ours?(target, aside)
+          restore(held, aside, target)
+          ours ? publish_over_ours(unfinished, aside, held, target) : link(unfinished, target)
         rescue Errno::EEXIST
           raise Error, "#{target} was made by something else just now, another run perhaps. It is left as it is."
+        ensure
+          clear([directory]) if directory
         end
 
-        # Some file systems have no links. What is written to the new file before the rename is lost there.
+        # A link fails when the name is taken, which is how a file made since `foreign?` is left alone.
+        # Where links are not supported, an empty placeholder is made exclusively first: the rename
+        # that follows still loses to a file made by someone else.
         def link(file, name)
           File.link(file, name)
-        rescue Errno::EEXIST
-          raise
         rescue SystemCallError, NotImplementedError
           File.new(name, File::WRONLY | File::CREAT | File::EXCL).close
           File.rename(file, name)
+        end
+
+        def restore(held, aside, target)
+          held.reverse_each { |suffix| link("#{aside}#{suffix}", "#{target}#{suffix}") }
+        end
+
+        # The old copy is ours and was moved aside. Put it back only if nothing has taken a name in
+        # the meantime, and make the new copy appear through an exclusive link so a file made by
+        # somebody else in between cannot be replaced.
+        def publish_over_ours(unfinished, aside, held, target)
+          held.each { |suffix| File.delete("#{aside}#{suffix}") }
+          link(unfinished, target)
+        rescue Errno::EEXIST
+          restore(held, aside, target)
+          raise
         end
 
         # Looks at it where nobody else comes by, so that nothing is deleted that it has not looked at.

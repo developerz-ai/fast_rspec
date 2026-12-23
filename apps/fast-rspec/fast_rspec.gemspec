@@ -24,7 +24,7 @@ Gem::Specification.new do |spec|
 
   # Everything under lib/: templates, rake files and Faker's locale data (with its LICENSE) too.
   # README.md and CHANGELOG.md remain repo-root docs.
-  spec.files = Dir['lib/**/*', 'exe/*', 'LICENSE'].select { |path| File.file?(path) }
+  spec.files = Dir['lib/**/*', 'exe/*', 'LICENSE'].select { |path| File.file?(path) }.grep_v(/\.(?:so|bundle)\z/)
   spec.bindir        = 'exe'
   spec.executables   = %w[fast_rspec minitest rspec]
   # lib/compat holds upstream's require paths. First, so that they win over a gem of that name.

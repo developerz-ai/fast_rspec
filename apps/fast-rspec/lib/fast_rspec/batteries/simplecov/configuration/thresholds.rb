@@ -17,8 +17,12 @@ module SimpleCov
 
       # Neither less nor more.
       def expected_coverage(coverage = nil)
-        maximum_coverage(coverage)
-        minimum_coverage(coverage)
+        if coverage
+          limits = percentages(coverage, :expected_coverage)
+          @maximum_coverage = limits.dup
+          @minimum_coverage = limits
+        end
+        minimum_coverage
       end
 
       def maximum_coverage_drop(coverage_drop = nil)

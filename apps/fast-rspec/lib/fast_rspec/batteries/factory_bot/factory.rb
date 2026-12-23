@@ -97,7 +97,13 @@ module FactoryBot
     end
 
     def inherit_parent_traits
+      skip_enums = definition.automatically_define_enum_traits == false &&
+                   parent.definition.automatically_define_enum_traits != false
       parent.defined_traits.each do |trait|
+        next if skip_enums && parent.definition.registered_enums.any? do |enum|
+          enum.build_traits(build_class).any? { |generated| generated.name == trait.name }
+        end
+
         define_trait(trait.clone) unless defined_traits_names.include?(trait.name)
       end
     end

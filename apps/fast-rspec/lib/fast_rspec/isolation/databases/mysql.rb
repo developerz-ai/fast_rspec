@@ -56,7 +56,7 @@ module FastRspec
         # Tells the user of SQL that cannot be cloned now, not in every worker.
         def claim(...)
           super
-          objects(0) unless user_name(0)
+          objects(0) if locked? && !user_name(0)
         end
 
         # Leaves what the clone and the template have in common.

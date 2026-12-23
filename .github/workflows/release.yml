@@ -84,6 +84,10 @@ jobs:
       # No cache: what other workflows wrote does not get near a release.
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with: { ruby-version: .ruby-version, working-directory: apps/fast-rspec }
+      # A fresh dispatch of a successful release must build the same bytes. The commit time is fixed
+      # and public, so it needs no secret and lets the release job's cmp prove provenance.
+      - name: Pin the build time to this commit
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
       # Builds pkg/fast_rspec-VERSION.gem, installs that file and uses it as a project would.
       - run: bundle install && bundle exec rake smoke
         working-directory: apps/fast-rspec
@@ -116,7 +120,22 @@ jobs:
         run: gem exec sigstore-cli:0.2.3 sign "$GEM" --bundle "$GEM.sigstore.json"
       - uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
       - name: Push
-        run: gem push "$GEM" --attestation "$GEM.sigstore.json"
+        run: |
+          ruby -rnet/http -rjson -e '
+            gem_name, version = ARGV
+            uri = URI("https://rubygems.org/api/v2/rubygems/#{gem_name}/versions/#{version}.json")
+            found = begin
+              response = Net::HTTP.get_response(uri)
+              response.is_a?(Net::HTTPSuccess) ? JSON.parse(response.body) : nil
+            rescue StandardError
+              nil # an outage must not turn into a duplicate push
+            end
+            exit(found ? 0 : 1)
+          ' fast_rspec "${{ needs.version.outputs.version }}" && {
+            echo "::notice::fast_rspec ${{ needs.version.outputs.version }} is already on RubyGems; skipped push"
+            exit 0
+          }
+          gem push "$GEM" --attestation "$GEM.sigstore.json"
 
   release:
     name: Tag + GitHub release (last)
@@ -132,6 +151,8 @@ jobs:
       GH_REPO: ${{ github.repository }}
       GH_TOKEN: ${{ github.token }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: gem }
       # Builds are reproducible, so equal files prove that this commit is what RubyGems serves. They
@@ -143,4 +164,16 @@ jobs:
             echo "::error::$GEM on RubyGems was not built from $GITHUB_SHA: re-run the run that published it"
             exit 1
           }
+      # A release endpoint miss can still leave a tag from an earlier, failed attempt. Never reuse
+      # one that points at another commit: gh release create --target would adopt it.
+      - name: Verify an existing tag points at this commit
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            git fetch --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"
+            target=$(git rev-list -n 1 "$TAG")
+            test "$target" = "$GITHUB_SHA" || {
+              echo "::error::$TAG points at $target, not $GITHUB_SHA" >&2
+              exit 1
+            }
+          fi
       - run: gh release create "$TAG" --target "$GITHUB_SHA" --title "fast_rspec $TAG" --generate-notes "$GEM"
