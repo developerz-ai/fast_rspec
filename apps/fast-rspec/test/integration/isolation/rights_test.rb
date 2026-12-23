@@ -207,6 +207,14 @@ class RightsTest < Minitest::Test
     def self.follow = 1000.times { File.exist?('made') || sleep(0.01) }
   end
 
+  # A run that stops gives its workers three seconds, too few for a busy server to drop a database. What stays then
+  # is for the next run, see marks_test.rb. Here it is about what a worker does, however long that takes.
+  def give_workers_time
+    supervisor = FastRspec::Runner::Supervisor
+    supervisor.send(:remove_const, :LAST_SECONDS)
+    supervisor.const_set(:LAST_SECONDS, 60)
+  end
+
   # The rights are enough for clones without a mark, which nobody could tell from a database of somebody else's.
   2.times do |held_up|
     define_method(:"test_a_mysql_user_who_may_not_create_routines_leaves_nothing_of_worker_#{held_up}") do
@@ -219,6 +227,7 @@ class RightsTest < Minitest::Test
         connect(config.merge('username' => 'frs_few', 'password' => 'frs_few'))
         HeldUp.worker = held_up
         FastRspec::Isolation::Databases::Mysql.singleton_class.prepend(HeldUp)
+        give_workers_time
         message = refusal { run_workers(workers: 2) }
         connect(config)
         execute("DROP USER 'frs_few'@'%'")
@@ -249,6 +258,7 @@ class RightsTest < Minitest::Test
       postgresql = FastRspec::Isolation::Databases::Postgresql
       postgresql.singleton_class.prepend(HeldUp) # of whom every one waits
       postgresql.prepend(Refused)
+      give_workers_time
       [refusal { run_workers(workers: 2) }, unfinished.call - before]
     end
 
@@ -260,6 +270,7 @@ class RightsTest < Minitest::Test
     message, left = in_project do
       template('sqlite', 'frs_stopped_test')
       FastRspec::Isolation::Databases::SQLite.prepend(Refused)
+      give_workers_time
       [refusal { run_workers(workers: 2) }, Dir['*sqlite3*']]
     end
 
