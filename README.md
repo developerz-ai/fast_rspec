@@ -64,7 +64,7 @@ bundle exec rake test      # plain Ruby + Minitest
 bundle exec fast_rspec     # RSpec, Minitest or both, whichever the project has
 ```
 
-[Spring](https://github.com/rails/spring) works as before, through `bin/rspec` and `bin/rails test`: it saves the start of the app, and the tests still run on every core.
+[Spring](https://github.com/rails/spring) works as before, through `bin/rspec` and `bin/rails test`: it saves the start of the app, and the tests still run on every core. With spring-commands-rspec, Bundler remarks that the binstub belongs to a different gem and suggests `bundle binstub rspec-core`: leave it as it is.
 
 Apart from that one first line, no spec, test, helper or support file has to change. What you configured yourself wins over every default below, and no default changes what a passing test does: nothing cleans your database, blocks requests or swaps a job queue unless the project asks for it.
 
