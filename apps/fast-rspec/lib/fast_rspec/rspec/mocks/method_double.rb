@@ -9,8 +9,8 @@ module RSpec
       # the method; a singleton method would never be reached.
       class RSpecPrependedModule < Module
       end
-      # What a backtrace calls Kernel#inspect; JRuby leaves the module out.
-      INSPECT = /\A(?:Kernel#)?inspect\z/
+      # What a backtrace calls Kernel#inspect. JRuby leaves the module out, TruffleRuby 40 has a helper that asks.
+      INSPECT = /\A(?:(?:Kernel#)?inspect|Truffle::Type\.check_funcall_respond_to\?)\z/
       private_constant :RSpecPrependedModule, :INSPECT
 
       attr_reader :method_name, :object, :expectations, :stubs, :method_stasher
