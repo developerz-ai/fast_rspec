@@ -1,3 +1,5 @@
+<img src="docs/assets/logo.svg" alt="" width="96" height="96">
+
 # FastRspec
 
 **One gem line. Your whole test stack. Every core.**
