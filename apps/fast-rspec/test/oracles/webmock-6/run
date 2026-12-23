@@ -2,8 +2,7 @@
 # webmock 6 runs its suites the way 3 does; only the checkout differs.
 set -euo pipefail
 
-# See docs/idea/parity-divergences.md: one is about the hashdiff gem, one about which of two correct
-# ways to write a difference is taken.
-export KNOWN_FAILURES=2
+# See docs/idea/parity-divergences.md: it is about the hashdiff gem.
+export KNOWN_FAILURES=1
 
 exec "$(dirname "${BASH_SOURCE[0]}")/../webmock/run" "$@"

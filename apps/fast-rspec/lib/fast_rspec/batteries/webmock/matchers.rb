@@ -19,7 +19,7 @@ module WebMock
       def self.from_rspec_matcher(matcher) = new(matcher.instance_variable_get(:@expected))
 
       # `declared` still tells `:x_token` from "x_token", which are two different headers.
-      attr_reader :declared
+      attr_reader :declared, :expected
 
       def initialize(expected)
         @declared = expected

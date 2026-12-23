@@ -63,6 +63,35 @@ class WebMockClientsTest < Minitest::Test
     assert_equal 'content', out
   end
 
+  # The body is more than a pipe holds. HTTPClient then gets an EPIPE, with WebMock 6.0.0 and without any.
+  def test_an_async_response_of_httpclient_that_is_closed_unread
+    out = run_with('httpclient', <<~RUBY)
+      #{SERVER}
+      Thread.report_on_exception = false # the server's gets an ECONNRESET
+      WebMock.after_request { print 'called' }
+      connection = HTTPClient.new.get_async(URL, nil, 'X-Id' => 'x' * 1_000_000)
+      connection.pop.content.close
+      print connection.async_thread.join(10) ? (connection.pop rescue $!.class) : 'stuck'
+    RUBY
+
+    assert_equal 'Errno::EPIPE', out
+  end
+
+  # The callbacks get the body, and the caller still has all of it to read, as HTTPClient hands it out.
+  def test_an_async_response_of_httpclient_that_is_read_late
+    out = run_with('httpclient', <<~RUBY)
+      #{SERVER}
+      WebMock.after_request { |_, response| print response.body.size }
+      client = HTTPClient.new
+      sent = [1_000_000, 5].map { |size| client.get_async(URL, nil, 'X-Id' => 'x' * size) }
+      bodies = sent.map(&:pop).reverse.map { |response| response.content.read }
+      sent.each(&:join)
+      print bodies.map { |body| [body.size, body.encoding == Encoding.default_external] }
+    RUBY
+
+    assert_equal '51000000[[5, true], [1000000, true]]', out
+  end
+
   # One that fetches a token, for example. Each request goes through all filters once.
   def test_a_filter_of_httpclient_that_sends_a_request_itself
     out = run_with('httpclient', <<~RUBY)
@@ -101,18 +130,24 @@ class WebMockClientsTest < Minitest::Test
     assert_equal '[[Enumerator, 3]]', out
   end
 
-  def test_a_curl_multi_whose_request_times_out
+  # WebMock 6.0.0 calls the same blocks in the same order: `on_body` gets an empty body, and only with a multi.
+  def test_what_curb_calls_for_a_request_that_times_out
     out = run_with('curb', <<~RUBY)
       WebMock.stub_request(:get, 'a.com').to_timeout
       seen = []
       easy = Curl::Easy.new('http://a.com')
+      easy.on_progress { |*| seen << :progress }
+      easy.on_header { |line| seen << line; line.bytesize }
       easy.on_body { |data| seen << data; data.bytesize }
+      easy.on_complete { |_easy| seen << :complete }
       easy.on_failure { |_easy, (error, _message)| seen << error }
       Curl::Multi.new.tap { |multi| multi.add(easy) }.perform
+      seen << :alone
+      easy.perform rescue seen << $!.class
       print seen
     RUBY
 
-    assert_equal '["", Curl::Err::TimeoutError]', out
+    assert_equal '[:progress, "", :complete, Curl::Err::TimeoutError, :alone, Curl::Err::TimeoutError]', out
   end
 
   def test_what_curb_hands_out_may_be_changed

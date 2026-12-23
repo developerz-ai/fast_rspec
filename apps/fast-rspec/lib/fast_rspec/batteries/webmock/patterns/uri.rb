@@ -13,6 +13,9 @@ module WebMock
 
     def matches?(uri) = pattern_matches?(uri) && query_params_matches?(uri)
 
+    # Whether that runs code of the user's: a lambda, or a matcher of their own in the query.
+    def custom? = custom_matcher?(@query_params)
+
     def to_s
       return Util::Text.utf8(pattern_inspect) unless @query_params
 
@@ -33,6 +36,16 @@ module WebMock
     end
 
     private
+
+    def custom_matcher?(value)
+      case value
+      when Hash then value.each_value.any? { |nested| custom_matcher?(nested) }
+      when Array then value.any? { |nested| custom_matcher?(nested) }
+      when Matchers::HashArgumentMatcher then custom_matcher?(value.expected)
+      when String, Regexp, Matchers::AnyArgMatcher, nil then false
+      else true
+      end
+    end
 
     # A request's query has only strings.
     def query_matcher(params)
@@ -88,6 +101,8 @@ module WebMock
   end
 
   class URICallablePattern < URIPattern
+    def custom? = true
+
     private
 
     def pattern_matches?(uri) = @pattern.call(uri)

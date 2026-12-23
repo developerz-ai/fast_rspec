@@ -27,7 +27,7 @@ WebMock's suites ran with the status service CI starts for them; without it some
 | faker | 3.8.0 | 2178 | 1 | 0 | a private helper nothing calls |
 | vcr | 6.4.1 | 1991 | 7 | 1 | specs that stub VCR's private methods |
 | webmock | 3.34.0 | 5647 | 38 | 0 | what WebMock 6 changed |
-| webmock | 6.0.0 | 6722 | 2 | 0 | the wording of a difference inside a list; a spec of the hashdiff gem |
+| webmock | 6.0.0 | 6723 | 1 | 0 | a spec of the hashdiff gem |
 | simplecov | 0.22.0 | 357 | 33 | 0 | each of them is [accounted for](idea/parity-divergences.md#the-33-failures-of-simplecov-022s-suite); 31 fail on simplecov 1.3.2 too |
 | simplecov | 1.3.2 | 2610 | 730 | 0 | each has [a reason](idea/parity-divergences.md#the-730-failures-of-simplecov-132s-suite); 627 are about parts that upstream marks private or uses only itself. All 372 examples that run a whole project pass |
 | database_cleaner | 2.1 (`23fb7a71`) | 87 | 0 | 0 |  |

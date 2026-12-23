@@ -42,6 +42,7 @@ require_relative 'webmock/adapters'
 module WebMock
   # Failure-path and per-client code: a green Net::HTTP suite never loads any of it.
   autoload :AssertionFailure,         'fast_rspec/batteries/webmock/assertion_failure'
+  autoload :CommonSubsequence,        'fast_rspec/batteries/webmock/common_subsequence'
   autoload :JsonBodyHint,             'fast_rspec/batteries/webmock/json_body_hint'
   autoload :JsonComparison,           'fast_rspec/batteries/webmock/json_comparison'
   autoload :JsonDiffText,             'fast_rspec/batteries/webmock/json_diff_text'

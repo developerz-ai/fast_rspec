@@ -335,7 +335,7 @@ module Curl # rubocop:disable Style/OneClassPerFile -- upstream's name for it
     end
 
     def webmock_parts(signature, stubbed)
-      if stubbed.should_timeout
+      if stubbed.should_timeout # `on_body` gets the empty body, but only with a multi, as from WebMock 6.0.0
         return { body: '', pieces: [''], code: 0, header: '', effective_url: url, result: TIMED_OUT }
       end
 

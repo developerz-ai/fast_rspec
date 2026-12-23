@@ -102,8 +102,11 @@ module WebMock
           node.is_a?(Array) ? store_in_list(node, *names.last, value) : store_in_hash(node, *names.last, value)
         end
 
-        # In bytes, as keys need not be valid UTF-8.
+        # In bytes, as keys need not be valid UTF-8. An empty key, as in `=1`, is one like any other; WebMock
+        # 6.0.0 raises a NoMethodError.
         def subscripts(key)
+          return [[key, false]] if key.empty?
+
           key.b.split(/(?=\[[^\[\]]+)/n).map do |part|
             [part.delete('[]').force_encoding(key.encoding), part.end_with?('[]')]
           end

@@ -38,6 +38,18 @@ class WebMockMatchingTest < Minitest::Test
     end
   end
 
+  # `=1` has a parameter, with an empty name. WebMock 6.0.0 raises a NoMethodError for it.
+  def test_a_parameter_without_a_name
+    with_webmock do
+      stub_request(:get, 'http://a.com/?=1').to_return(body: 'nameless')
+      stub_request(:get, 'http://a.com/').with(query: { a: 1 }).to_return(body: 'named')
+      stub_request(:get, 'http://a.com/').with(query: { '' => 2, 'a' => 1 }).to_return(body: 'both')
+
+      assert_equal(%w[nameless named both], %w[?=1 ?a=1 ?a=1&=2].map { |query| get("http://a.com/#{query}").body })
+      assert_equal({ 'a' => ['1'], '' => '' }, WebMock::Util::QueryMapper.query_to_values('a[]=1&='))
+    end
+  end
+
   # rspec-mocks' matchers hold what they expect, with symbol keys where JSON has strings.
   def test_rspec_mocks_matchers_take_symbol_keys_too
     require 'fast_rspec/rspec/mocks'
@@ -114,16 +126,59 @@ class WebMockMatchingTest < Minitest::Test
     end
   end
 
-  # Lists of lists that are all alike: each could be the counterpart of each.
-  def test_nested_lists_are_compared_in_reasonable_time
-    asked = 0
-    comparison = WebMock::JsonComparison.new
-    comparison.define_singleton_method(:same?) { |*values| super(*values).tap { asked += 1 } }
-    before, after = Array.new(2) { Array.new(3) { Array.new(5) { Array.new(5) { [1] * 5 } } } }
-    before[0][0][0][0] = 2
+  # What WebMock 6.0.0 answers with hashdiff 2.0.0.
+  def test_lists_differ_as_they_do_to_hashdiff
+    { [[1, 2, 1], [1]] => [['-', '[1]', 2], ['-', '[0]', 1]],
+      [%w[a b], %w[c b d]] => [['~', '[0]', 'a', 'c'], ['+', '[2]', 'd']],
+      [%w[a b], %w[b a]] => [['+', '[0]', 'b'], ['-', '[2]', 'b']],
+      [[nil, false], [false, nil]] => [['~', '[0]', nil, false], ['~', '[1]', false, nil]],
+      [[[1] * 9], [[1] * 8]] => [['-', '[0][0]', 1]],
+      [[[1, 2]], [[1, 3]]] => [['~', '[0]', [1, 2], [1, 3]]] }.each do |(sent, declared), changes|
+      assert_equal changes, diff_of(sent, declared).body_diff
+    end
+  end
 
-    assert_equal [['-', '[0][0][0][0]', 2], ['+', '[0][0][0][4]', 1]], comparison.changes(before, after)
-    assert_operator asked, :<, 10_000
+  # As WebMock 6.0.0 has it.
+  def test_a_failure_names_the_elements_of_a_list_or_shows_it
+    long = { note: 'x' * 80 }
+
+    { [[1, 2, 3], [1, 2]] => '[2]: unexpected item with value 3',
+      [[3, 2, 1], [1, 2, 3]] => '(root): expected [1,2,3], got [3,2,1]',
+      [[1, long, 3], [2, long, 4]] => "[0]: expected 2, got 1\n  [2]: expected 4, got 3",
+      [[long, { a: [nil, false] }], [long, { a: [false, nil] }]] =>
+        "[1].a[0]: expected false, got null\n  [1].a[1]: expected null, got false" }.each do |(sent, declared), text|
+      assert_equal "Body diff:\n  #{text}\n", diff_of(sent, declared).formatted
+    end
+  end
+
+  # On each of five levels any list could be the counterpart of any: ten billion pairs of numbers.
+  def test_all_lists_of_a_body_share_one_limit
+    sent, declared = [*1..200_000].each_slice(100_000).map { |values| nested_list(values) }
+    compared = 0
+    comparison = WebMock::JsonComparison.new
+    comparison.define_singleton_method(:same?) do |*values|
+      (compared += 1) > 1_000_000 ? raise('without a limit') : super(*values)
+    end
+
+    assert_equal [['~', ['a'], sent, declared]], comparison.changes({ 'a' => sent }, { 'a' => declared })
+  end
+
+  def test_what_is_alike_in_nested_lists_takes_nothing_from_the_limit
+    sent, declared = Array.new(2) { nested_list([*1..100_000]) }
+    declared[4][4][4][4][4] = 0
+    comparison = WebMock::JsonComparison.new(max_steps: 1000)
+
+    assert_equal [['~', [4, 4, 4, 4, 4], 44_445, 0]], comparison.changes(sent, declared)
+  end
+
+  # WebMock 6.0.0 looks into a list that is declared as one if it has 128 values at most, itself included.
+  def test_a_long_list_that_is_declared_is_not_compared
+    sent = [1] * 127
+
+    assert_nil diff_of(sent, [2] * 128).formatted
+    [[sent, [2] * 127], [sent, ([2] * 128).to_json], [{ a: sent }, { a: [2] * 128 }]].each do |bodies|
+      assert_match(/\ABody diff:/, diff_of(*bodies).formatted)
+    end
   end
 
   def test_a_failure_shows_the_lines_that_differ_whatever_their_encoding
@@ -164,6 +219,14 @@ class WebMockMatchingTest < Minitest::Test
   end
 
   private
+
+  def diff_of(sent, declared)
+    request = WebMock::RequestSignature.new(:post, 'a.com', body: sent.to_json, headers: JSON_TYPE)
+    WebMock::RequestBodyDiff.new(request, WebMock::RequestStub.new(:post, 'a.com').with(body: declared))
+  end
+
+  # Ten lists of ten lists of …
+  def nested_list(values) = values.size > 10 ? nested_list(values.each_slice(10).to_a) : values
 
   def text_diff(expected, actual) = WebMock::TextBodyDiff.new(expected, actual, 'text/plain').to_s
 end

@@ -152,6 +152,19 @@ module FactoryBotTests
                    raised(ArgumentError) { define { factory(:task, automatically_define_enum_traits: 'no') } }.message
     end
 
+    # The option is about traits of its own. It inherits all that its parent has, from enums or not, as with
+    # factory_bot 6.7.0.
+    def test_a_child_without_traits_for_enums_has_those_of_its_parent
+      define do
+        factory(:task, class: Task) { factory(:child_task, automatically_define_enum_traits: false) }
+        factory(:other_task, parent: :task, automatically_define_enum_traits: false)
+        factory(:plain_task, class: Task, automatically_define_enum_traits: false)
+      end
+
+      assert_equal([1, 1], %i[child_task other_task].map { |name| FactoryBot.build(name, :done).status })
+      assert_match(/\ATrait not registered: "done"/, raised(KeyError) { FactoryBot.build(:plain_task, :done) }.message)
+    end
+
     # Beside a real trait it is an error, upstream too.
     def test_nil_in_place_of_the_only_trait_means_none
       define { factory(:user, class: User) { trait(:admin) { role { 'admin' } } } }

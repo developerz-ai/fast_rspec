@@ -91,7 +91,8 @@ module VCR
       hash
     end
 
-    # Whatever a suite wants to keep with the recording.
+    # Whatever a suite wants to keep with the recording. One that records, also with :new_episodes, starts
+    # without and is written with what it has been given since, as by VCR 6.4.1.
     def metadata = @metadata ||= recording? ? {} : deserialized_hash['metadata'] || {}
 
     def originally_recorded_at

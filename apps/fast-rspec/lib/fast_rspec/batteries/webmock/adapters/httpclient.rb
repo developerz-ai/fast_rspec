@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'delegate'
+
 begin
   require 'jsonclient' # ships with httpclient, as a subclass that needs the same treatment
 rescue LoadError
@@ -48,48 +50,42 @@ module WebMock
       # An async request that has been looked up, on its way to the thread that sends it.
       Prepared = Struct.new(:signature, :request)
 
-      # Hands on an async response with a pipe of its own, and keeps what goes through it: the
-      # caller may be reading while the response is still coming in.
-      class RecordingConnection
-        attr_reader :response
-
-        def initialize(connection)
-          @connection = connection
-          @received = +''.b
-        end
-
+      # Hands on an async response, which the caller may take before its body is there, and keeps it.
+      RecordingConnection = Struct.new(:connection, :received, :response) do
         def push(response)
-          @response = response
-          pipe = response.content
-          pass_on(pipe) if pipe.respond_to?(:read)
-          @connection.push(response)
+          self.response = response
+          # One that a test has queued in the client comes without a session.
+          received.replace(response.content.string) if response.content.is_a?(StringIO)
+          connection.push(response)
+        end
+      end
+
+      # HTTPClient writes the body of an async response to a pipe that is the caller's to read, late, in
+      # part or not at all. So the callbacks' copy is made before.
+      class RecordingSession < SimpleDelegator
+        def initialize(session, received)
+          super(session)
+          @received = received
         end
 
-        # Everything, once the response is complete; nil when it did not come through a pipe.
-        def received = @copying&.join && @received
-
-        private
-
-        def pass_on(pipe)
-          reader, writer = IO.pipe(binmode: true)
-          @response.http_body = ::HTTP::Message::Body.new.tap { |body| body.init_response(reader) }
-          @copying = Thread.new do
-            while (part = read_some(pipe))
-              @received << part
-              writer.write(part)
-            end
-          rescue Errno::EPIPE # the caller closed it
-            nil
-          ensure
-            writer.close
+        def get_body # rubocop:disable Naming/AccessorMethodName -- HTTPClient's name for it
+          __getobj__.get_body do |part|
+            @received << part.b
+            yield part
           end
         end
+      end
 
-        def read_some(pipe)
-          pipe.readpartial(16_384)
-        rescue EOFError
-          nil
+      # A client's session manager, for the request that has something to record to.
+      module RecordingSessions
+        def query(...)
+          session = super
+          received = Thread.current[:webmock_received]
+          Thread.current[:webmock_received] = nil # what a filter sends on this thread is another request
+          received ? RecordingSession.new(session, received) : session
         end
+
+        def keep(session) = super(session.is_a?(RecordingSession) ? session.__getobj__ : session)
       end
 
       # Both clients funnel every request through these three methods.
@@ -108,8 +104,8 @@ module WebMock
         def do_get_stream(request, proxy, connection)
           return filtered { super } unless CallbackRegistry.any_callbacks?(:httpclient)
 
-          recording = RecordingConnection.new(connection)
-          filtered { super(request, proxy, recording) }
+          recording = RecordingConnection.new(connection, +''.b)
+          filtered { receiving(recording.received) { super(request, proxy, recording) } }
           HTTPClientAdapter.performed(Thread.current[:webmock_prepared].signature) do
             HTTPClientAdapter.build_webmock_response(recording.response, recording.received)
           end
@@ -143,6 +139,14 @@ module WebMock
           yield
         ensure
           Thread.current[:webmock_request_filtered] = before
+        end
+
+        def receiving(received)
+          @session_manager.extend(RecordingSessions) unless @session_manager.is_a?(RecordingSessions)
+          Thread.current[:webmock_received] = received
+          yield
+        ensure
+          Thread.current[:webmock_received] = nil
         end
 
         def collecting(received, block)

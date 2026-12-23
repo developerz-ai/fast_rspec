@@ -78,6 +78,25 @@ class VCRCassetteTest < Minitest::Test
     end
   end
 
+  # A cassette that records starts without any, and is written without: VCR 6.4.1 does the same.
+  def test_metadata_is_gone_when_something_is_added_to_the_recording
+    with_vcr do
+      record = lambda do |mode, url|
+        VCR.use_cassette('x', record: mode) do |cassette|
+          cassette.metadata.dup.tap do
+            cassette.metadata['ticket'] = 7 if mode == :once
+            VCR.record_http_interaction(interaction(url))
+          end
+        end
+      end
+
+      assert_equal [{}, {}], [record[:once, 'http://a.com/1'], record[:new_episodes, 'http://a.com/2']]
+      reopened = VCR::Cassette.new('x')
+
+      assert_equal [2, {}], [reopened.http_interactions.interactions.size, reopened.metadata]
+    end
+  end
+
   def test_filtering_leaves_frozen_and_shared_strings_alone
     url = 'http://a.com/secret'
     shared = +'secret'

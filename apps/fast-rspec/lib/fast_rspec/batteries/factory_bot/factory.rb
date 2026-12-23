@@ -96,6 +96,8 @@ module FactoryBot
       CompiledFactory.new(definition, build_class, compiled_parent)
     end
 
+    # Those it has from enums as well, whatever `automatically_define_enum_traits` says here: that is about
+    # traits of our own. The same in factory_bot 6.7.0.
     def inherit_parent_traits
       parent.defined_traits.each do |trait|
         define_trait(trait.clone) unless defined_traits_names.include?(trait.name)
