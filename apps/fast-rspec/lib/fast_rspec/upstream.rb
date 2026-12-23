@@ -108,8 +108,15 @@ module FastRspec
         name = File.basename($PROGRAM_NAME)
         command = CommandLine.current || ([$PROGRAM_NAME, *ARGV] if name == 'rspec')
         place = CommandLine.place_of(name, command) if command && %w[minitest rspec].include?(name)
-        command[place] = File.expand_path("../../exe/#{name}", __dir__) if place
+        command[place] = File.expand_path("../../exe/#{name}", __dir__) if place && !hands_over?(command[place])
         command
+      end
+
+      # As a `bin/rspec` of the project's does with `load Gem.bin_path('rspec-core', 'rspec')`. It may set up something
+      # first, and what upstream's program loads the next time is ours.
+      def hands_over?(program)
+        path = File.expand_path(program)
+        path.start_with?("#{Dir.pwd}/") && File.binread(path).include?('bin_path')
       end
 
       # The helper's first line came too late, and this process could not start over.

@@ -2,12 +2,13 @@
 
 require 'test_helper'
 require_relative 'support/command'
+require_relative 'support/pools'
 
 # The line printed after a parallel run with a failure, pasted into a shell.
 class RSpecCoreReproductionTest < Minitest::Test
   include RSpecCore::Command
+  include RSpecCore::Pools
 
-  POOLS = Process.respond_to?(:fork) ? %w[fork thread] : %w[thread]
   # bash failing as zsh does on a glob that matches nothing, and zsh where there is one.
   SHELLS = [%w[bash -O failglob -c], (%w[zsh -c] if system('command -v zsh >/dev/null 2>&1'))].compact.freeze
 
@@ -99,14 +100,5 @@ class RSpecCoreReproductionTest < Minitest::Test
     path = [File.dirname(EXECUTABLE), RbConfig::CONFIG['bindir'], ENV.fetch('PATH', '')].join(File::PATH_SEPARATOR)
     out, err, status = Open3.capture3(ENVIRONMENT.merge('PATH' => path), *shell, command, chdir: dir)
     Result.new(out, err, status.exitstatus)
-  end
-
-  def workers(pool) = { 'FAST_RSPEC_WORKERS' => '3', 'FAST_RSPEC_POOL' => pool }
-
-  # Four groups; `i` is the number of the group.
-  def groups(body) = "4.times { |i| RSpec.describe(\"g\#{i}\") { #{body} } }"
-
-  def each_pool(spec, *args)
-    POOLS.each { |pool| yield run_spec(spec, *args, env: workers(pool)) }
   end
 end

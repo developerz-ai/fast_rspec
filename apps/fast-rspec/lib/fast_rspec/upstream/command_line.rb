@@ -11,7 +11,7 @@ module FastRspec
       # Options of Ruby whose value may be the next word, alone or behind others: `-wI lib`.
       WORD_FOLLOWS = /\A-[acdlnpsvwy]*[CEIXr]\z/
       # Options of Minitest, RSpec, Rails and `m` that nothing comes after, and those with a number.
-      PLAIN = /\A(?:-[bpqvw]|--(?:backtrace|no-plugins|pride|quiet|verbose|warnings)|--(?:line|seed)=\d+)\z/
+      PLAIN = /\A(?:-[bpqrvw]|--(?:backtrace|no-plugins|pride|quiet|verbose|warnings)|--(?:line|seed)=\d+)\z/
       NUMBER_FOLLOWS = /\A(?:-[ls]|--(?:line|seed))\z/
 
       class << self
@@ -71,7 +71,7 @@ module FastRspec
           [nil, *words].each_cons(2).all? do |before, word|
             next word.match?(/\A\d+\z/) if before&.match?(NUMBER_FOLLOWS)
 
-            word.match?(PLAIN) || word.match?(NUMBER_FOLLOWS) || ruby_file?(word)
+            word.match?(PLAIN) || word.match?(NUMBER_FOLLOWS) || ruby_file?(word) || File.directory?(word)
           end
         end
 

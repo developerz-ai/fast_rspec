@@ -25,9 +25,9 @@ module FastRspec
         PAGE = 10_000
 
         # Commands that work on the whole keyspace, in terms of the namespace's part of it.
-        KEYSPACE = %w[KEYS SCAN DBSIZE RANDOMKEY FLUSHDB FLUSHALL].freeze
+        KEYSPACE = %w[KEYS SCAN DBSIZE RANDOMKEY FLUSHDB FLUSHALL SWAPDB].freeze
         # Without these the server says what is missing.
-        ARGUMENTS = { 'KEYS' => 2, 'SCAN' => 2 }.freeze
+        ARGUMENTS = { 'KEYS' => 2, 'SCAN' => 2, 'SWAPDB' => 3 }.freeze
 
         # Where a reply names keys: its first element is one, or a stream reply is keyed by them.
         KEY_REPLIES = {
@@ -55,11 +55,11 @@ module FastRspec
         def apply(name, command, databases)
           databases.each { |database| enter(database) }
           renew
-          return @scripts.apply(name, command) if Scripts::COMMANDS.include?(name)
+          return @scripts.apply(name, command, @databases.keys) if Scripts::COMMANDS.include?(name)
 
           case name
-          when *KEYSPACE then command.replace(@scripts.running(command)) if command.size >= ARGUMENTS.fetch(name, 1)
-          when 'SWAPDB' then swap(command)
+          when *KEYSPACE
+            command.replace(@scripts.running(command, @databases.keys)) if command.size >= ARGUMENTS.fetch(name, 1)
           else rename_keys(name, command)
           end
           nil
@@ -184,11 +184,6 @@ module FastRspec
 
             command[index + 1] = "#{@prefix}#{command[index + 1]}"
           end
-        end
-
-        def swap(command)
-          command[1, 2].each { |database| enter_named(database) }
-          command.replace(Scripts.swapping(@prefix, *command[1, 2])) if command.size == 3
         end
 
         # A database a command names, if it is one. The server tells the app what is wrong with others.

@@ -188,20 +188,32 @@ module VCR
 
     def write_recorded_interactions
       return if new_recorded_interactions.empty?
-      return persist unless @persister.respond_to?(:exclusively)
+      return persist(content) unless @persister.respond_to?(:exclusively)
 
-      @persister.exclusively(storage_key) { persist unless recorded_meanwhile? }
+      loop do
+        current = @persister[storage_key]
+        return if recorded_meanwhile?(current)
+
+        # Not within the lock, as hooks may wait for a thread or a program that records a cassette, too.
+        new_content = content
+        break if @persister.exclusively(storage_key) { @persister[storage_key] == current && persist(new_content) }
+      end
     end
 
-    def persist
+    # nil if there is nothing to write.
+    def content
       hash = serializable_hash
-      @persister[storage_key] = @serializer.serialize(hash) if hash['http_interactions'].any?
+      @serializer.serialize(hash) if hash['http_interactions'].any?
+    end
+
+    def persist(content)
+      @persister[storage_key] = content if content
+      true
     end
 
     # Tests running in parallel can record the same cassette at the same time. With :once, the
     # first recording is the cassette; with other modes, ours is added to what is there by now.
-    def recorded_meanwhile?
-      current = @persister[storage_key]
+    def recorded_meanwhile?(current)
       return false if current.nil? || current == @stored_bytes
       return true if record_mode == :once
 

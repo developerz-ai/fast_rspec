@@ -92,6 +92,63 @@ class RedisScriptsTest < Minitest::Test
     assert_equal([[], [], ['y']], seen)
   end
 
+  # One worker swaps two databases, which the others and somebody else have keys in, too. Its script goes
+  # on in the database it is in.
+  def test_a_script_that_swaps_databases
+    results, left = with_redis do |redis|
+      aside { |other| [0, 7].each { |database| other.select(database) && other.set('x', "theirs in #{database}") } }
+      results = run_workers { swap_databases(redis, FastRspec::Runner.worker_id.zero? ? [0, '7'] : [7, 7]) }
+      [results, aside { |other| [0, 7].map { |database| other.select(database) && other.get('x') } }]
+    end
+
+    assert_equal([['own in 7', 1], ['own in 0', 'own in 0'], [nil, nil]], results.delete(0))
+    assert_equal([[['own in 0', 2], ['own in 7', nil], [nil, nil]]], results.values.uniq)
+    assert_equal(['theirs in 0', 'theirs in 7'], left)
+  end
+
+  def swap_databases(redis, databases)
+    there = "redis.call('SELECT', 7) return {redis.call('GET', 'x'), redis.call('GET', 'y')}"
+    redis.mset('x', 'own in 0', 'y', 'own in 0')
+    redis.eval("redis.call('SELECT', 7) redis.call('SET', 'x', 'own in 7')")
+    here = redis.eval(<<~LUA, argv: databases)
+      redis.call('SWAPDB', unpack(ARGV))
+      return {redis.call('GET', 'x'), redis.call('DBSIZE')}
+    LUA
+    [here, redis.eval(there), redis.flushall && redis.eval(there)]
+  end
+
+  def test_swaps_that_the_server_would_refuse
+    seen = in_workers do |redis|
+      redis.set('x', 1)
+      errors = [[0, 99], ['none', 0], [0]].flat_map do |databases|
+        caught = redis.eval("return redis.pcall('SWAPDB', unpack(ARGV))['err']", argv: databases)
+        raised = assert_raises(Redis::CommandError) { redis.eval("redis.call('SWAPDB', unpack(ARGV))", argv: databases) }
+        [caught, raised.message].map { |message| message[/out of range|wrong number/i].downcase }
+      end
+      [errors, redis.keys]
+    end
+
+    assert_equal([(['out of range'] * 4) + (['wrong number'] * 2), ['x']], seen)
+  end
+
+  # Nor has a client been where a script moves or copies a key to.
+  def test_databases_that_scripts_send_keys_to
+    seen = in_workers do |redis|
+      redis.mset('moved', 1, 'copied', 1)
+      redis.eval(<<~LUA)
+        redis.call('MOVE', 'moved', 8)
+        redis.call('COPY', 'copied', 'copy', 'DB', 9)
+        redis.call('SET', 'here', 1)
+      LUA
+      there = [8, 9].map { |database| "redis.call('SELECT', #{database}) return redis.call('KEYS', '*')" }
+      before = [redis.keys.sort, *there.map { |script| redis.eval(script) }]
+      redis.flushall
+      [before, there.map { |script| redis.eval(script) }]
+    end
+
+    assert_equal([[%w[copied here], ['moved'], ['copy']], [[], []]], seen)
+  end
+
   def test_flushes_that_the_server_would_refuse
     seen = in_workers do |redis|
       redis.set('x', 1)

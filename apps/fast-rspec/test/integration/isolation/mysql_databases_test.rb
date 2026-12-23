@@ -99,6 +99,33 @@ class MysqlDatabasesTest < Minitest::Test
     end
   end
 
+  # Of a database that has no clone, by another address than the one that has: each worker asks the server.
+  def test_a_table_name_with_the_database_where_the_model_has_another_address_of_the_server
+    names, rows, said = in_project do
+      create_database(config = mysql('frs_address_test'))
+      define_users
+      ActiveRecord::Base.configurations = { 'test' => { 'primary' => config } }
+      other = config.merge('host' => 'localhost', 'database' => 'mysql', 'database_tasks' => false)
+      { Near: other, Gone: other.merge('port' => 1) }.each do |name, settings|
+        Object.const_set(name, Class.new(ActiveRecord::Base) { self.table_name = 'frs_address_test.users' })
+              .establish_connection(settings)
+      end
+      names = nil
+      _out, said = capture_subprocess_io do
+        names = run_workers(workers: 2) { Near.create! && [Near, Gone].map(&:table_name) }
+      end
+      [names, User.count, said]
+    end
+
+    names.each do |id, (near, gone)|
+      assert_match(/\Afrs_address_test.#{id}\.users\z/, near)
+      assert_equal('frs_address_test.users', gone)
+    end
+
+    assert_equal(0, rows)
+    assert_match(/workers share mysql, which cannot be reached/, said)
+  end
+
   # As on Windows and macOS. The server here need not do so: our names are in lower case then.
   def test_a_table_name_with_the_database_in_another_case
     names = in_project do

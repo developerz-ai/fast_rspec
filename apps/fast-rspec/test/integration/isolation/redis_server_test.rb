@@ -55,6 +55,21 @@ class RedisServerTest < Minitest::Test
     assert_empty(popped)
   end
 
+  # With it goes the note that a database is in use.
+  def test_a_flush_after_that_of_somebody_else
+    left = with_redis do |redis|
+      cache = Redis.new(db: 5)
+      run_workers do
+        cache.set('x', 1)
+        aside { |other| other.select(5) && other.del(FastRspec::Isolation::Redis::Namespace::LIST) }
+        redis.flushall
+        cache.keys
+      end
+    end
+
+    assert_equal([[]], left.values.uniq)
+  end
+
   # In all databases but the first. Returns what has reached them in the meantime.
   def while_somebody_waits
     reader, writer = IO.pipe

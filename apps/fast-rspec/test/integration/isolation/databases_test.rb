@@ -80,6 +80,97 @@ class DatabasesIsolationTest < Minitest::Test
 
       assert_equal([1], results.values.uniq)
     end
+
+    # One that a model has connected to while the suite was loaded, one of a model that a test connects, and
+    # two that a test opens itself.
+    define_method(:"test_databases_in_memory_are_private_#{pool}") do
+      results = in_project do
+        connect_sqlite(':memory:')
+        define_users
+        early, late = Array.new(2) { |i| Class.new(ActiveRecord::Base) { define_singleton_method(:name) { "Own#{i}" } } }
+        own = { adapter: 'sqlite3', database: ':memory:' }
+        early.establish_connection(own)
+        early.connection.create_table(:logs)
+        run_workers(pool: pool) do
+          late.establish_connection(own)
+          adapters = Array.new(2) { ActiveRecord::ConnectionAdapters::SQLite3Adapter.new(own) }
+          adapters.each { |adapter| adapter.create_table(:notes) }
+          connections = [User, early, late].map(&:connection) + adapters
+          connections.map { |connection| connection.tables & %w[users logs notes] }
+        end
+      end
+
+      assert_equal([[%w[users], %w[logs], [], %w[notes], %w[notes]]], results.values.uniq)
+    end
+  end
+
+  # Active Record 8.1 does so every 20 seconds with what is idle in a pool. PostgreSQL makes no clone while
+  # somebody is connected to the template.
+  { 'postgres' => 'frs_pg_test', 'mysql' => 'frs_my_test' }.to_a.product(%i[fork thread]).each do |(server, name), pool|
+    define_method(:"test_the_reaper_finds_nothing_to_connect_again_#{server}_#{pool}") do
+      connected = in_project do
+        create_database(send(server, name))
+        define_users
+        ActiveRecord::Base.release_connection if pool == :thread
+        FastRspec::Isolation::Databases.singleton_class.prepend(Module.new do
+          def disconnect
+            super
+            ActiveRecord::Base.release_connection
+            pools = ActiveRecord::Base.connection_handler.connection_pool_list(:all)
+            pools.each { |known| known.preconnect if known.respond_to?(:preconnect) }
+            File.write('connected', pools.sum { |known| known.connections.count(&:connected?) }, mode: 'a')
+          end
+        end)
+        run_workers(pool: pool) { User.create! }
+        File.read('connected')
+      end
+
+      assert_match(/\A0+\z/, connected)
+    end
+  end
+
+  # As when a suite has it in a variable: it opens again by itself, whether it was given back or not.
+  %i[fork thread].each do |pool|
+    define_method(:"test_a_connection_that_the_parent_goes_on_using_is_closed_again_#{pool}") do
+      open = in_project do
+        create_database(postgres('frs_pg_test'))
+        define_users
+        kept = ActiveRecord::Base.connection
+        ActiveRecord::Base.release_connection
+        FastRspec::Isolation::Databases.singleton_class.prepend(Module.new do
+          define_method(:disconnect) do
+            kept.select_value('SELECT 1')
+            super()
+            File.write('open', "#{kept.connected?}\n", mode: 'a')
+          end
+        end)
+        2.times { run_workers(pool: pool) { User.create! } }
+        File.readlines('open', chomp: true).uniq
+      end
+
+      assert_equal(%w[false], open)
+    end
+  end
+
+  def test_databases_in_memory_that_share_a_cache_are_one
+    results = in_project do
+      require 'sequel'
+      shared = 'file:frs_shared?mode=memory&cache=shared'
+      connect_sqlite(shared)
+      define_users
+      one, other = Array.new(2) { Sequel.sqlite('file::memory:?cache=shared') }
+      one.create_table(:logs) { primary_key :id }
+      run_workers(units: WORKERS) do
+        User.create!
+        one[:logs].insert
+        again, private = [shared, 'file:frs_shared?mode=memory'].map do |name|
+          ActiveRecord::ConnectionAdapters::SQLite3Adapter.new(adapter: 'sqlite3', database: name)
+        end
+        [again.select_value('SELECT COUNT(*) FROM users'), other[:logs].count, private.tables]
+      end
+    end
+
+    assert_equal([[1, 1, []]], results.values.uniq)
   end
 
   def test_sqlite_clones_are_deleted_and_the_template_is_untouched

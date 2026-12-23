@@ -11,8 +11,9 @@ module FastRspec
 
         class << self
           # In the parent, with the keys of all databases that are known there, isolated or not.
-          def prepare(keys)
+          def prepare(keys, clones)
             @keys = keys
+            @clones = clones
             @began = now
             # Whichever worker takes the byte is the one to say it.
             @turn, turn = IO.pipe
@@ -27,6 +28,7 @@ module FastRspec
             name = parameters[KeptConnections.option(engine)].to_s
             return true if SYSTEM.include?(name) || @names.include?(name)
             return true if engine == SQLite && (SQLite.memory?(name) || !older?(SQLite.path(name)))
+            return true if engine != SQLite && @clones.made_since?(engine, parameters, name)
 
             @keys.any? { |key| KeptConnections.leads_to?(key, engine, parameters) }
           end

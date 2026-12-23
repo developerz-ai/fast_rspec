@@ -2,11 +2,11 @@
 
 require 'test_helper'
 require_relative 'support/command'
+require_relative 'support/pools'
 
 class RSpecCoreParallelTest < Minitest::Test
   include RSpecCore::Command
-
-  POOLS = Process.respond_to?(:fork) ? %w[fork thread] : %w[thread]
+  include RSpecCore::Pools
 
   def test_suite_hooks_run_once_per_process
     spec = <<~RUBY
@@ -148,31 +148,6 @@ class RSpecCoreParallelTest < Minitest::Test
     each_pool(spec) { |result| assert_includes result.out, 'seen 8' }
   end
 
-  # Output of other programs is attributed by redirecting the file descriptor.
-  def test_output_appears_where_a_serial_run_prints_it
-    spec = groups(%{it(%q(a)) { sleep(0.1 * (3 - i)); $stdout.puts "out\#{i}"; $stderr.puts "err\#{i}" }})
-    each_pool(spec) do |result|
-      assert_equal %w[out0 out1 out2 out3], result.out.scan(/out\d/)
-      assert_equal %w[err0 err1 err2 err3], result.err.scan(/err\d/)
-    end
-  end
-
-  # tty-screen asks for the size of the terminal this way, for one.
-  def test_examples_can_use_the_output_as_a_stream
-    each_pool(groups(<<~RUBY)) do |result|
-      it('a') do
-        expect { $stderr.ioctl(0, 0) }.to raise_error { |error| expect(error).not_to be_a NoMethodError }
-        expect($stdout.fileno).to be_an Integer
-        expect(IO.select(nil, [$stdout], nil, 0)).to be_an Array
-        expect { $stdout.read }.to raise_error(IOError)
-        system('echo', "from \#{i}", out: $stdout)
-      end
-    RUBY
-      assert_includes result.out, '4 examples, 0 failures'
-      assert_equal 4, result.out.scan(/from \d/).size
-    end
-  end
-
   def test_status_file_is_written_by_the_parent
     spec = "RSpec.configure { |c| c.example_status_persistence_file_path = 'status.txt' }\n" \
            "#{groups('it(%q(a)) { raise %q(x) if i == 2 }')}"
@@ -301,16 +276,5 @@ class RSpecCoreParallelTest < Minitest::Test
 
     assert_includes serial, 'foo false'
     assert_equal serial, run_spec(spec, '-f', 'Keys', '-r', './a_spec', env: workers('fork')).out
-  end
-
-  private
-
-  def workers(pool) = { 'FAST_RSPEC_WORKERS' => '3', 'FAST_RSPEC_POOL' => pool }
-
-  # Four groups; `i` is the number of the group.
-  def groups(body) = "4.times { |i| RSpec.describe(\"g\#{i}\") { #{body} } }"
-
-  def each_pool(spec, *args)
-    POOLS.each { |pool| yield run_spec(spec, *args, env: workers(pool)) }
   end
 end

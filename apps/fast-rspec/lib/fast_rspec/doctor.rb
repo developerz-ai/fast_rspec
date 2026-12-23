@@ -65,7 +65,7 @@ module FastRspec
     end
 
     def run
-      todo = [*gems_to_change, coverage_threshold, coverage_never_started, upstream_binstubs, upstream_command,
+      todo = [*gems_to_change, coverage_threshold, coverage_never_started, *upstream_binstubs, upstream_command,
               *misled_files, minitest_task, *minitest_six, *parallel_commands].compact
       @out.puts(environment, '', *suites, *ci, *deciders, *kept_gems, *unused_gems, *tools.hints, '')
       @out.puts(todo.empty? ? 'Nothing left to do.' : ['To do:', *todo.map { |item| "  - #{item}" }])
@@ -195,14 +195,14 @@ module FastRspec
       end
     end
 
+    # Not to be made anew by Bundler, for the project may have added something to them.
     def upstream_binstubs
-      stale = BINSTUBS.filter_map do |name, gem|
+      BINSTUBS.filter_map do |name, gem|
         file = path("bin/#{name}")
-        "bin/#{name}" if File.file?(file) && starts?(gem, file)
-      end
-      return if stale.empty?
+        next unless File.file?(file) && starts?(gem, file)
 
-      "#{stale.join(' and ')} would start the upstream gem: bundle binstubs fast_rspec --force"
+        "bin/#{name} would start the upstream gem: write `fast_rspec` in place of `#{gem}` where it calls `bin_path`"
+      end
     end
 
     # simplecov 0.x counts a file that nothing loaded by its lines alone, 1.x and ours by its code.

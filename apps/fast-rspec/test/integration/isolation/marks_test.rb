@@ -300,19 +300,17 @@ class MarksTest < Minitest::Test
     assert_equal('armscii8_bin', left)
   end
 
-  # Killed with its workers while they make their clones, and not by the process that runs next. The other
-  # worker may have made its directory and not recorded it yet: an empty one stays.
+  # Killed with its workers while they make their clones, and not by the process that runs next.
   ENGINES.each do |engine|
     define_method(:"test_what_a_killed_#{engine}_run_has_left_unfinished_is_cleared_up") do
       killed, runs, left = in_project do
         template(engine, "frs_killed_#{engine}_test")
         there = lambda do
-          next Dir['frs_killed*'].reject { |path| Dir.empty?(path) } if engine == 'sqlite'
+          next Dir['frs_killed*'] if engine == 'sqlite'
 
           existing(ActiveRecord::Base.connection).grep(/frs_killed_#{engine}_test.|_unfinished_/)
         end
         before = there.call
-        ActiveRecord::Base.connection_handler.clear_all_connections!(:all)
         killed_while_making(engine)
         killed = there.call - before
         [killed.size, Array.new(2) { names }, there.call - before]
@@ -328,40 +326,68 @@ class MarksTest < Minitest::Test
   def killed_while_making(engine)
     databases = FastRspec::Isolation::Databases
     maker = databases.engine_for({ 'mysql' => 'trilogy' }.fetch(engine, engine)).singleton_class
-    pid = fork do
-      Process.setpgrp
+    in_killed_group do
       step = engine == 'sqlite' ? :mark : :sign
       maker.prepend(Module.new { define_method(step) { |*| Process.kill('KILL', -Process.getpgrp) && sleep } })
       run_workers(workers: 2)
     end
-    Process.wait(pid)
   end
 
-  # An old clone is on its way out then, in a directory of ours.
-  def test_what_a_run_killed_while_it_deletes_sqlite_clones_has_left_is_cleared_up
-    killed, left = in_project do
-      template('sqlite', 'frs_deleting_test')
-      ActiveRecord::Base.connection_handler.clear_all_connections!(:all)
-      killer = Module.new { def rm_rf(*, **) = Process.kill('KILL', -Process.getpgrp) && sleep }
-      pid = fork do
-        Process.setpgrp
-        FastRspec::Isolation::Databases::SQLite.prepend(Module.new do
-          define_method(:release) do |id|
-            sleep unless id.zero? # or it may be at any point when it is killed
-            FileUtils.singleton_class.prepend(killer)
-            super(id)
-          end
-        end)
+  # An old clone is on its way out then, to a directory of ours, in it, and seen to be ours.
+  { 'File.rename' => 0, 'File.binread' => 1, 'FileUtils.rm_rf' => 1 }.each do |step, moved|
+    define_method(:"test_what_a_run_killed_at_#{step}_while_it_deletes_a_sqlite_clone_has_left_is_cleared_up") do
+      killed, left = in_project do
+        template('sqlite', 'frs_deleting_test')
+        killed_while_deleting(step)
+        killed = Dir['frs_deleting_test.sqlite3?*/'].map { |directory| Dir.children(directory).size }
         run_workers(workers: 2)
+        [killed, Dir['frs_deleting_test.sqlite3?*']]
       end
-      Process.wait(pid)
-      killed = Dir['frs_deleting_test.sqlite3?*/*']
-      run_workers(workers: 2)
-      [killed, Dir['frs_deleting_test.sqlite3?*']]
+
+      assert_equal([moved], killed)
+      assert_empty(left)
+    end
+  end
+
+  # It has come there after we had looked at the name, which is a bit like that of the directory.
+  def test_what_a_killed_run_has_moved_and_is_somebody_elses_is_kept
+    said, rows, files = in_project do
+      template('sqlite', 'frs_moved.fast_rspec_test')
+      database = config
+      with_other_database(database, 'theirs') { |connection| create_orders(connection) }
+      killed_while_deleting('File.binread') do |clone|
+        FileUtils.cp('theirs', clone)
+        %w[-wal -journal].each { |suffix| File.write("#{clone}#{suffix}", 'theirs') }
+      end
+      moved = Dir['frs_moved.fast_rspec_test.sqlite3?*/*'].min
+      _out, said = capture_subprocess_io { run_workers(workers: 2) }
+      files = Dir["#{moved}*"].to_h { |file| [file.delete_prefix(moved), File.size(file)] }
+      [said, rows_of(database, moved), files]
     end
 
-    refute_empty(killed)
-    assert_empty(left)
+    assert_match(/a run that was killed has moved frs_moved.fast_rspec_test.sqlite3.0 to .*it stays there/, said)
+    assert_equal(['precious'], rows)
+    assert_equal({ '-journal' => 6, '-wal' => 6 }, files.except(''))
+  end
+
+  # The run ends as the first worker does this to its clone. The block gets to see that right before.
+  def killed_while_deleting(step)
+    owner, name = step.split('.')
+    killer = Module.new { define_method(name) { |*, **| Process.kill('KILL', -Process.getpgrp) && sleep } }
+    in_killed_group do
+      FastRspec::Isolation::Databases::SQLite.prepend(Module.new do
+        define_method(:release) { |id| FastRspec::Runner.worker_id == 1 ? sleep : super(id) }
+        define_method(:own_directory) do |file|
+          super(file).tap do
+            next unless FastRspec::Runner.worker_id.zero? && File.exist?(file)
+
+            yield file if block_given?
+            Object.const_get(owner).singleton_class.prepend(killer)
+          end
+        end
+      end)
+      run_workers(workers: 2)
+    end
   end
 
   # The session ends when the server has made the database, and before it can say so.
@@ -449,11 +475,12 @@ class MarksTest < Minitest::Test
     define_method(:"test_what_has_the_random_name_of_an_unfinished_#{engine}_copy_is_kept") do
       message, rows = in_project do
         template(engine, "frs_random_#{engine}_test")
-        first = ['taken'] # in each worker
+        taken = 'f' * 16
+        first = [taken] # in each worker
         random = SecureRandom.method(:hex)
         SecureRandom.define_singleton_method(:hex) { |*bytes| first.shift || random.call(*bytes) }
-        file = "#{clone_name('frs_random_sqlite_test.sqlite3', 1)}.fast_rspec_taken"
-        name = engine == 'sqlite' ? file : 'fast_rspec_unfinished_taken'
+        file = "#{clone_name('frs_random_sqlite_test.sqlite3', 1)}.fast_rspec_#{taken}"
+        name = engine == 'sqlite' ? file : "fast_rspec_unfinished_#{taken}"
         database = config
         with_other_database(database, name) { |connection| create_orders(connection) }
         message = refusal { run_workers(workers: 2) }
@@ -462,7 +489,7 @@ class MarksTest < Minitest::Test
         [message, rows]
       end
 
-      assert_match(/_taken" already exists|File exists/, message)
+      assert_match(/_f+" already exists|File exists/, message)
       assert_equal(['precious'], rows)
     end
   end

@@ -6,11 +6,13 @@ module VCR
   class Cassette
     class Persisters < Registry
       # Cassettes as files. Several test processes may record at once, so a file is replaced in one
-      # step, and `exclusively` lets a cassette look at the current file before replacing it.
+      # step, and `exclusively` lets a cassette make sure that it replaces what it has seen.
       module FileSystem
         extend self
 
-        @lock = Mutex.new
+        # A constant, as persisters of the user's may extend or include this.
+        LOCK = Mutex.new
+        private_constant :LOCK
 
         attr_reader :storage_location
 
@@ -41,10 +43,8 @@ module VCR
         # One writer at a time, across threads and processes. The lock is on the directory of the cassettes:
         # it leaves no file, and is the same for all who write there.
         def exclusively(_file_name)
-          return yield if @lock.owned? # a hook that records a cassette while another is written
-
-          @lock.synchronize do
-            directory = lock(storage_location)
+          LOCK.synchronize do
+            directory = lock(storage_location) if storage_location
             yield
           ensure
             unlock(directory) if directory

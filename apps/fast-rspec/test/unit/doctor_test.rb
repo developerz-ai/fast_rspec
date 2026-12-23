@@ -261,7 +261,7 @@ class DoctorTest < Minitest::Test
                                '.github/workflows/ci.yml' => "steps:\n  - run: bundle exec parallel_rspec spec\n" })
 
     assert_equal 1, status
-    assert_includes report, 'bin/rspec would start the upstream gem: bundle binstubs fast_rspec --force'
+    assert_includes report, 'bin/rspec would start the upstream gem: write `fast_rspec` in place of `rspec-core`'
     assert_includes report, '.github/workflows/ci.yml:2 calls parallel_rspec'
   end
 

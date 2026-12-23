@@ -426,6 +426,29 @@ class ClonesTest < Minitest::Test
     assert_match(/the run begins\n.*workers share frs_lazy_test, .*Name it in the test environment/m, err)
   end
 
+  %w[postgres mysql].each do |engine|
+    define_method(:"test_a_#{engine}_database_that_a_test_makes_is_not_mentioned") do
+      _out, err = capture_subprocess_io do
+        in_project do
+          template(engine, "frs_maker_#{engine}_test")
+          settings = ActiveRecord::Base.connection_db_config.configuration_hash
+          Object.const_set(:Other, Class.new(ActiveRecord::Base) { def self.name = 'Other' })
+          make = lambda do |unit|
+            name = "frs_made_#{engine}_#{unit}"
+            User.connection.execute("CREATE DATABASE #{name}")
+            Other.establish_connection(settings.merge(database: name))
+            Other.connection.select_value('SELECT 1')
+            Other.remove_connection
+            User.connection.execute("DROP DATABASE #{name}")
+          end
+          run_workers(workers: 2, units: 2, work: make)
+        end
+      end
+
+      refute_match(/workers share/, err)
+    end
+  end
+
   # Of libpq: neither database.yml nor a URL says it.
   def test_a_database_that_is_named_by_pgdatabase
     config = postgres('frs_nameless_test')

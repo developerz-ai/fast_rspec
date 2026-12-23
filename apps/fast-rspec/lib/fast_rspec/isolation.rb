@@ -20,6 +20,10 @@ module FastRspec
     autoload :Storage,          'fast_rspec/isolation/storage'
 
     TMP_ROOT = 'tmp/fast_rspec'
+    # Workers that are threads end at the same time. If one were not counted, nothing would be prepared for those
+    # that come after them.
+    COUNTING = Mutex.new
+    private_constant :COUNTING
 
     class << self
       # Safe to call before the app is loaded: what there is to isolate is detected when the
@@ -87,9 +91,11 @@ module FastRspec
       end
 
       def boot(id)
-        # The thread pool runs no before_fork hook; its first worker, whichever that is, prepares.
-        prepare if threads? && @workers.to_i.zero?
-        @workers += 1
+        COUNTING.synchronize do
+          # The thread pool runs no before_fork hook; its first worker, whichever that is, prepares.
+          prepare if threads? && @workers.to_i.zero?
+          @workers += 1
+        end
         @resources.each { |resource| resource.boot(id) }
       end
 
@@ -100,7 +106,8 @@ module FastRspec
 
       def release(id)
         @resources.each { |resource| resource.release(id) }
-        @workers -= 1
+      ensure
+        COUNTING.synchronize { @workers -= 1 }
       end
 
       # In the parent, for a worker that died. It may have cleaned up part of this itself.

@@ -32,6 +32,26 @@ class IsolationTest < Minitest::Test
     assert_equal([9889, 'files_2'], [Isolation.port(9887, 2), Isolation.name('files', 2)])
   end
 
+  # On JRuby and TruffleRuby they do so at the very same time.
+  def test_threads_that_end_at_once_are_all_counted
+    isolation = Isolation.dup
+    isolation.instance_variable_set(:@resources, [])
+    isolation.instance_variable_set(:@workers, 80_000)
+    Array.new(8) { |id| Thread.new { 10_000.times { isolation.send(:release, id) } } }.each(&:join)
+
+    assert_equal 0, isolation.instance_variable_get(:@workers)
+  end
+
+  # What it could not clean up is reported, and the next workers have nothing to do with it.
+  def test_a_worker_that_cannot_clean_up_is_counted_too
+    isolation = Isolation.dup
+    isolation.instance_variable_set(:@resources, [Class.new { def self.release(_id) = raise('is in use') }])
+    isolation.instance_variable_set(:@workers, 1)
+
+    assert_raises(RuntimeError) { isolation.send(:release, 0) }
+    assert_equal 0, isolation.instance_variable_get(:@workers)
+  end
+
   def test_tmp_dir_is_created_per_worker
     Dir.mktmpdir do |dir|
       Dir.chdir(dir) do
@@ -46,6 +66,7 @@ class IsolationTest < Minitest::Test
     names = [nil, '', ':memory:', 'file::memory:?cache=shared', 'storage/test.sqlite3']
 
     assert_equal(['storage/test.sqlite3'], names.reject { |name| SQLite.memory?(name) })
+    assert_equal([nil, '', ':memory:'], names.select { |name| SQLite.private?(name) })
     assert_equal('/data/app_test.sqlite3', SQLite.path('file:/data/app_test.sqlite3?mode=rw'))
   end
 

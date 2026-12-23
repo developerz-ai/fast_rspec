@@ -2,14 +2,14 @@
 
 require 'test_helper'
 require_relative 'support/command'
+require_relative 'support/pools'
 
 # What gems and tools beside RSpec reach into, each as the one named here does it.
 class RSpecCoreThirdPartyTest < Minitest::Test
   include RSpecCore::Command
+  include RSpecCore::Pools
 
   GROUPS = "4.times { |i| RSpec.describe(\"g\#{i}\") { it('a') { sleep 0.02 } } }"
-  POOLS = Process.respond_to?(:fork) ? %w[fork thread] : %w[thread]
-
   # Plenty of projects have a formatter of their own like this.
   def test_formatters_derived_from_the_documentation_formatter
     spec = <<~RUBY
@@ -195,8 +195,4 @@ class RSpecCoreThirdPartyTest < Minitest::Test
 
     assert_match(/\Anil$/, run_spec(spec).out)
   end
-
-  private
-
-  def workers(pool) = { 'FAST_RSPEC_WORKERS' => '3', 'FAST_RSPEC_POOL' => pool }
 end

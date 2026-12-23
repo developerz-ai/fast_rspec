@@ -98,6 +98,23 @@ class RedisDatabasesTest < Minitest::Test
     assert_equal([['OK', ['x'], 'out of range']], results.values.uniq)
   end
 
+  # Nobody else is answered while a flush looks through a database: at 1,000 keys with each SCAN.
+  def test_a_flush_and_what_others_have_in_another_database
+    scans = with_redis do |_|
+      aside do |other|
+        other.eval("for i = 1, 20000 do redis.call('SET', 'theirs' .. i, 1) end")
+        other.config(:resetstat)
+      end
+      run_workers do
+        redis = Redis.new(db: 3)
+        5.times { redis.set('x', 1) && redis.flushall }
+      end
+      aside { |other| other.info('commandstats').dig('scan', 'calls').to_i }
+    end
+
+    assert_operator(scans, :<, 100)
+  end
+
   # The connection stays where it was, and so do the keys that are written next.
   def test_databases_that_were_selected_in_vain
     results = with_redis do |_|

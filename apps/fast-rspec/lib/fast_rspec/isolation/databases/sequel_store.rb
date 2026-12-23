@@ -50,11 +50,11 @@ module FastRspec
           end
         end
 
-        # In-memory databases share a name but not their contents.
+        # Private databases in memory share a name but not their contents.
         def self.key(database, options)
           key = [database.adapter_scheme.to_s, *options.values_at(:host, :port, :socket), options[:database].to_s]
           key[2] = key[2]&.to_i
-          memory?(database, options) ? key << database.object_id : key
+          memory?(database, options) && SQLite.private?(options[:database]) ? key << database.object_id : key
         end
 
         def self.memory?(database, options = database.opts)

@@ -80,9 +80,7 @@ module ClonesHelper
 
   # Ends as a whole while the clones are in use, as with a machine.
   def killed_run
-    ActiveRecord::Base.connection_handler.clear_all_connections!(:all)
-    pid = fork do
-      Process.setpgrp
+    in_killed_group do
       work = lambda do |_|
         FileUtils.touch("begun#{FastRspec::Runner.worker_id}")
         sleep(0.01) until File.exist?('begun0') && File.exist?('begun1')
@@ -90,6 +88,19 @@ module ClonesHelper
       end
       run_workers(workers: 2, units: 2, work: work)
     end
+  end
+
+  # For a run that kills all its processes. They end in any order, and the last one gives up the lock: all
+  # have the pipe, which is closed then.
+  def in_killed_group
+    ActiveRecord::Base.connection_handler.clear_all_connections!(:all)
+    reader, writer = IO.pipe
+    pid = fork do
+      Process.setpgrp
+      yield
+    end
+    writer.close
+    reader.read
     Process.wait(pid)
   end
 end

@@ -24,6 +24,15 @@ module FastRspec
           database.to_s.empty? || database.to_s.match?(/:memory:|mode=memory/)
         end
 
+        # Whether every connection by this name gets a database of its own.
+        def self.private?(database) = memory?(database) && !database.to_s.include?('cache=shared')
+
+        # Whether connections by these names get the same database.
+        def self.same?(name, other)
+          [name, other].none? { |database| private?(database) } && memory?(name) == memory?(other) &&
+            path(name) == path(other)
+        end
+
         # Relative names are resolved the way Active Record does.
         def self.path(name)
           root = defined?(::Rails.root) && ::Rails.root ? ::Rails.root.to_s : Dir.pwd
@@ -128,9 +137,8 @@ module FastRspec
         def copy(target)
           refuse(target) if target == @source || foreign?(target)
 
-          directory = own_directory(target)
-          Runs.begin(identity, directory)
-          unfinished = File.join(directory, File.basename(target))
+          unfinished = own_directory(target)
+          Runs.begin(identity, directory = File.dirname(unfinished))
           FileUtils.cp(@source, unfinished)
           if File.size?("#{@source}-wal")
             FileUtils.cp("#{@source}-wal", "#{unfinished}-wal")
@@ -141,12 +149,18 @@ module FastRspec
           File.binwrite(unfinished, self.class.mark(unfinished), MARK_AT) unless marked
           publish(unfinished, target)
         ensure
-          clear([directory]) if directory
+          clear([directory, unfinished]) if directory
         end
 
-        # Fails if there is anything by the name, so all that is in it is ours. It is recorded after that, or the
-        # next run might delete somebody else's. One that is killed in between leaves it empty.
-        def own_directory(file) = "#{file}.fast_rspec_#{SecureRandom.hex(8)}".tap { |path| Dir.mkdir(path, 0o700) }
+        # Fails if there is anything by the name. Returns the file's place in it, which is recorded first: see
+        # `clear` for what happens if this run is killed. The directory is recorded once all in it may go.
+        def own_directory(file)
+          directory = "#{file}.fast_rspec_#{SecureRandom.hex(8)}"
+          File.join(directory, File.basename(file)).tap do |inside|
+            Runs.begin(identity, inside)
+            Dir.mkdir(directory, 0o700)
+          end
+        end
 
         # In place of a copy of ours. Whoever has made a database there since then keeps it: unlike a rename, a
         # link fails if there is a file.
@@ -169,7 +183,7 @@ module FastRspec
 
         # Looks at it where nobody else comes by, so that nothing is deleted that it has not looked at.
         def remove(file)
-          aside = File.join(directory = own_directory(file), File.basename(file))
+          aside = own_directory(file)
           there = SUFFIXES.reverse.select do |suffix|
             File.rename("#{file}#{suffix}", "#{aside}#{suffix}")
           rescue Errno::ENOENT
@@ -177,20 +191,34 @@ module FastRspec
           end
           ours = ours?(file, aside)
           there.reverse_each { |suffix| link("#{aside}#{suffix}", "#{file}#{suffix}") } unless ours
-          Runs.begin(identity, directory) # not before: it had what may be somebody else's
-          clear([directory])
+          Runs.begin(identity, File.dirname(aside)) # not before: it had what may be somebody else's
+          clear([File.dirname(aside), aside])
           refuse(file) unless ours
         end
 
         # A worker also knows its own copy of a file with an id.
         def ours?(file, at = file) = !foreign?(at) || (@made&.key?(file) && @made[file] == self.class.mark(at))
 
-        def clear(directories)
-          directories.each do |directory|
-            FileUtils.rm_rf(directory)
-            Runs.finish(identity, directory)
+        # Directories, which come before what is in them, go with all they have. A file without its directory
+        # may be anybody's: a killed run has moved it there, and maybe not looked at it.
+        def clear(paths)
+          paths.sort.each do |path|
+            path.match?(/\.fast_rspec_\h{16}\z/) ? FileUtils.rm_rf(path) : delete_ours(path)
+            Runs.finish(identity, path)
           end
-          directories.clear
+          paths.clear
+        end
+
+        # The file itself last: it has the mark.
+        def delete_ours(file)
+          directory = File.dirname(file)
+          return unless File.directory?(directory)
+
+          SUFFIXES.each { |suffix| FileUtils.rm_f("#{file}#{suffix}") } unless foreign?(file)
+          return Dir.rmdir(directory) if Dir.empty?(directory)
+
+          Runner.say("a run that was killed has moved #{File.basename(file)} to #{directory}. Nothing tells that " \
+                     'fast_rspec made it, so it stays there.')
         end
 
         # An empty file is nobody's data, unless something is being written there.

@@ -94,9 +94,15 @@ module FastRspec
           def create_and_load_schema(*, **) = Databases.active? ? nil : super
         end
 
+        # Private databases in memory share a name but not their contents.
         def self.key(config)
           hash = config.configuration_hash
-          [config.adapter, hash[:host], hash[:port]&.to_i, hash[:socket], config.database]
+          key = [config.adapter, hash[:host], hash[:port]&.to_i, hash[:socket], config.database]
+          own_memory?(config) ? key << config.object_id : key
+        end
+
+        def self.own_memory?(config)
+          Databases.engine_for(config.adapter) == SQLite && SQLite.private?(config.database)
         end
 
         # URL configurations take the database from the hash too, so a plain one will do.
@@ -123,7 +129,7 @@ module FastRspec
           mention_somebody_elses
           @configs = isolated.each { |config| register(config) }
           @configs.select! { |config| clones.known?(self.class.key(config)) }
-          Newcomers.prepare((pools.map(&:db_config) + named).map { |config| self.class.key(config) }.uniq)
+          Newcomers.prepare((pools.map(&:db_config) + named).map { |config| self.class.key(config) }.uniq, clones)
           guard_rails_setup
         end
 
@@ -131,9 +137,14 @@ module FastRspec
           pools.each do |pool|
             next SQLite.expect_inherited_connections if memory?(pool.db_config)
 
-            # A pool would wait for the main thread, blocked until the run ends, to return its
-            # connection. Active Record reopens closed ones by itself.
-            Isolation.threads? ? pool.connections.each(&:disconnect!) : pool.disconnect!
+            # They stay in the pool, as they open by themselves if somebody has kept one, and then have to be closed
+            # again. `disconnect!` of the pool would take them out, and wait for the main thread to return its own,
+            # which is blocked until the run ends if workers are threads.
+            pool.connections.each do |connection|
+              # The reaper of Active Record 8.1 connects idle ones again.
+              connection.allow_preconnect = false if connection.respond_to?(:allow_preconnect=)
+              connection.disconnect!
+            end
           end
         end
 
@@ -174,7 +185,9 @@ module FastRspec
         # false` marks a database the app merely reads; a replica is the same database as its
         # primary, but its user may not be allowed to clone it, so it comes second.
         def isolated
-          configs = (pools.map(&:db_config) + named).uniq(&:object_id).reject { |config| somebody_elses?(config) }
+          # Without a connection there is nothing in memory yet.
+          kept = named.reject { |config| self.class.own_memory?(config) }
+          configs = (pools.map(&:db_config) + kept).uniq(&:object_id).reject { |config| somebody_elses?(config) }
           owned = configs.select(&:database_tasks?).map { |config| self.class.key(config) }
           configs.select { |config| owned.include?(self.class.key(config)) && Databases.engine_for(config.adapter) }
                  .partition(&:database_tasks?).flatten
@@ -237,8 +250,17 @@ module FastRspec
             config = model.connection_db_config if table
             next unless config && Databases.engine_for(config.adapter) == Mysql # others have schemas there
 
-            clone = @clones.neighbour(self.class.key(config), database, id)
+            clone = @clones.neighbour(self.class.key(config), database, id) { mysql_server(config) }
             lead_model(model, database, "#{clone}.#{table}") if clone && clone != database
+          end
+        end
+
+        # Once for all models that use it.
+        def mysql_server(config)
+          (@servers ||= {}).fetch(self.class.key(config)) do |key|
+            @servers[key] = Connector.new(config, nil).session(config.database) { |session| Mysql.server_id(session) }
+          rescue ::ActiveRecord::ActiveRecordError => e
+            @servers[key] = Databases.report_unreachable(config.database, e)
           end
         end
 

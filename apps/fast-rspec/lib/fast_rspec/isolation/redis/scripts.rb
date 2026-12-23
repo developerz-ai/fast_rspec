@@ -25,14 +25,20 @@ module FastRspec
           end
         LUA
 
-        # Takes the prefix from the end of ARGV. Which arguments are keys the server knows, as for
+        # Takes what #known tells it from the end of ARGV. Which arguments are keys the server knows, as for
         # KeyPositions. In one line, in front of the first of the script: error messages count them.
-        # FLUSHALL has to come back to the database it was called in, which only a key can tell: the
+        # `everywhere` has to come back to the database it was called in, which only a key can tell: the
         # prefix without its colon, which no key of the app is called. It expires if the script fails.
+        # FLUSHALL looks for keys only where clients have been or the prefix is entered, for others may have
+        # a million elsewhere. So a script enters it where it goes itself, or sends a key.
+        # For SWAPDB the keys of one database travel under other names, as the other may have the same. A
+        # database that is none is left to SELECT to refuse: a real SWAPDB would take everybody's keys along.
         WRAPPER = <<~LUA.tr("\n", ' ').squeeze(' ')
           local redis = (function(real)
             #{MATCHING}
-            local prefix, specs = table.remove(ARGV), {}
+            local told, known, specs = table.remove(ARGV), {}, {}
+            local prefix = string.match(told, '^%S+')
+            for database in string.gmatch(told, ' (%d+)') do known[tonumber(database)] = true end
             local first = {BLPOP = 1, BRPOP = 1, BZPOPMIN = 1, BZPOPMAX = 1, LMPOP = 1, ZMPOP = 1}
             local function bare(key) return string.sub(key, #prefix + 1) end
             local function bares(keys)
@@ -97,6 +103,28 @@ module FastRspec
               end
             end
             local function empty() for _, key in ipairs(own('*')) do real.call('DEL', key) end end
+            local function enter() real.pcall('ZADD', '#{Namespace::LIST}', real.call('TIME')[1], prefix) end
+            local function everywhere(visit)
+              local mark, here = string.sub(prefix, 1, -2)
+              real.call('SET', mark, '', 'EX', 60)
+              local database = 0
+              while not real.pcall('SELECT', database).err do
+                if real.call('DEL', mark) == 1 then here = database end
+                visit(database)
+                database = database + 1
+              end
+              real.call('SELECT', here)
+            end
+            local function follow(name, args)
+              if name == 'SELECT' then enter() end
+              local target = name == 'MOVE' and args[3]
+              for i = 4, name == 'COPY' and #args - 1 or 0 do
+                if string.upper(args[i]) == 'DB' then target = args[i + 1] end
+              end
+              if target then
+                everywhere(function(database) if database == tonumber(target) then enter() end end)
+              end
+            end
             local function flushing(flush)
               return function(how, args)
                 local option = string.upper(args[2] or 'SYNC')
@@ -119,16 +147,38 @@ module FastRspec
               end,
               FLUSHDB = flushing(empty),
               FLUSHALL = flushing(function()
-                local mark, here = string.sub(prefix, 1, -2)
-                real.call('SET', mark, '', 'EX', 60)
-                local database = 0
-                while not real.pcall('SELECT', database).err do
-                  if real.call('DEL', mark) == 1 then here = database end
-                  empty()
-                  database = database + 1
-                end
-                real.call('SELECT', here)
+                everywhere(function(database)
+                  if known[database] or real.call('ZSCORE', '#{Namespace::LIST}', prefix) then empty() end
+                end)
               end),
+              SWAPDB = function(how, args)
+                if #args ~= 3 then return how(unpack(args)) end
+                local one, other, there = tonumber(args[2]), tonumber(args[3]), {}
+                everywhere(function(database) there[database] = true end)
+                for i = 2, 3 do
+                  if not there[tonumber(args[i])] then return how('SELECT', args[i]) end
+                end
+                local first, second = math.min(one, other), math.max(one, other)
+                local away = prefix .. 'swap:'
+                everywhere(function(database)
+                  if one == other or database ~= first and database ~= second then return end
+                  enter()
+                  for _, key in ipairs(own('*')) do
+                    if database == first then
+                      real.call('RENAME', key, away .. key)
+                      real.call('MOVE', away .. key, second)
+                    elseif string.sub(key, 1, #away + #prefix) ~= away .. prefix then
+                      real.call('MOVE', key, first)
+                    end
+                  end
+                  if database == second then
+                    for _, key in ipairs(own('swap:' .. prefix .. '*')) do
+                      real.call('RENAME', key, string.sub(key, #away + 1))
+                    end
+                  end
+                end)
+                return real.status_reply('OK')
+              end,
               SCAN = function(how, args)
                 local match
                 if #args < 2 then return how(unpack(args)) end
@@ -150,6 +200,7 @@ module FastRspec
                 if keyspace[name] then return keyspace[name](how, args) end
                 rename(name, args)
                 local reply = how(unpack(args))
+                follow(name, args)
                 if type(reply) == 'table' then
                   if first[name] and reply[1] then reply[1] = bare(reply[1]) end
                   if string.sub(name, 1, 5) == 'XREAD' then
@@ -181,27 +232,6 @@ module FastRspec
           end
         LUA
 
-        # Keys that both databases have must not meet on the way: one side travels under other names,
-        # which carry the prefix as well.
-        SWAP = <<~LUA.freeze
-          #{MATCHING}
-          local prefix, one, other = unpack(ARGV)
-          redis.call('SELECT', other)
-          if tonumber(one) == tonumber(other) then return redis.status_reply('OK') end
-          local theirs = matching(redis, prefix .. '*')
-          redis.call('SELECT', one)
-          for _, key in ipairs(matching(redis, prefix .. '*')) do
-            redis.call('RENAME', key, prefix .. 'swap:' .. key)
-            redis.call('MOVE', prefix .. 'swap:' .. key, other)
-          end
-          redis.call('SELECT', other)
-          for _, key in ipairs(theirs) do redis.call('MOVE', key, one) end
-          for _, key in ipairs(matching(redis, prefix .. 'swap:' .. prefix .. '*')) do
-            redis.call('RENAME', key, string.sub(key, #prefix + 6))
-          end
-          return redis.status_reply('OK')
-        LUA
-
         # No script has this digest.
         UNKNOWN = '0' * 40
 
@@ -210,8 +240,6 @@ module FastRspec
         @lock = Mutex.new
 
         class << self
-          def swapping(prefix, one, other) = ['EVAL', SWAP, '0', prefix, one, other]
-
           # The script to send. A `#!lua` line has to stay the first.
           def wrap(script)
             interpreter = script[/\A#!.*\n/].to_s
@@ -231,20 +259,23 @@ module FastRspec
         end
 
         # A command of the keyspace, as a script.
-        def running(command) = ['EVAL', "#{WRAPPER} #{RUN}", '0', *command, @prefix]
+        def running(command, databases) = ['EVAL', "#{WRAPPER} #{RUN}", '0', *command, known(databases)]
 
         # Returns the reply that the app expects instead of the server's, if there is one.
-        def apply(name, command)
+        def apply(name, command, databases)
           return manage(command) if name == 'SCRIPT'
           # The server will say what is missing. The prefix must not pass for the last of the keys.
           return if command.size < 3 || command[2].to_i > command.size - 3
 
           command[1] = name.start_with?('EVALSHA') ? Scripts.digest(command[1]) : Scripts.wrap(command[1])
-          command << @prefix
+          command << known(databases)
           nil
         end
 
         private
+
+        # The prefix, and the databases that clients have used it in: somebody may have deleted the entries.
+        def known(databases) = [@prefix, *databases].join(' ')
 
         def manage(command)
           case command[1]

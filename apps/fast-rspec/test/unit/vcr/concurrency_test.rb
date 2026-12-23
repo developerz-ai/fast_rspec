@@ -86,6 +86,50 @@ class VCRConcurrencyTest < Minitest::Test
     end
   end
 
+  # Upstream lets them all through, as it knows no lock.
+  def test_a_hook_that_waits_for_others_that_record
+    { thread: ->(work) { Thread.new(&work).join }, fiber: ->(work) { Fiber.new(&work).resume } }.each do |name, start|
+      with_vcr do |dir|
+        record = lambda do
+          VCR.use_cassette('token') { |token| token.record_http_interaction(interaction('http://a.com/token')) }
+        end
+        VCR.configure { |config| config.before_record(:needs_token) { start.call(record) } }
+        VCR.use_cassette('page', tag: :needs_token) do |page|
+          page.record_http_interaction(interaction('http://a.com/page'))
+        end
+
+        assert_equal %w[page.yml token.yml], Dir.children(dir).sort, name
+      end
+    end
+  end
+
+  # What a hook does takes time, in which another process may write the cassette.
+  def test_what_is_written_while_a_hook_runs_is_kept
+    with_vcr do |dir|
+      first, second = Array.new(2) { cassette(:new_episodes) }
+      others = [second]
+      VCR.configure { |config| config.before_record { (other = others.pop) && eject_with(other, 'http://a.com/2') } }
+      eject_with(first, 'http://a.com/1')
+
+      assert_equal %w[http://a.com/1 http://a.com/2], recorded_uris(dir, 'x').sort
+    end
+  end
+
+  def test_persisters_made_from_that_for_files
+    file_system = VCR::Cassette::Persisters::FileSystem
+    [Module.new { extend file_system }, Class.new { include file_system }.new].each do |persister|
+      with_vcr do |dir|
+        VCR.cassette_persisters[:own] = persister
+        persister.storage_location = dir
+        VCR.use_cassette('x', persist_with: :own) do |page|
+          page.record_http_interaction(interaction('http://a.com/'))
+        end
+
+        assert_equal ['http://a.com/'], recorded_uris(dir, 'x')
+      end
+    end
+  end
+
   # A server that a test has started, say. It may live longer than the next test waits.
   def test_a_process_that_is_forked_meanwhile_does_not_keep_the_lock
     skip unless Process.respond_to?(:fork)

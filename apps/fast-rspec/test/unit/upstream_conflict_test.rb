@@ -121,7 +121,8 @@ class UpstreamConflictTest < Minitest::Test
     require 'fast_rspec/upstream/command_line'
     parse = ->(words) { FastRspec::Upstream::CommandLine.parse("ruby m #{words}", program: 'm', argv: []) }
     file = __FILE__
-    whole = ["#{file}:12", "-v #{file} #{file}:3", "-l 4 #{file}", "--seed 7 --verbose #{file}", "--seed=7 #{file}"]
+    whole = ["#{file}:12", "-v #{file} #{file}:3", "-l 4 #{file}", "--seed 7 --verbose #{file}", "--seed=7 #{file}",
+             "-r #{__dir__}", "#{__dir__} #{file}"]
     unclear = ['--example=returns 404', '--name=adds 2', '-nadds 2', '--name=is -v', "--name=/a|b/ #{file}",
                "-n 2 #{file}", "-n #{file} -v", 'one two', "-l #{file} #{file}", 'missing_test.rb other_test.rb']
 

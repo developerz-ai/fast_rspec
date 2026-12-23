@@ -22,26 +22,30 @@ module FastRspec
             return parameters unless booted?
 
             key, name = @clones.names(Runner.worker_id).find { |known, _name| leads_to?(known, engine, parameters) }
-            return parameters if key.nil? || name == key.last
+            return parameters if key.nil? || name == key[4]
             unless Isolation.threads?
               return parameters.merge(option(engine) => engine == SQLite ? SQLite.path(name) : name)
             end
 
-            raise Error, "a connection from before the workers started leads to #{key.last} itself, not to the copy " \
+            raise Error, "a connection from before the workers started leads to #{key[4]} itself, not to the copy " \
                          'of this worker. Worker threads share the object that it is kept in: ask ' \
                          '`ActiveRecord::Base.connection` for one each time.'
           end
 
           # Whether the parameters are of the database with this key.
           def leads_to?(key, engine, parameters)
-            adapter, host, port, socket, name = key
+            adapter, _host, _port, _socket, name = key
             return false unless Databases.engine_for(adapter) == engine
 
             given = parameters[option(engine)] || parameters[:database] # JDBC calls it that everywhere
-            return SQLite.path(name) == SQLite.path(given) if engine == SQLite
-            return false if given.to_s != name.to_s
+            return SQLite.same?(name, given) if engine == SQLite
 
-            # The adapter for Trilogy drops a host when there is a socket.
+            given.to_s == name.to_s && same_server?(key, parameters)
+          end
+
+          # The adapter for Trilogy drops a host when there is a socket.
+          def same_server?(key, parameters)
+            _, host, port, socket = key
             socket ? parameters[:socket] == socket : [parameters[:host], parameters[:port]&.to_i] == [host, port]
           end
 

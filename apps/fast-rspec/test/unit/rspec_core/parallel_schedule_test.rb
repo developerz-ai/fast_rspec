@@ -2,12 +2,12 @@
 
 require 'test_helper'
 require_relative 'support/command'
+require_relative 'support/pools'
 
 # What runs where and when, and how a run ends early.
 class RSpecCoreParallelScheduleTest < Minitest::Test
   include RSpecCore::Command
-
-  POOLS = Process.respond_to?(:fork) ? %w[fork thread] : %w[thread]
+  include RSpecCore::Pools
 
   # Upstream finishes the example that is running, and so does every worker. The units after a gap
   # are reported too: here the first group has nothing to report yet.
@@ -24,26 +24,6 @@ class RSpecCoreParallelScheduleTest < Minitest::Test
         assert_includes result.out, '1 example, 0 failures'
         assert_equal [1, false], [result.status, File.exist?(File.join(dir, 'late'))]
       end
-    end
-  end
-
-  # What a worker prints is kept in files that have no name, or one that is killed would leave them.
-  def test_a_worker_that_is_killed_while_it_starts_leaves_no_file
-    skip unless Process.respond_to?(:fork)
-
-    spec = <<~RUBY
-      killer = Module.new do
-        def reopen(*) = File.exist?('died') ? super : File.write('died', '') && Process.kill('KILL', Process.pid)
-      end
-      $stdout.singleton_class.prepend(killer)
-      2.times { |i| RSpec.describe(i.to_s) { it('a') { sleep 0.1 } } }
-    RUBY
-    with_specs('a_spec.rb' => spec) do |dir|
-      Dir.mkdir(tmp = File.join(dir, 'tmp'))
-      rspec(dir, 'a_spec.rb', env: { 'TMPDIR' => tmp, 'FAST_RSPEC_WORKERS' => '2' }, clashes: true)
-
-      assert_path_exists File.join(dir, 'died')
-      assert_empty Dir.children(tmp)
     end
   end
 
@@ -148,9 +128,4 @@ class RSpecCoreParallelScheduleTest < Minitest::Test
     ended = status.signaled? ? Signal.signame(status.termsig) : status.exitstatus
     Result.new(File.read(out), File.read(err), ended)
   end
-
-  def workers(pool) = { 'FAST_RSPEC_WORKERS' => '3', 'FAST_RSPEC_POOL' => pool }
-
-  # Four groups; `i` is the number of the group.
-  def groups(body) = "4.times { |i| RSpec.describe(\"g\#{i}\") { #{body} } }"
 end

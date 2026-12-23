@@ -37,6 +37,9 @@ module FastRspec
           check_complete(name, foreign?(name))
         end
 
+        # Before the workers began.
+        def there?(name) = @marks.key?(@folds_case ? name.downcase : name)
+
         def unlisted? = Runs::UNLISTED.cover?(@run)
 
         def discard(workers)

@@ -59,7 +59,15 @@ class StartingOverTest < Minitest::Test
         it('warns') { expect($VERBOSE).to be true }
       end
     RUBY
-    'support/late.rb' => ''
+    'support/late.rb' => '',
+    # It takes a slot that no other run may have, say, and gives it back at the end.
+    'bin/rspec' => <<~RUBY
+      require 'bundler/setup'
+      slot = File.open('slot', 'w')
+      slot.flock(File::LOCK_EX)
+      at_exit { File.write('given_back', '') }
+      load Gem.bin_path('rspec-core', 'rspec')
+    RUBY
   }.freeze
 
   { 'rake own' => 2, "rake own A='-v -n \"/a b|origin/\"'" => 1, 'rake rakes' => 2, 'rake direct' => 2,
@@ -90,15 +98,33 @@ class StartingOverTest < Minitest::Test
     end
   end
 
+  def test_what_a_program_of_the_project_sets_up_is_there
+    spec = <<~RUBY
+      require 'spec_helper'
+      RSpec.describe('slot') do
+        it('is ours') { expect(RSpec::Core::Runner.method(:run).source_location.first).to include('/lib/fast_rspec/') }
+        it('is taken') { expect(File.open('slot').flock(File::LOCK_EX | File::LOCK_NB)).to be false }
+      end
+    RUBY
+    command = 'ruby bin/rspec spec/slot_spec.rb'
+    out, _status, left = run_in_project('rspec', command, 'spec/slot_spec.rb' => spec) do |dir|
+      File.exist?("#{dir}/given_back")
+    end
+
+    assert_includes out, "\n2 examples, 0 failures\n"
+    assert left
+  end
+
   private
 
-  def run_in_project(bundle, command)
+  def run_in_project(bundle, command, more = {})
     Dir.mktmpdir do |dir|
-      FILES.each do |name, content|
+      { **FILES, **more }.each do |name, content|
         FileUtils.mkdir_p(File.dirname("#{dir}/#{name}"))
         File.write("#{dir}/#{name}", content)
       end
-      bundler(bundle, 'exec', *command.shellsplit, chdir: dir)
+      result = bundler(bundle, 'exec', *command.shellsplit, chdir: dir)
+      block_given? ? [*result, yield(dir)] : result
     end
   end
 
