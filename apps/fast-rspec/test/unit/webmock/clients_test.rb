@@ -19,7 +19,9 @@ class WebMockClientsTest < Minitest::Test
     Thread.new do
       loop do
         Thread.new(server.accept) do |socket|
-          id = socket.gets("\\r\\n\\r\\n")[/^X-Id: (.*)\\r$/, 1].to_s
+          head = socket.gets("\\r\\n\\r\\n")
+          socket.read(head[/^Content-Length: (\\d+)/i, 1].to_i)
+          id = head[/^X-Id: (.*)\\r$/, 1].to_s
           socket.write("HTTP/1.1 200 OK\\r\\nConnection: close\\r\\nContent-Length: \#{id.size}\\r\\n\\r\\n\#{id}")
           socket.close
         end
@@ -32,10 +34,12 @@ class WebMockClientsTest < Minitest::Test
   def test_async_requests_of_httpclient_that_differ_in_a_header_alone
     out = run_with('httpclient', <<~RUBY)
       #{SERVER}
-      late = nil
+      second_sent = Queue.new
       HTTPClient.prepend(Module.new do
-        define_method(:do_request_async) { |*arguments| super(*arguments).tap { |sent| late ||= sent.async_thread } }
-        define_method(:do_get_stream) { |*arguments| sleep(Thread.current == late ? 0.3 : 0.1); super(*arguments) }
+        define_method(:do_get_stream) do |request, *others|
+          second_sent.pop(timeout: 10) if request.header['X-Id'] == %w[one]
+          super(request, *others).tap { second_sent << true }
+        end
       end)
       client = HTTPClient.new
       sent = %w[one two].map { |id| client.get_async(URL, nil, 'X-Id' => id) }
@@ -78,6 +82,23 @@ class WebMockClientsTest < Minitest::Test
     RUBY
 
     assert_equal '["/page", "/token"]Enumerator', out
+  end
+
+  def test_the_filters_of_httpclient_without_a_block
+    out = run_with('httpclient', <<~RUBY)
+      #{SERVER}
+      client = HTTPClient.new
+      looking = Object.new
+      looking.define_singleton_method(:filter_request) { |_request| nil }
+      looking.define_singleton_method(:filter_response) do |_request, _response|
+        filters = client.request_filter
+        print [filters.each, filters.collect, filters.reject].map { |all| [all.class, all.with_index.to_a.size] }.uniq
+      end
+      client.request_filter << looking
+      client.get(URL)
+    RUBY
+
+    assert_equal '[[Enumerator, 3]]', out
   end
 
   def test_a_curl_multi_whose_request_times_out

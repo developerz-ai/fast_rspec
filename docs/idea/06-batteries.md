@@ -38,7 +38,7 @@ Fallback: until a rebuilt battery passes its oracle, if the user's bundle has th
 
 | Battery | Applies when | Default wiring |
 |---|---|---|
-| factory_bot | the project's files mention it: its definitions, test helpers or Rails settings (a `spec/factories` of classes is none of ours). Rails → we require factory_bot_rails before init, unless a helper calls `FactoryBot.find_definitions` itself | `find_definitions` only if `FactoryBot.factories` empty; `Syntax::Methods` in RSpec + Minitest + AS::TestCase; sequences **not** offset (per-worker DB) |
+| factory_bot | the project's files mention it: its definitions, test helpers or Rails settings (a `spec/factories` of classes is none of ours). Rails → we require factory_bot_rails before init, unless a helper requires `factory_bot` or calls `FactoryBot.find_definitions` itself. `config.factory_bot` in the app's settings, or factory_bot_rails in the bundle, decides over what the helpers do | `find_definitions` only if `FactoryBot.factories` empty; `Syntax::Methods` in RSpec + Minitest + AS::TestCase; sequences **not** offset (per-worker DB) |
 | faker | always | `I18n.backend.eager_load!` before fork (first call ~1.2 s otherwise); seed = suite seed + worker id; `unique` is never cleared for you, as upstream (a cleared generator could repeat a value whose row outlived its test) |
 | webmock | always | nothing but a set of stubs per worker thread (decided 2026-12-21: what may go out is the project's to say) |
 | vcr | **only if** the app uses VCR (cassette dir exists or `VCR` referenced) — `hook_into :webmock` overrides WebMock's allow-list | `cassette_library_dir` = existing dir, rspec metadata, record `:once`, locked + atomic cassette writes |

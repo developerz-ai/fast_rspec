@@ -20,6 +20,8 @@ module FactoryBotTests
       { 'spec/factories/users.rb' => DEFINE, 'spec/rails_helper.rb' => FIND } => [true, false],
       { 'spec/factories/users.rb' => DEFINE, 'spec/rails_helper.rb' => "# #{FIND}" } => [true, true],
       { 'features/support/env.rb' => FIND } => [true, false],
+      { 'test/test_helper.rb' => "require 'factory_bot'\n#{DEFINE}" } => [true, false],
+      { 'test/test_helper.rb' => "require 'factory_bot_rails'\n#{INCLUDE}" } => [true, true],
       { 'spec/dummy/config/application.rb' => "config.factory_bot.definition_file_paths = ['a']",
         'spec/spec_helper.rb' => FIND } => [true, true],
       { 'packs/shop/lib/shop/engine.rb' => 'config.factory_bot.definition_file_paths = []' } => [true, true],

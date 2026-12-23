@@ -54,6 +54,16 @@ class RailsFactoryBotTest < Minitest::Test
     end
   end
 
+  # `gem 'factory_bot'` alone leaves the files in test/factories to the suite.
+  def test_a_helper_that_requires_factory_bot_for_factories_of_its_own
+    in_app('test/factories/post_factory.rb' => "class PostFactory\n  extend Defaults # of test/support\nend\n",
+           'test/models/post_test.rb' => POST_TEST) do
+      write('test/test_helper.rb', "#{read('test/test_helper.rb')}\nrequire 'factory_bot'\n#{FACTORIES}")
+
+      assert_output(rails('test'), /1 runs, 1 assertions, 0 failures, 0 errors/)
+    end
+  end
+
   FINDS = 'RSpec.configure { |config| config.before(:suite) { FactoryBot.find_definitions } }'
 
   # What factory_bot asks for without factory_bot_rails.

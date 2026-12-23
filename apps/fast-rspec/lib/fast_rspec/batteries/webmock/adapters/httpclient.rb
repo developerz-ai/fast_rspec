@@ -24,22 +24,24 @@ module WebMock
           def filter_response(...) = original.filter_response(...)
         end
 
-        # HTTPClient goes through them with one of these, depending on its version.
+        # HTTPClient goes through them with one of these, depending on its version. Without a block they
+        # give an enumerator, which comes back with one.
         def each
-          return super unless Thread.current[:webmock_request_filtered]
+          return super unless block_given? && Thread.current[:webmock_request_filtered]
 
           super { |filter| yield ResponseFilter.new(filter) }
         end
 
         def collect
-          return super unless Thread.current[:webmock_request_filtered]
+          return super unless block_given? && Thread.current[:webmock_request_filtered]
 
           [].tap { |results| each { |filter| results << yield(filter) } }
         end
 
         def reject
-          filters = super
-          Thread.current[:webmock_request_filtered] ? filters.map { |filter| ResponseFilter.new(filter) } : filters
+          return super unless block_given? && Thread.current[:webmock_request_filtered]
+
+          super.map { |filter| ResponseFilter.new(filter) }
         end
       end
 

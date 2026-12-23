@@ -125,11 +125,11 @@ module WebMock
 
       private
 
-      # Applications have an HTTP::Client of their own. The gem's comes with a version.
+      # Applications have an HTTP::Client of their own, some with a version. Only the gem's has this.
       def loaded_client?(lib)
         return false unless Object.const_defined?(CLIENTS.fetch(lib).constant)
 
-        lib != :http_rb || ::HTTP.const_defined?(:VERSION, false)
+        lib != :http_rb || ::HTTP.const_defined?(:Chainable, false)
       end
 
       def load(lib)

@@ -235,8 +235,10 @@ module FastRspec
       return if files(COVERAGE_LOADERS).any? { |file| read(file).match?(/^[^#\n]*simplecov/i) }
 
       helper = files(%w[spec/spec_helper.rb test/test_helper.rb]).join(' and ')
-      "make `require 'simplecov'` the first line of #{helper.empty? ? 'the test helper' : helper}: .simplecov starts " \
-        'the coverage, and nothing loads it where Bundler.require did'
+      lines = "`require 'simplecov'` the first line"
+      lines = "`require 'fast_rspec'` and `require 'simplecov'` the first lines" if ahead?('simplecov')
+      "make #{lines} of #{helper.empty? ? 'the test helper' : helper}: .simplecov starts the coverage, and nothing " \
+        'loads it where Bundler.require did'
     end
 
     def misled_files
@@ -262,7 +264,7 @@ module FastRspec
     end
 
     def minitest_task
-      return if @starts_over || !@bundle.without(replaced).ahead.include?('minitest')
+      return if (@starts_over && files(TEST_FILES).any? { |file| loads_ours?(file) }) || !ahead?('minitest')
 
       tasks = files(%w[Rakefile lib/tasks/**/*.rake]).select do |file|
         read(file).match?(MINITEST_TASK) && !read(file).include?('test_prelude')
@@ -278,6 +280,8 @@ module FastRspec
       "`bundle exec rspec` starts the upstream gem, and no helper in spec/ loads ours: make `require 'fast_rspec'` " \
         'the first line of spec/spec_helper.rb, or use `bundle exec fast_rspec`'
     end
+
+    def ahead?(gem) = @bundle.without(replaced).ahead.include?(gem)
 
     def helper_loads_ours? = files('spec/*.rb').any? { |file| loads_ours?(file) }
     def test_helper_loads_ours? = files(TEST_HELPERS).any? { |file| loads_ours?(file) }
@@ -296,7 +300,7 @@ module FastRspec
     # RubyGems and Bundler write these scripts: `load Gem.bin_path("rspec-core", "rspec")`.
     def starts?(gem, script) = File.read(script, encoding: 'BINARY').match?(/bin_path\(["']#{gem}["']/)
 
-    def files(patterns) = Dir.glob(patterns, base: @root).sort
+    def files(patterns) = Dir.glob(patterns, base: @root).select { |name| File.file?(path(name)) }.sort
     def path(file) = File.join(@root, file)
 
     # "test/a_test.rb:3"

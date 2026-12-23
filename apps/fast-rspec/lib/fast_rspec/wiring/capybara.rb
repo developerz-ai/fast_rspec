@@ -116,7 +116,7 @@ module FastRspec
         config = ::WebMock::Config.instance
         return unless config.allow
 
-        hosts = [*LOOPBACK, ::Capybara.server_host, ::Capybara.app_host.to_s[%r{//([^/:]+)}, 1]].compact
+        hosts = [*LOOPBACK, ::Capybara.server_host, ::Capybara.app_host.to_s[%r{//(\[[^\]]+\]|[^/:]+)}, 1]].compact
         own = %r{\A(?:\w+://)?(?:#{Regexp.union(hosts)}):#{port}\b}
         config.allow = Array(config.allow).map { |place| own === place ? moved(place, port) : place } # rubocop:disable Style/CaseEquality -- not all are strings
       end

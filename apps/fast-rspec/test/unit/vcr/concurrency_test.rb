@@ -45,7 +45,41 @@ class VCRConcurrencyTest < Minitest::Test
       threads.each(&:join)
 
       assert_equal '200', File.read(count)
-      assert_empty Dir[File.join(Dir.tmpdir, "vcr-*#{Zlib.crc32(File.join(dir, 'x.yml'))}*")]
+      assert_empty Dir[File.join(Etc.systmpdir, "vcr-*#{Zlib.crc32(File.join(dir, 'x.yml'))}*")]
+    end
+  end
+
+  # Making a directory fails if it is there.
+  ALONE = <<~RUBY
+    require 'vcr'
+    VCR::Cassette::Persisters::FileSystem.storage_location = '.'
+    $stdout.sync = true
+    puts 'loaded'
+    gets
+    50.times do
+      VCR::Cassette::Persisters::FileSystem.exclusively('x.yml') do
+        Dir.mkdir('taken')
+        sleep 0.001
+        Dir.rmdir('taken')
+      end
+    end
+    puts 'done'
+  RUBY
+
+  # As in two shells, or a shell and an editor.
+  def test_processes_with_other_temporary_directories_wait_for_each_other
+    lib = File.expand_path('../../../lib', __dir__)
+    Dir.mktmpdir do |dir|
+      others = %w[a b].map do |name|
+        env = { 'TMPDIR' => File.join(dir, name).tap { |path| Dir.mkdir(path) } }
+        command = [RbConfig.ruby, "-I#{lib}/compat", "-I#{lib}", '-e', ALONE]
+        IO.popen([env, *command, { chdir: dir, err: %i[child out] }], 'r+')
+      end
+      others.each(&:gets)
+      others.each(&:puts)
+
+      assert_equal %W[done\n done\n], others.map(&:read)
+      others.each(&:close)
     end
   end
 

@@ -9,11 +9,9 @@ module FastRspec
       class << self
         def of(helpers, names = helpers.public_instance_methods(false))
           Module.new.tap do |copy|
-            names.each { |name| add(copy, helpers.instance_method(name)) }
-            helpers.private_instance_methods(false).each do |name|
-              copy.define_method(name, helpers.instance_method(name))
-              copy.__send__(:private, name)
-            end
+            hidden = helpers.private_instance_methods(false)
+            [*names, *hidden].each { |name| add(copy, helpers.instance_method(name)) }
+            copy.__send__(:private, hidden)
           end
         end
 

@@ -81,7 +81,7 @@ class WebMockCompatTest < Minitest::Test
 
   def test_an_empty_body_of_the_http_gem_is_binary_as_upstream_records_it
     out = ruby(<<~RUBY)
-      module HTTP; VERSION = '5'; class Client; end; end
+      module HTTP; VERSION = '5'; Chainable = Module.new; class Client; end; end
       require 'webmock'
       request = Struct.new(:verb, :uri, :headers, :body)
       [[], ['é']].each do |body|
@@ -127,14 +127,13 @@ class WebMockCompatTest < Minitest::Test
   # The http gem is told by its version, which a constant of the application's at the top level is not.
   def test_an_http_client_of_the_application_is_not_taken_for_the_http_gem
     out = ruby(<<~RUBY)
-      VERSION = '1.0'
-      module HTTP; class Client; end; end
       require 'webmock'
+      module HTTP; VERSION = '1.0'; class Client; def perform = :ours; end; end
       WebMock.enable!
-      p WebMock::HttpLibAdapterRegistry.instance.http_lib_adapters.keys, HTTP::Client.ancestors.first
+      p WebMock::HttpLibAdapterRegistry.instance.http_lib_adapters.keys, HTTP::Client.new.perform
     RUBY
 
-    assert_equal "[:net_http]\nHTTP::Client\n", out
+    assert_equal "[:net_http]\n:ours\n", out
   end
 
   private

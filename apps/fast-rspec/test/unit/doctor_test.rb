@@ -86,7 +86,8 @@ class DoctorTest < Minitest::Test
 
   def test_plugins_that_nobody_loads_under_minitest_6_are_named
     { '' => true, 'Minitest.load_plugins' => false, 'Minitest.load :ci' => false, 'Minitest.load(*PLUGINS)' => false,
-      "Minitest.load 'other', 'ci'" => false, 'Minitest.load :other' => true }.each do |line, silent|
+      "Minitest.load 'other', 'ci'" => false, 'Minitest.load :other # ci' => true,
+      '# Minitest.load_plugins' => true }.each do |line, silent|
       report = with_plugin('minitest-ci', 'module Minitest; end', "require 'minitest/autorun'\n#{line}\n")
 
       assert_equal silent, report.include?('nothing here does it for minitest-ci: add `Minitest.load_plugins`'), line
@@ -159,9 +160,12 @@ class DoctorTest < Minitest::Test
   def test_minitests_own_rake_task_is_named_where_nothing_starts_over
     task = "require 'minitest/test_task'\nMinitest::TestTask.create { |t| t.warning = true }\n"
     todo = "add `t.test_prelude = 'require \"fast_rspec\"'` to the Minitest::TestTask in Rakefile, or upstream's"
-    { [task, false] => true, [task, true] => false, ["#{task}# test_prelude", false] => false }
-      .each do |(rakefile, starts_over), named|
-        report = with_minitest_ahead({ 'Rakefile' => rakefile }, starts_over: starts_over).last
+    ours = "require 'fast_rspec'\n"
+    { [task, ours, false] => true, [task, ours, true] => false, [task, '', true] => true,
+      ["#{task}# test_prelude", '', false] => false }
+      .each do |(rakefile, helper, starts_over), named|
+        report = with_minitest_ahead({ 'Rakefile' => rakefile, 'test/test_helper.rb' => helper },
+                                     starts_over: starts_over).last
 
         assert_equal named, report.include?(todo), report
       end

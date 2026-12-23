@@ -47,6 +47,27 @@ class DoctorImplicitLoadingTest < Minitest::Test
     end
   end
 
+  # With simplecov-cobertura in the bundle, for example.
+  def test_coverage_is_to_come_after_ours_where_upstreams_is_found_first
+    Dir.mktmpdir do |gem|
+      File.write("#{gem}/simplecov.rb", '')
+      report = examine({ '.simplecov' => "SimpleCov.start\n", 'test/test_helper.rb' => "require 'fast_rspec'\n" },
+                       named: %w[fast_rspec cobertura], load_path: [['simplecov', gem]],
+                       needs: { 'cobertura' => %w[simplecov], 'simplecov' => [], 'fast_rspec' => [] }).last
+
+      assert_includes report, "make `require 'fast_rspec'` and `require 'simplecov'` the first lines of test/test_h"
+    end
+  end
+
+  def test_a_directory_in_bin_is_no_script
+    Dir.mktmpdir do |root|
+      FileUtils.mkdir_p("#{root}/bin/tools")
+      File.write("#{root}/.simplecov", "SimpleCov.start\n")
+
+      assert_includes examine_in(root).last, "make `require 'simplecov'` the first line of the test helper"
+    end
+  end
+
   private
 
   def report_on(files, others = {})

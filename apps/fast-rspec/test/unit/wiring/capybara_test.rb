@@ -26,10 +26,18 @@ class CapybaraWiringTest < Minitest::Test
   def test_the_port_of_a_worker_is_moved_in_what_names_its_own_server
     own = %w[localhost:9910 http://127.0.0.1:9910 https://[::1]:9910 10.0.0.5:9910 http://app.test:9910/ localhost]
     others = ['api.example.test:9910', 'http://notlocalhost:9910', 'localhost:99100', /:9910/]
+
+    assert_moved 'http://app.test', own, others
+    assert_moved 'http://[2001:db8::1]', %w[[2001:db8::1]:9910 http://[2001:db8::1]:9910], %w[[2001:db8::2]:9910]
+  end
+
+  private
+
+  def assert_moved(app_host, own, others)
     out, status = Open3.capture2e(RbConfig.ruby, "-I#{LIB}", '-e', <<~RUBY)
       #{STAND_INS}
       Capybara.server_port = 9910
-      Capybara.app_host = 'http://app.test:9910'
+      Capybara.app_host = '#{app_host}:9910'
       WebMock::Config.instance.allow = #{(own + others).inspect}
       FastRspec::Wiring::Capybara.isolate_workers
       FastRspec::Runner::Hooks.run(:worker_boot, 1)
@@ -37,6 +45,6 @@ class CapybaraWiringTest < Minitest::Test
     RUBY
 
     assert_predicate status, :success?, out
-    assert_equal "9911\n\"http://app.test:9911\"\n#{own.map { |place| place.sub('9910', '9911') } + others}\n", out
+    assert_equal "9911\n\"#{app_host}:9911\"\n#{own.map { |place| place.sub('9910', '9911') } + others}\n", out
   end
 end

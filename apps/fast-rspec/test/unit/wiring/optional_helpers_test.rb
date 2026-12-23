@@ -18,6 +18,11 @@ class OptionalHelpersTest < Minitest::Test
 
   class Base
     def stay = :mine
+    def tell = secret
+
+    private
+
+    def secret = :my_secret
   end
 
   def test_a_copy_does_what_the_original_does
@@ -30,11 +35,13 @@ class OptionalHelpersTest < Minitest::Test
 
   def test_a_method_that_was_there_without_the_copy_comes_first
     assert_equal :mine, Class.new(Base) { include COPY }.new.stay
+    assert_equal :my_secret, Class.new(Base) { include COPY }.new.tell
   end
 
   def test_the_original_wins_over_both_where_a_suite_includes_it
     assert_equal :upstream, Class.new(Base) { include COPY, Upstream }.new.stay
     assert_equal :upstream, Class.new(Base) { [COPY, Upstream].each { |helpers| include helpers } }.new.stay
+    assert_equal :secret, Class.new(Base) { include COPY, Upstream }.new.tell
   end
 
   # In a process of its own, for its methods at the top level.
