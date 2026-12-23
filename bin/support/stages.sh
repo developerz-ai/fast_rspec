@@ -43,16 +43,14 @@ report_progress() {
 }
 
 # What is still running, for a script that has to leave before its stages are done. Who does not heed it is killed.
+# Bash itself knows what runs, also a stage it has started just now, and none that is through: the number of
+# that one may be another process.
 stop_stages() {
-  local i group groups=() deadline=$((SECONDS + grace))
+  local group groups deadline=$((SECONDS + grace))
   trap '' INT TERM
-  [ -z "$reporter" ] || groups+=("$reporter")
-  for i in "${!pids[@]}"; do
-    # The number of one that is through may be another process by now.
-    [ -e "$logs/${names[$i]}.seconds" ] || groups+=("${pids[$i]}")
-  done
-  for group in ${groups[@]+"${groups[@]}"}; do kill -TERM -- "-$group" 2>/dev/null || true; done
-  for group in ${groups[@]+"${groups[@]}"}; do
+  groups="$(jobs -rp)"
+  for group in $groups; do kill -TERM -- "-$group" 2>/dev/null || true; done
+  for group in $groups; do
     while kill -0 -- "-$group" 2>/dev/null; do
       [ $SECONDS -lt $deadline ] || { kill -KILL -- "-$group" 2>/dev/null || true; break; }
       sleep 0.1
@@ -77,8 +75,9 @@ settle() {
       echo "  again, in apps/fast-rspec: ${commands[$i]}"
     fi
   done
-  # With the `sleep` it is in, which would otherwise hold on to our output for up to a minute.
-  kill -TERM -- "-$reporter" 2>/dev/null || true
+  # With the `sleep` it is in, which would otherwise hold on to our output for up to a minute. Not by TERM: a process
+  # that has just been started still has the traps of this script, and would clean up in its place.
+  kill -KILL -- "-$reporter" 2>/dev/null || true
   wait "$reporter" 2>/dev/null || true
   names=() pids=() commands=() reporter=
 }
