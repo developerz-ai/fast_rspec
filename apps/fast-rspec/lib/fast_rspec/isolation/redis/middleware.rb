@@ -50,6 +50,7 @@ module FastRspec
           sent = fast_rspec_translate(command, [command], worker, config)
           @fast_rspec_session.receive(sent.first, super)
         rescue ::RedisClient::CommandError => e
+          @fast_rspec_session.receive(sent.first, e) if sent
           raise fast_rspec_error(e), cause: e.cause
         end
 

@@ -116,6 +116,49 @@ class RedisDatabasesTest < Minitest::Test
     assert_equal([[nil, nil]], results.values.uniq)
   end
 
+  # A connection is on one database. Others are of interest only until the server has answered.
+  def test_the_databases_a_connection_may_be_on
+    results = with_redis do |_|
+      run_workers do
+        seen = []
+        recorder = Module.new do
+          define_method(:apply) do |name, command, databases|
+            seen << databases.dup
+            super(name, command, databases)
+          end
+        end
+        FastRspec::Isolation::Redis::Namespace.prepend(recorder)
+        redis = Redis.new(db: 3)
+        ['SELECT 98', 'GET x', 'SELECT 99', 'GET x', 'SELECT 4', 'GET x', 'MULTI', 'SELECT 5', 'GET x', 'DISCARD',
+         'GET x', 'MULTI', 'SELECT 6', 'EXEC', 'GET x'].each do |line|
+          command(redis, *line.split)
+        rescue Redis::CommandError
+          nil # there are 16
+        end
+        redis.pipelined { |pipe| pipe.select(1) && pipe.get('x') && pipe.select(2) }
+        redis.get('x')
+        seen
+      end
+    end
+
+    assert_equal([[[3], [3], [4], [4, 5], [4], [6], [6, 1], [2]]], results.values.uniq)
+  end
+
+  # The server refuses that and goes on with the first.
+  def test_a_transaction_that_is_begun_twice
+    results = with_redis do |redis|
+      run_workers do
+        [%w[MULTI], %w[RPUSH list a], %w[MULTI], %w[BLPOP list 1], %w[EXEC]].map do |line|
+          command(redis, *line)
+        rescue Redis::CommandError => e
+          e.message[/nested/]
+        end
+      end
+    end
+
+    assert_equal([['OK', 'QUEUED', 'nested', 'QUEUED', [1, %w[list a]]]], results.values.uniq)
+  end
+
   # Else a command meant for it would be carried out in another one.
   def test_a_link_and_a_database_that_is_none
     before, after = with_redis do |_|

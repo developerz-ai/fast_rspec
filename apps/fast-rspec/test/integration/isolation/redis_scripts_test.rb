@@ -75,6 +75,23 @@ class RedisScriptsTest < Minitest::Test
     assert_equal([['after'], [], 'OK', []], seen)
   end
 
+  # A script may go to a database that no client is on, and which one it is in only the server knows.
+  def test_databases_that_only_scripts_use
+    seen = in_workers do |redis|
+      elsewhere = "redis.call('SELECT', 7) redis.call('SET', 'x', 1)"
+      left = "redis.call('SELECT', 7) return redis.call('KEYS', '*')"
+      redis.eval(elsewhere)
+      redis.flushall
+      bare = redis.eval(left)
+      redis.eval("redis.call('SELECT', 5) redis.call('SET', 'fast_rspec:here', 1)")
+      redis.eval(elsewhere)
+      redis.eval("redis.setresp(3) redis.call('FLUSHALL') redis.call('SET', 'y', 1)")
+      [bare, redis.eval(left), redis.keys]
+    end
+
+    assert_equal([[], [], ['y']], seen)
+  end
+
   def test_flushes_that_the_server_would_refuse
     seen = in_workers do |redis|
       redis.set('x', 1)

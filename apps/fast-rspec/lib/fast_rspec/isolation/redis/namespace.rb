@@ -25,7 +25,7 @@ module FastRspec
         PAGE = 10_000
 
         # Commands that work on the whole keyspace, in terms of the namespace's part of it.
-        KEYSPACE = %w[KEYS SCAN DBSIZE RANDOMKEY FLUSHDB].freeze
+        KEYSPACE = %w[KEYS SCAN DBSIZE RANDOMKEY FLUSHDB FLUSHALL].freeze
         # Without these the server says what is missing.
         ARGUMENTS = { 'KEYS' => 2, 'SCAN' => 2 }.freeze
 
@@ -59,7 +59,6 @@ module FastRspec
 
           case name
           when *KEYSPACE then command.replace(@scripts.running(command)) if command.size >= ARGUMENTS.fetch(name, 1)
-          when 'FLUSHALL' then command.replace(flushing(command))
           when 'SWAPDB' then swap(command)
           else rename_keys(name, command)
           end
@@ -185,11 +184,6 @@ module FastRspec
 
             command[index + 1] = "#{@prefix}#{command[index + 1]}"
           end
-        end
-
-        # A script that a FLUSHALL is in does not know the databases, and has to look through all.
-        def flushing(command)
-          command.size == 1 ? Scripts.emptying(@prefix, @databases.keys) : @scripts.running(command)
         end
 
         def swap(command)

@@ -14,7 +14,8 @@ module FastRspec
       end
 
       # Where that fails (a certificate that cannot be written down, a pipe that is full, or closed by
-      # a test), what belongs to a killed worker stays.
+      # a test), what belongs to a killed worker stays. On Linux the pipe holds some 400 directories or
+      # 170 connections, and is emptied for each worker that is lost.
       def add(*belonging)
         line = "#{[Marshal.dump([Runner.worker_id, *belonging])].pack('m0')}\n"
         @writer.write_nonblock(line, exception: false) if line.bytesize <= LIMIT

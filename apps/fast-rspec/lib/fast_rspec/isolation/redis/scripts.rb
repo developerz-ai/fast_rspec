@@ -27,6 +27,8 @@ module FastRspec
 
         # Takes the prefix from the end of ARGV. Which arguments are keys the server knows, as for
         # KeyPositions. In one line, in front of the first of the script: error messages count them.
+        # FLUSHALL has to come back to the database it was called in, which only a key can tell: the
+        # prefix without its colon, which no key of the app is called. It expires if the script fails.
         WRAPPER = <<~LUA.tr("\n", ' ').squeeze(' ')
           local redis = (function(real)
             #{MATCHING}
@@ -117,12 +119,13 @@ module FastRspec
               end,
               FLUSHDB = flushing(empty),
               FLUSHALL = flushing(function()
-                local mark, here = prefix .. 'fast_rspec:here'
-                real.call('SET', mark, '')
-                for database in string.gmatch(real.call('INFO', 'keyspace'), 'db(%d+):') do
-                  real.call('SELECT', database)
-                  if real.call('EXISTS', mark) == 1 then here = database end
+                local mark, here = string.sub(prefix, 1, -2)
+                real.call('SET', mark, '', 'EX', 60)
+                local database = 0
+                while not real.pcall('SELECT', database).err do
+                  if real.call('DEL', mark) == 1 then here = database end
                   empty()
+                  database = database + 1
                 end
                 real.call('SELECT', here)
               end),
@@ -178,21 +181,6 @@ module FastRspec
           end
         LUA
 
-        # For FLUSHALL. Goes by the entries as well, for a process that a test forked may have been the
-        # first to use a database; and not by them alone, for somebody else may have flushed them away.
-        EMPTY = <<~LUA.freeze
-          #{MATCHING}
-          local prefix, list, known = ARGV[1], ARGV[2], {}
-          for i = 3, #ARGV do known[ARGV[i]] = true end
-          for database in string.gmatch(redis.call('INFO', 'keyspace'), 'db(%d+):') do
-            redis.call('SELECT', database)
-            if known[database] or redis.call('ZSCORE', list, prefix) then
-              for _, key in ipairs(matching(redis, prefix .. '*')) do redis.call('DEL', key) end
-            end
-          end
-          return redis.status_reply('OK')
-        LUA
-
         # Keys that both databases have must not meet on the way: one side travels under other names,
         # which carry the prefix as well.
         SWAP = <<~LUA.freeze
@@ -222,8 +210,6 @@ module FastRspec
         @lock = Mutex.new
 
         class << self
-          def emptying(prefix, databases) = ['EVAL', EMPTY, '0', prefix, Namespace::LIST, *databases.map(&:to_s)]
-
           def swapping(prefix, one, other) = ['EVAL', SWAP, '0', prefix, one, other]
 
           # The script to send. A `#!lua` line has to stay the first.
