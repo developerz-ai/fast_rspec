@@ -11,6 +11,21 @@ module FastRspec
         # What a server says that could answer at another time, or to somebody else.
         LATER = /\A(?!ERR|NOPERM)/
 
+        # They take everybody's keys along.
+        FLUSHES = %w[FLUSHDB FLUSHALL SWAPDB].freeze
+
+        # Where the workers share their keys, a flush in one test deletes those that others are using, and
+        # they fail at random. No run in one process does that, so it is not sent. Not an error of the
+        # client's, for Rails.cache keeps those to itself. What is in a script is not looked at.
+        def self.refuse(name)
+          raise Isolation::Error, <<~TEXT.tr("\n", ' ').strip
+            fast_rspec does not send #{name}: all workers share the keys on this Redis server, so it would take those that
+            other tests are using. Allow the user of Redis to use EVAL, SCAN, TIME, COMMAND and keys named
+            #{Namespace::START}*, and each worker has keys of its own (but not on a Redis Cluster). Or run with
+            FAST_RSPEC_WORKERS=1, or with FAST_RSPEC_DISABLE=redis if each worker has a Redis of its own already.
+          TEXT
+        end
+
         attr_reader :prefix
 
         def initialize
@@ -60,8 +75,8 @@ module FastRspec
           raise if LATER.match?(e.to_s)
 
           Redis.mention(:shared, <<~TEXT.tr("\n", ' ').strip)
-            all workers share the keys on the Redis server #{address.compact.join(':')}, so tests may disturb each other:
-            a FLUSHDB or FLUSHALL in one of them deletes the keys of all, as well as any others that are there.
+            all workers share the keys on the Redis server #{address.compact.join(':')}, so tests may disturb each other,
+            and FLUSHDB, FLUSHALL and SWAPDB are refused.
             Telling them apart takes Redis or Valkey, and a user with a right to EVAL, SCAN, TIME, COMMAND and
             keys named #{Namespace::START}*. The server says: #{e}
           TEXT

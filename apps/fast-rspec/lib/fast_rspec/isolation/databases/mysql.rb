@@ -19,7 +19,6 @@ module FastRspec
         # The variable is named in the server's answer in any language.
         BINARY_LOG = /log_bin_trust_function_creators|\b141[89]:/
         MAINTENANCE = nil # a session does not need a database
-        SESSION_ID = 'SELECT CONNECTION_ID() AS id'
         # An id of 0 must be copied as it is.
         COPYING_MODE = 'NO_AUTO_VALUE_ON_ZERO'
         MIGRATION_TABLES = %w[schema_migrations ar_internal_metadata schema_info].freeze
@@ -168,6 +167,10 @@ module FastRspec
                             "COLLATE #{@collation.last}")
           end
         end
+
+        # Another one after a failure tells that the connection broke and was made again: the server may have
+        # done what it was told, and its answer was lost.
+        def session_id(session) = session.rows('SELECT CONNECTION_ID() AS id').first.first
 
         # This fails if there is one. A user who may not mark it is to find nothing left behind.
         def create(session, name)

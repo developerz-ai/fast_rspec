@@ -21,7 +21,9 @@ module FastRspec
         BUSY = /LockNotAvailable|ObjectInUse|being accessed by other users/
         # Always present, and the one database it is safe to create others from.
         MAINTENANCE = 'postgres'
-        SESSION_ID = 'SELECT pg_backend_pid() AS id'
+        # A clone has it from its creation until it has its mark: a limit of sessions that nobody chooses.
+        UNFINISHED_LIMIT = 1_985_010_101
+        UNFINISHED = 'unfinished'
         COPY_FILES_ABOVE = 100 * 1024 * 1024 # bytes; measured, see docs/benchmarks.md
 
         MIGRATIONS = "IN ('schema_migrations', 'ar_internal_metadata', 'schema_info')"
@@ -85,10 +87,14 @@ module FastRspec
         def marks(session, name = nil)
           @cluster ||= self.class.cluster(session).to_s
           condition = " WHERE datname = #{session.quote(name)}" if name
-          session.rows(<<~SQL).to_h { |database, id, mark| [database, (mark if made_for?(id, mark))] }
-            SELECT datname, oid, CASE WHEN pg_has_role(datdba, 'USAGE') THEN shobj_description(oid, 'pg_database') END
+          rows = session.rows(<<~SQL)
+            SELECT datname, oid, datconnlimit = #{UNFINISHED_LIMIT} AS unfinished,
+                   CASE WHEN pg_has_role(datdba, 'USAGE') THEN shobj_description(oid, 'pg_database') END AS mark
             FROM pg_database#{condition}
           SQL
+          rows.to_h do |database, id, unfinished, mark|
+            [database, made_for?(id, mark) ? mark : (UNFINISHED if unfinished)]
+          end
         end
 
         def made_for?(id, mark) = mark.to_s.lines(chomp: true)[1] == "database #{id} of #{@cluster}"
@@ -141,10 +147,9 @@ module FastRspec
         def recreate(name)
           unfinished = "fast_rspec_unfinished_#{SecureRandom.hex(12)}"
           Runs.begin(identity, unfinished)
-          ours = true
           obstacle = alter do |session|
             drop(session, name) if own_mark(session, name)
-            clone(session, unfinished, name) { ours = false }
+            clone(session, unfinished, name)
           end
           obstacle ||= empty(unfinished) unless @rows
           load_schema(unfinished, name, obstacle) if obstacle
@@ -153,17 +158,17 @@ module FastRspec
             true
           end
         ensure
-          clear([unfinished]) if ours && !finished
-          Runs.finish(identity, unfinished) if finished || !ours
+          finished ? Runs.finish(identity, unfinished) : clear([unfinished])
         end
 
         def alter(&) = see_through { session(MAINTENANCE, &) }
 
-        # Those that are not there may yet come.
+        # Those that are not there may yet come. A name alone proves nothing: without a sign of ours the database
+        # is somebody else's, and stays.
         def clear(names)
           alter do |session|
-            (names & marks(session).keys).each do |name|
-              drop(session, name)
+            marks(session).slice(*names).each do |name, mark|
+              drop(session, name) if mark
               Runs.finish(identity, name)
               names.delete(name)
             end
@@ -184,20 +189,17 @@ module FastRspec
         end
 
         # Returns why it cannot be done. PostgreSQL gives sessions on the template five seconds to leave
-        # before it refuses. What is there although the server has refused is somebody else's, and the block is
-        # told.
+        # before it refuses.
         def clone(session, unfinished, name)
           target, template = [unfinished, @template].map { |database| session.quote_name(database) }
-          id = session_id(session)
           begin
-            session.execute("CREATE DATABASE #{target} TEMPLATE #{template}#{copy_strategy(session)}")
+            session.execute("CREATE DATABASE #{target} TEMPLATE #{template}#{copy_strategy(session)} " \
+                            "CONNECTION LIMIT #{UNFINISHED_LIMIT}")
           rescue StandardError => e
-            return obstacle_to_clone(session, name, e) if marks(session, unfinished).empty?
-
-            yield if session_id(session) == id
-            raise
+            return obstacle_to_clone(session, name, e)
           end
           sign(session, unfinished, name, @signature)
+          session.execute("ALTER DATABASE #{target} CONNECTION LIMIT -1")
           configure(session, unfinished)
           nil
         end
@@ -281,7 +283,10 @@ module FastRspec
         def load_schema(unfinished, name, obstacle)
           Isolation.debug("#{name} is made from the schema file, as #{@template} cannot be copied: #{obstacle}")
           loaded = @seeded.empty? && @connector.load_schema(unfinished) do
-            alter { |session| configure(session, unfinished) }
+            alter do |session|
+              self.class.sign(session, unfinished, label(name))
+              configure(session, unfinished)
+            end
           end
           unless loaded
             raise Error, "cannot clone #{@template}: #{obstacle}. If workers can share this database, say " \

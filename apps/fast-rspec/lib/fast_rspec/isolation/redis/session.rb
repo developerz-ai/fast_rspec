@@ -23,6 +23,7 @@ module FastRspec
           return Sent.new(name, nil, nil, database) if KeyPositions::WITHOUT_KEYS.include?(name)
 
           namespace = yield
+          Worker.refuse(name) if namespace.nil? && Worker::FLUSHES.include?(name)
           Sent.new(name, namespace, namespace&.apply(name, command, @databases))
         end
 

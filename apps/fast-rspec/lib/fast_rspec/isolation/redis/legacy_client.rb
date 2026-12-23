@@ -38,6 +38,14 @@ module FastRspec
           end
         end
 
+        # A pipeline is written command by command. None may have gone out when a later one is refused.
+        def process(commands)
+          worker = LegacyClient.worker(self) or return super
+          flush = commands.map { |command| command.flatten.first.to_s.upcase }.intersection(Worker::FLUSHES).first
+          ensure_connected { LegacyClient.namespace(worker, self) || Worker.refuse(flush) } if flush
+          super
+        end
+
         # Called with what `process` was given, which is left as it is for another attempt.
         def write(command)
           worker = LegacyClient.worker(self) or return super

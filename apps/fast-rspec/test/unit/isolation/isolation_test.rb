@@ -70,6 +70,13 @@ class IsolationTest < Minitest::Test
     assert_equal('/data/app_test.sqlite3', SQLite.path('file:/data/app_test.sqlite3?mode=rw'))
   end
 
+  # They have nothing else that would keep them apart.
+  def test_runs_without_a_place_for_a_lock_draw_different_numbers
+    numbers = Array.new(5000) { Isolation::Databases::Runs.send(:unlisted) { true } }
+
+    assert_equal(numbers.size, numbers.uniq.size)
+  end
+
   # A server cuts an overlong name short, into the template's or another clone's: such a name
   # is refused before anything is dropped. PostgreSQL counts bytes, MySQL characters.
   def test_a_name_the_server_would_cut_short_is_refused

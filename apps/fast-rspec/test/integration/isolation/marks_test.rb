@@ -470,6 +470,65 @@ class MarksTest < Minitest::Test
     end
   end
 
+  # Right after our file has gone, and before its log would have, if it had one.
+  def test_a_sqlite_database_that_is_made_while_we_remove_ours_keeps_its_log
+    message, files = in_project do
+      template('sqlite', 'frs_log_test')
+      killed_run
+      name = clone_name('frs_log_test.sqlite3', 1)
+      theirs = [name, "#{name}-wal"]
+      File.singleton_class.prepend(Module.new do
+        define_method(:rename) do |from, to|
+          super(from, to).tap do
+            theirs.each { |file| File.write(file, 'theirs') } if from.end_with?(name)
+          end
+        end
+      end)
+      message = refusal { run_workers(workers: 2) }
+      [message, theirs.map { |file| File.read(file) if File.exist?(file) }]
+    end
+
+    assert_match(/frs_log_test.sqlite3.1 was made by something else just now/, message)
+    assert_equal(%w[theirs theirs], files)
+  end
+
+  # What a connection to a clone leaves that has been deleted: a job of the last run, or a console. Were it taken
+  # for somebody's, this run and all later ones would need other names. Whoever has it open hears of it from SQLite.
+  def test_an_empty_sqlite_file_does_not_stand_in_the_way
+    before, after, error = in_project do
+      template('sqlite', 'frs_empty_test')
+      before = names
+      open = SQLite3::Database.new(before.fetch(1))
+      open.execute('SELECT 1 FROM sqlite_master')
+      raise 'there is no empty file' unless File.empty?(before.fetch(1))
+
+      after = names
+      [before, after, refusal { open.execute('CREATE TABLE late (id int)') }]
+    end
+
+    assert_equal(before, after)
+    refute_nil(error)
+  end
+
+  # By the name that a killed run has recorded, and with the rights of the same user.
+  def test_a_postgresql_database_that_somebody_has_restored_under_a_recorded_name_is_kept
+    rows = in_project do
+      template('postgres', 'frs_recorded_test')
+      database = config
+      unfinished = -> { on_server(database) { |connection| existing(connection).grep(/_unfinished_/) } }
+      before = unfinished.call
+      killed_while_making('postgres')
+      name = (unfinished.call - before).first
+      with_other_database(database, name) { |connection| create_orders(connection) }
+      names
+      rows_of(database, name).tap do
+        on_server(database) { |connection| connection.execute("DROP DATABASE #{name}") }
+      end
+    end
+
+    assert_equal(['precious'], rows)
+  end
+
   # Nobody has it, but nothing is to depend on that.
   %w[postgres sqlite].each do |engine|
     define_method(:"test_what_has_the_random_name_of_an_unfinished_#{engine}_copy_is_kept") do

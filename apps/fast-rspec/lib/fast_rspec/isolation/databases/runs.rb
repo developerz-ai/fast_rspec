@@ -13,8 +13,9 @@ module FastRspec
       # The file that is the lock also has the names of what its run is making and nobody could tell from
       # somebody else's yet. Whoever gets the lock next knows by them what a killed run has left.
       module Runs
-        # Numbers for runs that find no place for a lock. No other run counts that far.
-        UNLISTED = (100_000..999_999)
+        # Numbers for runs that find no place for a lock. No other run counts that far, and these are so many that
+        # no two runs draw the same.
+        UNLISTED = ((10**14)...(10**15))
 
         @locks = {}
         @shared = {}

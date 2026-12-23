@@ -181,7 +181,9 @@ module FastRspec
           File.rename(file, name)
         end
 
-        # Looks at it where nobody else comes by, so that nothing is deleted that it has not looked at.
+        # Somebody may have made a database by this name since `foreign?` was asked. So nothing is deleted there:
+        # what there is goes to a place where nobody else comes by, and is looked at then. If a file has come in
+        # its place meanwhile, the log may be that one's. What is not ours is put back.
         def remove(file)
           aside = own_directory(file)
           there = SUFFIXES.reverse.select do |suffix|
@@ -189,7 +191,7 @@ module FastRspec
           rescue Errno::ENOENT
             false
           end
-          ours = ours?(file, aside)
+          ours = ours?(file, aside) && !File.exist?(file)
           there.reverse_each { |suffix| link("#{aside}#{suffix}", "#{file}#{suffix}") } unless ours
           Runs.begin(identity, File.dirname(aside)) # not before: it had what may be somebody else's
           clear([File.dirname(aside), aside])
@@ -221,7 +223,9 @@ module FastRspec
                      'fast_rspec made it, so it stays there.')
         end
 
-        # An empty file is nobody's data, unless something is being written there.
+        # An empty file has no data, unless something is being written there. A connection to a clone that has been
+        # deleted leaves one: were that foreign, all later runs would have to take other names. SQLite tells
+        # whoever has it open that it is gone.
         def foreign?(file)
           return File.binread(file, 4, MARK_AT) != self.class.mark(file) if File.size?(file)
 
