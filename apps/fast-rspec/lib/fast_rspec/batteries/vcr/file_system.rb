@@ -10,6 +10,8 @@ module VCR
       module FileSystem
         extend self
 
+        @lock = Mutex.new
+
         attr_reader :storage_location
 
         def storage_location=(dir)
@@ -36,41 +38,26 @@ module VCR
           File.join(storage_location, sanitized(file_name)) if storage_location
         end
 
-        # One writer per cassette at a time, across processes and threads. The lock is a file in
-        # the system's temporary directory, for as long as somebody holds it.
-        def exclusively(file_name)
-          require 'zlib'
-          id = Zlib.crc32(absolute_path_to_file(file_name).to_s)
-          path = File.join(lock_directory, "vcr-#{Process.uid}-#{id}.lock")
-          loop do
-            File.open(path, File::RDWR | File::CREAT, 0o600) do |lock|
-              lock.flock(File::LOCK_EX)
-              # Whoever had it before us has deleted it, and the next one makes another.
-              next unless still_at?(path, lock)
-
-              begin
-                return yield
-              ensure
-                File.delete(path)
-              end
-            end
+        # One writer at a time, across threads and processes. The lock is on the directory of the cassettes:
+        # it leaves no file, and is the same for all who write there.
+        def exclusively(_file_name)
+          @lock.synchronize do
+            directory = File.new(storage_location) if File.directory?(storage_location.to_s)
+            lock(directory) if directory
+            yield
+          ensure
+            directory&.close
           end
         end
 
         private
 
-        # Dir.tmpdir differs between shells, so it is only for where nothing else may be written to.
-        def lock_directory
-          require 'etc'
-          require 'tmpdir'
-          File.writable?(Etc.systmpdir) ? Etc.systmpdir : Dir.tmpdir
-        end
-
-        # Not File.identical?, which on JRuby and TruffleRuby compares an open file by its path.
-        def still_at?(path, file)
-          File.stat(path).ino == file.stat.ino
-        rescue Errno::ENOENT
-          false
+        # Of two processes that record one cassette the last one wins where this fails (on NFS, say), as it
+        # does without a lock.
+        def lock(directory)
+          directory.flock(File::LOCK_EX)
+        rescue SystemCallError
+          nil
         end
 
         # Everything but the extension is made safe for a file name; directories are kept.

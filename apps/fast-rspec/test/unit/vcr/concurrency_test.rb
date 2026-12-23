@@ -45,14 +45,29 @@ class VCRConcurrencyTest < Minitest::Test
       threads.each(&:join)
 
       assert_equal '200', File.read(count)
-      assert_empty Dir[File.join(Etc.systmpdir, "vcr-*#{Zlib.crc32(File.join(dir, 'x.yml'))}*")]
+      assert_equal %w[count], Dir.children(dir)
     end
   end
 
+  LIB = File.expand_path('../../../lib', __dir__)
+  COMMAND = [RbConfig.ruby, "-I#{LIB}/compat", "-I#{LIB}", '-e'].freeze
+  LOADED = "require 'vcr'\nVCR::Cassette::Persisters::FileSystem.storage_location = '.'\n"
+
+  # On NFS, say. There it is as upstream, which locks nothing.
+  def test_a_directory_that_cannot_be_locked
+    code = <<~RUBY
+      #{LOADED}
+      class File; def flock(_how) = raise(Errno::EBADF); end
+      VCR::Cassette::Persisters::FileSystem.exclusively('x.yml') { puts 'recorded' }
+    RUBY
+    out = Dir.mktmpdir { |dir| IO.popen([*COMMAND, code, { chdir: dir, err: %i[child out] }], &:read) }
+
+    assert_equal "recorded\n", out
+  end
+
   # Making a directory fails if it is there.
-  ALONE = <<~RUBY
-    require 'vcr'
-    VCR::Cassette::Persisters::FileSystem.storage_location = '.'
+  ALONE = <<~RUBY.freeze
+    #{LOADED}
     $stdout.sync = true
     puts 'loaded'
     gets
@@ -68,12 +83,10 @@ class VCRConcurrencyTest < Minitest::Test
 
   # As in two shells, or a shell and an editor.
   def test_processes_with_other_temporary_directories_wait_for_each_other
-    lib = File.expand_path('../../../lib', __dir__)
     Dir.mktmpdir do |dir|
       others = %w[a b].map do |name|
         env = { 'TMPDIR' => File.join(dir, name).tap { |path| Dir.mkdir(path) } }
-        command = [RbConfig.ruby, "-I#{lib}/compat", "-I#{lib}", '-e', ALONE]
-        IO.popen([env, *command, { chdir: dir, err: %i[child out] }], 'r+')
+        IO.popen([env, *COMMAND, ALONE, { chdir: dir, err: %i[child out] }], 'r+')
       end
       others.each(&:gets)
       others.each(&:puts)

@@ -102,16 +102,18 @@ class UpstreamConflictTest < Minitest::Test
     end
   end
 
-  # In a title `/a b|it/` is two words, and `-n /a` other tests.
+  # In a title `/a b|it/` is two words, and `-n /a` other tests. Even if there are files of these names.
   def test_a_title_whose_arguments_cannot_be_told_apart_is_not_started_over
     skip 'JRuby does not set a title: the system still knows the arguments' if RUBY_ENGINE == 'jruby'
 
-    out = with_bundle("gem 'minitest', '~> 5.0', path: 'vendor'", STARTS_LATE) do |run|
-      run.call('loader.rb', 'a_test.rb', '--title', '-n', '/a b|it/')
-    end
+    with_bundle("gem 'minitest', '~> 5.0', path: 'vendor'", 'one' => '', 'two' => '', **STARTS_LATE) do |run|
+      ['/a b|it/', 'one two', 'a_test.rb loader.rb'].each do |name|
+        out = run.call('loader.rb', 'a_test.rb', '--title', '-n', name)
 
-    assert_includes out, 'start the suite with `bundle exec fast_rspec`, or make'
-    refute_includes out, ' runs, '
+        assert_includes out, 'start the suite with `bundle exec fast_rspec`, or make'
+        refute_includes out, ' runs, '
+      end
+    end
   end
 
   # The options of `ruby -I support -S rspec`, which upstream's Rake task takes, too.

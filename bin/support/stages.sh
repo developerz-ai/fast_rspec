@@ -3,17 +3,30 @@
 # one in the background, `settle` waits for all of them and shows the output of those that failed.
 logs="$(mktemp -d)"
 names=() pids=() commands=() failed=() reporter=
+# Seconds that stages have to clean up when the script is told to stop, and half of it for their own stages.
+grace="${STAGES_GRACE:-20}"
+export STAGES_GRACE=$((grace / 2))
+
+# In a process group of its own, which has all that it starts. `pid` is its number.
+in_a_group() {
+  set -m
+  "$@" </dev/null &
+  pid=$!
+  set +m
+}
 
 stage() {
   local name="$1"; shift
   names+=("$name") commands+=("$*")
-  (
-    start=$SECONDS status=0
-    "$@" >"$logs/$name" 2>&1 || status=$?
-    echo $((SECONDS - start)) >"$logs/$name.seconds"
-    exit "$status"
-  ) &
-  pids+=("$!")
+  in_a_group run_stage "$name" "$@"
+  pids+=("$pid")
+}
+
+run_stage() {
+  local name="$1" start=$SECONDS status=0; shift
+  "$@" >"$logs/$name" 2>&1 || status=$?
+  echo $((SECONDS - start)) >"$logs/$name.seconds"
+  return "$status"
 }
 
 # The last line that is not indented, as a backtrace is.
@@ -29,24 +42,29 @@ report_progress() {
   done
 }
 
-# A process after all that it has started.
-stop_tree() {
-  local child
-  for child in $(pgrep -P "$1" || true); do stop_tree "$child"; done
-  kill "$1" 2>/dev/null || true
-}
-
-# What is still running, for a script that has to leave before its stages are done.
+# What is still running, for a script that has to leave before its stages are done. Who does not heed it is killed.
 stop_stages() {
-  local pid
-  for pid in $reporter ${pids[@]+"${pids[@]}"}; do stop_tree "$pid"; done
+  local i group groups=() deadline=$((SECONDS + grace))
+  trap '' INT TERM
+  [ -z "$reporter" ] || groups+=("$reporter")
+  for i in "${!pids[@]}"; do
+    # The number of one that is through may be another process by now.
+    [ -e "$logs/${names[$i]}.seconds" ] || groups+=("${pids[$i]}")
+  done
+  for group in ${groups[@]+"${groups[@]}"}; do kill -TERM -- "-$group" 2>/dev/null || true; done
+  for group in ${groups[@]+"${groups[@]}"}; do
+    while kill -0 -- "-$group" 2>/dev/null; do
+      [ $SECONDS -lt $deadline ] || { kill -KILL -- "-$group" 2>/dev/null || true; break; }
+      sleep 0.1
+    done
+  done
 }
 
 settle() {
   local i name tally
   [ ${#pids[@]} -gt 0 ] || return 0
-  report_progress 2>/dev/null &
-  reporter=$!
+  in_a_group report_progress 2>/dev/null
+  reporter=$pid
   for i in "${!pids[@]}"; do
     name="${names[$i]}"
     if wait "${pids[$i]}"; then
@@ -60,7 +78,7 @@ settle() {
     fi
   done
   # With the `sleep` it is in, which would otherwise hold on to our output for up to a minute.
-  stop_tree "$reporter"
+  kill -TERM -- "-$reporter" 2>/dev/null || true
   wait "$reporter" 2>/dev/null || true
   names=() pids=() commands=() reporter=
 }

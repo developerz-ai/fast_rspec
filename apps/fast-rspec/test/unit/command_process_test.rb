@@ -75,6 +75,23 @@ class CommandProcessTest < Minitest::Test
     end
   end
 
+  # The suite is being started, which can take a while on a busy machine, and does not listen yet.
+  def test_two_suites_are_told_of_a_signal_that_comes_early
+    skip unless Process.respond_to?(:fork)
+
+    early = <<~RUBY
+      Process.singleton_class.prepend(Module.new do
+        def fork = super { sleep(0.5) && yield }.tap { sleep(0.1) && Process.kill('TERM', Process.pid) }
+      end)
+    RUBY
+    spec = "File.write('ran', '')\nRSpec.describe('a') { it('b') {} }"
+    in_project('spec/a_spec.rb' => spec, 'test/a_test.rb' => "File.write('ran', '')", 'early.rb' => early) do
+      status = wait_for(start('RUBYOPT' => "-r#{Dir.pwd}/early"))
+
+      assert_equal ['SIGTERM', false], [status, File.exist?('ran')]
+    end
+  end
+
   # It would run the other suite, too.
   def test_a_failure_is_not_repeated_with_the_command
     in_project('spec/a_spec.rb' => SPEC, 'test/a_test.rb' => TEST, 'test/b_test.rb' => TEST.sub('ATest', 'BTest')) do
@@ -94,15 +111,29 @@ class CommandProcessTest < Minitest::Test
 
   private
 
-  # The exit status, or the name of the signal, of a command without a terminal that gets it once a test runs.
+  # How a command ends that gets the signal once a test runs.
   def interrupted(signal)
-    command = Process.fork do
-      Process.setsid
-      exec({ 'FAST_RSPEC_WORKERS' => '1' }, RbConfig.ruby, "#{EXE}/fast_rspec", %i[out err] => 'out')
-    end
+    command = start
     sleep 0.02 until File.exist?('up0') || Process.wait(command, Process::WNOHANG)
     Process.kill(signal, command)
+    wait_for(command)
+  end
+
+  # Without a terminal, and as the first process of a group.
+  def start(env = {})
+    Process.fork do
+      Process.setsid
+      exec({ 'FAST_RSPEC_WORKERS' => '1', **env }, RbConfig.ruby, "#{EXE}/fast_rspec", %i[out err] => 'out')
+    end
+  end
+
+  # The exit status, or the name of the signal, once all of the group are gone.
+  def wait_for(command)
     status = Process.wait2(command).last
+    200.times { Process.kill(0, -command) && sleep(0.05) }
+
+    flunk 'the suite goes on'
+  rescue Errno::ESRCH
     status.signaled? ? "SIG#{Signal.signame(status.termsig)}" : status.exitstatus
   end
 

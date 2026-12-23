@@ -154,32 +154,46 @@ module FastRspec
     # Each framework owns its process state and exit code, so two suites are two processes.
     def run_all(suites) = suites.map { |suite| run_apart(suite) }.all? ? 0 : 1
 
+    # One that is told to end says what has run, and cleans up. The next one does not start.
     def run_apart(suite)
-      unless Process.respond_to?(:fork)
-        directories, script, args = command(suite)
-        return wait_for(Process.spawn(RbConfig.ruby, *directories.map { |directory| "-I#{directory}" }, script, *args))
-      end
-
-      wait_for(Process.fork do
-        heed_first_sigterm
-        exit start(suite)
-      end)
-    end
-
-    # The suite says what has run, and cleans up. The next one does not start.
-    def wait_for(suite)
-      ended_by = nil
+      running = early = ended_by = nil
       # Ctrl-C reaches the suite as well, and a second one would stop it at once.
       previous = { 'INT' => !terminal?, 'TERM' => true }.to_h do |signal, pass_on|
-        [signal, trap(signal) { (ended_by = signal) && pass_on && signal_to(suite, signal) }]
+        handler = trap(signal) do
+          ended_by = signal
+          running ? pass_on && signal_to(running, signal) : early = signal
+        end
+        [signal, handler]
       end
-      status = Process.wait2(suite).last
-      exit 130 if ended_by == 'INT'
-      raise SignalException, 'SIGTERM' if ended_by
-
+      running = launch(suite) do
+        trap('INT', previous['INT'])
+        heed_first_sigterm
+        signal_to(Process.pid, early) if early # the handler above got it, in this process or before the fork
+      end
+      signal_to(running, early) if early
+      status = Process.wait2(running).last
+      end_by(ended_by) if ended_by
       status.success?
     ensure
       previous&.each { |signal, handler| trap(signal, handler) }
+    end
+
+    def end_by(signal)
+      exit 130 if signal == 'INT'
+      raise SignalException, 'SIGTERM'
+    end
+
+    # Returns the process. The block is for one that has our signal handlers from the fork.
+    def launch(suite)
+      unless Process.respond_to?(:fork)
+        directories, script, args = command(suite)
+        return Process.spawn(RbConfig.ruby, *directories.map { |directory| "-I#{directory}" }, script, *args)
+      end
+
+      Process.fork do
+        yield
+        exit start(suite)
+      end
     end
 
     def signal_to(suite, signal)

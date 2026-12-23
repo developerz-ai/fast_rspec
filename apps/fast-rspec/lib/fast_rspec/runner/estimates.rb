@@ -53,19 +53,21 @@ module FastRspec
       # What a test of a new group is expected to take: as long as the others in its directory do, or else
       # in the nearest one above of which something is known. A system test says nothing about a model.
       def guess(group)
-        return 1.0 unless measured?
-
-        @guesses[File.dirname(group.file)] ||= nearest(File.dirname(group.file))
+        measured? ? nearest(File.dirname(group.file)) : 1.0
       end
 
       def nearest(directory)
-        known = @log.directories
-        parent = File.dirname(directory)
-        # Above a file outside of the project may be nothing that is known, and then all there is counts.
-        seconds, tests = known[directory] || (known.values.max_by(&:last) if parent == directory)
-        return seconds / tests if tests&.positive?
-
-        parent == directory ? 1.0 : nearest(parent)
+        @guesses[directory] ||= begin
+          known = @log.directories
+          parent = File.dirname(directory)
+          # Above a file outside of the project may be nothing that is known, and then all there is counts.
+          seconds, tests = known[directory] || (known.values.max_by(&:last) if parent == directory)
+          if tests&.positive?
+            seconds / tests
+          else
+            parent == directory ? 1.0 : nearest(parent)
+          end
+        end
       end
 
       # What a test of the group takes, by its name.

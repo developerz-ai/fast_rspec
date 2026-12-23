@@ -40,7 +40,7 @@ module FastRspec
 
         # Splits a line that has lost its quotes: what `ps` prints, or the title that `bundle exec`
         # gives the process. ARGV still has them, unless the program changed it. Then there is nothing to
-        # start over with if a word may be half an argument: `-n '/a b/'` in pieces selects other tests.
+        # start over with if words may be one argument: `-n '/a b/'` in pieces selects other tests.
         def parse(line, program: $PROGRAM_NAME, argv: ARGV)
           before, after = line.b.split(/(?:\A| )#{Regexp.escape(program.b)}(?: |\z)/n, 2)
           return unless after
@@ -57,13 +57,22 @@ module FastRspec
           return [*options, program, *argv] if after == given
 
           words = after.split
-          [*options, program, *words] if words.one? || words.all? { |word| whole?(word) }
+          [*options, program, *words] if words.one? || apart?(words)
         end
 
         private
 
-        # An option, a number, or a file with or without a line.
-        def whole?(word) = word.match?(/\A(?:-|\d+\z)/) || File.exist?(word.sub(/(?::\d+)+\z/, ''))
+        # Whether these are surely as many arguments: options, their numbers, and Ruby files, with or without a
+        # line. A name after an option may go on in the next word.
+        def apart?(words)
+          files = words.map { |word| word.match?(/\.rb(?::\d+)*\z/) && File.file?(word.sub(/(?::\d+)+\z/, '')) }
+          words.each_with_index.all? do |word, index|
+            next true if word.start_with?('-')
+            next files[index] unless index.positive? && words[index - 1].start_with?('-')
+
+            word.match?(/\A\d+\z/) || (files[index] && index == words.size - 1)
+          end
+        end
 
         def read(pid)
           words = File.binread("/proc/#{pid}/cmdline").delete_suffix("\0").split("\0", -1)

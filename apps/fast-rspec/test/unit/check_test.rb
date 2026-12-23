@@ -68,18 +68,17 @@ class CheckTest < Minitest::Test
     assert_equal 0, status.exitstatus
   end
 
-  # All of them write to the same output, so its reader would wait for whoever is left.
+  # Those that do not heed the signal as well.
   def test_a_check_that_is_told_to_stop_takes_its_stages_along
-    Dir.mktmpdir('check-test-') do |root|
-      fixture(root)
-      env = environment(root, slow: 'exec rake test').merge('CHECK_SLEEP' => '60')
-      Open3.popen2e(env, 'bash', "#{root}/bin/check", 'fast', chdir: root, unsetenv_others: true) do |_in, out, check|
-        log = env.fetch('CHECK_LOG')
-        sleep 0.02 until File.exist?(log) && File.read(log).include?('exec rake test')
-        Process.kill('TERM', check.pid)
-        Timeout.timeout(20) { out.read }
+    ["trap 'echo cleaned > cleaned; exit' TERM", "trap '' TERM"].each do |heeds|
+      Dir.mktmpdir('check-test-') do |root|
+        fixture(root)
+        script(root, 'stubs/bundle', "#{heeds}\necho $$ > \"$HOME/$3\"\nwhile :; do sleep 0.1; done\n")
+        output, status = stopped(root)
 
-        assert_equal 130, check.value.exitstatus
+        assert_equal [130, heeds.include?('cleaned')], [status.exitstatus, !Dir["#{root}/**/cleaned"].empty?], output
+        stage = Integer(File.read("#{root}/test"))
+        assert_raises(Errno::ESRCH) { Process.kill(0, stage) }
       end
     end
   end
@@ -92,6 +91,16 @@ class CheckTest < Minitest::Test
   end
 
   private
+
+  # Its output and status, when it is told to while its unit tests run.
+  def stopped(root)
+    env = environment(root).merge('STAGES_GRACE' => '1')
+    Open3.popen2e(env, 'bash', "#{root}/bin/check", 'fast', chdir: root, unsetenv_others: true) do |_in, out, check|
+      sleep 0.02 until File.size?("#{root}/test")
+      Process.kill('TERM', check.pid)
+      return [Timeout.timeout(20) { out.read }, check.value]
+    end
+  end
 
   def assert_green(expected, result)
     commands, output, status = result
@@ -125,7 +134,7 @@ class CheckTest < Minitest::Test
     logged = <<~SH
       echo "$command" >> "$CHECK_LOG"
       printf 'output of %s\n#{TALLY}\n' "$command"
-      [ "$command" != "$CHECK_SLOW" ] || { echo "    a_test.rb:1:in 'block'"; sleep "${CHECK_SLEEP:-2}"; }
+      [ "$command" != "$CHECK_SLOW" ] || { echo "    a_test.rb:1:in 'block'"; sleep 2; }
       [ "$command" != "$CHECK_FAIL" ]
     SH
     script(root, 'stubs/bundle', "command=\"${STRICT:+STRICT=$STRICT }$*\"\n#{logged}")
