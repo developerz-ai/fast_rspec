@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-24
+
 ### Fixed
 
 - `RSpec::Core::RakeTask` on Windows: `pattern` and `exclude_pattern` select the files they name.
