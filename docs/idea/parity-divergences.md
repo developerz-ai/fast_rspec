@@ -85,6 +85,9 @@ What a project notices that comes from the older major. Everything it calls stil
 Its floor was 389 of 390 while we did as 0.22 does, and is 357 since we do as 1.x does. The table names every example
 that fails: the 32 between the two floors, and `result_merger_spec:243`, which failed before.
 
+One more depends on the order: `result_merger_spec:52` writes to the coverage directory itself, which 0.22 makes as soon
+as somebody asks for `coverage_path`, and 1.x and ours when they write to it. The runner of this oracle makes it first.
+
 To see that nothing else was lost, the suite also ran on the real simplecov 1.3.2 (2026-12-23). 31 of the 33 fail there
 as well, all but the two of the last row. `simplecov_spec.rb` does not even load there, as it asks for
 `coverage_start_arguments_supported?`; it ran without that condition. Nine more fail there and pass here, because we kept

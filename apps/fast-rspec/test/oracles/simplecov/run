@@ -24,6 +24,9 @@ workspace="$(mktemp -d)"
 trap 'rm -rf "$workspace"' EXIT
 tar -C "$ORACLE_SRC" --exclude=./lib --exclude=./.git --exclude=./tmp -cf - . | tar -C "$workspace" -xf -
 mkdir -p "$workspace/lib"
+# 0.22 makes the directory as soon as somebody asks for its path, 1.x and ours when they write to it. One example
+# (result_merger_spec:52) writes there itself, and would fail in some orders only.
+mkdir -p "$workspace/tmp/coverage"
 compat="$gem_root/lib/compat"
 cp -R "$compat"/simplecov* "$workspace/lib/"
 if [[ -e "$compat/minitest/simplecov_plugin.rb" ]]; then
