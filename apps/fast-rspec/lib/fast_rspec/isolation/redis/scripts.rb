@@ -31,6 +31,9 @@ module FastRspec
         # prefix without its colon, which no key of the app is called. It expires if the script fails.
         # FLUSHALL looks for keys only where clients have been or the prefix is entered, for others may have
         # a million elsewhere. So a script enters it where it goes itself, or sends a key.
+        # Where others do have many, a flush takes long: 50 ms beside 100,000 keys. It stays one script, for it
+        # has its place in a pipeline or transaction; and a suite that flushes there has deleted them by the
+        # first run in one process.
         # For SWAPDB the keys of one database travel under other names, as the other may have the same. A
         # database that is none is left to SELECT to refuse: a real SWAPDB would take everybody's keys along.
         WRAPPER = <<~LUA.tr("\n", ' ').squeeze(' ')

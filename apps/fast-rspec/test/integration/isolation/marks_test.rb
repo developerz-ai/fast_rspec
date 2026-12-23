@@ -244,6 +244,25 @@ class MarksTest < Minitest::Test
     assert_match(/frs_third_test3.sqlite3, .* is not up to date.*fast_rspec did not make it/m, message)
   end
 
+  # Its place for the mark is taken, and the id is the app's to keep. Any other place is in the way of somebody: a
+  # table shows in the schema, the rest of the header has to be zero, and a second file can get lost.
+  def test_a_named_copy_of_a_sqlite_database_with_an_id_of_its_own_has_to_be_deleted_when_it_is_outdated
+    ids, message, renewed = in_project do
+      template('sqlite', 'frs_own_test')
+      ActiveRecord::Base.connection.execute('PRAGMA application_id = 42')
+      name_by_worker(config, 'frs_own_test')
+      ids = Array.new(2) { run_workers(workers: 2) { User.connection.select_value('PRAGMA application_id') } }
+      ActiveRecord::Base.connection.add_column(:users, :email, :string)
+      message = refusal { run_workers(workers: 2) }
+      File.delete('frs_own_test2.sqlite3')
+      [ids, message, run_workers(workers: 2) { User.connection.column_exists?(:users, :email) }]
+    end
+
+    assert_equal([{ 0 => 42, 1 => 42 }] * 2, ids)
+    assert_match(/frs_own_test2.sqlite3, .* is not up to date.*test.sqlite3 has an application_id .*Delete/m, message)
+    assert_equal({ 0 => true, 1 => true }, renewed)
+  end
+
   # `kill -9`, or the memory of the machine is full. Such a database would be in the way for good.
   SERVERS.each do |server|
     define_method(:"test_a_#{server}_run_that_ends_while_it_makes_clones_leaves_none_without_a_mark") do
@@ -444,8 +463,7 @@ class MarksTest < Minitest::Test
   end
 
   # Right before the old copy goes, or right after. A file system without links is one of those that come with
-  # virtual machines. There one moment remains, for which no call is known that closes it: between the two in
-  # SQLite#link, what somebody writes to the empty file is lost.
+  # virtual machines. There one moment remains: see the next test.
   [true, false].product(%w[before after]).each do |links, moment|
     define_method(:"test_a_sqlite_database_made_#{moment}_we_remove_ours_is_kept_with#{'out' unless links}_links") do
       message, rows = in_project do
@@ -468,6 +486,35 @@ class MarksTest < Minitest::Test
       assert_match(/frs_meanwhile_test.sqlite3.1 (?:was made by something else just now|is there, and is not)/, message)
       assert_equal(['precious'], rows)
     end
+  end
+
+  # This is lost: what is written to the new file while it is still empty, for a tenth of a millisecond and only where
+  # there are no links. No call replaces a file on the condition that it is empty. Who has written there hears of it
+  # from SQLite with the next change.
+  def test_a_sqlite_database_made_in_the_empty_file_is_lost_without_links
+    orders, heard = in_project do
+      template('sqlite', 'frs_moment_test')
+      File.define_singleton_method(:link) { |*| raise Errno::EPERM }
+      name = File.expand_path(clone_name('frs_moment_test.sqlite3', 1))
+      File.singleton_class.prepend(Module.new do
+        define_method(:rename) do |from, to|
+          next super(from, to) unless to == name && File.empty?(name)
+
+          theirs = SQLite3::Database.new(name)
+          theirs.execute_batch("CREATE TABLE orders (name); INSERT INTO orders VALUES ('precious')")
+          super(from, to)
+          File.write('heard', begin
+            theirs.execute("INSERT INTO orders VALUES ('next')")
+          rescue SQLite3::Exception => e
+            e.message
+          end)
+        end
+      end)
+      [run_workers(workers: 2) { User.connection.table_exists?(:orders) }, File.read('heard')]
+    end
+
+    assert_equal({ 0 => false, 1 => false }, orders)
+    assert_match(/readonly database/, heard)
   end
 
   # Right after our file has gone, and before its log would have, if it had one.

@@ -53,6 +53,12 @@ module RedisHelper
     super(workers: workers, units: workers, work: work, **options, &report)
   end
 
+  # For a worker to call: returns once all of them have come to this place.
+  def everybody(place)
+    FileUtils.touch("#{place}#{FastRspec::Runner.worker_id}")
+    sleep 0.01 until Dir["#{place}*"].size == WORKERS
+  end
+
   # What is on the server: the keys by database.
   def contents
     aside do |redis|
@@ -65,7 +71,7 @@ module RedisHelper
 
   # What the block returns, and what the workers it runs have to tell the user.
   def listen
-    STDERR.reopen('said', 'w+') # rubocop:disable Style/GlobalStdStream -- they write to that one
+    STDERR.reopen('said', 'w+').sync = true # rubocop:disable Style/GlobalStdStream -- they write to that one
     [yield, File.readlines('said', chomp: true).grep(/\Afast_rspec: /)]
   end
 

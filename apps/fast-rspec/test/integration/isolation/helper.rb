@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'fileutils'
+require 'socket'
 require 'tmpdir'
 require 'uri'
 require 'fast_rspec'
@@ -116,6 +117,13 @@ module IsolationHelper
     driver.results
   end
 
+  # Waits in a unit until each worker has one. Without that, one that comes early may do the work of all.
+  def all_have_begun(workers = WORKERS)
+    FileUtils.touch("begun#{FastRspec::Runner.worker_id}")
+    sleep(0.01) until workers.times.all? { |id| File.exist?("begun#{id}") }
+    true
+  end
+
   def server(variable)
     ENV.fetch(variable) do
       IsolationHelper.report_skip(variable)
@@ -125,6 +133,18 @@ module IsolationHelper
 
   def postgres(database) = sql_config(server('FAST_RSPEC_TEST_POSTGRES_URL'), 'postgresql', database)
   def mysql(database) = sql_config(server('FAST_RSPEC_TEST_MYSQL_URL'), 'trilogy', database)
+
+  # What comes in at a socket by that path goes to the server.
+  def pass_on(path, host, port)
+    listener = UNIXServer.new(path)
+    Thread.new do
+      loop do
+        ends = [listener.accept, TCPSocket.new(host, port)]
+        [ends, ends.reverse].each { |from, to| Thread.new { IO.copy_stream(from, to) && to.close_write } }
+      end
+    end
+  end
+
   def redis_url = server('FAST_RSPEC_TEST_REDIS_URL').chomp('/')
 
   def sql_config(url, adapter, database)

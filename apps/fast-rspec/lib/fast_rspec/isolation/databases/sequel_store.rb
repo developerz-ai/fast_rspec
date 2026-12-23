@@ -25,6 +25,11 @@ module FastRspec
             ::Sequel.connect(options) { |database| yield Session.new(database) }
           end
 
+          # At the address that a URL has.
+          def at(url)
+            ::Sequel.connect(url, keep_reference: false) { |database| yield Session.new(database) }
+          end
+
           # Only the database's own connection sees what is in memory.
           def current(&)
             SequelStore.memory?(@database) ? yield(Session.new(@database)) : session(@options[:database], &)

@@ -405,7 +405,8 @@ class DatabasesIsolationTest < Minitest::Test
       FileUtils.mkdir_p('config')
       yaml = { 'test' => config.merge('database' => 'NAME') }.to_yaml
       File.write('config/database.yml', yaml.sub('NAME', "frs_named_test<%= ENV['TEST_ENV_NUMBER'] %>"))
-      results = run_workers(work: ->(_) { User.create! }) { ActiveRecord::Base.connection_db_config.database }
+      work = ->(_) { User.create! if all_have_begun }
+      results = run_workers(work: work) { ActiveRecord::Base.connection_db_config.database }
       [results, run_workers { User.exists? }]
     end
 

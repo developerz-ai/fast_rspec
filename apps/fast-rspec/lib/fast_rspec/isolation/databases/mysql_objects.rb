@@ -83,7 +83,9 @@ module FastRspec
         end
 
         class << self
-          # Those of the session's own database, whose name the server leaves out where it can.
+          # Those of the session's own database, whose name the server leaves out where it can. One question for each
+          # object, as nothing that is cheaper to ask for tells of every change: times are whole seconds, and
+          # views have none.
           def read(session)
             KINDS.to_h do |kind|
               [kind, session.rows(LISTS.fetch(kind)).map { |name, *trigger| item(session, kind, name, trigger) }]

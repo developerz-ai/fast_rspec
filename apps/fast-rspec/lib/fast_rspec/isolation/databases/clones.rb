@@ -60,6 +60,19 @@ module FastRspec
           near.find { |engine| engine.server == server }&.name(id)
         end
 
+        # Whether the URL in a variable leads to the server of the database with this key, which has another address.
+        # Asked in the parent, once for all workers.
+        def same_server?(variable, url, key)
+          (@reached ||= {}).fetch([url, engine = @engines[key]]) do |address|
+            @reached[address] = engine.reached_by?(url)
+          rescue StandardError, LoadError => e # one without the adapter that the URL names
+            reason = e.message.lines.first.to_s.chomp.chomp('.').sub(url, 'its URL') # which may have a password
+            warn("fast_rspec: #{variable} leads to #{key.last} by another address than the app's configuration, and " \
+                 "nothing tells whether that is the same server: #{reason}. The variable stays as it is.")
+            @reached[address] = false
+          end
+        end
+
         # Whether a server of ours did not have a database of this name when the run began.
         def made_since?(kind, parameters, name)
           _, engine = @engines.find { |key, of| of.is_a?(kind) && KeptConnections.same_server?(key, parameters) }

@@ -121,9 +121,12 @@ module FastRspec
           raise Error, <<~MESSAGE
             #{name}, which TEST_ENV_NUMBER names in database.yml, is not up to date. It lacks what is in #{@template}:
               #{missing.join(' ')}
-            #{foreign ? FOREIGN : { false => BUSY_ELSEWHERE, nil => PERHAPS_BUSY }.fetch(@alone)}
+            #{foreign ? advice : { false => BUSY_ELSEWHERE, nil => PERHAPS_BUSY }.fetch(@alone)}
           MESSAGE
         end
+
+        # What to do about one that bears no mark of ours.
+        def advice = FOREIGN
 
         # Versions of migrations, or else columns. Tests of another run may have made tables in the template,
         # which one of its workers uses. So of a copy of ours, complete when that run began, only the

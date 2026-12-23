@@ -76,7 +76,7 @@ module FastRspec
 
         def prepare
           @run = Isolation.token
-          @belongings = Belongings.new
+          @belongings = Belongings.new("directories fast_rspec-#{@run}-w* stay in the storage of the tests")
         end
 
         # Runs once the Blob model is loaded, which may well be in the middle of a test.

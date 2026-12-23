@@ -50,6 +50,22 @@ class SequelDatabasesTest < Minitest::Test
     assert_equal([0, 0, 0], left)
   end
 
+  # The parent asks the server at the socket whether it is the one that Sequel is connected to.
+  def test_a_url_with_a_socket_leads_to_the_clone
+    url = server('FAST_RSPEC_TEST_POSTGRES_URL')
+    uri = URI.parse(url)
+    results = in_project do
+      create(url, 'frs_pipe_test')
+      pass_on(".s.PGSQL.#{uri.port}", uri.host, uri.port)
+      ENV['BY_SOCKET'] = "postgres://#{uri.userinfo}@#{URI.encode_uri_component(Dir.pwd)}:#{uri.port}/frs_pipe_test"
+      db = Sequel.connect(sequel(url, 'frs_pipe_test'))
+      run_workers(workers: 2) { [db.opts[:database], File.basename(ENV.fetch('BY_SOCKET'))] }
+    end
+    clones = Array.new(2) { |id| FastRspec::Isolation::Databases.clone_name('frs_pipe_test', id) }
+
+    assert_equal(clones.each_with_index.to_h { |name, id| [id, [name, name]] }, results)
+  end
+
   # Both have a connection to it, by names that they give the adapter themselves.
   def test_active_record_and_sequel_share_the_clone_of_a_database
     config = postgres('frs_shared_test')

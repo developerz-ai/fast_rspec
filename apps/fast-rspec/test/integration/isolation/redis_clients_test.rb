@@ -82,34 +82,52 @@ class RedisClientsTest < Minitest::Test
 
   # Channels belong to the server, not to one of its databases.
   def test_action_cable
-    results = with_redis do |_|
+    results, said = with_action_cable('redis') { listen { run_workers { broadcasts(1) } } }
+
+    assert_equal({ 0 => %w[0], 1 => %w[1], 2 => %w[2] }, results)
+    assert_empty(said)
+  end
+
+  # One thread reads the WebSockets of all of them, so there is no telling whose a subscription is.
+  def test_action_cable_with_worker_threads
+    results, said = with_action_cable('redis') { listen { run_workers(pool: :thread) { broadcasts(3) } } }
+
+    assert_equal([%w[0 1 2]], results.values.uniq)
+    assert_equal(1, said.size, said)
+    assert_match(/all worker threads share the channels of Action Cable/, said.first)
+  end
+
+  def test_action_cable_without_redis
+    said = with_action_cable('async') do
+      listen { run_workers(pool: :thread) { ActionCable.server.config.cable.fetch('adapter') } }.last
+    end
+
+    assert_empty(said)
+  end
+
+  def with_action_cable(adapter)
+    with_redis do |_|
       require 'active_support/all'
       require 'action_cable'
       ActiveSupport.on_load(:action_cable) do
-        self.cable = { adapter: 'redis', url: ENV.fetch('REDIS_URL'), channel_prefix: 'app' }.with_indifferent_access
+        self.cable = { adapter: adapter, url: ENV.fetch('REDIS_URL'), channel_prefix: 'app' }.with_indifferent_access
         self.logger = Logger.new(nil)
       end
-      run_workers do
-        id = FastRspec::Runner.worker_id
-        received = Queue.new
-        subscribed = Queue.new
-        ActionCable.server.pubsub.subscribe('chat', ->(message) { received << message }, -> { subscribed << true })
-        subscribed.pop
-        everybody('subscribed')
-        ActionCable.server.broadcast('chat', id)
-        first = received.pop(timeout: 10)
-        everybody('sent')
-        sleep 0.1
-        [first, received.size]
-      end
+      yield
     end
-
-    assert_equal({ 0 => ['0', 0], 1 => ['1', 0], 2 => ['2', 0] }, results)
   end
 
-  # Waits until every worker is here.
-  def everybody(place)
-    FileUtils.touch("#{place}#{FastRspec::Runner.worker_id}")
-    sleep 0.01 until Dir["#{place}*"].size == WORKERS
+  # What a worker receives when each of them has sent its number: as many as expected, or more.
+  def broadcasts(expected)
+    received = Queue.new
+    subscribed = Queue.new
+    ActionCable.server.pubsub.subscribe('chat', ->(message) { received << message }, -> { subscribed << true })
+    subscribed.pop
+    everybody('subscribed')
+    ActionCable.server.broadcast('chat', FastRspec::Runner.worker_id)
+    first = Array.new(expected) { received.pop(timeout: 10) }
+    everybody('sent')
+    sleep 0.1
+    [*first, *Array.new(received.size) { received.pop }].sort
   end
 end

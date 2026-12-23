@@ -28,6 +28,13 @@ module FastRspec
             pool&.disconnect!
           end
 
+          # At the address that a URL has. It may leave the rest to the configuration, as with Rails.
+          def at(url, &)
+            rest = @config.configuration_hash.except(:host, :port, :socket)
+            config = ::ActiveRecord::DatabaseConfigurations::UrlConfig.new(@config.env_name, @config.name, url, rest)
+            self.class.new(config, nil).session(config.database, &)
+          end
+
           # The app's own open connection: the only one that sees an in-memory database. Another
           # thread may have leased it, but only runner threads are awake while this runs.
           def current(&)

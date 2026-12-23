@@ -37,6 +37,11 @@ module FastRspec
           check_complete(name, foreign?(name))
         end
 
+        # Whether a URL ends at the template's server.
+        def reached_by?(url)
+          @connector.at(url) { |session| [self.class.name, *self.class.server_id(session)] == server }
+        end
+
         # Before the workers began.
         def there?(name) = @marks.key?(@folds_case ? name.downcase : name)
 

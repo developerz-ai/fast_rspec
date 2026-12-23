@@ -20,7 +20,7 @@ class AppDatabasesTest < Minitest::Test
         replicated = { 'primary_replica' => replica, **configs }
         ActiveRecord::Base.configurations = { 'test' => first == 'reading' ? replicated : configs.merge(replicated) }
         models = define_models(configs.keys, first)
-        run_workers(work: ->(_) { models.each { |model| model.create!(name: own_name) } && sleep(0.02) }) do
+        run_workers(work: ->(_) { all_have_begun && models.each { |model| model.create!(name: own_name) } }) do
           reader = ActiveRecord::Base.connected_to(role: :reading) do
             [models.first.connection.select_value('SELECT current_user'), models.first.distinct.pluck(:name)]
           end
@@ -83,7 +83,7 @@ class AppDatabasesTest < Minitest::Test
           record.connected_to(shard: shard, role: role, &block)
         end
       }
-      run_workers(work: ->(_) { each_shard.call(:writing) { row.create!(name: own_name) } && sleep(0.02) }) do
+      run_workers(work: ->(_) { all_have_begun && each_shard.call(:writing) { row.create!(name: own_name) } }) do
         each_shard.call(:reading) { row.distinct.pluck(:name) }
       end
     end
@@ -138,6 +138,52 @@ class AppDatabasesTest < Minitest::Test
 
     assert_equal([['1', 'postgres://127.0.0.1:1/frs_url_test']], results.values.uniq)
     assert_equal(0, rows)
+  end
+
+  # database.yml has a TCP address. Of the sockets one is the same server's, one that of a server with a database of
+  # this name as well, and behind one there is nobody. A server stands for two here, by saying something else of
+  # itself at one of them.
+  SOCKET_URLS = {
+    'postgres' => 'postgres://%<username>s:%<password>s@%<directory>s:%<port>d/%<database>s',
+    'mysql' => 'trilogy://%<username>s:%<password>s@localhost:%<port>d/%<database>s?socket=%<directory>s%%2F%<file>s'
+  }.freeze
+
+  SOCKET_URLS.each do |server, url|
+    define_method(:"test_a_url_with_a_#{server}_socket_leads_to_the_clone_if_it_is_of_the_same_server") do
+      config = public_send(server, "frs_socket_#{server}_test").transform_keys(&:to_sym)
+      template = config[:database]
+      urls = results = nil
+      _out, said = capture_subprocess_io do
+        urls, results = in_project do
+          create_database(config.transform_keys(&:to_s))
+          file = ".s.PGSQL.#{config[:port]}"
+          places = { 'HERE_URL' => 'here', 'OTHER_URL' => 'elsewhere', 'NOBODYS_URL' => 'nowhere' }
+          urls = places.transform_values do |place|
+            Dir.mkdir(place)
+            pass_on(File.join(place, file), config[:host], config[:port]) unless place == 'nowhere'
+            format(url, directory: URI.encode_uri_component(File.expand_path(place)), file: file, **config)
+          end
+          ENV.update(urls)
+          say_something_else_at('elsewhere', FastRspec::Isolation::Databases.engine_for(config[:adapter]))
+          clone = -> { ActiveRecord::Base.connection_db_config.database }
+          [urls, run_workers(workers: 2) { [clone.call, ENV.to_h.slice(*urls.keys)] }]
+        end
+      end
+
+      results.each_value do |clone, found|
+        refute_equal(template, clone)
+        assert_equal(urls.merge('HERE_URL' => urls['HERE_URL'].sub(template, clone)), found)
+      end
+      assert_equal(["NOBODYS_URL leads to #{template} by another"], said.scan(/\w+_URL leads to \S+ by another/))
+    end
+  end
+
+  def say_something_else_at(place, engine)
+    engine.singleton_class.prepend(Module.new do
+      define_method(:server_id) do |session|
+        [*super(session), session.connection.pool.db_config.configuration_hash.to_s.include?(place)]
+      end
+    end)
   end
 
   %w[postgres mysql sqlite].each do |engine|

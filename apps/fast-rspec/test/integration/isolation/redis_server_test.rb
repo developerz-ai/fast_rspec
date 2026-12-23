@@ -43,6 +43,22 @@ class RedisServerTest < Minitest::Test
     assert_equal(everywhere, left)
   end
 
+  # What others have there stays, and a flush has its place among the commands around it. That is why it
+  # is one script, whatever the number of keys.
+  def test_a_flush_and_what_others_have_in_the_same_database
+    results, left = with_redis do |redis|
+      aside { |other| other.eval("for i = 1, 20000 do redis.call('SET', 'theirs' .. i, 1) end") }
+      results = run_workers do
+        around = ->(pipe) { pipe.set('before', 1) && pipe.flushdb && pipe.set('after', 1) }
+        [redis.pipelined(&around), redis.keys, redis.flushall, redis.multi(&around), redis.keys]
+      end
+      [results, aside(&:dbsize)]
+    end
+
+    assert_equal([[%w[OK OK OK], ['after'], 'OK', %w[OK OK OK], ['after']]], results.values.uniq)
+    assert_equal(20_001, left)
+  end
+
   # A server for development, idle at the moment: Sidekiq waits for a job in an empty database.
   def test_a_database_that_somebody_waits_in
     popped = with_redis do |redis|

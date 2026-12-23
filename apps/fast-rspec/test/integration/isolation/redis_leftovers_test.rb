@@ -54,6 +54,42 @@ class RedisLeftoversTest < Minitest::Test
     assert_equal({ 0 => ['mine'] }, left)
   end
 
+  # That takes no look at the keys but one with COUNT 1, to see that it may. Unless there is something
+  # old: then it goes page by page, for the server answers nobody else meanwhile.
+  def test_the_start_of_a_worker_beside_many_keys
+    calls, left = with_redis do |redis|
+      aside { |other| fill(other, 'theirs:', 30_000) }
+      nothing_old = looks_at_the_start(redis)
+      aside do |other|
+        fill(other, 'fast_rspec:0123456789ab:', 25_000)
+        other.zadd('fast_rspec:namespaces', 1, 'fast_rspec:0123456789ab:')
+      end
+      [[nothing_old, looks_at_the_start(redis)], aside { |other| [other.dbsize, other.exists?('theirs:30000')] }]
+    end
+
+    assert_equal([{ 'scan' => WORKERS }, %w[del scan]], [calls.first, calls.last.keys.sort])
+    assert_operator(calls.last['scan'], :>=, WORKERS + 6) # 55,000 keys, 10,000 with each
+    assert_equal([30_001, true], left)
+  end
+
+  def fill(redis, prefix, count)
+    redis.eval("for i = 1, ARGV[2] do redis.call('SET', ARGV[1] .. i, i) end", argv: [prefix, count])
+  end
+
+  # How often the server was made to look through keys or delete some, by the time that all workers
+  # have used it.
+  def looks_at_the_start(redis)
+    aside { |other| other.config(:resetstat) }
+    FileUtils.rm_f(Dir['started*', 'looked*'])
+    run_workers do
+      redis.get('x')
+      everybody('started')
+      calls = aside { |other| other.info('commandstats') }.slice('keys', 'scan', 'del')
+      everybody('looked') # before one leaves, which looks for its keys then
+      calls.transform_values { |stats| stats['calls'].to_i }
+    end.values.first
+  end
+
   # Only the next day is it certain that nobody works with them any more.
   def test_what_a_killed_run_leaves_is_cleared_away_a_day_later
     keys, later, left = with_redis do |redis|

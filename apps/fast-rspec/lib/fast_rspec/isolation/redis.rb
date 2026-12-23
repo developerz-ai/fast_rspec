@@ -29,7 +29,7 @@ module FastRspec
       GEMS = { 'redis-client' => 'redis_client', 'redis' => 'redis' }.freeze
 
       # What a worker may have to tell the user.
-      TOPICS = %i[shared indexes flushed left].freeze
+      TOPICS = %i[shared indexes flushed left channels].freeze
       @lock = Mutex.new
 
       class << self
@@ -40,7 +40,7 @@ module FastRspec
         def prepare
           @workers = {}.freeze
           @turns = TOPICS.to_h { |topic| [topic, turn] }
-          @belongings = Belongings.new
+          @belongings = Belongings.new('its keys stay in Redis until a run on another day deletes them')
           load_clients
           clients.each(&:install)
           return unless defined?(::RedisClient::Cluster)
@@ -52,7 +52,7 @@ module FastRspec
         def boot(id)
           worker = Worker.new
           @lock.synchronize { @workers = @workers.merge(id => worker).freeze }
-          return if Isolation.threads?
+          return mention_shared_channels if Isolation.threads?
 
           Isolation.after_exit_handlers { worker.clear }
           separate_action_cable(worker)
@@ -148,12 +148,29 @@ module FastRspec
         # Channels belong to no database. Action Cable can be told to use others; it asks for the
         # prefix with every message.
         def separate_action_cable(worker)
+          with_action_cable do |config|
+            config.cable = config.cable.merge(channel_prefix: "#{worker.prefix}#{config.cable[:channel_prefix]}")
+          end
+        end
+
+        # No prefix for each: one thread reads the WebSockets of all of them. A browser would be put down
+        # for the channels of another worker, and wait for its messages in vain.
+        def mention_shared_channels
+          with_action_cable do
+            mention(:channels, <<~TEXT.tr("\n", ' ').strip)
+              all worker threads share the channels of Action Cable, so what a test broadcasts reaches those in others
+              that listen to a channel of the same name. Tests that count messages need names of their own for streams,
+              or FAST_RSPEC_WORKERS=1.
+            TEXT
+          end
+        end
+
+        # Once it is loaded, with its settings, if its messages go through Redis.
+        def with_action_cable
           return unless defined?(::ActiveSupport)
 
           ::ActiveSupport.on_load(:action_cable) do
-            next unless cable && cable.fetch('adapter', 'redis') == 'redis'
-
-            self.cable = cable.merge(channel_prefix: "#{worker.prefix}#{cable[:channel_prefix]}")
+            yield self if cable && cable.fetch('adapter', 'redis') == 'redis'
           end
         end
       end

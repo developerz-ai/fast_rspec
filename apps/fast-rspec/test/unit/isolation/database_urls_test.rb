@@ -7,8 +7,9 @@ require 'fast_rspec/isolation'
 class DatabaseUrlsTest < Minitest::Test
   POSTGRES = ['postgresql', nil, nil, nil, 'app_test'].freeze
 
-  def lead(url, *keys, variable: 'DATABASE_URL')
-    FastRspec::Isolation::Databases::Urls.lead(variable, url, keys.to_h { |key| [key, "#{key.last}_0"] })
+  def lead(url, *keys, variable: 'DATABASE_URL', &same)
+    same ||= ->(*) { flunk('nothing has to be asked') }
+    FastRspec::Isolation::Databases::Urls.lead(variable, url, keys.to_h { |key| [key, "#{key.last}_0"] }, &same)
   end
 
   # A host and a port are those of the configuration, or what is usual, wherever they are not given.
@@ -17,15 +18,28 @@ class DatabaseUrlsTest < Minitest::Test
     odd = POSTGRES.dup.tap { |key| key[1, 2] = ['db', 5433] }
 
     { ['postgres://u:p@localhost:5432/app_test?pool=4', here] => 'postgres://u:p@localhost:5432/app_test_0?pool=4',
-      ['postgres://u@localhost/app_test', POSTGRES] => 'postgres://u@localhost/app_test_0',
       ['postgresql://127.0.0.1:5432/app_test', here] => 'postgresql://127.0.0.1:5432/app_test_0',
       ['postgres://[::1]/app_test', here] => 'postgres://[::1]/app_test_0',
       ['postgres://db/app_test', odd] => 'postgres://db/app_test_0',
       ['postgres:///app_test', odd] => 'postgres:///app_test_0',
-      ['postgres:///app_test?host=/var/run/postgresql', here] => 'postgres:///app_test_0?host=/var/run/postgresql',
-      ['postgres://%2Fvar%2Frun%2Fpostgresql/app_test', here] => 'postgres://%2Fvar%2Frun%2Fpostgresql/app_test_0',
       ['postgis://localhost/app%5Ftest', here] => 'postgis://localhost/app_test_0' }
       .each { |(url, key), expected| assert_equal expected, lead(url, key), url }
+  end
+
+  # One machine may have a server on a socket and another on TCP, or two on sockets. Without a host it is a socket.
+  def test_a_url_with_another_address_on_this_machine
+    here, there = %w[localhost /run/postgresql].map { |host| POSTGRES.dup.tap { |key| key[1] = host } }
+
+    { ['postgres://u@localhost/app_test', POSTGRES] => 'postgres://u@localhost/app_test_0',
+      ['postgres:///app_test?host=/var/run/postgresql', here] => 'postgres:///app_test_0?host=/var/run/postgresql',
+      ['postgres://%2Fvar%2Frun%2Fpostgresql/app_test', there] => 'postgres://%2Fvar%2Frun%2Fpostgresql/app_test_0',
+      ['postgres://127.0.0.1/app_test', there] => 'postgres://127.0.0.1/app_test_0' }.each do |(url, key), expected|
+      asked = nil
+
+      assert_equal(expected, lead(url, key) { |*address| asked = address })
+      assert_equal(['DATABASE_URL', url, key], asked)
+      assert_nil(lead(url, key) { false })
+    end
   end
 
   # libpq takes the last one it is given, and what a URL has after the `?` comes after its path.
@@ -44,7 +58,7 @@ class DatabaseUrlsTest < Minitest::Test
 
     assert_equal 'mysql2://u@localhost/app%20test_0?socket=/tmp/mysql.sock',
                  lead('mysql2://u@localhost/app%20test?socket=/tmp/mysql.sock', key)
-    assert_nil lead('mysql2://u@localhost/app%20test?socket=/tmp/other.sock', key)
+    assert_nil(lead('mysql2://u@localhost/app%20test?socket=/tmp/other.sock', key) { false })
   end
 
   def test_sqlite_files_by_any_path
@@ -60,14 +74,24 @@ class DatabaseUrlsTest < Minitest::Test
   end
 
   def test_a_url_without_a_name_takes_it_from_the_configuration
-    assert_equal 'postgres://localhost/app_test_0?pool=2', lead('postgres://localhost/?pool=2', POSTGRES)
-    assert_nil lead('postgres://localhost', POSTGRES, variable: 'STATISTICS')
-    assert_nil lead('postgres://localhost', POSTGRES, POSTGRES.dup.tap { |key| key[4] = 'queue_test' })
+    assert_equal 'postgres://localhost/app_test_0?pool=2', lead('postgres://localhost/?pool=2', POSTGRES) { true }
+    assert_nil(lead('postgres://localhost', POSTGRES, variable: 'STATISTICS') { true })
+    assert_nil(lead('postgres://localhost', POSTGRES, POSTGRES.dup.tap { |key| key[4] = 'queue_test' }) { true })
   end
 
-  def lead_libpq(to:, host: nil, port: nil, database: nil)
+  def lead_libpq(to:, host: nil, port: nil, database: nil, &same)
+    same ||= ->(*) { flunk('nothing has to be asked') }
     FastRspec::Isolation::Databases::Urls.lead_libpq({ 'PGHOST' => host, 'PGPORT' => port, 'PGDATABASE' => database },
-                                                     { ['postgresql', *to] => 'app_test_0' })
+                                                     { ['postgresql', *to] => 'app_test_0' }, &same)
+  end
+
+  def test_the_variables_of_libpq_with_a_socket
+    given = { host: '/run/my pg', port: '5433', database: 'app_test', to: ['localhost', 5433, nil, 'app_test'] }
+    asked = nil
+
+    assert_equal('app_test_0', lead_libpq(**given) { |*address| asked = address })
+    assert_equal(['PGHOST', 'postgresql://%2Frun%2Fmy%20pg:5433/app_test', ['postgresql', *given[:to]]], asked)
+    assert_nil(lead_libpq(**given) { false })
   end
 
   # Those missing are the same for everybody who leaves them out, database.yml included.

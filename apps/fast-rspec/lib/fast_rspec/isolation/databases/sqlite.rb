@@ -232,6 +232,13 @@ module FastRspec
           SUFFIXES.any? { |suffix| File.size?("#{file}#{suffix}") }
         end
 
+        def advice
+          return super if File.binread(@source, 4, MARK_AT) == NO_MARK
+
+          "#{@template} has an application_id of its own, and that is where fast_rspec marks its copies. So nothing " \
+            'tells whether this is one, and it is left as it is. Delete it, and a new copy is made.'
+        end
+
         def foreign(files) = files.select { |file| foreign?(file) }
 
         def current?(name)

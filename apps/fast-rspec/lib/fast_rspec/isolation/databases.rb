@@ -52,6 +52,7 @@ module FastRspec
           @stores = stores
           @stores.each { |store| store.prepare(@clones) } if @active
           @clones.claim(FastRspec.configuration.workers)
+          moves(0) if @active && FastRspec.configuration.pool == :fork # so that it is known which servers are the same
           # Before anything is cloned: a database with connections cannot be a template.
           disconnect
           @clones.create_user_named(FastRspec.configuration.workers)
@@ -72,7 +73,7 @@ module FastRspec
           Isolation.after_exit_handlers { @clones.release(id) } unless Isolation.threads?
           @clones.provision(id)
           @stores.each { |store| store.boot(id) }
-          Urls.move(@clones.names(id)) unless Isolation.threads?
+          ENV.update(moves(id)) unless Isolation.threads?
         end
 
         def release(id)
@@ -106,6 +107,9 @@ module FastRspec
         end
 
         private
+
+        # Variables of the environment that have to change for a worker.
+        def moves(id) = Urls.moves(@clones.names(id)) { |*address| @clones.same_server?(*address) }
 
         # Last of all, as exit handlers of tests may use their database.
         def watch_exit

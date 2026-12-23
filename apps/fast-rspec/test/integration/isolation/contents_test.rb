@@ -70,21 +70,22 @@ class ContentsTest < Minitest::Test
     assert_everywhere(1000, ids)
   end
 
-  # No more than a serial run gets them back: it would take a write to disk for every table that a test has used.
+  # As in three serial runs on the test database itself. To give them back would take a write to disk for every
+  # table that a test has used.
   def test_mysql_ids_of_transactions_that_were_rolled_back_stay_used_up
-    runs = in_project do
+    clones, serial = in_project do
       template('mysql', 'frs_rolled_back_test')
-      three_runs do
+      execute('ALTER TABLE users AUTO_INCREMENT = 100')
+      use = lambda do
         id = nil
-        User.transaction do
-          id = User.create!.id
-          raise ActiveRecord::Rollback
-        end
+        User.transaction { (id = User.create!.id) && raise(ActiveRecord::Rollback) }
         [id, User.count]
       end
+      [three_runs(&use), Array.new(3) { [ActiveRecord::Base.connection.reconnect!, use.call].last }]
     end
 
-    assert_equal([[[1, 0]] * 2, [[2, 0]] * 2, [[3, 0]] * 2], runs)
+    assert_equal([[100, 0], [101, 0], [102, 0]], serial)
+    assert_equal(serial.map { |run| [run] * 2 }, clones)
   end
 
   # TRUNCATE does nothing for these: a table that no row got into, one with partitions, and a sequence of
