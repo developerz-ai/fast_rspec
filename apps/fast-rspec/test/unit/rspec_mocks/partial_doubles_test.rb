@@ -18,6 +18,11 @@ class RSpecPartialDoublesTest < Minitest::Test
     def secret = 1
   end
 
+  module Refusing
+    LEVEL = 1
+    def self.module_eval(*) = raise('refused')
+  end
+
   def test_methods_come_back
     greeter = Greeter.new
     assert_passes do
@@ -36,6 +41,20 @@ class RSpecPartialDoublesTest < Minitest::Test
       greeter.inspect
       raise 'not stubbed' if greeter.respond_to?(:greet)
     end
+  end
+
+  def test_the_question_that_inspect_asks_can_be_stubbed_for_others
+    greeter = Greeter.new
+    answers = []
+    assert_passes do
+      expect(greeter).to receive(:respond_to?).with(:instance_variables_to_inspect).once.and_return(:stubbed)
+      answers << greeter.respond_to?(:instance_variables_to_inspect) << greeter.inspect[/Greeter/]
+    end
+    assert_equal [:stubbed, 'Greeter'], answers
+    refute_nil(failure do
+      expect(greeter).not_to receive(:respond_to?)
+      greeter.respond_to?(:instance_variables_to_inspect, true)
+    end)
   end
 
   def test_a_block_given_to_a_stubbed_method_is_no_reason_to_warn
@@ -76,6 +95,15 @@ class RSpecPartialDoublesTest < Minitest::Test
     assert_passes { hide_const("#{Greeter}::LANGUAGE") }
 
     assert_equal [:en, before], [Greeter::LANGUAGE, Greeter.const_source_location(:LANGUAGE)]
+  end
+
+  # As upstream, by the module's own `module_eval`. What that raises is an error of the example.
+  def test_a_constant_of_a_module_that_refuses_module_eval_is_not_put_back
+    skip 'const_set leaves no location on TruffleRuby' if RUBY_ENGINE == 'truffleruby'
+
+    error = assert_raises(RuntimeError) { failure { stub_const("#{Refusing}::LEVEL", 2) } }
+
+    assert_equal ['refused', false], [error.message, Refusing.const_defined?(:LEVEL)]
   end
 
   def test_visibility_is_kept

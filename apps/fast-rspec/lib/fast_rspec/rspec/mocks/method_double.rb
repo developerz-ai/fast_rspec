@@ -9,7 +9,9 @@ module RSpec
       # the method; a singleton method would never be reached.
       class RSpecPrependedModule < Module
       end
-      private_constant :RSpecPrependedModule
+      # What a backtrace calls Kernel#inspect; JRuby leaves the module out.
+      INSPECT = /\A(?:Kernel#)?inspect\z/
+      private_constant :RSpecPrependedModule, :INSPECT
 
       attr_reader :method_name, :object, :expectations, :stubs, :method_stasher
 
@@ -156,7 +158,9 @@ module RSpec
         asked = :instance_variables_to_inspect if method_name == :respond_to?
         target.__send__(:define_method, method_name) do |*args, &block|
           # Since Ruby 4.0 Kernel#inspect asks this, which is not a call the example made.
-          next super(*args, &block) if asked && args.first == asked
+          if asked && args.first == asked && INSPECT.match?(caller_locations(1, 1).first.label)
+            next super(*args, &block)
+          end
           next method_double.proxy_method_invoked(self, *args, &block) unless method_double.stranger_calls?
           # What was there before, for `self`: a subclass has the replacement too. An inherited method
           # may be one that the caller itself has replaced since.

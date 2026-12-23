@@ -43,6 +43,16 @@ class RSpecCoreCommandTest < Minitest::Test
     assert_equal [0, 1], [run_spec(spec).status, run_spec(spec, '-e', 'nothing').status]
   end
 
+  # Not to be told from a part without work by the number of its examples.
+  def test_a_selection_without_examples_fails_in_every_part
+    spec = "RSpec.configure { |c| c.fail_if_no_examples = true }\nRSpec.describe('g') { it('a') {} }"
+    statuses = %w[1/1 1/2 2/2].map do |part|
+      run_spec(spec, '-e', 'nothing', env: { 'FAST_RSPEC_PARTITION' => part }).status
+    end
+
+    assert_equal [1, 1, 1], statuses
+  end
+
   def test_examples_by_line_id_tag_and_name
     { %w[a_spec.rb:2] => %w[one], %w[a_spec.rb:3] => %w[one], %w[a_spec.rb:5] => %w[three four],
       %w[a_spec.rb:7:2] => %w[one four], ['a_spec.rb[1:2,1:3:1]'] => %w[two three],

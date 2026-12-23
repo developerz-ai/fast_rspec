@@ -76,6 +76,8 @@ module RSpec
         yield [*parents, collection]
       end
 
+      # An ordinary hash even of one that compares by identity, as upstream's: it asks its keys for their
+      # `hash`, and shows equal ones once.
       def prepare_hash(hash, parents)
         sorted_pairs(hash).to_h { |key, value| [prepare(key, parents), prepare(value, parents)] }
       end

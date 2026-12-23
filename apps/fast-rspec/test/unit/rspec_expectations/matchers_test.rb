@@ -46,6 +46,12 @@ class RSpecMatchersTest < Minitest::Test
     end
   end
 
+  # As upstream: its `include?` is asked again for the diff, where nothing but a failed expectation comes.
+  def test_something_else_expected_of_a_string_raises
+    [1, nil, :a].each { |item| assert_raises(TypeError) { Example.failure { expect('a1').to include(item) } } }
+    assert_fails('expected "a1" to include 1') { expect('a1').to include('a', 1) }
+  end
+
   def test_predicates
     assert_passes { expect([]).to be_empty }
     assert_fails('expected `[1].empty?` to be truthy, got false') { expect([1]).to be_empty }

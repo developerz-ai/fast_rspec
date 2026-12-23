@@ -78,6 +78,25 @@ class MinitestThirdPartyTest < Minitest::Test
     end
   end
 
+  # Which to such a service are two executions of a flaky test.
+  def test_it_hears_of_both_runs_of_a_test_that_passed_alone
+    skip 'threads share the memory' unless Process.respond_to?(:fork)
+
+    code = <<~RUBY
+      #{BUILDKITE}
+      class Buildkite::TestCollector::MinitestPlugin::Reporter
+        def record(result) = (super; puts("told \#{result.name} \#{result.result_code}"))
+      end
+      class Clash < Minitest::Test
+        def test_clash = (sleep 0.02; Dir.mkdir('first') && flunk unless Dir.exist?('first'))
+      end
+    RUBY
+    run = MinitestRuns.suite(code, workers: 2, clashes: true)
+
+    assert_passed run
+    assert_equal %w[. F], run.out.scan(/told test_clash (.)/).flatten.sort
+  end
+
   def test_hooks_around_a_test_run_in_the_parent_before_its_result
     [[0, 'fork'], [2, 'fork'], [2, 'thread']].each do |workers, pool|
       run = MinitestRuns.suite(REPORTERS + CLASSES, '-q', workers: workers, pool: pool)

@@ -80,6 +80,15 @@ class MinitestRuntimeTest < Minitest::Test
     assert_includes run.err, 'Did you mean?  test_one'
   end
 
+  def test_so_it_does_in_every_part_of_a_suite
+    { '1/1' => 2, '1/2' => 0, '2/2' => 2 }.each do |part, workers|
+      run = MinitestRuns.suite(SUITE, '-n', 'test_onee', workers: workers, env: { 'FAST_RSPEC_PARTITION' => part })
+
+      assert_failed run
+      assert_includes run.err, 'Nothing ran for filter: test_onee'
+    end
+  end
+
   def test_the_seed_decides_the_order
     code = 'class Many < Minitest::Test; 9.times { |n| define_method("test_#{n}") { pass } }; end' # rubocop:disable Lint/InterpolationCheck
     order = ->(*args, **env) { MinitestRuns.suite(code, '-v', *args, env: env).out.scan(/#(test_\d)/) }

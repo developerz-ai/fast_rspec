@@ -141,7 +141,7 @@ module RSpec
       def run_specs(example_groups)
         examples_count = @world.example_count(example_groups)
         passed = @configuration.reporter.report(examples_count) do |reporter|
-          if examples_count.zero? && @configuration.fail_if_no_examples && !@partition
+          if examples_count.zero? && @configuration.fail_if_no_examples && !empty_part?
             return @configuration.with_suite_hooks { @configuration.failure_exit_code }
           end
 
@@ -180,6 +180,10 @@ module RSpec
         end
         parts.each { |group, ids| Parallel::Pieces.keep(group, ids) if ids }.map(&:first)
       end
+
+      # A part may be empty, but not the whole selection. Its files are the same for every part, so all of
+      # them come to the same answer.
+      def empty_part? = @partition&.files&.any?
 
       def run_groups(example_groups, reporter)
         if parallel?

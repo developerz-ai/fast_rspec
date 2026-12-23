@@ -114,8 +114,25 @@ class MinitestConfirmationTest < Minitest::Test
     end
   end
 
-  # What comes after the failure cannot be its reason; and where Rails deals out single tests, what
-  # comes before it cannot be either.
+  # Its results are those of a serial run: `always` fails the first time in each run, `once` only in the first.
+  def test_a_test_that_its_class_runs_several_times_has_all_its_results
+    code = <<~RUBY
+      #{FIRST}
+      suite('A') do
+        def self.run(klass, name, reporter) = 2.times { super }
+        times = 0
+        define_method(:test_always) { assert((times += 1).even?) }
+        def test_once = refute(first?(1))
+      end
+      suite('B') { def test_b = pass }
+    RUBY
+    each_pool(code) do |run|
+      assert_failed run
+      assert_equal '5 runs, 5 assertions, 1 failures, 0 errors, 0 skips', run.totals
+      assert_match(/^  A: test_once in suite.rb, Expected true to not be truthy/, run.out)
+    end
+  end
+
   # It has not failed, but it has not passed either.
   def test_a_test_that_is_skipped_when_it_runs_alone
     code = "#{FIRST}\nsuite('A') { def test_it = (first?(1) ? raise('x') : skip) }\nsuite('B') { def test_b = pass }"
@@ -125,6 +142,8 @@ class MinitestConfirmationTest < Minitest::Test
     end
   end
 
+  # What comes after the failure cannot be its reason; and where Rails deals out single tests, what
+  # comes before it cannot be either.
   # On threads such classes run one after another, and if that with the failure is the first, it is final.
   def test_a_second_run_leaves_out_what_it_can
     skip unless POOLS.include?('fork')

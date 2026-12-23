@@ -32,6 +32,7 @@ module RSpec
         def diffable?
           return true if !actual.is_a?(String) || !expected.is_a?(Array) || Regexp === expecteds.first
 
+          # Raises if anything but strings is expected of a string, `include(1)` say, as upstream does.
           lines = actual.split("\n")
           expected.none? { |string| actual.include?(string) && !lines.include?(string) }
         end

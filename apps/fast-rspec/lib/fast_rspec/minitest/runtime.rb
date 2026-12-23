@@ -53,7 +53,7 @@ module Minitest
 
       # A plugin may have replaced the summary, and then nothing here knows the count.
       summary = reporter.reporters.grep(SummaryReporter).first
-      return partition ? true : empty_run!(options) if finished && summary&.count&.zero?
+      return nothing_ran(partition, options) if finished && summary&.count&.zero?
 
       finished && reporter.passed?
     end
@@ -96,6 +96,10 @@ module Minitest
     def clock_time = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
     private
+
+    # A part of a suite may be empty, but not the whole selection. Its files are the same for every part, so
+    # all of them come to the same answer.
+    def nothing_ran(partition, options) = partition&.files&.any? || empty_run!(options)
 
     # The classes that are for this machine, if several divide the suite among them, and the options that say
     # which of their tests. That goes for this run only, and for none that its tests start.

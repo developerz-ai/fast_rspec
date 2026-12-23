@@ -113,7 +113,8 @@ module RSpec
           @original_location = @context.const_source_location(@const_name, false)
         end
 
-        # Module#const_source_location then still tells where it was written.
+        # Module#const_source_location then still tells where it was written. A module that has replaced
+        # `module_eval` or `const_set` is asked all the same, as by upstream.
         def restore_original
           file, line = @original_location
           return @context.const_set(@const_name, original_value) unless file

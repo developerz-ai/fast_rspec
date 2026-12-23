@@ -88,6 +88,8 @@ module FastRspec
         notes.cut_short! if collector.stopped?
         collector.results.each do |result|
           take_note(result, notes)
+          # Of a test that runs again they hear both times. For Buildkite these are two executions, and that
+          # one failed and one passed is how it finds flaky tests.
           @beside_tests.each { |reporter| reporter.record(result) }
         end
         Packet.dump(collector.results, collector.unannounced)

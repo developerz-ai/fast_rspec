@@ -11,6 +11,7 @@ module RSpec
           @reporter = nil
         end
 
+        # They have missed the start, as in a serial run, where `before(:suite)` comes after it.
         def register(...)
           @reporter ||= Reporter.new(@configuration).tap { |reporter| reporter.start(0) }
           @reporter.register_listener(...)

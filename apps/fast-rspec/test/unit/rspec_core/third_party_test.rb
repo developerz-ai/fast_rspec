@@ -156,6 +156,26 @@ class RSpecCoreThirdPartyTest < Minitest::Test
     end
   end
 
+  # As upstream, whose reporter starts before the hooks run.
+  def test_a_formatter_added_before_the_suite_has_missed_the_start
+    spec = <<~RUBY
+      class Late
+        RSpec::Core::Formatters.register self, :start, :example_started, :stop
+        def initialize(_output) = nil
+        %i[start example_started stop].each { |event| define_method(event) { |_| File.write('heard', "\#{event}\n", mode: 'a') } }
+      end
+      RSpec.configure { |c| c.before(:suite) { c.add_formatter Late } }
+      #{GROUPS}
+    RUBY
+    [{}, *POOLS.map { |pool| workers(pool) }].each do |env|
+      with_specs('a_spec.rb' => spec) do |dir|
+        rspec(dir, 'a_spec.rb', env: env)
+
+        assert_equal %w[example_started stop], File.readlines(File.join(dir, 'heard'), chomp: true).uniq.sort
+      end
+    end
+  end
+
   # Suites do this in an `after` hook, once going on makes no sense.
   def test_a_suite_that_wants_to_quit_stops_in_parallel_too
     skip unless POOLS.include?('fork')
