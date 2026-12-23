@@ -143,7 +143,7 @@ module FastRspec
           Remade.install(signatures)
           Newcomers.install(names.values + signatures.map { |_engine, _server, name, _label| name })
           KeptConnections.install(@clones)
-          lead_models(names)
+          lead_models(names, id)
           return WorkerHandler.install(id, names) if Isolation.threads?
 
           # Pools hold on to these very objects and were emptied by the fork: they reconnect
@@ -229,19 +229,20 @@ module FastRspec
 
         # `table_name = "#{AuditRecord.connection_db_config.database}.logs"` is the usual way to join tables
         # of two databases in MySQL. A model that was loaded before the workers has the template's name.
-        def lead_models(names)
-          moved = names.select { |key, name| Databases.engine_for(key.first) == Mysql && key.last != name }
-                       .transform_keys(&:last)
-          return if moved.empty?
+        def lead_models(names, id)
+          return if names.none? { |key, _name| Databases.engine_for(key.first) == Mysql }
 
           ::ActiveRecord::Base.descendants.reject(&:abstract_class?).each do |model|
             database, table = model.table_name.to_s.delete('`').split('.', 2)
-            lead_model(model, database, "#{moved[database]}.#{table}") if table && moved.key?(database)
+            config = model.connection_db_config if table
+            next unless config && Databases.engine_for(config.adapter) == Mysql # others have schemas there
+
+            clone = @clones.neighbour(self.class.key(config), database, id)
+            lead_model(model, database, "#{clone}.#{table}") if clone && clone != database
           end
         end
 
         def lead_model(model, database, table_name)
-          return unless Databases.engine_for(model.connection_db_config.adapter) == Mysql # others have schemas there
           raise Error, <<~MESSAGE if Isolation.threads?
             #{model}.table_name is #{model.table_name}, and every worker has a #{database} of its own. Worker threads
             share the model: leave the database out, or set FAST_RSPEC_WORKERS=1.

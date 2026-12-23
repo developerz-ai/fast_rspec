@@ -61,9 +61,10 @@ module FastRspec
             return Url.new(engine, nil, nil, "#{parts[:authority]}#{parts[:path]}") if engine == :SQLite
 
             host, port = parts[:authority].to_s[/[^@]*\z/].match(/\A(.*?)(?::(\d*))?\z/m).captures
-            options = parts[:rest].scan(/[?&](host|port|socket)=([^&#]*)/).to_h
+            options = parts[:rest].scan(/[?&](host|port|socket|dbname)=([^&#]*)/).to_h
+            name = options['dbname'] if engine == :Postgresql # libpq's, which goes before the path
             Url.new(engine, decode(options['socket'] || options['host'] || host), (options['port'] || port).to_s,
-                    decode(parts[:path].delete_prefix('/')))
+                    decode(name || parts[:path].delete_prefix('/')))
           end
 
           def leads_to?(url, key)
@@ -85,14 +86,16 @@ module FastRspec
 
           def write(parts, key, name)
             address = parts[:slashes]
+            rest = parts[:rest]
             if ENGINES.fetch(parts[:scheme]) == :SQLite
               as_given = "#{parts[:authority]}#{parts[:path]}" == key.last
               address &&= '//'
               path = as_given ? name : SQLite.path(name)
             else
               path = "/#{URI.encode_uri_component(name)}"
+              rest = rest.gsub(/(?<=[?&]dbname=)[^&#]*/) { path.delete_prefix('/') }
             end
-            "#{parts[:scheme]}:#{address}#{path}#{parts[:rest]}"
+            "#{parts[:scheme]}:#{address}#{path}#{rest}"
           end
 
           def decode(text) = URI.decode_uri_component(text)

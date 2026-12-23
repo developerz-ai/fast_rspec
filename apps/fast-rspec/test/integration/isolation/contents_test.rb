@@ -113,6 +113,65 @@ class ContentsTest < Minitest::Test
     assert_equal([2, 20, 7, 1000], serial)
   end
 
+  def test_postgresql_sequences_that_have_given_no_number
+    moved, without_rows = in_project do
+      template('postgres', 'frs_unused_test')
+      execute('ALTER SEQUENCE users_id_seq RESTART WITH 1000')
+      run_workers(workers: 2)
+      execute('ALTER SEQUENCE users_id_seq RESTART WITH 1')
+      moved = three_runs { User.create!.id }
+      as_divided_by_rails
+      [moved, three_runs { User.create!.id.tap { execute("SELECT setval('users_id_seq', 50, false)") } }]
+    end
+
+    assert_everywhere(1, moved)
+    assert_everywhere(1, without_rows)
+  end
+
+  # Their rows are no table's: a view that was refreshed, and a large object.
+  def test_postgresql_clones_keep_nothing_of_what_a_test_leaves_outside_of_tables
+    found = lambda do
+      left = ['SELECT COUNT(*) FROM names', 'SELECT COUNT(*) FROM pg_largeobject_metadata'].map do |sql|
+        User.connection.select_value(sql)
+      end
+      User.create!(name: 'left')
+      execute('REFRESH MATERIALIZED VIEW names', 'SELECT lo_create(0)')
+      left
+    end
+    with_rows, without_rows = in_project do
+      template('postgres', 'frs_outside_test')
+      execute('CREATE MATERIALIZED VIEW names AS SELECT name FROM users')
+      with_rows = three_runs(&found)
+      User.create!
+      execute('REFRESH MATERIALIZED VIEW names')
+      as_divided_by_rails
+      [with_rows, three_runs(&found)]
+    end
+
+    assert_everywhere([0, 0], with_rows)
+    assert_everywhere([0, 0], without_rows)
+  end
+
+  # One that has the name of our mark, which is a procedure, and one text that is another's but for what we leave
+  # out when we compare tables.
+  def test_mysql_objects_that_look_like_ours
+    before, after = in_project do
+      template('mysql', 'frs_alike_test')
+      execute('CREATE FUNCTION fast_rspec_copy() RETURNS INT DETERMINISTIC RETURN 7',
+              "CREATE TABLE texts (body varchar(99) DEFAULT 'a CHARACTER SET b COLLATE c')")
+      found = lambda do
+        execute('INSERT INTO texts VALUES ()')
+        ['SELECT fast_rspec_copy()', 'SELECT body FROM texts'].map { |sql| User.connection.select_value(sql) }
+      end
+      before = three_runs(&found)
+      execute("ALTER TABLE texts ALTER body SET DEFAULT 'a COLLATE c'")
+      [before, three_runs(&found)]
+    end
+
+    assert_everywhere([7, 'a CHARACTER SET b COLLATE c'], before)
+    assert_everywhere([7, 'a COLLATE c'], after)
+  end
+
   def test_a_mariadb_sequence_goes_on_after_the_rows_that_were_copied
     counts = in_project do
       template('mysql', 'frs_numbers_test')

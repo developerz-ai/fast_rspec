@@ -37,7 +37,7 @@ module FastRspec
             adapter, host, port, socket, name = key
             return false unless Databases.engine_for(adapter) == engine
 
-            given = parameters[option(engine)]
+            given = parameters[option(engine)] || parameters[:database] # JDBC calls it that everywhere
             return SQLite.path(name) == SQLite.path(given) if engine == SQLite
             return false if given.to_s != name.to_s
 
@@ -54,9 +54,9 @@ module FastRspec
 
           def reopening(engine)
             Module.new do
-              define_method(:new_client) do |parameters|
+              define_method(:new_client) do |parameters, *adapter| # which JDBC wants to know
                 known = !KeptConnections.booted? || Newcomers.known?(engine, parameters)
-                client = super(KeptConnections.lead(engine, parameters))
+                client = super(KeptConnections.lead(engine, parameters), *adapter)
                 Newcomers.report(parameters[KeptConnections.option(engine)]) unless known
                 client
               end

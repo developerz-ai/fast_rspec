@@ -31,7 +31,7 @@ module FastRspec
         def ready?(id)
           name = place(user_name(id))
           return true if name == @template
-          return @alone ? false : missing_beside_another_run(name) unless @marks.key?(name)
+          return @alone == false ? missing_beside_another_run(name) : false unless @marks.key?(name)
           return current?(name, id) if @alone && !foreign?(name)
 
           check_complete(name, foreign?(name))

@@ -2,6 +2,7 @@
 
 require 'digest'
 require 'fileutils'
+require 'securerandom'
 require 'fast_rspec/isolation/databases/engine'
 
 module FastRspec
@@ -10,7 +11,9 @@ module FastRspec
       # A database is a file, so a clone is a copy of it: cheap enough to make afresh for every
       # run and to delete afterwards.
       class SQLite < Engine
-        SIDE_FILES = ['', '-wal', '-shm', '-journal'].freeze
+        # What belongs to a database, which goes last when they are deleted: without it nobody could tell whose
+        # the others are.
+        SUFFIXES = ['-wal', '-shm', '-journal', ''].freeze
         # Where a file's header has the id that an application may give the files it makes. Hardly any
         # does, so that is the place for the mark of a copy. The copy of a file that has one keeps it,
         # and passes for foreign.
@@ -84,7 +87,7 @@ module FastRspec
           name = user_name(id)
           file = place(name)
           return true if file == @source
-          return @alone ? false : missing_beside_another_run(name) unless File.exist?(file)
+          return @alone == false ? missing_beside_another_run(name) : false unless File.exist?(file)
           return current?(name) if @alone && !foreign?(file)
 
           begin
@@ -120,31 +123,63 @@ module FastRspec
           [Databases.clone_name(file, id, run), query].compact.join('?')
         end
 
-        # Under a name of its own until it is whole: what is cut short must not pass for a database.
-        # The checkpoint does nothing while another process reads the file; its log then still
+        # Under a name that only this attempt has until it is whole: what is cut short must not pass for a
+        # database. The checkpoint does nothing while another process reads the file; its log then still
         # holds the newest rows.
         def copy(target)
           refuse(target) if target == @source || foreign?(target)
 
-          unfinished = "#{target}.fast_rspec"
-          delete(unfinished)
-          FileUtils.cp(@source, unfinished)
+          unfinished = "#{target}.fast_rspec_#{SecureRandom.hex(8)}"
+          Runs.begin(identity, unfinished)
+          copy_file(@source, unfinished)
           if File.size?("#{@source}-wal")
-            FileUtils.cp("#{@source}-wal", "#{unfinished}-wal")
+            copy_file("#{@source}-wal", "#{unfinished}-wal")
             session(unfinished) { |session| session.rows('PRAGMA wal_checkpoint(TRUNCATE)') }
           end
           empty(unfinished) unless @rows
           if File.binread(unfinished, 4, MARK_AT) == NO_MARK
             File.binwrite(unfinished, self.class.mark(unfinished, target), MARK_AT)
           end
-          delete(target)
-          File.rename(unfinished, target)
+          publish(unfinished, target)
         ensure
-          delete(unfinished) if unfinished
+          clear([unfinished]) if unfinished
         end
 
-        # An empty file is nobody's data.
-        def foreign?(file) = File.size?(file) ? File.binread(file, 4, MARK_AT) != self.class.mark(file) : false
+        # As FileUtils does it, but never over a file that is there.
+        def copy_file(source, target)
+          File.open(target, File::WRONLY | File::CREAT | File::EXCL, File.stat(source).mode) do |file|
+            IO.copy_stream(source, file)
+          end
+        end
+
+        # In place of a copy of ours. Whoever has made a database there since then keeps it: unlike a rename, a
+        # link fails if there is a file.
+        def publish(unfinished, target)
+          refuse(target) if foreign?(target)
+          delete(target)
+          begin
+            File.link(unfinished, target)
+          rescue Errno::EEXIST
+            raise
+          rescue SystemCallError, NotImplementedError # some file systems have no links
+            File.new(target, File::WRONLY | File::CREAT | File::EXCL).close
+            File.rename(unfinished, target)
+          end
+        rescue Errno::EEXIST
+          raise Error, "#{target} was made by something else just now, another run perhaps. It is left as it is."
+        end
+
+        def clear(names)
+          names.each { |name| delete(name) && Runs.finish(identity, name) }
+          names.clear
+        end
+
+        # An empty file is nobody's data, unless something is being written there.
+        def foreign?(file)
+          return File.binread(file, 4, MARK_AT) != self.class.mark(file) if File.size?(file)
+
+          SUFFIXES.any? { |suffix| File.size?("#{file}#{suffix}") }
+        end
 
         def foreign(files) = files.select { |file| foreign?(file) }
 
@@ -209,7 +244,7 @@ module FastRspec
           dropped.each_value { |sql| session.execute(sql) }
         end
 
-        def delete(file) = FileUtils.rm_f(SIDE_FILES.map { |suffix| "#{file}#{suffix}" })
+        def delete(file) = FileUtils.rm_f(SUFFIXES.map { |suffix| "#{file}#{suffix}" })
 
         def path(name) = self.class.path(name)
 

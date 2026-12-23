@@ -21,7 +21,7 @@ module FastRspec
 
         # For SQLite's, where a file is made by connecting to it.
         module File
-          def new_client(config)
+          def new_client(config, *)
             file = Remade.create_file(config) or return super
 
             super.tap { |client| SQLite.sign(client, file) }

@@ -14,14 +14,17 @@ module FastRspec
 
         # What an establish_connection asked for, before the worker's database was put in.
         Request = Struct.new(:config, :owner, :role, :shard)
+        # A worker's, and nil once that has finished.
+        Place = Struct.new(:handler)
+        PLACE = :@fast_rspec_databases
 
-        @handlers = {}.freeze
+        @places = {}.freeze
         @requests = {}.freeze
         @lock = Mutex.new
 
         class << self
           # For a new run in the same process.
-          def reset = @lock.synchronize { @handlers = {}.freeze }
+          def reset = @lock.synchronize { @places = {}.freeze }
 
           def install(id, names)
             shared_pools = ::ActiveRecord::Base.connection_handler.connection_pool_list(:all)
@@ -31,23 +34,28 @@ module FastRspec
             end
             base = ::ActiveRecord::Base.singleton_class
             base.prepend(Lookup) unless base.include?(Lookup)
-            @lock.synchronize { @handlers = @handlers.merge(id => handler).freeze }
+            place = Place.new(handler)
+            # A thread that a test leaves behind keeps the group, and the next run has a worker of the same number.
+            group = WorkerGroup.current
+            group.instance_variable_set(PLACE, place) if group.instance_variable_defined?(:@fast_rspec_worker_id)
+            @lock.synchronize { @places = @places.merge(id => place).freeze }
           end
 
           def uninstall(id)
-            handler = @handlers[id]
-            @lock.synchronize { @handlers = @handlers.merge(id => nil).freeze }
+            place = @places[id] or return
+            handler = place.handler
+            place.handler = nil
             handler&.clear_all_connections!(:all)
           end
 
-          def current = @handlers[Runner.worker_id]
+          def current = place&.handler
 
           # The next handler would be the app's own, and its database the one that the clones are made of.
           def refuse_finished
-            return unless @handlers.key?(id = Runner.worker_id)
+            return unless place
 
-            raise Error, "worker #{id} has finished, and with it its databases, but something that a test has " \
-                         'started still uses Active Record: a job, or a thread. Let the test wait for it.'
+            raise Error, "worker #{Runner.worker_id} has finished, and with it its databases, but something that a " \
+                         'test has started still uses Active Record: a job, or a thread. Let the test wait for it.'
           end
 
           def remember(pool, config)
@@ -62,6 +70,8 @@ module FastRspec
           def recall(name, role, shard) = @requests[[name, role, shard]]
 
           private
+
+          def place = WorkerGroup.current.instance_variable_get(PLACE) || @places[Runner.worker_id]
 
           # Renamed in Rails 8.0.
           def owner(pool)

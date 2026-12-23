@@ -28,6 +28,17 @@ class DatabaseUrlsTest < Minitest::Test
       .each { |(url, key), expected| assert_equal expected, lead(url, key), url }
   end
 
+  # libpq takes the last one it is given, and what a URL has after the `?` comes after its path.
+  def test_a_database_that_is_named_among_the_options
+    here = POSTGRES.dup.tap { |key| key[1] = 'localhost' }
+
+    assert_equal 'postgresql://localhost/app_test_0?dbname=app_test_0&sslmode=disable',
+                 lead('postgresql://localhost/app_test?dbname=app_test&sslmode=disable', here)
+    assert_equal 'postgresql://localhost/app_test_0?dbname=app_test_0',
+                 lead('postgresql://localhost?dbname=app_test', here)
+    assert_nil lead('postgresql://localhost/app_test?dbname=other', here)
+  end
+
   def test_mysql_and_its_socket
     key = ['trilogy', nil, nil, '/tmp/mysql.sock', 'app test']
 

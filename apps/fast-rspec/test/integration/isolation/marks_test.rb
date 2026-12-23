@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'digest'
 require 'English'
 require 'rbconfig'
 require_relative 'clones_helper'
@@ -262,6 +263,141 @@ class MarksTest < Minitest::Test
     end
   end
 
+  # The name that every run had for its unfinished copy once, and now that of another run on another machine.
+  def test_an_unfinished_postgresql_database_that_nobody_knows_of_is_left_alone
+    rows, runs = in_project do
+      template('postgres', 'frs_making_test')
+      names = [0, 1].map do |id|
+        of = [ActiveRecord::Base.connection.select_value('SELECT current_user'), 'frs_making_test',
+              clone_name('frs_making_test', id)]
+        "fast_rspec_unfinished_#{Digest::SHA256.hexdigest(of.inspect)[0, 24]}"
+      end
+      with_other_database(config, names.first) { |connection| create_orders(connection) }
+      database = config
+      runs = Array.new(2) { self.names }
+      rows = rows_of(database, names.first)
+      on_server(database) { |connection| connection.execute("DROP DATABASE #{names.first}") }
+      [rows, runs]
+    end
+
+    assert_equal(['precious'], rows)
+    assert_equal([clones('frs_making_test')] * 2, runs)
+  end
+
+  # As empty as one of ours before it has its mark, and no run has said that it was about to make it.
+  def test_an_empty_mysql_database_is_left_alone
+    runs, left = in_project do
+      template('mysql', 'frs_blank_test')
+      connection = ActiveRecord::Base.connection
+      blank = clone_name('frs_blank_test', 1)
+      connection.execute("CREATE DATABASE `#{blank}` CHARACTER SET armscii8 COLLATE armscii8_bin")
+      [Array.new(2) { names }, connection.select_value(<<~SQL)]
+        SELECT default_collation_name FROM information_schema.schemata WHERE schema_name = '#{blank}'
+      SQL
+    end
+
+    assert_equal([clones('frs_blank_test', run: 2)] * 2, runs)
+    assert_equal('armscii8_bin', left)
+  end
+
+  # Killed with its workers while they make their clones, and not by the process that runs next.
+  ENGINES.each do |engine|
+    define_method(:"test_what_a_killed_#{engine}_run_has_left_unfinished_is_cleared_up") do
+      killed, runs, left = in_project do
+        template(engine, "frs_killed_#{engine}_test")
+        there = lambda do
+          next Dir['frs_killed*'] if engine == 'sqlite'
+
+          existing(ActiveRecord::Base.connection).grep(/frs_killed_#{engine}_test.|_unfinished_/)
+        end
+        before = there.call
+        ActiveRecord::Base.connection_handler.clear_all_connections!(:all)
+        killed_while_making(engine)
+        killed = there.call - before
+        [killed.size, Array.new(2) { names }, there.call - before]
+      end
+      name = "frs_killed_#{engine}_test#{'.sqlite3' if engine == 'sqlite'}"
+
+      assert_operator(killed, :>, 0)
+      assert_equal([clones(name)] * 2, runs)
+      assert_empty(left - clones(name).values)
+    end
+  end
+
+  def killed_while_making(engine)
+    databases = FastRspec::Isolation::Databases
+    maker = databases.engine_for({ 'mysql' => 'trilogy' }.fetch(engine, engine)).singleton_class
+    pid = fork do
+      Process.setpgrp
+      step = engine == 'sqlite' ? :mark : :sign
+      maker.prepend(Module.new { define_method(step) { |*| Process.kill('KILL', -Process.getpgrp) && sleep } })
+      run_workers(workers: 2)
+    end
+    Process.wait(pid)
+  end
+
+  # A file by the name that unfinished copies once had.
+  def test_sqlite_files_beside_a_clone_that_are_somebody_elses
+    rows, runs, stray = in_project do
+      template('sqlite', 'frs_beside_test')
+      theirs = "#{clone_name('frs_beside_test.sqlite3', 0)}.fast_rspec"
+      log = "#{clone_name('frs_beside_test.sqlite3', 1)}-wal"
+      with_other_database(config, theirs) { |connection| create_orders(connection) }
+      first = names
+      File.write(log, 'the log of a database that has been moved away')
+      runs = [first, names]
+      [rows_of(config, theirs), runs, File.read(log)]
+    end
+
+    assert_equal(['precious'], rows)
+    assert_equal([clones('frs_beside_test.sqlite3'), clones('frs_beside_test.sqlite3', run: 2)], runs)
+    assert_equal('the log of a database that has been moved away', stray)
+  end
+
+  # Between the look at the name and the moment when the copy is complete. A file system without links is
+  # one of those that come with virtual machines.
+  [true, false].each do |links|
+    define_method(:"test_a_sqlite_database_that_is_made_while_we_copy_is_kept_#{links ? 'with' : 'without'}_links") do
+      message, rows = in_project do
+        template('sqlite', 'frs_meanwhile_test')
+        File.define_singleton_method(:link) { |*| raise Errno::EPERM } unless links
+        database = config
+        name = clone_name('frs_meanwhile_test.sqlite3', 1)
+        meanwhile = Module.new do
+          define_method(:delete) do |file|
+            super(file).tap { FileUtils.cp('theirs', name) if file.end_with?(name) && !File.exist?(name) }
+          end
+        end
+        with_other_database(database, 'theirs') { |connection| create_orders(connection) }
+        FastRspec::Isolation::Databases::SQLite.prepend(meanwhile)
+        [refusal { run_workers(workers: 2) }, rows_of(database, name)]
+      end
+
+      assert_match(/frs_meanwhile_test.sqlite3.1 was made by something else just now/, message)
+      assert_equal(['precious'], rows)
+    end
+  end
+
+  # Another run may be using them, which nothing would tell.
+  ENGINES.each do |engine|
+    define_method(:"test_named_#{engine}_databases_are_made_but_not_renewed_without_a_place_for_a_lock") do
+      first, message = in_project do
+        name = "frs_unlocked_#{engine}_test"
+        template(engine, name)
+        name_by_worker(config, name)
+        File.write('no_directory', '')
+        place = File.expand_path('no_directory')
+        Etc.define_singleton_method(:systmpdir) { place }
+        first = names
+        ActiveRecord::Base.connection.execute("INSERT INTO schema_migrations (version) VALUES ('2')")
+        [first, refusal { run_workers(workers: 2) }]
+      end
+
+      assert_match(/_test2/, first[1])
+      assert_match(/_test2.* is not up to date.*Nothing tells whether another run is using it/m, message)
+    end
+  end
+
   # A database is there, and its mark is not.
   module EndEarly
     def sign(...) = File.exist?('ended') ? super : exit!(1)
@@ -398,12 +534,34 @@ class MarksTest < Minitest::Test
       message = refusal { run_workers(workers: 2) }
       FileUtils.cp('frs_stuck_test.sqlite3', 'frs_stuck_test2.sqlite3')
       FileUtils.touch('go')
-      waited = 100.times.find { sleep(0.1) && Process.wait(other, Process::WNOHANG) }
-      Process.kill('KILL', other) unless waited
-      [message[/cannot be read/], !waited.nil?]
+      status = nil
+      100.times.find { sleep(0.1) && (_, status = Process.wait2(other, Process::WNOHANG)) }
+      Process.kill('KILL', other) unless status
+      [message[/cannot be read/], status&.success?]
     end
 
     assert_equal(['cannot be read', true], waited)
+  end
+
+  # By a power failure, or for want of space.
+  def test_a_record_that_was_cut_off_says_what_comes_before
+    runs = FastRspec::Isolation::Databases::Runs
+    seen = in_project do
+      place = Dir.pwd
+      Etc.define_singleton_method(:systmpdir) { place }
+      Process.wait(fork { runs.number('a server') { true } && exit!(0) })
+      lock = Dir['fast_rspec-*/*.1'].first
+      [%(+"one"\n+"two), %(+"one"\n+), %(+"one"\n\n+"two"\n-"two"\n\0\0)].map do |record|
+        File.binwrite(lock, record)
+        Process.wait(fork do
+          number = runs.number('a server') { |_run, unfinished| File.write('unfinished', unfinished.inspect) }
+          exit!(number == 1)
+        end)
+        [$CHILD_STATUS.success?, File.read('unfinished'), File.read(lock)]
+      end
+    end
+
+    assert_equal([[true, '["one"]', %(+"one"\n)]] * 3, seen)
   end
 
   # The one that began first may be the first to end.
@@ -413,7 +571,7 @@ class MarksTest < Minitest::Test
       identity = ['a server', Dir.pwd]
       run = lambda do |name|
         fork do
-          File.write("alone_#{name}", runs.alone?(identity).to_s)
+          File.write("alone_#{name}", runs.alone?(identity) { nil }.to_s)
           runs.share(identity)
           FileUtils.touch("shares_#{name}")
           sleep(0.01) until File.exist?("end_#{name}")
@@ -422,7 +580,7 @@ class MarksTest < Minitest::Test
       end
       start = lambda do |name|
         pid = run.call(name)
-        sleep(0.01) until File.exist?("shares_#{name}")
+        1000.times { File.exist?("shares_#{name}") || sleep(0.01) }
         pid
       end
       finish = lambda do |name, pid|

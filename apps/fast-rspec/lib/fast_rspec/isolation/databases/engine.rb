@@ -11,6 +11,12 @@ module FastRspec
       class Engine
         BUSY_ELSEWHERE = 'Another run is using the databases named there, so they are not touched now: start again ' \
                          'when it has finished.'
+        FOREIGN = <<~MESSAGE.chomp
+          fast_rspec did not make it, so it leaves it as it is. Bring it up to date the way you made it
+          (`rake parallel:prepare`), or drop it: fast_rspec then makes a copy, and keeps that up to date.
+        MESSAGE
+        PERHAPS_BUSY = 'Nothing tells whether another run is using it, so it is not touched. If none is, drop it: ' \
+                       'fast_rspec then makes a new one.'
 
         # Which database the template is, however it is addressed: its server, and the name there.
         attr_reader :identity
@@ -45,7 +51,8 @@ module FastRspec
           @siblings = engines.select { |engine| engine.server == server }
           return join(workers) if user_name(0)
 
-          @run = Runs.number(identity) do |run|
+          @run = Runs.number(identity) do |run, unfinished|
+            clear(unfinished) if unfinished.any?
             Array.new(workers) { |id| place(clone_name(id, run)) }.all? { |name| free?(name) }
           end
         end
@@ -97,7 +104,8 @@ module FastRspec
         # The user's names are the same in every run. Only a run that has the databases to itself makes and
         # renews them.
         def join(workers)
-          return if (@alone = Runs.alone?(identity))
+          @alone = Runs.alone?(identity) { |unfinished| clear(unfinished) if unfinished.any? }
+          return unless @alone == false
 
           warn("fast_rspec: another run is using #{Array.new(workers) { |id| name(id) }.uniq.join(', ')} at the same " \
                'time, as TEST_ENV_NUMBER names them in database.yml. Tests of both see what the other writes.')
@@ -113,10 +121,7 @@ module FastRspec
           raise Error, <<~MESSAGE
             #{name}, which TEST_ENV_NUMBER names in database.yml, is not up to date. It lacks what is in #{@template}:
               #{missing.join(' ')}
-            #{(foreign ? <<~FOREIGN : BUSY_ELSEWHERE).chomp}
-              fast_rspec did not make it, so it leaves it as it is. Bring it up to date the way you made it
-              (`rake parallel:prepare`), or drop it: fast_rspec then makes a copy, and keeps that up to date.
-            FOREIGN
+            #{foreign ? FOREIGN : { false => BUSY_ELSEWHERE, nil => PERHAPS_BUSY }.fetch(@alone)}
           MESSAGE
         end
 

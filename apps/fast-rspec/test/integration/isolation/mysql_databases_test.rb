@@ -60,6 +60,33 @@ class MysqlDatabasesTest < Minitest::Test
     end
   end
 
+  # One server stands for two here, by saying something else of itself under each address. The names of a run's
+  # clones need not be the same on both.
+  def test_a_table_name_with_the_database_leads_to_the_clone_on_the_models_own_server
+    names = in_project do
+      create_database(config = mysql('frs_servers_test'))
+      define_users
+      ActiveRecord::Base.configurations = { 'test' => { 'one' => config, 'two' => config.merge('host' => 'localhost') } }
+      ActiveRecord::Base.establish_connection(:one)
+      Object.const_set(:Guest, Class.new(ActiveRecord::Base) { def self.name = 'Guest' })
+      Guest.establish_connection(:two)
+      [User, Guest].each { |model| model.table_name = 'frs_servers_test.users' }
+      engine = FastRspec::Isolation::Databases::Mysql
+      engine.singleton_class.prepend(Module.new do
+        def server_id(session) = [*super, session.connection.pool.db_config.host]
+      end)
+      engine.prepend(Module.new do
+        def clone_name(id, run) = super(id, identity.include?('localhost') ? run + 1 : run)
+      end)
+      run_workers(workers: 2) { [User, Guest].map { |model| model.create! && model.table_name } }
+    end
+
+    names.each do |id, (one, two)|
+      assert_match(/\Afrs_servers_test.#{id}\.users\z/, one)
+      assert_match(/\Afrs_servers_test_run2.#{id}\.users\z/, two)
+    end
+  end
+
   # The clone of the first must not refer to the other's while that still has the old type.
   def test_a_migration_of_both_ends_of_a_foreign_key
     types = in_project do

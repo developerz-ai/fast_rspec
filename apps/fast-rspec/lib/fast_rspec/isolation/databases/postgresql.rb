@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'securerandom'
+require 'fast_rspec/isolation/databases/postgresql_sequences'
 require 'fast_rspec/isolation/databases/postgresql_signature'
 require 'fast_rspec/isolation/databases/server_engine'
 
@@ -11,18 +13,17 @@ module FastRspec
       # then what the template was like, and the copy itself: as long as neither has changed, the copy
       # can be used again.
       class Postgresql < ServerEngine
+        include PostgresqlSequences
+
         MAX_NAME = 63
         NAME_UNIT = 'bytes'
         NEEDED = 'databases'
         BUSY = /LockNotAvailable|ObjectInUse|being accessed by other users/
         # Always present, and the one database it is safe to create others from.
         MAINTENANCE = 'postgres'
-        USER_SCHEMA = "NOT IN ('pg_catalog', 'information_schema') AND nspname NOT LIKE 'pg\\_%'"
         COPY_FILES_ABOVE = 100 * 1024 * 1024 # bytes; measured, see docs/benchmarks.md
 
         MIGRATIONS = "IN ('schema_migrations', 'ar_internal_metadata', 'schema_info')"
-        # Quoted, as dots may be part of either.
-        NAME = "quote_ident(nspname) || '.' || quote_ident(relname)"
         # Without those an extension owns, whose rows are its own business.
         TABLES = <<~SQL.freeze
           SELECT #{NAME} FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
@@ -32,13 +33,11 @@ module FastRspec
             )
         SQL
 
-        OF_SEQUENCES = <<~SQL.freeze
-          FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
-          WHERE CASE relkind WHEN 'S' THEN has_sequence_privilege(pg_class.oid, 'SELECT') END AND nspname #{USER_SCHEMA}
+        # Materialized views have rows of their own: when a test refreshes one, these stay.
+        VIEWS = <<~SQL.freeze
+          SELECT #{NAME} FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
+          WHERE relkind = 'm' AND relispopulated AND has_table_privilege(pg_class.oid, 'SELECT') AND nspname #{USER_SCHEMA} ORDER BY pg_class.oid
         SQL
-        # Those that a column owns, which takes its ids from there.
-        OWNED = "EXISTS (SELECT 1 FROM pg_depend WHERE classid = 'pg_class'::regclass AND objid = pg_class.oid " \
-                "AND refclassid = 'pg_class'::regclass AND deptype IN ('a', 'i'))"
 
         class << self
           # libpq takes it from PGDATABASE, or it is the user's name.
@@ -94,10 +93,13 @@ module FastRspec
           @role = session.rows('SELECT current_user').first.first
           @signature = signature(session)
           @counters = counters(session)
+          @counters.merge!(starts(session)) unless @rows
         end
 
         def signature(session)
-          PostgresqlSignature.of(session, session.rows("#{TABLES} AND relname #{MIGRATIONS}").flatten)
+          contents = session.rows("#{TABLES} AND relname #{MIGRATIONS}")
+          contents += session.rows(VIEWS) if @seeded.empty? # or every run has new clones
+          PostgresqlSignature.of(session, contents.flatten)
         end
 
         def sign(session, database, name, state)
@@ -130,31 +132,40 @@ module FastRspec
           false
         end
 
-        # Under a name that says whose it is until it has its mark. A run that is killed while the server
-        # copies would leave a database that nobody could tell from others, for the next to avoid.
+        # Under a name that only this attempt has until it is complete. A run that is killed while the server
+        # copies would leave a database that nobody could tell from others, for the next to avoid. The
+        # server finishes the copy all the same, maybe after the next run has begun.
         def recreate(name)
-          unfinished = "fast_rspec_unfinished_#{Digest::SHA256.hexdigest([@role, @template, name].inspect)[0, 24]}"
+          unfinished = "fast_rspec_unfinished_#{SecureRandom.hex(12)}"
+          Runs.begin(identity, unfinished)
           obstacle = alter do |session|
-            own_mark(session, name)
-            [name, unfinished].each { |old| drop(session, old) }
+            drop(session, name) if own_mark(session, name)
             clone(session, unfinished, name)
           end
-          obstacle ||= empty(unfinished) unless @rows
+          obstacle ||= empty(unfinished, name) unless @rows
           load_schema(unfinished, name, obstacle) if obstacle
           finished = alter do |session|
             session.execute("ALTER DATABASE #{session.quote_name(unfinished)} RENAME TO #{session.quote_name(name)}")
             true
           end
+          Runs.finish(identity, unfinished)
         ensure
-          clear(unfinished) unless finished
+          clear([unfinished]) unless finished
         end
 
         def alter(&) = see_through { session(MAINTENANCE, &) }
 
-        def clear(unfinished)
-          alter { |session| drop(session, unfinished) }
+        # Those that are not there may yet come.
+        def clear(names)
+          alter do |session|
+            (names & marks(session).keys).each do |name|
+              drop(session, name)
+              Runs.finish(identity, name)
+              names.delete(name)
+            end
+          end
         rescue StandardError => e
-          Isolation.debug("#{unfinished} stays until the next run: #{e.message}")
+          Isolation.debug("#{names.join(', ')} left for the next run: #{e.message}")
         end
 
         # A killed worker's session may still be on it. PostgreSQL 13 and later can end it in the same go.
@@ -165,7 +176,7 @@ module FastRspec
             session.rows('SELECT pg_terminate_backend(pid) FROM pg_stat_activity ' \
                          "WHERE datname = #{session.quote(name)}")
           end
-          session.execute("DROP DATABASE IF EXISTS #{session.quote_name(name)}#{force}")
+          session.execute("DROP DATABASE #{session.quote_name(name)}#{force}")
         end
 
         # Returns why it cannot be done. PostgreSQL gives sessions on the template five seconds to leave
@@ -203,10 +214,15 @@ module FastRspec
         end
 
         # All tables: one may be empty and its sequence not at the start. Returns why it cannot be done.
-        def empty(unfinished)
+        def empty(unfinished, name)
           session(unfinished) do |session|
             truncate(session, tables(session))
             restart(session)
+            views = session.rows(VIEWS).flatten
+            next if views.empty?
+
+            views.each { |view| session.execute("REFRESH MATERIALIZED VIEW #{view}") }
+            sign(session, unfinished, name, signature(session))
           end
           nil
         rescue StandardError => e
@@ -296,38 +312,6 @@ module FastRspec
           return if tables.empty?
 
           session.execute("TRUNCATE #{tables.join(', ')} RESTART IDENTITY")
-        end
-
-        # By name of the sequence, where it is and whether it has given that number.
-        def counters(session)
-          queries = session.rows("SELECT #{NAME} #{OF_SEQUENCES}").flatten.map do |name|
-            "SELECT #{session.quote(name)}, last_value::text, is_called::text FROM #{name}"
-          end
-          queries.empty? ? {} : session.rows(queries.join(' UNION ALL ')).to_h { |name, *state| [name, state] }
-        end
-
-        # The last number that each has given, if any. There is one for every table, and to read them like
-        # the template's takes three times as long.
-        def last_numbers(session)
-          if self.class.version(session) < 100_000
-            return counters(session).transform_values { |last, called| last if called == 'true' }
-          end
-
-          session.rows("SELECT #{NAME}, pg_sequence_last_value(pg_class.oid)::text AS last #{OF_SEQUENCES}").to_h
-        end
-
-        # Ids go on as in a serial run, where the template does. Without its rows they start over, as in the
-        # databases that Rails makes. TRUNCATE sees to neither the sequence of a table that no row got
-        # into, nor that of a partitioned one.
-        def restart(session)
-          present = last_numbers(session)
-          owned = @rows ? [] : session.rows("SELECT #{NAME} #{OF_SEQUENCES} AND #{OWNED}").flatten
-          (owned & present.compact.keys).each { |name| session.execute("ALTER SEQUENCE #{name} RESTART") }
-          @counters.except(*owned).each do |name, (last, called)|
-            next if !present.key?(name) || (called == 'true' ? present[name] == last : !present[name] && last == '1')
-
-            session.rows("SELECT setval(#{session.quote(name)}, #{last}, #{called})")
-          end
         end
 
         def versions(session)

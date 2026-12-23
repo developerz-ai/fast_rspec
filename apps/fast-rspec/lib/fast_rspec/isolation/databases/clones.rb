@@ -49,6 +49,14 @@ module FastRspec
         # The names of a worker's databases, by key.
         def names(id) = @names[id] ||= @engines.transform_values { |engine| engine.name(id) }
 
+        # What a worker has for a MySQL database that is on the same server as the one with this key. Other
+        # servers may have one of that name. Of a database that has no clone the server is not known.
+        def neighbour(key, database, id)
+          server = @engines[key]&.server
+          near = engines.grep(Mysql).select { |engine| !server || engine.server == server }
+          near.find { |engine| engine.place == database }&.name(id)
+        end
+
         # What tells whether a database is one of a worker's clones, and what to sign it with if a test
         # has made it again: engine, server, name and label.
         def signatures(id)

@@ -110,16 +110,10 @@ class ClonesTest < Minitest::Test
     assert_match(/frs_cut_test2.sqlite3, .* cannot be read: .*Delete it/m, theirs)
   end
 
-  # A process that was killed while copying leaves half a file, under a name that no run goes by.
   def test_a_sqlite_clone_left_by_a_killed_run_is_replaced
     results = in_project do
       template('sqlite', 'frs_left_test')
       killed_run
-      2.times do |id|
-        file = clone_name('frs_left_test.sqlite3', id)
-        FileUtils.cp('frs_left_test.sqlite3', "#{file}.fast_rspec")
-        File.truncate("#{file}.fast_rspec", 5000)
-      end
       left = Dir['frs_left_test.sqlite3[-_][01]'].size
       [left, run_workers(workers: 2) { [current_database, User.count] }, Dir['frs_left_test*']]
     end
@@ -358,7 +352,7 @@ class ClonesTest < Minitest::Test
     assert_equal(signatures.uniq, signatures)
   end
 
-  # Nothing of this is a change: temporary tables, views that are refreshed, statistics.
+  # Nothing of this is a change: temporary tables, views that are refreshed and say the same, statistics.
   def test_postgresql_clones_survive_what_tests_do_every_day
     config = postgres('frs_daily_test')
     first, second = in_project do
@@ -368,7 +362,7 @@ class ClonesTest < Minitest::Test
       Array.new(2) do
         run_workers(workers: 2) do
           statements = ['CREATE TEMPORARY TABLE scratch (id int, long text)',
-                        "INSERT INTO users (name) VALUES ('ann')", 'REFRESH MATERIALIZED VIEW names', 'ANALYZE',
+                        'REFRESH MATERIALIZED VIEW names', "INSERT INTO users (name) VALUES ('ann')", 'ANALYZE',
                         'VACUUM FULL users']
           statements.each { |sql| User.connection.execute(sql) }
           User.connection.select_value('SELECT oid FROM pg_database WHERE datname = current_database()')
@@ -472,22 +466,32 @@ class ClonesTest < Minitest::Test
   end
 
   # Its connection would be the app's own, to the database that the clones are made of.
-  def test_a_thread_that_outlives_its_worker_does_not_reach_the_template
-    messages = in_project do
+  # rubocop:disable-next Metrics/AbcSize
+  def test_a_thread_that_outlives_its_worker_reaches_neither_the_template_nor_the_next_worker
+    messages, counts = in_project do
       template('sqlite', 'frs_late_test')
       threads = Queue.new
       work = lambda do |_|
         threads << Thread.new do
-          sleep(0.01) until File.exist?('over')
-          refusal { User.create! }
+          %w[over again].map do |moment|
+            sleep(0.01) until File.exist?(moment)
+            refusal { User.create! }.tap { FileUtils.touch("#{moment}#{Thread.current.object_id}") }
+          end
         end
       end
       run_workers(pool: :thread, workers: 2, units: 2, work: work)
       FileUtils.touch('over')
-      [Array.new(threads.size) { threads.pop.value }, User.count]
+      sleep(0.01) until Dir['over?*'].size == 2
+      meanwhile = lambda do |_|
+        FileUtils.touch('again')
+        sleep(0.01) until Dir['again?*'].size == 2
+      end
+      counts = run_workers(pool: :thread, workers: 2, units: 2, work: meanwhile) { User.count }
+      [Array.new(threads.size) { threads.pop.value }, [User.count, *counts.values]]
     end
 
-    assert_equal([2, 0], [messages.first.size, messages.last])
-    messages.first.each { |message| assert_match(/worker \d has finished, .* still uses Active Record/, message) }
+    assert_equal([2, 2], messages.map(&:size))
+    assert_equal([0], counts.uniq)
+    messages.flatten.each { |message| assert_match(/worker \d has finished, .* still uses Active Record/, message) }
   end
 end

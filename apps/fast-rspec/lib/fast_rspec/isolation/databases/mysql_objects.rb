@@ -16,11 +16,12 @@ module FastRspec
 
         OF_TABLES = 'SELECT table_name FROM information_schema.tables WHERE table_schema = database()'
         ROUTINES = 'SELECT routine_name FROM information_schema.routines WHERE routine_schema = database() ' \
-                   "AND routine_type = '%s' AND routine_name <> '#{MARK}' ORDER BY 1".freeze
+                   "AND routine_type = '%s'"
         LISTS = {
           'SEQUENCE' => "#{OF_TABLES} AND table_type = 'SEQUENCE' ORDER BY 1",
           'TABLE' => "#{OF_TABLES} AND table_type IN ('BASE TABLE', 'SYSTEM VERSIONED') ORDER BY 1",
-          'FUNCTION' => format(ROUTINES, 'FUNCTION'), 'PROCEDURE' => format(ROUTINES, 'PROCEDURE'),
+          'FUNCTION' => "#{format(ROUTINES, 'FUNCTION')} ORDER BY 1",
+          'PROCEDURE' => "#{format(ROUTINES, 'PROCEDURE')} AND routine_name <> '#{MARK}' ORDER BY 1",
           'VIEW' => "#{OF_TABLES} AND table_type = 'VIEW' ORDER BY 1",
           # As they fire: nothing else tells the order of two for the same event.
           'TRIGGER' => 'SELECT trigger_name, event_object_table, event_manipulation FROM information_schema.triggers ' \
@@ -46,6 +47,8 @@ module FastRspec
         # Where ids go on. That is no part of what a table is.
         NEXT_ID = /^(\) ENGINE=\w+) AUTO_INCREMENT=(\d+)/
 
+        CHARACTER_SET = /('(?:[^'\\]|\\.|'')*'|`(?:[^`]|``)*`)| CHARACTER SET \w+(?= COLLATE \w)/m
+
         # Of a trigger, `table` and `event` are what fires it. `next_id` is where the ids of a table go on.
         Item = Struct.new(:kind, :name, :sql, :settings, :table, :event, :next_id) do
           def ==(other) = traits == other.traits
@@ -53,8 +56,8 @@ module FastRspec
           def hash = traits.hash
 
           # MySQL mentions the character set of a column that was given a collation, but not of one that
-          # has it from its table. In a copy every column was given it.
-          def traits = [kind, name, sql.gsub(/ CHARACTER SET \w+(?= COLLATE \w)/, ''), settings, table, event]
+          # has it from its table. In a copy every column was given it. Names and strings stay as they are.
+          def traits = [kind, name, sql.gsub(CHARACTER_SET) { Regexp.last_match(1) }, settings, table, event]
 
           def modes = settings['sql_mode'].to_s
 

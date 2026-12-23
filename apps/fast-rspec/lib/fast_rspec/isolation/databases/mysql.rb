@@ -28,7 +28,8 @@ module FastRspec
         # more. One that comes from a dump was created when that was loaded.
         MARKED_AT = 500_000_000
         # MySQL can neither create a database with a mark nor rename one. So a new one has a collation
-        # that nobody would choose until it has its mark. If it is empty as well, a run was killed there.
+        # that nobody would choose until it has its mark. One that is empty as well, and that a run was about
+        # to make when it was killed, is that run's.
         BLANK = %w[armscii8 armscii8_bin].freeze
         UNFINISHED = 'unfinished'
 
@@ -108,7 +109,8 @@ module FastRspec
             SELECT schema_name, CASE WHEN UNIX_TIMESTAMP(created) = #{MARKED_AT} THEN routine_comment
               WHEN default_collation_name = '#{BLANK.last}' AND #{empty.join(' AND ')} THEN '#{UNFINISHED}' END
             FROM information_schema.schemata LEFT JOIN information_schema.routines
-              ON routine_schema = schema_name AND routine_name = '#{MysqlObjects::MARK}'#{condition}
+              ON routine_schema = schema_name AND routine_name = '#{MysqlObjects::MARK}' AND routine_type = 'PROCEDURE'
+            #{condition}
           SQL
         end
 
@@ -158,26 +160,39 @@ module FastRspec
         def create_database(name)
           session(MAINTENANCE) do |session|
             mark = own_mark(session, name)
-            next if ![nil, UNFINISHED].include?(mark) && collation(session, name) == @collation
+            next if mark && collation(session, name) == @collation
 
-            database = "DATABASE #{session.quote_name(name)} CHARACTER SET"
-            session.execute("CREATE #{database} #{BLANK.first} COLLATE #{BLANK.last}") unless mark
-            sign_new(session, name) if [nil, UNFINISHED].include?(mark)
-            session.execute("ALTER #{database} #{@collation.first} COLLATE #{@collation.last}")
+            create(session, name) unless mark
+            session.execute("ALTER DATABASE #{session.quote_name(name)} CHARACTER SET #{@collation.first} " \
+                            "COLLATE #{@collation.last}")
           end
         end
 
-        # A user who may not is to find nothing left behind.
-        def sign_new(session, name)
+        # This fails if there is one. A user who may not mark it is to find nothing left behind.
+        def create(session, name)
+          Runs.begin(identity, name)
+          session.execute("CREATE DATABASE #{session.quote_name(name)} CHARACTER SET #{BLANK.first} " \
+                          "COLLATE #{BLANK.last}")
+          created = true
           self.class.sign(session, name, label(name))
+          Runs.finish(identity, name)
         rescue StandardError
-          drop(session, name)
+          drop(session, name) if created
+          Runs.finish(identity, name)
           raise
         end
 
-        def drop(session, name) = session.execute("DROP DATABASE #{session.quote_name(name)}")
+        def clear(names)
+          session(MAINTENANCE) do |session|
+            names.select { |name| marks(session, name)[name] == UNFINISHED }.each do |name|
+              drop(session, name)
+              @marks.delete(name)
+            end
+          end
+          names.clear
+        end
 
-        def ours?(name, mark) = mark == UNFINISHED || super
+        def drop(session, name) = session.execute("DROP DATABASE #{session.quote_name(name)}")
 
         # Returns what the clone lacks then.
         def drop_outdated(session, present, wanted)
