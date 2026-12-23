@@ -111,7 +111,7 @@ Test files that share a directory, a port or a service are green on upstream and
 | `exclusive: true` (RSpec metadata) | runs alone, after everything else: for examples that share a file, a port or other state |
 | `FAST_RSPEC_DEBUG=1` | says what was found and set up |
 
-How it compares to the upstream gems, with the script that measures it: [`docs/benchmarks.md`](docs/benchmarks.md).
+On 8 cores, whole suites of public projects took between a fifth and two fifths of the time that they take in one process: 2,244 RSpec examples 33 s instead of 179 s, 465 Minitest tests 19 s instead of 46 s. That is the work of the cores. All numbers, also against parallel runners that projects have made for themselves (one of them is ahead by a tenth), and the script that compares the frameworks alone: [`docs/benchmarks.md`](docs/benchmarks.md).
 
 ## Contributing
 
