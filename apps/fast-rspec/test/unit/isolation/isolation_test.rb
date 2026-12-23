@@ -19,6 +19,7 @@ class IsolationTest < Minitest::Test
     def rows(sql)
       case sql
       when /@@lower_case_table_names/ then [[lower_case_table_names]]
+      when /CONNECTION_ID/ then [[1]]
       when /default_character_set_name/ then [%w[utf8mb4 utf8mb4_bin]]
       when /\ASELECT schema_name, CASE/ then databases.to_a
       else []

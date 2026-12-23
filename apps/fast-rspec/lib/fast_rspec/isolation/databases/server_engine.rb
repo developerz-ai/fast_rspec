@@ -71,6 +71,10 @@ module FastRspec
           end
         end
 
+        # Another one after a failure tells that the connection broke and was made again: the server may have
+        # done what it was told, and its answer was lost.
+        def session_id(session) = session.rows(self.class::SESSION_ID).first.first
+
         # A worker that is told to leave, as another could not start, is thrown out of whatever it is doing.
         # The server does what it was told all the same, and nobody would know of the result. Signals
         # reach the main thread, so another one sees this through.

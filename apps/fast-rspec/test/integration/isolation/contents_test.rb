@@ -128,28 +128,33 @@ class ContentsTest < Minitest::Test
     assert_everywhere(1, without_rows)
   end
 
-  # Their rows are no table's: a view that was refreshed, and a large object.
-  def test_postgresql_clones_keep_nothing_of_what_a_test_leaves_outside_of_tables
-    found = lambda do
-      left = ['SELECT COUNT(*) FROM names', 'SELECT COUNT(*) FROM pg_largeobject_metadata'].map do |sql|
-        User.connection.select_value(sql)
+  # Not a table's rows, so no TRUNCATE gets rid of them. The view has rows that no table has, so it is
+  # refreshed in a clone without the template's as well.
+  { 'a_refreshed_view' => ['REFRESH MATERIALIZED VIEW names', 'SELECT COUNT(*) FROM names'],
+    'a_view_refreshed_concurrently' => ['REFRESH MATERIALIZED VIEW CONCURRENTLY names', 'SELECT COUNT(*) FROM names'],
+    'a_large_object' => ['SELECT lo_create(0)', 'SELECT COUNT(*) + 1 FROM pg_largeobject_metadata'] }
+    .each do |what, (leave, count)|
+    define_method(:"test_a_postgresql_clone_keeps_nothing_of_#{what}") do
+      found = lambda do
+        User.connection.select_value(count).tap do
+          User.create!(name: 'left')
+          execute(leave)
+        end
       end
-      User.create!(name: 'left')
-      execute('REFRESH MATERIALIZED VIEW names', 'SELECT lo_create(0)')
-      left
-    end
-    with_rows, without_rows = in_project do
-      template('postgres', 'frs_outside_test')
-      execute('CREATE MATERIALIZED VIEW names AS SELECT name FROM users')
-      with_rows = three_runs(&found)
-      User.create!
-      execute('REFRESH MATERIALIZED VIEW names')
-      as_divided_by_rails
-      [with_rows, three_runs(&found)]
-    end
+      with_rows, without_rows = in_project do
+        template('postgres', 'frs_outside_test')
+        execute("CREATE MATERIALIZED VIEW names AS SELECT 'always' AS name UNION SELECT name FROM users",
+                'CREATE UNIQUE INDEX ON names (name)')
+        with_rows = three_runs(&found)
+        User.create!(name: 'template')
+        execute('REFRESH MATERIALIZED VIEW names')
+        as_divided_by_rails
+        [with_rows, three_runs(&found)]
+      end
 
-    assert_everywhere([0, 0], with_rows)
-    assert_everywhere([0, 0], without_rows)
+      assert_everywhere(1, with_rows)
+      assert_everywhere(1, without_rows)
+    end
   end
 
   # One that has the name of our mark, which is a procedure, and one text that is another's but for what we leave
@@ -158,18 +163,21 @@ class ContentsTest < Minitest::Test
     before, after = in_project do
       template('mysql', 'frs_alike_test')
       execute('CREATE FUNCTION fast_rspec_copy() RETURNS INT DETERMINISTIC RETURN 7',
-              "CREATE TABLE texts (body varchar(99) DEFAULT 'a CHARACTER SET b COLLATE c')")
+              "CREATE TABLE texts (body varchar(99) DEFAULT 'a CHARACTER SET b COLLATE c')",
+              'CREATE FUNCTION said() RETURNS TEXT DETERMINISTIC RETURN "a CHARACTER SET b COLLATE c"')
       found = lambda do
         execute('INSERT INTO texts VALUES ()')
-        ['SELECT fast_rspec_copy()', 'SELECT body FROM texts'].map { |sql| User.connection.select_value(sql) }
+        ['SELECT fast_rspec_copy()', 'SELECT body FROM texts', 'SELECT said()']
+          .map { |sql| User.connection.select_value(sql) }
       end
       before = three_runs(&found)
-      execute("ALTER TABLE texts ALTER body SET DEFAULT 'a COLLATE c'")
+      execute("ALTER TABLE texts ALTER body SET DEFAULT 'a COLLATE c'", 'DROP FUNCTION said',
+              'CREATE FUNCTION said() RETURNS TEXT DETERMINISTIC RETURN "a COLLATE c"')
       [before, three_runs(&found)]
     end
 
-    assert_everywhere([7, 'a CHARACTER SET b COLLATE c'], before)
-    assert_everywhere([7, 'a COLLATE c'], after)
+    assert_everywhere([7, *['a CHARACTER SET b COLLATE c'] * 2], before)
+    assert_everywhere([7, *['a COLLATE c'] * 2], after)
   end
 
   def test_a_mariadb_sequence_goes_on_after_the_rows_that_were_copied

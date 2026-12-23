@@ -300,13 +300,14 @@ class MarksTest < Minitest::Test
     assert_equal('armscii8_bin', left)
   end
 
-  # Killed with its workers while they make their clones, and not by the process that runs next.
+  # Killed with its workers while they make their clones, and not by the process that runs next. The other
+  # worker may have made its directory and not recorded it yet: an empty one stays.
   ENGINES.each do |engine|
     define_method(:"test_what_a_killed_#{engine}_run_has_left_unfinished_is_cleared_up") do
       killed, runs, left = in_project do
         template(engine, "frs_killed_#{engine}_test")
         there = lambda do
-          next Dir['frs_killed*'] if engine == 'sqlite'
+          next Dir['frs_killed*'].reject { |path| Dir.empty?(path) } if engine == 'sqlite'
 
           existing(ActiveRecord::Base.connection).grep(/frs_killed_#{engine}_test.|_unfinished_/)
         end
@@ -336,6 +337,68 @@ class MarksTest < Minitest::Test
     Process.wait(pid)
   end
 
+  # An old clone is on its way out then, in a directory of ours.
+  def test_what_a_run_killed_while_it_deletes_sqlite_clones_has_left_is_cleared_up
+    killed, left = in_project do
+      template('sqlite', 'frs_deleting_test')
+      ActiveRecord::Base.connection_handler.clear_all_connections!(:all)
+      killer = Module.new { def rm_rf(*, **) = Process.kill('KILL', -Process.getpgrp) && sleep }
+      pid = fork do
+        Process.setpgrp
+        FastRspec::Isolation::Databases::SQLite.prepend(Module.new do
+          define_method(:release) do |id|
+            sleep unless id.zero? # or it may be at any point when it is killed
+            FileUtils.singleton_class.prepend(killer)
+            super(id)
+          end
+        end)
+        run_workers(workers: 2)
+      end
+      Process.wait(pid)
+      killed = Dir['frs_deleting_test.sqlite3?*/*']
+      run_workers(workers: 2)
+      [killed, Dir['frs_deleting_test.sqlite3?*']]
+    end
+
+    refute_empty(killed)
+    assert_empty(left)
+  end
+
+  # The session ends when the server has made the database, and before it can say so.
+  { 'postgres' => 'SELECT pg_terminate_backend(%d)', 'mysql' => 'KILL %d' }.each do |engine, kill|
+    define_method(:"test_a_#{engine}_copy_that_is_made_while_the_connection_breaks_is_cleared_up") do
+      broken, left = in_project do
+        template(engine, "frs_broken_#{engine}_test")
+        there = -> { existing(ActiveRecord::Base.connection).grep(/frs_broken_#{engine}_test.|_unfinished_/) }
+        before = there.call
+        break_after_create(kill)
+        broken = refusal { run_workers(workers: 2) }
+        run_workers(workers: 2)
+        [broken, there.call - before - clones("frs_broken_#{engine}_test").values]
+      end
+
+      assert_match(/failed to start/, broken)
+      assert_empty(left)
+    end
+  end
+
+  def break_after_create(kill)
+    session = FastRspec::Isolation::Databases::ActiveRecordStore::Connector::Session
+    config = self.config
+    on_server = method(:on_server)
+    session.prepend(Module.new do
+      define_method(:execute) do |sql|
+        return super(sql) if !sql.start_with?('CREATE DATABASE') || File.exist?('broken')
+
+        FileUtils.touch('broken')
+        id = rows("SELECT #{kill.start_with?('KILL') ? 'CONNECTION_ID()' : 'pg_backend_pid()'} AS id").first.first
+        super(sql)
+        on_server.call(config) { |connection| connection.execute(format(kill, id)) }
+        super('SELECT 1')
+      end
+    end)
+  end
+
   # A file by the name that unfinished copies once had.
   def test_sqlite_files_beside_a_clone_that_are_somebody_elses
     rows, runs, stray = in_project do
@@ -354,18 +417,21 @@ class MarksTest < Minitest::Test
     assert_equal('the log of a database that has been moved away', stray)
   end
 
-  # Between the look at the name and the moment when the copy is complete. A file system without links is
-  # one of those that come with virtual machines.
-  [true, false].each do |links|
-    define_method(:"test_a_sqlite_database_that_is_made_while_we_copy_is_kept_#{links ? 'with' : 'without'}_links") do
+  # Right before the old copy goes, or right after. A file system without links is one of those that come with
+  # virtual machines. There one moment remains, for which no call is known that closes it: between the two in
+  # SQLite#link, what somebody writes to the empty file is lost.
+  [true, false].product(%w[before after]).each do |links, moment|
+    define_method(:"test_a_sqlite_database_made_#{moment}_we_remove_ours_is_kept_with#{'out' unless links}_links") do
       message, rows = in_project do
         template('sqlite', 'frs_meanwhile_test')
         File.define_singleton_method(:link) { |*| raise Errno::EPERM } unless links
         database = config
         name = clone_name('frs_meanwhile_test.sqlite3', 1)
         meanwhile = Module.new do
-          define_method(:delete) do |file|
-            super(file).tap { FileUtils.cp('theirs', name) if file.end_with?(name) && !File.exist?(name) }
+          define_method(:remove) do |file|
+            FileUtils.cp('theirs', name) if file.end_with?(name) && moment == 'before'
+            super(file)
+            FileUtils.cp('theirs', name) if file.end_with?(name) && moment == 'after'
           end
         end
         with_other_database(database, 'theirs') { |connection| create_orders(connection) }
@@ -373,7 +439,30 @@ class MarksTest < Minitest::Test
         [refusal { run_workers(workers: 2) }, rows_of(database, name)]
       end
 
-      assert_match(/frs_meanwhile_test.sqlite3.1 was made by something else just now/, message)
+      assert_match(/frs_meanwhile_test.sqlite3.1 (?:was made by something else just now|is there, and is not)/, message)
+      assert_equal(['precious'], rows)
+    end
+  end
+
+  # Nobody has it, but nothing is to depend on that.
+  %w[postgres sqlite].each do |engine|
+    define_method(:"test_what_has_the_random_name_of_an_unfinished_#{engine}_copy_is_kept") do
+      message, rows = in_project do
+        template(engine, "frs_random_#{engine}_test")
+        first = ['taken'] # in each worker
+        random = SecureRandom.method(:hex)
+        SecureRandom.define_singleton_method(:hex) { |*bytes| first.shift || random.call(*bytes) }
+        file = "#{clone_name('frs_random_sqlite_test.sqlite3', 1)}.fast_rspec_taken"
+        name = engine == 'sqlite' ? file : 'fast_rspec_unfinished_taken'
+        database = config
+        with_other_database(database, name) { |connection| create_orders(connection) }
+        message = refusal { run_workers(workers: 2) }
+        rows = rows_of(database, name)
+        on_server(database) { |connection| connection.execute("DROP DATABASE #{name}") } if engine == 'postgres'
+        [message, rows]
+      end
+
+      assert_match(/_taken" already exists|File exists/, message)
       assert_equal(['precious'], rows)
     end
   end

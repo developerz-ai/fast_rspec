@@ -57,7 +57,10 @@ module FastRspec
 
           # MySQL mentions the character set of a column that was given a collation, but not of one that
           # has it from its table. In a copy every column was given it. Names and strings stay as they are.
-          def traits = [kind, name, sql.gsub(CHARACTER_SET) { Regexp.last_match(1) }, settings, table, event]
+          def traits
+            text = kind == 'TABLE' ? sql.gsub(CHARACTER_SET) { Regexp.last_match(1) } : sql
+            [kind, name, text, settings, table, event]
+          end
 
           def modes = settings['sql_mode'].to_s
 

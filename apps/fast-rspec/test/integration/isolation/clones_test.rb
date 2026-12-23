@@ -352,7 +352,7 @@ class ClonesTest < Minitest::Test
     assert_equal(signatures.uniq, signatures)
   end
 
-  # Nothing of this is a change: temporary tables, views that are refreshed and say the same, statistics.
+  # Nothing of this is a change: temporary tables, a refresh that is rolled back, statistics.
   def test_postgresql_clones_survive_what_tests_do_every_day
     config = postgres('frs_daily_test')
     first, second = in_project do
@@ -362,7 +362,8 @@ class ClonesTest < Minitest::Test
       Array.new(2) do
         run_workers(workers: 2) do
           statements = ['CREATE TEMPORARY TABLE scratch (id int, long text)',
-                        'REFRESH MATERIALIZED VIEW names', "INSERT INTO users (name) VALUES ('ann')", 'ANALYZE',
+                        "INSERT INTO users (name) VALUES ('ann')", 'BEGIN', 'REFRESH MATERIALIZED VIEW names',
+                        'ROLLBACK', 'ANALYZE', 'VACUUM names',
                         'VACUUM FULL users']
           statements.each { |sql| User.connection.execute(sql) }
           User.connection.select_value('SELECT oid FROM pg_database WHERE datname = current_database()')

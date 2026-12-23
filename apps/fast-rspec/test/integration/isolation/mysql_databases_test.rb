@@ -70,7 +70,14 @@ class MysqlDatabasesTest < Minitest::Test
       ActiveRecord::Base.establish_connection(:one)
       Object.const_set(:Guest, Class.new(ActiveRecord::Base) { def self.name = 'Guest' })
       Guest.establish_connection(:two)
-      [User, Guest].each { |model| model.table_name = 'frs_servers_test.users' }
+      # Of a database that has no clone, on the first of the two and on one that nobody knows.
+      shared = config.merge('database' => 'mysql', 'database_tasks' => false)
+      others = { near: shared,
+                 far: shared.merge('port' => config['port'].to_s, 'host' => '127.1') }.map do |name, settings|
+        Class.new(ActiveRecord::Base) { define_singleton_method(:name) { name.to_s.capitalize } }
+             .tap { |model| model.establish_connection(settings) }
+      end
+      [User, Guest, *others].each { |model| model.table_name = 'frs_servers_test.users' }
       engine = FastRspec::Isolation::Databases::Mysql
       engine.singleton_class.prepend(Module.new do
         def server_id(session) = [*super, session.connection.pool.db_config.host]
@@ -78,13 +85,31 @@ class MysqlDatabasesTest < Minitest::Test
       engine.prepend(Module.new do
         def clone_name(id, run) = super(id, identity.include?('localhost') ? run + 1 : run)
       end)
-      run_workers(workers: 2) { [User, Guest].map { |model| model.create! && model.table_name } }
+      run_workers(workers: 2) do
+        [User, Guest].each(&:create!)
+        [User, Guest, *others].map(&:table_name)
+      end
     end
 
-    names.each do |id, (one, two)|
+    names.each do |id, (one, two, near, far)|
       assert_match(/\Afrs_servers_test.#{id}\.users\z/, one)
       assert_match(/\Afrs_servers_test_run2.#{id}\.users\z/, two)
+      assert_equal(one, near)
+      assert_equal('frs_servers_test.users', far)
     end
+  end
+
+  # As on Windows and macOS. The server here need not do so: our names are in lower case then.
+  def test_a_table_name_with_the_database_in_another_case
+    names = in_project do
+      create_database(mysql('frs_folded_test'))
+      define_users
+      User.table_name = 'FRS_FOLDED_TEST.users'
+      FastRspec::Isolation::Databases::Mysql.prepend(Module.new { def folds_case?(_session) = true })
+      run_workers(workers: 2) { User.create! && User.table_name }
+    end
+
+    names.each { |id, name| assert_match(/\Afrs_folded_test.#{id}\.users\z/, name) }
   end
 
   # The clone of the first must not refer to the other's while that still has the old type.

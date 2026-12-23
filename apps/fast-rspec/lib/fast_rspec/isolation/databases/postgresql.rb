@@ -21,6 +21,7 @@ module FastRspec
         BUSY = /LockNotAvailable|ObjectInUse|being accessed by other users/
         # Always present, and the one database it is safe to create others from.
         MAINTENANCE = 'postgres'
+        SESSION_ID = 'SELECT pg_backend_pid() AS id'
         COPY_FILES_ABOVE = 100 * 1024 * 1024 # bytes; measured, see docs/benchmarks.md
 
         MIGRATIONS = "IN ('schema_migrations', 'ar_internal_metadata', 'schema_info')"
@@ -33,7 +34,10 @@ module FastRspec
             )
         SQL
 
-        # Materialized views have rows of their own: when a test refreshes one, these stay.
+        # What no TRUNCATE gets rid of: rows of materialized views, and large objects. Every REFRESH writes the
+        # view's entry again, and a copy has the template's with its transaction.
+        REMAINS = "SELECT oid::text, xmin::text FROM pg_class WHERE relkind = 'm' " \
+                  'UNION ALL SELECT oid::text, xmin::text FROM pg_largeobject_metadata ORDER BY 1, 2'
         VIEWS = <<~SQL.freeze
           SELECT #{NAME} FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
           WHERE relkind = 'm' AND relispopulated AND has_table_privilege(pg_class.oid, 'SELECT') AND nspname #{USER_SCHEMA} ORDER BY pg_class.oid
@@ -94,12 +98,11 @@ module FastRspec
           @signature = signature(session)
           @counters = counters(session)
           @counters.merge!(starts(session)) unless @rows
+          @remains = session.rows(REMAINS)
         end
 
         def signature(session)
-          contents = session.rows("#{TABLES} AND relname #{MIGRATIONS}")
-          contents += session.rows(VIEWS) if @seeded.empty? # or every run has new clones
-          PostgresqlSignature.of(session, contents.flatten)
+          PostgresqlSignature.of(session, session.rows("#{TABLES} AND relname #{MIGRATIONS}").flatten)
         end
 
         def sign(session, database, name, state)
@@ -117,7 +120,7 @@ module FastRspec
           return false if @seeded.any? || !@marks[name].to_s.include?(@signature)
 
           session(name) do |session|
-            next false unless unchanged?(session, name)
+            next false unless unchanged?(session, name) && session.rows(REMAINS) == @remains
 
             truncate(session, tables_with_files(session))
             restart(session)
@@ -138,19 +141,20 @@ module FastRspec
         def recreate(name)
           unfinished = "fast_rspec_unfinished_#{SecureRandom.hex(12)}"
           Runs.begin(identity, unfinished)
+          ours = true
           obstacle = alter do |session|
             drop(session, name) if own_mark(session, name)
-            clone(session, unfinished, name)
+            clone(session, unfinished, name) { ours = false }
           end
-          obstacle ||= empty(unfinished, name) unless @rows
+          obstacle ||= empty(unfinished) unless @rows
           load_schema(unfinished, name, obstacle) if obstacle
           finished = alter do |session|
             session.execute("ALTER DATABASE #{session.quote_name(unfinished)} RENAME TO #{session.quote_name(name)}")
             true
           end
-          Runs.finish(identity, unfinished)
         ensure
-          clear([unfinished]) unless finished
+          clear([unfinished]) if ours && !finished
+          Runs.finish(identity, unfinished) if finished || !ours
         end
 
         def alter(&) = see_through { session(MAINTENANCE, &) }
@@ -180,13 +184,18 @@ module FastRspec
         end
 
         # Returns why it cannot be done. PostgreSQL gives sessions on the template five seconds to leave
-        # before it refuses.
+        # before it refuses. What is there although the server has refused is somebody else's, and the block is
+        # told.
         def clone(session, unfinished, name)
           target, template = [unfinished, @template].map { |database| session.quote_name(database) }
+          id = session_id(session)
           begin
             session.execute("CREATE DATABASE #{target} TEMPLATE #{template}#{copy_strategy(session)}")
           rescue StandardError => e
-            return obstacle_to_clone(session, name, e)
+            return obstacle_to_clone(session, name, e) if marks(session, unfinished).empty?
+
+            yield if session_id(session) == id
+            raise
           end
           sign(session, unfinished, name, @signature)
           configure(session, unfinished)
@@ -214,15 +223,13 @@ module FastRspec
         end
 
         # All tables: one may be empty and its sequence not at the start. Returns why it cannot be done.
-        def empty(unfinished, name)
+        def empty(unfinished)
           session(unfinished) do |session|
             truncate(session, tables(session))
             restart(session)
-            views = session.rows(VIEWS).flatten
-            next if views.empty?
-
-            views.each { |view| session.execute("REFRESH MATERIALIZED VIEW #{view}") }
-            sign(session, unfinished, name, signature(session))
+            used_tables(session, session.rows(VIEWS).flatten).each do |view|
+              session.execute("REFRESH MATERIALIZED VIEW #{view}")
+            end
           end
           nil
         rescue StandardError => e

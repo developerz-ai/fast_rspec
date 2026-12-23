@@ -11,8 +11,8 @@ module FastRspec
       # A database is a file, so a clone is a copy of it: cheap enough to make afresh for every
       # run and to delete afterwards.
       class SQLite < Engine
-        # What belongs to a database, which goes last when they are deleted: without it nobody could tell whose
-        # the others are.
+        # What belongs to a database. It is the first to go and the last to come: nobody is to find it without
+        # its log.
         SUFFIXES = ['-wal', '-shm', '-journal', ''].freeze
         # Where a file's header has the id that an application may give the files it makes. Hardly any
         # does, so that is the place for the mark of a copy. The copy of a file that has one keeps it,
@@ -41,13 +41,13 @@ module FastRspec
 
         # Good for this file by this name: another gets another number from the file system, and one that
         # got the number of a deleted file was born later. JRuby and TruffleRuby cannot tell when that was.
-        def self.mark(file, name = file)
+        def self.mark(file)
           born = begin
             File.birthtime(file).to_r
           rescue NotImplementedError, NoMethodError
             nil
           end
-          Digest::SHA256.digest(['fast_rspec', File.basename(name), File.stat(file).ino, born].inspect)[0, 4]
+          Digest::SHA256.digest(['fast_rspec', File.basename(file), File.stat(file).ino, born].inspect)[0, 4]
         end
 
         def self.sign(session, file)
@@ -107,10 +107,9 @@ module FastRspec
         end
 
         # The mark in the file is all that the parent has to go by, which deletes those of dead workers.
-        # The worker also knows its own copy of a file with an id.
         def release(id)
           file = place(name(id))
-          delete(file) if File.exist?(file) && (!foreign?(file) || @made&.fetch(file, nil) == self.class.mark(file))
+          remove(file) if File.exist?(file) && ours?(file)
         end
 
         def place(name = @template) = path(name)
@@ -123,55 +122,75 @@ module FastRspec
           [Databases.clone_name(file, id, run), query].compact.join('?')
         end
 
-        # Under a name that only this attempt has until it is whole: what is cut short must not pass for a
-        # database. The checkpoint does nothing while another process reads the file; its log then still
-        # holds the newest rows.
+        # In a directory of its own until it is whole: what is cut short must not pass for a database. The
+        # checkpoint does nothing while another process reads the file; its log then still holds the
+        # newest rows.
         def copy(target)
           refuse(target) if target == @source || foreign?(target)
 
-          unfinished = "#{target}.fast_rspec_#{SecureRandom.hex(8)}"
-          Runs.begin(identity, unfinished)
-          copy_file(@source, unfinished)
+          directory = own_directory(target)
+          Runs.begin(identity, directory)
+          unfinished = File.join(directory, File.basename(target))
+          FileUtils.cp(@source, unfinished)
           if File.size?("#{@source}-wal")
-            copy_file("#{@source}-wal", "#{unfinished}-wal")
+            FileUtils.cp("#{@source}-wal", "#{unfinished}-wal")
             session(unfinished) { |session| session.rows('PRAGMA wal_checkpoint(TRUNCATE)') }
           end
           empty(unfinished) unless @rows
-          if File.binread(unfinished, 4, MARK_AT) == NO_MARK
-            File.binwrite(unfinished, self.class.mark(unfinished, target), MARK_AT)
-          end
+          marked = File.binread(unfinished, 4, MARK_AT) != NO_MARK
+          File.binwrite(unfinished, self.class.mark(unfinished), MARK_AT) unless marked
           publish(unfinished, target)
         ensure
-          clear([unfinished]) if unfinished
+          clear([directory]) if directory
         end
 
-        # As FileUtils does it, but never over a file that is there.
-        def copy_file(source, target)
-          File.open(target, File::WRONLY | File::CREAT | File::EXCL, File.stat(source).mode) do |file|
-            IO.copy_stream(source, file)
-          end
-        end
+        # Fails if there is anything by the name, so all that is in it is ours. It is recorded after that, or the
+        # next run might delete somebody else's. One that is killed in between leaves it empty.
+        def own_directory(file) = "#{file}.fast_rspec_#{SecureRandom.hex(8)}".tap { |path| Dir.mkdir(path, 0o700) }
 
         # In place of a copy of ours. Whoever has made a database there since then keeps it: unlike a rename, a
         # link fails if there is a file.
         def publish(unfinished, target)
-          refuse(target) if foreign?(target)
-          delete(target)
-          begin
-            File.link(unfinished, target)
-          rescue Errno::EEXIST
-            raise
-          rescue SystemCallError, NotImplementedError # some file systems have no links
-            File.new(target, File::WRONLY | File::CREAT | File::EXCL).close
-            File.rename(unfinished, target)
-          end
+          remove(target)
+          link(unfinished, target)
         rescue Errno::EEXIST
           raise Error, "#{target} was made by something else just now, another run perhaps. It is left as it is."
         end
 
-        def clear(names)
-          names.each { |name| delete(name) && Runs.finish(identity, name) }
-          names.clear
+        # Some file systems have no links. What is written to the new file before the rename is lost there.
+        def link(file, name)
+          File.link(file, name)
+        rescue Errno::EEXIST
+          raise
+        rescue SystemCallError, NotImplementedError
+          File.new(name, File::WRONLY | File::CREAT | File::EXCL).close
+          File.rename(file, name)
+        end
+
+        # Looks at it where nobody else comes by, so that nothing is deleted that it has not looked at.
+        def remove(file)
+          aside = File.join(directory = own_directory(file), File.basename(file))
+          there = SUFFIXES.reverse.select do |suffix|
+            File.rename("#{file}#{suffix}", "#{aside}#{suffix}")
+          rescue Errno::ENOENT
+            false
+          end
+          ours = ours?(file, aside)
+          there.reverse_each { |suffix| link("#{aside}#{suffix}", "#{file}#{suffix}") } unless ours
+          Runs.begin(identity, directory) # not before: it had what may be somebody else's
+          clear([directory])
+          refuse(file) unless ours
+        end
+
+        # A worker also knows its own copy of a file with an id.
+        def ours?(file, at = file) = !foreign?(at) || (@made&.key?(file) && @made[file] == self.class.mark(at))
+
+        def clear(directories)
+          directories.each do |directory|
+            FileUtils.rm_rf(directory)
+            Runs.finish(identity, directory)
+          end
+          directories.clear
         end
 
         # An empty file is nobody's data, unless something is being written there.
@@ -243,8 +262,6 @@ module FastRspec
           yield (virtual.keys - dropped.keys).map { |table| "#{table}_" }
           dropped.each_value { |sql| session.execute(sql) }
         end
-
-        def delete(file) = FileUtils.rm_f(SUFFIXES.map { |suffix| "#{file}#{suffix}" })
 
         def path(name) = self.class.path(name)
 

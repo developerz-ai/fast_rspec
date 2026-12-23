@@ -10,9 +10,8 @@ module FastRspec
       # change is in there, also what a later version of PostgreSQL brings. A copy made with TEMPLATE
       # has the same catalogs to the last object id.
       module PostgresqlSignature
-        # Statistics, and what is in large objects, which only an administrator may read. Which of them there
-        # are counts: no TRUNCATE gets rid of one.
-        DATA = %w[pg_statistic pg_statistic_ext_data pg_largeobject].freeze
+        # Statistics and large objects, which are data.
+        DATA = %w[pg_statistic pg_statistic_ext_data pg_largeobject pg_largeobject_metadata].freeze
         # Columns that change with the rows, or when a table is emptied, vacuumed or rewritten.
         VOLATILE = %w[relfilenode reltoastrelid relpages reltuples relallvisible relallfrozen relfrozenxid relminmxid
                       relhasindex relhasrules relhastriggers relhassubclass relispopulated indcheckxmin atthasmissing
@@ -62,9 +61,9 @@ module FastRspec
         HASHES = "SELECT CASE WHEN current_setting('server_version_num')::int >= 110000 " \
                  "THEN 'hashtextextended(%s, 0)' ELSE '(''x'' || md5(%s))::bit(64)::bigint' END"
 
-        # `contents` are tables and views whose rows count as well. Added up on the server, in any order: the
+        # `migrations` are tables whose rows count as well. Added up on the server, in any order: the
         # catalogs of a big schema are megabytes.
-        def self.of(session, contents)
+        def self.of(session, migrations)
           hash = session.rows(HASHES).first.first
           catalogs = session.rows(CATALOGS).map do |name, columns, owner|
             condition = " WHERE NOT (#{IGNORED[name]})" if IGNORED.key?(name)
@@ -72,10 +71,10 @@ module FastRspec
             "SELECT '#{name}', COUNT(*), SUM(CASE WHEN #{owner}::oid >= #{OWN} THEN #{content} " \
               "ELSE xmin::text::bigint END) FROM #{name}#{condition}"
           end
-          rows = contents.map do |table|
+          versions = migrations.map do |table|
             "SELECT #{session.quote(table)}, COUNT(*), SUM(#{format(hash, 't::text')}) FROM #{table} t"
           end
-          sums = session.rows((catalogs + rows).join(' UNION ALL ')).map { |row| row.map(&:to_s) }.sort
+          sums = session.rows((catalogs + versions).join(' UNION ALL ')).map { |row| row.map(&:to_s) }.sort
           Digest::SHA256.hexdigest([sums, *OF_DATABASE.map { |query| session.rows(query) }].inspect)
         end
       end

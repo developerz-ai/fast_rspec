@@ -19,6 +19,7 @@ module FastRspec
         # The variable is named in the server's answer in any language.
         BINARY_LOG = /log_bin_trust_function_creators|\b141[89]:/
         MAINTENANCE = nil # a session does not need a database
+        SESSION_ID = 'SELECT CONNECTION_ID() AS id'
         # An id of 0 must be copied as it is.
         COPYING_MODE = 'NO_AUTO_VALUE_ON_ZERO'
         MIGRATION_TABLES = %w[schema_migrations ar_internal_metadata schema_info].freeze
@@ -170,6 +171,7 @@ module FastRspec
 
         # This fails if there is one. A user who may not mark it is to find nothing left behind.
         def create(session, name)
+          id = session_id(session)
           Runs.begin(identity, name)
           session.execute("CREATE DATABASE #{session.quote_name(name)} CHARACTER SET #{BLANK.first} " \
                           "COLLATE #{BLANK.last}")
@@ -178,7 +180,7 @@ module FastRspec
           Runs.finish(identity, name)
         rescue StandardError
           drop(session, name) if created
-          Runs.finish(identity, name)
+          Runs.finish(identity, name) if created || session_id(session) == id
           raise
         end
 
