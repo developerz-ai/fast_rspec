@@ -9,6 +9,7 @@ module FastRspec
   module Isolation
     class Error < FastRspec::Error; end
 
+    autoload :Belongings,       'fast_rspec/isolation/belongings'
     autoload :Cache,            'fast_rspec/isolation/cache'
     autoload :Connections,      'fast_rspec/isolation/connections'
     autoload :Databases,        'fast_rspec/isolation/databases'

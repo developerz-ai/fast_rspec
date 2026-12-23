@@ -21,13 +21,14 @@ module FastRspec
             @fast_rspec_root = root
             @fast_rspec_deleted = {}
             @fast_rspec_prefixes = []
+            @fast_rspec_lock = Mutex.new
           end
         end
 
         def path_for(key)
           super.tap do |own|
             seed = fast_rspec_seed(own)
-            fast_rspec_copy(seed, own) if !File.exist?(own) && File.file?(seed) && !fast_rspec_deleted?(seed)
+            fast_rspec_copy(seed, own) if !File.exist?(own) && File.file?(seed)
           end
         end
 
@@ -52,12 +53,17 @@ module FastRspec
           @fast_rspec_deleted.key?(seed) || @fast_rspec_prefixes.any? { |prefix| seed.start_with?(prefix) }
         end
 
-        # In one step, for the server that a browser test talks to is a thread.
+        # In one step, and only once, for the server that a browser test talks to is a thread: it may
+        # have changed or deleted its copy already.
         def fast_rspec_copy(seed, own)
-          FileUtils.mkdir_p(File.dirname(own))
-          temporary = "#{own}.#{Process.pid}-#{Thread.current.object_id}"
-          FileUtils.cp(seed, temporary)
-          File.rename(temporary, own)
+          @fast_rspec_lock.synchronize do
+            next if File.exist?(own) || fast_rspec_deleted?(seed)
+
+            FileUtils.mkdir_p(File.dirname(own))
+            temporary = "#{own}.#{Process.pid}"
+            FileUtils.cp(seed, temporary)
+            File.rename(temporary, own)
+          end
         end
       end
 
@@ -68,7 +74,10 @@ module FastRspec
 
         def configured_by_user? = ParallelizeSetup.mentions?(/ActiveStorage|active_storage/)
 
-        def prepare = @run = Isolation.token
+        def prepare
+          @run = Isolation.token
+          @belongings = Belongings.new
+        end
 
         # Runs once the Blob model is loaded, which may well be in the middle of a test.
         def boot(id)
@@ -85,12 +94,16 @@ module FastRspec
 
         def release(_id) = nil
 
+        # In the parent, for a worker that was killed. Where the services are only the worker has asked.
+        def lost(id) = FileUtils.rm_rf(@belongings.take(id).flatten)
+
         # The default service is also in the registry: each service moves once.
         def isolate(service)
           if service.respond_to?(:root=) && !@isolated.key?(service)
             own = File.join(service.root, "fast_rspec-#{@run}-w#{@worker}")
             FileUtils.rm_rf(own) # of the worker before it with this number, which may have been killed
             @isolated[service] = own
+            @belongings.add(File.expand_path(own))
             service.extend(Seeds)
             service.root = own
           end

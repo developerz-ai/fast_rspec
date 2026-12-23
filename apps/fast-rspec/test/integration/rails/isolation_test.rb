@@ -88,6 +88,34 @@ class RailsIsolationTest < Minitest::Test
     end
   end
 
+  # A browser test has its server in a thread. One of the two has copied the file and is about to put it
+  # in place, when the other changes it.
+  def test_a_file_that_two_threads_ask_for_first
+    with_helper("ActiveStorage::Blob.service.upload('early', StringIO.new('seed'))", <<~RUBY) do |outcome|
+      service = ActiveStorage::Blob.service
+      FileUtils.rm_rf(service.root)
+      slowly = Module.new { def cp(...) = super.tap { sleep 0.5 if Thread.current[:slow] } }
+      FileUtils.singleton_class.prepend(slowly)
+      other = Thread.new { Thread.current[:slow] = true; service.download('early') }
+      sleep 0.2
+      service.upload('early', StringIO.new('changed'))
+      assert_equal %w[seed changed], [other.value, service.download('early')]
+    RUBY
+      assert_passes(outcome)
+    end
+  end
+
+  def test_files_of_a_worker_that_is_killed
+    with_helper('', <<~RUBY) do |outcome|
+      ActiveStorage::Blob.service.upload('own', StringIO.new(name))
+      FileUtils.touch('tmp/killed')
+      Process.kill('KILL', Process.pid)
+    RUBY
+      assert_path_exists("#{@app}/tmp/killed", outcome.output)
+      assert_empty(Dir["#{@app}/tmp/storage/fast_rspec*"])
+    end
+  end
+
   # Rails' workers have a schema and no rows; a suite it runs in one process has what is there.
   def test_rows_somebody_left_in_the_test_database
     { 'workers: 3, threshold: 0' => 0, 'workers: 1' => 1 }.each do |options, rows|

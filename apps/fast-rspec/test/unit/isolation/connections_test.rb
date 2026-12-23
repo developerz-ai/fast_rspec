@@ -65,6 +65,17 @@ class IsolationConnectionsTest < Minitest::Test
     end
   end
 
+  # Ways to write that only sockets have.
+  def test_connections_are_mentioned_however_they_are_written_to
+    with_server do |port|
+      ["send('GET /', 0)", "sendmsg('GET /')", "sendmsg_nonblock('GET /')"].each do |way|
+        result = run_against(port, false, PLAIN, "4.times { |i| RSpec.describe(i.to_s) { it('a') { SOCKET.#{way} } } }")
+
+        assert_equal 1, (result.out + result.err).scan("writes to a connection to 127.0.0.1:#{port}").size, way
+      end
+    end
+  end
+
   # That is all there is to see of one that a C extension has made: a descriptor, and with pg an object
   # that leaves it open.
   def test_connections_of_c_extensions_are_mentioned_before_the_workers_start

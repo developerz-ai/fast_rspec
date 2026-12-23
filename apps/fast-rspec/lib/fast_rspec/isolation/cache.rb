@@ -10,24 +10,37 @@ module FastRspec
     module Cache
       KINDS = %i[FileStore MemCacheStore].freeze
 
-      # Memcached can only be cleared as a whole. So a store that is cleared goes on under another
-      # prefix, and memcached drops the entries nobody asks for any more when it needs the room.
+      # Memcached can only be cleared as a whole. So stores go on under another prefix when one on the
+      # same servers is cleared, and memcached drops the entries nobody asks for any more when it needs
+      # the room.
       module Namespace
-        def self.extended(store)
-          store.instance_exec do
-            @fast_rspec_prefix = "fast_rspec:#{Isolation.token}"
-            @fast_rspec_cleared = 0
+        # The prefix that a worker's stores on the same servers have in common.
+        Shared = Struct.new(:token, :cleared) do
+          def clear = self.cleared += 1
+          def to_s = "fast_rspec:#{token}:#{cleared}"
+        end
+
+        def self.isolate(stores)
+          stores.group_by { |store| servers(store) }.each_value do |group|
+            shared = Shared.new(Isolation.token, 0)
+            group.each { |store| store.extend(self).instance_variable_set(:@fast_rspec_shared, shared) }
           end
         end
 
+        # As Dalli knows them; nil for another client. Stores say so themselves only when connected.
+        def self.servers(store)
+          store.instance_variable_get(:@data)&.with { |client| client.instance_variable_get(:@normalized_servers) }
+        end
+        private_class_method :servers
+
         def clear(_options = nil)
-          @fast_rspec_cleared += 1
+          @fast_rspec_shared.clear
           true
         end
 
         private
 
-        def namespace_key(...) = "#{@fast_rspec_prefix}:#{@fast_rspec_cleared}:#{super}"
+        def namespace_key(...) = "#{@fast_rspec_shared}:#{super}"
       end
 
       # What was in a directory before there were workers: written while the suite loaded, or by an
@@ -137,9 +150,9 @@ module FastRspec
           lost(id) # the worker before it with this number may have been killed
           Isolation.after_exit_handlers { lost(id) }
           early = @directories.to_h { |path| [path, Early.new(path, directory(path, id))] }
-          @stores.each do |store|
-            next store.extend(Namespace) unless on_disk?(store)
-
+          on_disk, on_servers = @stores.partition { |store| on_disk?(store) }
+          Namespace.isolate(on_servers)
+          on_disk.each do |store|
             path = store.cache_path
             Directory.isolate(store, directory(path, id), early.fetch(File.expand_path(path)))
           end

@@ -82,6 +82,52 @@ class RedisDatabasesTest < Minitest::Test
     assert_equal({ 0 => ['mine'] }, left)
   end
 
+  def test_a_database_swapped_with_itself
+    results = with_redis do |redis|
+      run_workers do
+        redis.set('x', 1)
+        beyond = begin
+          command(redis, 'SWAPDB', '99', '99')
+        rescue Redis::CommandError => e
+          e.message[/out of range/]
+        end
+        [command(redis, 'SWAPDB', '0', '0'), redis.keys, beyond]
+      end
+    end
+
+    assert_equal([['OK', ['x'], 'out of range']], results.values.uniq)
+  end
+
+  # The connection stays where it was, and so do the keys that are written next.
+  def test_databases_that_were_selected_in_vain
+    results = with_redis do |_|
+      run_workers do
+        discarded = Redis.new
+        # The gem has no way to call it off that sends DISCARD.
+        [%w[MULTI], %w[SELECT 5], %w[DISCARD]].each { |line| command(discarded, *line) }
+        refused = Redis.new(db: 3)
+        assert_raises(Redis::CommandError) { command(refused, 'SELECT', '99') }
+        [discarded, refused].each { |redis| redis.set('x', 1) }
+        discarded.flushall
+        [discarded, refused].map { |redis| redis.get('x') }
+      end
+    end
+
+    assert_equal([[nil, nil]], results.values.uniq)
+  end
+
+  # Else a command meant for it would be carried out in another one.
+  def test_a_link_and_a_database_that_is_none
+    before, after = with_redis do |_|
+      link = FastRspec::Isolation::Redis.link(Redis::VERSION < '5' ? :LegacyClient : :Middleware, { url: redis_url })
+      before = link.call_in(5, 'SET', 'x', 'five')
+      assert_raises(*FastRspec::Isolation::Redis.command_errors) { link.call_in(99, 'SET', 'x', 'none') }
+      [before, link.call_in(5, 'GET', 'x')]
+    end
+
+    assert_equal(%w[OK five], [before, after])
+  end
+
   def test_scripts_transactions_and_blocking_commands_in_every_database
     results = with_redis do |_|
       clients = [0, 5].map { |database| Redis.new(db: database) }

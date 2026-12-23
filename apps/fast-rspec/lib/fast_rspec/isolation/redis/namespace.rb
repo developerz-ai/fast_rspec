@@ -50,16 +50,16 @@ module FastRspec
           @lock = Monitor.new
         end
 
-        # Rewrites a command in place that is sent on a connection to this database. Returns what
-        # the app is to get for a reply, if that is something else than what the server says.
-        def apply(name, command, database)
-          enter(database)
+        # Rewrites a command in place that is sent on a connection to one of these databases. Returns
+        # what the app is to get for a reply, if that is something else than what the server says.
+        def apply(name, command, databases)
+          databases.each { |database| enter(database) }
           renew
           return @scripts.apply(name, command) if Scripts::COMMANDS.include?(name)
 
           case name
           when *KEYSPACE then command.replace(@scripts.running(command)) if command.size >= ARGUMENTS.fetch(name, 1)
-          when 'FLUSHALL' then command.replace(Scripts.emptying(@prefix, @databases.keys))
+          when 'FLUSHALL' then command.replace(flushing(command))
           when 'SWAPDB' then swap(command)
           else rename_keys(name, command)
           end
@@ -185,6 +185,11 @@ module FastRspec
 
             command[index + 1] = "#{@prefix}#{command[index + 1]}"
           end
+        end
+
+        # A script that a FLUSHALL is in does not know the databases, and has to look through all.
+        def flushing(command)
+          command.size == 1 ? Scripts.emptying(@prefix, @databases.keys) : @scripts.running(command)
         end
 
         def swap(command)

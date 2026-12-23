@@ -17,11 +17,19 @@ module FastRspec
     # uses one. They are mentioned before the first fork, if they are still open once Active Record's and
     # Sequel's have been closed.
     module Connections
-      # For an inherited socket, or the TLS session on top of it. All other ways to write use these.
+      # For an inherited socket, or the TLS session on top of it. Other ways to write use these, such as
+      # `puts` and `<<`.
       module Reported
         def write(...) = Connections.report(self) || super
         def write_nonblock(...) = Connections.report(self) || super
         def syswrite(...) = Connections.report(self) || super
+      end
+
+      # Only for sockets: `send` is something else to all other objects.
+      module Sending
+        def send(...) = Connections.report(self) || super
+        def sendmsg(...) = Connections.report(self) || super
+        def sendmsg_nonblock(...) = Connections.report(self) || super
       end
 
       class << self
@@ -47,6 +55,7 @@ module FastRspec
         def boot(_id)
           @http.each(&:close)
           (@others + sessions).each { |socket| socket.extend(Reported) }
+          @others.each { |socket| socket.extend(Sending) }
         end
 
         def release(_id) = nil

@@ -60,7 +60,8 @@ module FastRspec
           raise if LATER.match?(e.to_s)
 
           Redis.mention(:shared, <<~TEXT.tr("\n", ' ').strip)
-            all workers share the keys on the Redis server #{address.compact.join(':')}, so tests may disturb each other.
+            all workers share the keys on the Redis server #{address.compact.join(':')}, so tests may disturb each other:
+            a FLUSHDB or FLUSHALL in one of them deletes the keys of all, as well as any others that are there.
             Telling them apart takes Redis or Valkey, and a user with a right to EVAL, SCAN, TIME, COMMAND and
             keys named #{Namespace::START}*. The server says: #{e}
           TEXT

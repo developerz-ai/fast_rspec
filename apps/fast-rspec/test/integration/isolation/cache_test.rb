@@ -134,6 +134,22 @@ class CacheIsolationTest < Minitest::Test
     assert_equal([[1, nil]], results)
   end
 
+  # `Rails.cache` and that of a library, say. On the same server, whatever they call it by.
+  def test_two_stores_on_one_memcached
+    results = in_project do
+      stores = Array.new(2) { store('memcached') }
+      run_workers do
+        stores.first.write('x', Process.pid)
+        sleep 0.05 # while the others do the same
+        seen = stores.last.read('x') == Process.pid
+        stores.last.clear
+        [seen, stores.map { |cache| cache.read('x') }]
+      end
+    end
+
+    assert_equal([[true, [nil, nil]]], results.values.uniq)
+  end
+
   # As helpers do for all tests, so that tokens are known.
   def test_memcached_with_a_secure_random_that_is_none
     results = in_project do

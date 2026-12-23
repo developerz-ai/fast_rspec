@@ -45,7 +45,8 @@ module FastRspec
               local found = {first = 0, parts = parts}
               if info then
                 found = {first = info[4], last = info[5], step = info[6], parts = parts}
-                for _, flag in ipairs(info[3]) do
+                for i, flag in pairs(info[3].set or info[3]) do
+                  if type(i) ~= 'number' then flag = i end
                   if (flag.ok or flag) == 'movablekeys' then found.movable = true end
                   if (flag.ok or flag) == 'pubsub' then found.first = 0 end
                 end
@@ -53,14 +54,18 @@ module FastRspec
               return found
             end
             local function asked(args)
-              local keys, given, found = real.pcall('COMMAND', 'GETKEYS', unpack(args)), {}, {false}
+              local keys, given, texts, seen, found = real.pcall('COMMAND', 'GETKEYS', unpack(args)), {}, {}, {}, {false}
               if keys.err and not (string.find(keys.err, 'no key arg') or string.find(keys.err, 'Invalid')) then
                 error('cannot tell which arguments of ' .. args[1] .. ' are keys: ' .. keys.err)
               end
-              for _, key in ipairs(keys) do given[key] = true end
+              for _, key in ipairs(keys) do given[key] = (given[key] or 0) + 1 end
               for i = 2, #args do
-                found[i] = false
-                if given[tostring(args[i])] then
+                texts[i] = tostring(args[i])
+                seen[texts[i]] = (seen[texts[i]] or 0) + 1
+              end
+              for i = 2, #args do
+                found[i] = seen[texts[i]] <= (given[texts[i]] or 0)
+                if given[texts[i]] and not found[i] then
                   local probe = {unpack(args)}
                   probe[i] = 'fast_rspec:probe'
                   for _, key in ipairs(real.pcall('COMMAND', 'GETKEYS', unpack(probe))) do
@@ -89,6 +94,17 @@ module FastRspec
                 end
               end
             end
+            local function empty() for _, key in ipairs(own('*')) do real.call('DEL', key) end end
+            local function flushing(flush)
+              return function(how, args)
+                local option = string.upper(args[2] or 'SYNC')
+                if #args > 2 or option ~= 'SYNC' and option ~= 'ASYNC' then
+                  return how('SET', prefix, '', 'as wrong as this')
+                end
+                flush()
+                return real.status_reply('OK')
+              end
+            end
             local keyspace = {
               KEYS = function(how, args)
                 if #args ~= 2 then return how(unpack(args)) end
@@ -99,14 +115,21 @@ module FastRspec
                 local keys = own('*')
                 return keys[1] and bare(keys[1]) or false
               end,
-              FLUSHDB = function()
-                for _, key in ipairs(own('*')) do real.call('DEL', key) end
-                return real.status_reply('OK')
-              end,
+              FLUSHDB = flushing(empty),
+              FLUSHALL = flushing(function()
+                local mark, here = prefix .. 'fast_rspec:here'
+                real.call('SET', mark, '')
+                for database in string.gmatch(real.call('INFO', 'keyspace'), 'db(%d+):') do
+                  real.call('SELECT', database)
+                  if real.call('EXISTS', mark) == 1 then here = database end
+                  empty()
+                end
+                real.call('SELECT', here)
+              end),
               SCAN = function(how, args)
                 local match
                 if #args < 2 then return how(unpack(args)) end
-                for i = 3, #args - 1 do if string.upper(args[i]) == 'MATCH' then match = i + 1 end end
+                for i = 3, #args - 1, 2 do if string.upper(args[i]) == 'MATCH' then match = i + 1 end end
                 if match then
                   args[match] = prefix .. args[match]
                 else
@@ -117,7 +140,6 @@ module FastRspec
                 return reply
               end
             }
-            keyspace.FLUSHALL = keyspace.FLUSHDB
             local function through(how)
               return function(...)
                 local args = {...}
@@ -125,10 +147,15 @@ module FastRspec
                 if keyspace[name] then return keyspace[name](how, args) end
                 rename(name, args)
                 local reply = how(unpack(args))
-                if type(reply) == 'table' and reply[1] then
-                  if first[name] then reply[1] = bare(reply[1]) end
+                if type(reply) == 'table' then
+                  if first[name] and reply[1] then reply[1] = bare(reply[1]) end
                   if string.sub(name, 1, 5) == 'XREAD' then
                     for _, stream in ipairs(reply) do stream[1] = bare(stream[1]) end
+                    if reply.map then
+                      local streams = {}
+                      for key, entries in pairs(reply.map) do streams[bare(key)] = entries end
+                      reply.map = streams
+                    end
                   end
                 end
                 return reply
@@ -172,6 +199,7 @@ module FastRspec
           #{MATCHING}
           local prefix, one, other = unpack(ARGV)
           redis.call('SELECT', other)
+          if tonumber(one) == tonumber(other) then return redis.status_reply('OK') end
           local theirs = matching(redis, prefix .. '*')
           redis.call('SELECT', one)
           for _, key in ipairs(matching(redis, prefix .. '*')) do
@@ -190,7 +218,7 @@ module FastRspec
         UNKNOWN = '0' * 40
 
         # By the digest the app knows a script by, that of the script the server has.
-        @digests = {}.freeze
+        @digests = {}
         @lock = Mutex.new
 
         class << self
@@ -203,13 +231,13 @@ module FastRspec
             interpreter = script[/\A#!.*\n/].to_s
             wrapped = "#{interpreter}#{WRAPPER} #{script.delete_prefix(interpreter)}"
             digest = Digest::SHA1.hexdigest(script)
-            @lock.synchronize { @digests = @digests.merge(digest => Digest::SHA1.hexdigest(wrapped)).freeze }
+            @lock.synchronize { @digests[digest] ||= Digest::SHA1.hexdigest(wrapped) }
             wrapped
           end
 
           # Of a script that was loaded before there were workers, or by somebody else, there is only
           # the digest. Clients send the script itself when the server says that it has none.
-          def digest(given) = @digests.fetch(given.downcase, UNKNOWN)
+          def digest(given) = @lock.synchronize { @digests.fetch(given.downcase, UNKNOWN) }
         end
 
         def initialize(prefix)
@@ -222,7 +250,8 @@ module FastRspec
         # Returns the reply that the app expects instead of the server's, if there is one.
         def apply(name, command)
           return manage(command) if name == 'SCRIPT'
-          return if command.size < 3 # as the server will say
+          # The server will say what is missing. The prefix must not pass for the last of the keys.
+          return if command.size < 3 || command[2].to_i > command.size - 3
 
           command[1] = name.start_with?('EVALSHA') ? Scripts.digest(command[1]) : Scripts.wrap(command[1])
           command << @prefix

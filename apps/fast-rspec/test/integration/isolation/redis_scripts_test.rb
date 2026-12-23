@@ -53,6 +53,97 @@ class RedisScriptsTest < Minitest::Test
     assert_equal([[['job:1'], %w[a b], 3, 1], 'OK', [], nil], seen)
   end
 
+  # An option may be followed by a word that looks like another one.
+  def test_a_pattern_that_is_also_an_option
+    seen = in_workers do |redis|
+      redis.set('MATCH', 1)
+      [command(redis, 'SCAN', '0', 'MATCH', 'MATCH', 'COUNT', '10').last,
+       redis.eval("return redis.call('SCAN', '0', 'MATCH', 'MATCH', 'COUNT', 10)[2]")]
+    end
+
+    assert_equal([['MATCH'], ['MATCH']], seen)
+  end
+
+  def test_a_script_that_empties_all_databases
+    seen = in_workers do |redis|
+      cache = Redis.new(db: 5)
+      [redis, cache].each { |client| client.set('x', 1) }
+      redis.eval("redis.call('FLUSHALL') redis.call('SET', 'after', 1)")
+      [redis.keys, cache.keys, redis.eval("return redis.call('FLUSHALL', 'ASYNC')"), redis.keys]
+    end
+
+    assert_equal([['after'], [], 'OK', []], seen)
+  end
+
+  def test_flushes_that_the_server_would_refuse
+    seen = in_workers do |redis|
+      redis.set('x', 1)
+      flushes = [%w[FLUSHALL typo], %w[FLUSHDB typo], %w[FLUSHDB ASYNC ASYNC]]
+      scripts = flushes.map { |flush| ['EVAL', 'return redis.call(unpack(ARGV))', '0', *flush] }
+      refused = (flushes + scripts).map do |call|
+        command(redis, *call)
+      rescue Redis::CommandError => e
+        e.message[/syntax error/]
+      end
+      [refused, redis.keys, command(redis, 'FLUSHALL', 'async'), redis.keys]
+    end
+
+    assert_equal([['syntax error'] * 6, ['x'], 'OK', []], seen)
+  end
+
+  # In version 3 of the protocol streams come as a map, and what is said of a command as a set.
+  def test_a_script_that_speaks_the_newer_protocol
+    seen = in_workers do |redis|
+      redis.xadd('events', { 'n' => 1 }, id: '1-1')
+      redis.eval(<<~LUA)
+        redis.setresp(3)
+        local names = {}
+        for name, entries in pairs(redis.call('XREAD', 'STREAMS', 'events', '0').map) do
+          names[#names + 1] = name; names[#names + 1] = entries[1][1]
+        end
+        return names
+      LUA
+    end
+
+    assert_equal(%w[events 1-1], seen)
+  end
+
+  # The prefix must not take the place of the key that is missing.
+  def test_fewer_keys_than_the_script_is_said_to_get
+    script = "return KEYS[1] or 'none'"
+    seen = in_workers do |redis|
+      digest = redis.script(:load, script)
+      [['EVAL', script, '1'], ['EVALSHA', digest, '2', 'a']].map do |call|
+        command(redis, *call)
+      rescue Redis::CommandError => e
+        e.message[/Number of keys can't be greater/]
+      end
+    end
+
+    assert_equal(["Number of keys can't be greater"] * 2, seen)
+  end
+
+  # Each question takes the server as long as there are arguments, and meanwhile it answers nobody else.
+  def test_a_script_that_names_many_keys_at_once
+    found, asked = with_redis do |redis|
+      aside { |other| other.config(:resetstat) }
+      found = run_workers do
+        redis.eval(<<~LUA)
+          local names = {}
+          for i = 1, 200 do names[i] = 'z' .. i end
+          redis.call('ZADD', 'z7', 1, 'seven')
+          redis.call('ZUNIONSTORE', '200', 200, unpack(names))
+          return redis.call('ZRANGE', '200', 0, -1)
+        LUA
+      end
+      statistics = aside { |other| other.info('commandstats') }
+      [found.values.uniq, statistics.sum { |name, stats| name.start_with?('command') ? stats['calls'].to_i : 0 }]
+    end
+
+    assert_equal([['seven']], found)
+    assert_operator(asked, :<, 100)
+  end
+
   # They are no keys, though the server lists them as such.
   def test_channels
     uri = URI.parse(redis_url)

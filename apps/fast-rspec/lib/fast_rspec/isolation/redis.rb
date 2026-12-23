@@ -6,12 +6,11 @@ module FastRspec
     # prefix, which commands get underneath the app's clients and replies lose again.
     #
     # Why not a database per worker: nothing tells for certain that a database is nobody else's, and
-    # tests like to empty theirs. A key with our prefix is ours, and no other key is ever deleted.
+    # tests like to empty theirs. A key with our prefix is ours, and we delete no other.
     #
     # Shared by all workers: pub/sub channels, but for Action Cable's, and a Redis Cluster, where
     # the name of a key decides which server has it.
     module Redis
-      autoload :Belongings,   'fast_rspec/isolation/redis/belongings'
       autoload :KeyPositions, 'fast_rspec/isolation/redis/key_positions'
       autoload :LegacyClient, 'fast_rspec/isolation/redis/legacy_client'
       autoload :Link,         'fast_rspec/isolation/redis/link'

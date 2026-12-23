@@ -3,14 +3,14 @@
 module FastRspec
   module Isolation
     module Redis
-      # What a connection of the app has been told so far: the database it is on, and whether it is
-      # in a transaction.
+      # What a connection of the app has been told so far: the databases it may be on, and whether it
+      # is in a transaction.
       class Session
         # What to know of a command when its reply arrives.
         Sent = Struct.new(:name, :namespace, :reply)
 
         def initialize(database)
-          @database = database
+          @databases = [database]
           @queued = nil
         end
 
@@ -22,7 +22,7 @@ module FastRspec
           return Sent.new(name) if KeyPositions::WITHOUT_KEYS.include?(name)
 
           namespace = yield
-          Sent.new(name, namespace, namespace&.apply(name, command, @database))
+          Sent.new(name, namespace, namespace&.apply(name, command, @databases))
         end
 
         # A transaction's replies all come with its EXEC, in the order its commands were queued.
@@ -41,11 +41,13 @@ module FastRspec
 
         private
 
-        # What changes the database. A number that is none leads nowhere, as the server will say.
+        # What changes the database. Whether it does shows only later, if at all: the server may refuse,
+        # the app discard the transaction, or the reply go down with another one's error. So it may be on
+        # any that it has been on.
         def follow(name, command)
           case name
-          when 'SELECT' then @database = Integer(command[1], 10, exception: false) || @database
-          when 'RESET' then @database = 0
+          when 'SELECT' then @databases |= [Integer(command[1], 10, exception: false)].compact
+          when 'RESET' then @databases |= [0]
           end
         end
 

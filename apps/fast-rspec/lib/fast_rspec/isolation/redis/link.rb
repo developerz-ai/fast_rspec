@@ -20,9 +20,15 @@ module FastRspec
 
         def call(*command) = @lock.synchronize { @client.public_send(@verb, command) }
 
-        # The reply to a command that is about one database.
+        # The reply to a command that is about one database. In one go with SELECT, for the connection
+        # may be a new one by then; and not before it is known that there is such a database, for the
+        # server would go on with the command in another.
         def call_in(database, *command)
-          @lock.synchronize { @together.call(@client, [['SELECT', database.to_s], command]) }.last
+          select = ['SELECT', database.to_s]
+          @lock.synchronize do
+            call(*select)
+            @together.call(@client, [select, command])
+          end.last
         end
 
         # The same, but nil when the server does not know the command, or does not let this user have

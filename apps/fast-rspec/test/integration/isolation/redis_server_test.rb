@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'timeout'
 require_relative 'redis_helper'
 
 # Servers that somebody else uses as well, that are slow, or careful. Nothing stays behind on them.
@@ -45,24 +46,31 @@ class RedisServerTest < Minitest::Test
   # A server for development, idle at the moment: Sidekiq waits for a job in an empty database.
   def test_a_database_that_somebody_waits_in
     popped = with_redis do |redis|
-      reader, writer = IO.pipe
-      developer = fork do
-        waiting = (1..14).map do |number|
-          Thread.new { writer.puts('job') if Redis.new(db: number).blpop('queue', timeout: 2) }
-        end
-        writer.puts('up')
-        waiting.each(&:join)
-        exit!(0)
+      while_somebody_waits do
+        run_workers { redis.lpush('queue', 'of a test') }
+        sleep 0.2 # in which a job would arrive
       end
-      await(reader, 1)
-      aside { |other| sleep 0.05 until command(other, 'CLIENT', 'LIST').scan('cmd=blpop').size == 14 }
-      run_workers { redis.lpush('queue', 'of a test') }
-      Process.wait(developer)
-      writer.close
-      reader.read
     end
 
     assert_empty(popped)
+  end
+
+  # In all databases but the first. Returns what has reached them in the meantime.
+  def while_somebody_waits
+    reader, writer = IO.pipe
+    developer = fork do
+      (1..14).map do |number|
+        Thread.new { writer.puts('job') if Redis.new(db: number).blpop('queue', timeout: 60) }
+      end.each(&:join)
+    end
+    aside do |other|
+      Timeout.timeout(30) { sleep 0.05 until command(other, 'CLIENT', 'LIST').scan('cmd=blpop').size == 14 }
+    end
+    yield
+    reader.read_nonblock(100, exception: false).then { |jobs| jobs == :wait_readable ? '' : jobs }
+  ensure
+    Process.kill('KILL', developer)
+    Process.wait(developer)
   end
 
   # Of this project or another one: a serial run would have the database its configuration names.
@@ -171,7 +179,7 @@ class RedisServerTest < Minitest::Test
 
       assert_equal([['OK', '1', 0]], results.values.uniq)
       assert_equal(1, said.size, said)
-      assert_match(/\Afast_rspec: all workers share the keys on the Redis server .* The server says: \S+/,
+      assert_match(/\Afast_rspec: all workers share the keys on the Redis server .* FLUSHALL .* The server says: \S+/,
                    said.first)
       assert_equal({ 0 => ['mine'], 2 => ['x'] }, left)
     end
