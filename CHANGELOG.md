@@ -17,7 +17,7 @@
 - Parallel runner: forked workers on CRuby, threads on JRuby and TruffleRuby.
   - On threads, a replaced method (`allow`, `stub`) is replaced for its own worker's tests only, and what changes the whole process (`stub_const`, `ENV`, `$stdout`) runs alone afterwards.
   - Workers keep the order of a serial run. Long classes and groups are split by the time they took before, under Rails' `parallelize` too, and what failed last time runs first.
-  - Only as many workers as the suite is worth, within a container's CPU and memory limits. `parallelize(workers:)` is a maximum, and `FAST_RSPEC_WORKERS` goes before it.
+  - Only as many workers as the suite is worth, within a container's CPU and memory limits. `parallelize(workers:)` is a maximum, and `FAST_RSPEC_WORKERS` goes before it. With an `after_parallel_fork` of minitest-parallel_fork, always as many as `NCPU` says.
   - What fails in a parallel run runs once more, alone, and has failed if it fails again. The run names what passed only then, and the next runs keep it apart. `FAST_RSPEC_CONFIRM=0` or `confirm_failures = false` switches this off.
   - What a crashed worker was running runs once more, too, and the message says how the worker died. Ctrl-C reports everything that has run.
   - A test that runs for more than a minute is named at once, and after four minutes with its backtrace.

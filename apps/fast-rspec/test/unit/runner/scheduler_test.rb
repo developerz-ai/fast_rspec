@@ -156,7 +156,7 @@ class SchedulerTest < Minitest::Test
 
   def pool(units, log) = Runner.pool_for(Driver.new(units), scheduler(units, log), configuration).class
 
-  def configuration = Struct.new(:workers, :pool) { def workers_forced? = false }.new(8, :thread)
+  def configuration = Struct.new(:workers, :pool, :every_worker) { def workers_forced? = false }.new(8, :thread)
 
   def test_cuts_by_time_and_leaves_a_long_test_alone
     whole = unit('whole', 6)

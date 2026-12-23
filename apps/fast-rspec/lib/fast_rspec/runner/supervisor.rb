@@ -42,8 +42,7 @@ module FastRspec
         @staffing = staffing
         @limit = staffing.limit
         @start = start
-        urgent = indexes.select { |index| scheduler.failed?(index) }
-        @queue = WorkQueue.new(scheduler, indexes, staffing.limit, urgent: urgent)
+        @queue = WorkQueue.new(scheduler, indexes, @limit, urgent: indexes.select { |index| scheduler.failed?(index) })
         @boot = 0.0
         @retried = {}
         @slots = {}
@@ -54,6 +53,7 @@ module FastRspec
       # Until all units have run, or failures have to be confirmed first. Then call it again.
       def run
         previous = trap('INT') { interrupt }
+        @staffing.in_any_case.times { |id| start(id) if id < @limit } if @started.zero?
         hire
         listen until @slots.empty?
         raise Interrupt if @interrupts.positive?

@@ -27,13 +27,17 @@ module FastRspec
       # Called for the number of workers, unless FastRspec was told one.
       attr_accessor :worker_count
 
-      def configuration
-        config = FastRspec.configuration
-        return config if config.workers_forced?
+      # See Configuration. FAST_RSPEC_WORKERS=1 is a serial run all the same.
+      attr_accessor :every_worker
 
+      def configuration
+        config = FastRspec.configuration.dup
+        told = config.workers_forced?
         # MT_CPU is minitest's own way to say how parallel a run may be.
-        count = worker_count&.call || ENV.fetch('MT_CPU', nil)
-        count ? config.dup.tap { |copy| copy.workers = count } : config
+        count = worker_count&.call || ENV.fetch('MT_CPU', nil) unless told
+        config.workers = count if count
+        config.every_worker = every_worker && !(told && config.workers == 1)
+        config
       end
     end
   end

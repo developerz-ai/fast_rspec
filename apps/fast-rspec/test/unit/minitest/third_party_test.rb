@@ -248,6 +248,23 @@ class MinitestThirdPartyTest < Minitest::Test
     end
   end
 
+  # wurk counts afterwards whether each of them has left its coverage.
+  def test_every_worker_of_parallel_fork_starts_however_little_there_is_to_run
+    skip 'minitest-parallel_fork forks' unless Process.respond_to?(:fork)
+
+    code = <<~RUBY
+      require 'minitest/parallel_fork'
+      Minitest.after_parallel_fork { |number| puts "after \#{number} of \#{Minitest.parallel_fork_number}" }
+      class Only < Minitest::Test; def test_it = pass; end
+    RUBY
+    [['1', nil, 1], ['3', nil, 3], ['3', '2', 2], ['3', '1', 0]].each do |ncpu, workers, count|
+      run = MinitestRuns.suite(code, env: { 'NCPU' => ncpu, 'FAST_RSPEC_WORKERS' => workers })
+
+      assert_passed run
+      assert_equal Array.new(count) { |number| "after #{number} of #{count}" }, run.out.scan(/after .*/).sort
+    end
+  end
+
   def test_parallel_fork_hooks_are_not_for_threads
     run = MinitestRuns.suite(FORKED, workers: 2, pool: 'thread')
 

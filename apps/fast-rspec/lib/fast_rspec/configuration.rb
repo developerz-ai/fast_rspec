@@ -10,6 +10,10 @@ module FastRspec
     # time apart. Known from the start, as each worker replaces the variable. Empty if it is a number.
     attr_reader :env_suffix
 
+    # Whether each of the workers starts, even if there is less to run than that: the project sets
+    # something up in each of them, and may count them afterwards.
+    attr_accessor :every_worker
+
     # Whether what fails in a parallel run runs again, alone, before it counts as a failure.
     attr_accessor :confirm_failures
 

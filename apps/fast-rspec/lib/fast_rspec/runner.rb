@@ -134,6 +134,8 @@ module FastRspec
       end
 
       def pool_for(driver, scheduler, config = FastRspec.configuration)
+        return ForkPool.new(config.workers, every: true) if every_worker?(driver, config)
+
         size = [config.workers, driver.units.size].min
         return SerialPool.new if size < 2 || !(config.workers_forced? || worth_dividing?(scheduler, size))
 
@@ -145,6 +147,9 @@ module FastRspec
       end
 
       private
+
+      # On threads nothing is set up for each worker.
+      def every_worker?(driver, config) = config.every_worker && config.pool == :fork && driver.units.any?
 
       # What has never been measured may take long.
       def worth_dividing?(scheduler, size)

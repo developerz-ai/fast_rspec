@@ -17,10 +17,12 @@ module FastRspec
       # `verdicts` are those of the last run.
       attr_reader :size, :verdicts
 
-      # At most `size` workers, and exactly that many (if there are units for them) if `all`.
-      def initialize(size, all: true)
+      # At most `size` workers, exactly that many (if there are units for them) if `all`, and even
+      # those that find nothing to do if `every`.
+      def initialize(size, all: true, every: false)
         @size = size
         @all = all
+        @every = every
       end
 
       def kind = :fork
@@ -42,7 +44,7 @@ module FastRspec
 
       def run_all(alone, shared, begun)
         previous = trap('INT') { stop } # for the moments between one supervisor and the next
-        supervise(shared, Staffing.new(size, all: @all), begun: begun)
+        supervise(shared, Staffing.new(size, all: @all, every: @every), begun: begun)
         # In the order of a serial run, which one worker can afford.
         supervise(alone, Staffing.new(1), alone: true) if alone.any?
         confirm

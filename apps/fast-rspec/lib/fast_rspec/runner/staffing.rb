@@ -20,12 +20,15 @@ module FastRspec
       # about how long things take here.
       PATIENCE = 0.03
 
-      attr_reader :limit
+      # `in_any_case` is the number of those that start whether there is a unit for them or not.
+      attr_reader :limit, :in_any_case
 
-      # With `all` the number is not up for discussion: the user has asked for it.
-      def initialize(limit, all: false)
+      # With `all` the number is not up for discussion: the user has asked for it. With `every`
+      # there may even be fewer units than workers.
+      def initialize(limit, all: false, every: false)
         @limit = limit
         @all = all
+        @in_any_case = every ? limit : 0
         @seconds = 0.0
         @tests = 0
       end
