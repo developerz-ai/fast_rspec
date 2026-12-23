@@ -102,11 +102,18 @@ module FastRspec
         # The names ActiveRecord::TestDatabases gives, so code written against them keeps working.
         # `run` is what Runs numbers it.
         def clone_name(template, id, run = 1)
-          rails_dash = defined?(::ActiveRecord) && ::ActiveRecord.gem_version < Gem::Version.new('8.1.0.a')
-          "#{template}#{"_run#{run}" if run > 1}#{rails_dash ? '-' : '_'}#{id}"
+          "#{template}#{"_run#{run}" if run > 1}#{rails_dash? ? '-' : '_'}#{id}"
         end
 
         private
+
+        # Up to 8.0 Rails puts a dash there. Not for specs, which Rails has never made databases for: with a dash, SQL
+        # that has the name without quotes is wrong.
+        def rails_dash?
+          return false if defined?(::RSpec::Core::Runner) || !defined?(::ActiveRecord)
+
+          ::ActiveRecord.gem_version < Gem::Version.new('8.1.0.a')
+        end
 
         # Variables of the environment that have to change for a worker.
         def moves(id) = Urls.moves(@clones.names(id)) { |*address| @clones.same_server?(*address) }

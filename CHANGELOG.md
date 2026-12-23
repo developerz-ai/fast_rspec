@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `RSpec::Core::RakeTask` on Windows: `pattern` and `exclude_pattern` select the files they name.
+- Specs on Rails before 8.1: a worker's database is called `app_test_0`, not `app_test-0`, which SQL has to quote. Under Rails' `parallelize` the names stay those that Rails gives.
+
 ## [1.0.0] - 2026-12-23
 
 ### Added

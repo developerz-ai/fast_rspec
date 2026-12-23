@@ -13,6 +13,8 @@ module RSpec
       end
 
       def escape(shell_command)
+        return quote(shell_command) if RSpec::Support::OS.windows? # where a backslash separates directories
+
         # A backslash in front of a newline would remove it instead.
         shell_command.to_s.gsub(%r{[^A-Za-z0-9_\-.,:/@\n]}) { |char| "\\#{char}" }.gsub("\n", "'\n'")
       end
