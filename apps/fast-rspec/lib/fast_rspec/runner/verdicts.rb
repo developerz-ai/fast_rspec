@@ -153,13 +153,14 @@ module FastRspec
 
         first = @held.shift
         @again = nil
-        cleared = compare(first, answer)
+        cleared, ended_early = compare(first, answer)
         cleared ? clash(first, cleared) : @in_a_row += 1
-        @confirmed[unit(answer)] = true if answer.failed?
+        @confirmed[unit(answer)] = true if answer.failed? && !ended_early
         report(answer)
       end
 
-      # Leaves in the second answer what counts, and returns what it clears of the first.
+      # Leaves in the second answer what counts, and returns what it clears of the first, and whether it
+      # has ended before it came to all that had failed.
       def compare(first, second)
         return if second.reason
         return second.failed? ? nil : Aftermath.line(first.reason) if first.reason
@@ -168,8 +169,8 @@ module FastRspec
           second.seconds = first.seconds
           second.notes = first.notes
         end
-        second.payload, second.notes.failed, cleared = @driver.compare(unit(first), first.payload, second.payload)
-        cleared
+        second.payload, second.notes.failed, *rest = @driver.compare(unit(first), first.payload, second.payload)
+        rest
       end
 
       def clash(first, failure)

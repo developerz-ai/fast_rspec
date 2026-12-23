@@ -132,7 +132,7 @@ module RSpec
 
         def compare(unit, (_suite, events), (suite_again, events_again, *rest))
           comparison = Comparison.new(unit, events, events_again)
-          [[suite_again, comparison.events, *rest], comparison.failed?, comparison.cleared]
+          [[suite_again, comparison.events, *rest], comparison.failed?, comparison.cleared, !comparison.came_to_all?]
         end
 
         def finished(payload, _worker)

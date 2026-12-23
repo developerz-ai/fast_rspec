@@ -46,7 +46,8 @@ module FastRspec
   #   compare(unit, first, second)   in the parent; the payloads of a unit that failed and has run again,
   #                                  alone. Returns the one to go by, in which has failed what did so
   #                                  both times, whether that is anything, and if something passed
-  #                                  this time one line on how it had failed, or else nil
+  #                                  this time one line on how it had failed, or else nil. Last, true
+  #                                  if the second run has ended before it came to all that had failed
   #   finished(payload, worker)      in the parent; what `shutdown` returned
   #   interrupted                    in the parent's signal handler, after the first Ctrl-C
   module Runner

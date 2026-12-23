@@ -26,7 +26,9 @@ class RSpecCoreConfirmationCutShortTest < Minitest::Test
     { '--fail-fast' => [nil, '..F'], '--no-fail-fast' => ['1', '..F...'] }.each do |option, (clash, dots)|
       result = run_spec(spec, option, env: workers('fork').merge('CLASH' => clash), clashes: true)
 
-      assert_equal [1, dots], [result.status, result.out[/^[.F]+$/]], result.out
+      said = result.out[/.*came back when it ran alone.*/]
+
+      assert_equal [1, dots, nil], [result.status, result.out[/^[.F]+$/], said], result.out
       assert_match(/^rspec \S+ # g real$/, result.out)
       assert_equal clash ? ['g clash: RuntimeError: x'] : [], result.out.scan(/^  \S+\[1\]: (.+)/).flatten
     end

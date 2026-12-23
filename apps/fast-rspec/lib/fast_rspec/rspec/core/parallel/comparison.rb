@@ -64,6 +64,11 @@ module RSpec
           failure.is_a?(Integer) ? describe(failure) : FastRspec::Runner::Aftermath.line(failure)
         end
 
+        # Errors outside of examples have no position.
+        def came_to_all?
+          @first.failures.keys.grep(Integer).all? { |index| @second.results.key?(index) }
+        end
+
         private
 
         def describe(index)
@@ -75,11 +80,6 @@ module RSpec
         end
 
         def failures = @failures ||= Comparison.failures(events)
-
-        # Errors outside of examples have no position.
-        def came_to_all?
-          @first.failures.keys.grep(Integer).all? { |index| @second.results.key?(index) }
-        end
 
         def combine(run, other)
           run.events.map do |event|

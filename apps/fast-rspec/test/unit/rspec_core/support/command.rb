@@ -28,15 +28,6 @@ module RSpecCore
       end
     end
 
-    # Not in the harness.
-    def assert_match(pattern, text, message = "expected #{text.inspect} to match #{pattern.inspect}")
-      raise Minitest::Assertion, message unless pattern.match?(text)
-    end
-
-    def refute_includes(text, part)
-      raise Minitest::Assertion, "expected #{text.inspect} not to include #{part.inspect}" if text.include?(part)
-    end
-
     def with_specs(files)
       Dir.mktmpdir('rspec_core') do |dir|
         files.each do |name, content|
