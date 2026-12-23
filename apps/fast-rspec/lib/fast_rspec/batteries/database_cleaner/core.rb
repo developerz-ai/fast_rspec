@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'fast_rspec/upstream'
 require 'forwardable'
 require 'fast_rspec/batteries/database_cleaner/version'
 require 'fast_rspec/batteries/database_cleaner/cleaners'

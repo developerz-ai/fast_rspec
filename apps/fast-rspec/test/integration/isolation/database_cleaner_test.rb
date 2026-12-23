@@ -59,6 +59,22 @@ class DatabaseCleanerIntegrationTest < Minitest::Test
     end
   end
 
+  # As with Active Record's `disable_referential_integrity`, which upstream wraps it in.
+  def test_truncation_of_a_table_that_is_only_to_be_added_to
+    counts, on = with_cleaner(:postgres) do |connection|
+      connection.execute(<<~SQL)
+        CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'append-only'; END $$;
+        CREATE TRIGGER no_truncate BEFORE TRUNCATE ON posts EXECUTE FUNCTION refuse();
+      SQL
+      Post.create!(user_id: User.create!.id)
+      DatabaseCleaner.clean_with(:truncation)
+      trigger = connection.select_value("SELECT tgenabled FROM pg_trigger WHERE tgname = 'no_truncate'")
+      [[User.count, Post.count], trigger]
+    end
+
+    assert_equal([[0, 0], 'O'], [counts, on])
+  end
+
   def test_workers_that_are_threads_do_not_share_transactions
     results = in_project do
       load_active_record
@@ -107,24 +123,38 @@ class DatabaseCleanerIntegrationTest < Minitest::Test
   def test_sequel
     url = server('FAST_RSPEC_TEST_POSTGRES_URL')
     result = in_project do
-      require 'sequel'
-      Sequel.connect("#{url}/postgres", keep_reference: false) do |db|
-        db.run('DROP DATABASE IF EXISTS frs_sequel_test')
-        db.run('CREATE DATABASE frs_sequel_test')
-      end
-      db = Sequel.connect("#{url}/frs_sequel_test")
+      db = sequel_database(url)
       db.create_table(:users) { primary_key :id }
       db.create_table(:posts) { foreign_key :user_id, :users }
-      require_battery('sequel')
       add = -> { db[:posts].insert(user_id: db[:users].insert) }
-      %i[transaction truncation deletion].map do |strategy|
+      # Sequel's users name tables by symbols, upstream's options take either.
+      tables = [:truncation, { only: %i[users posts] }], [:deletion, { only: %i[posts] }]
+      [:transaction, :truncation, :deletion, *tables].map do |strategy|
         DatabaseCleaner[:sequel].strategy = strategy
         DatabaseCleaner.cleaning(&add)
         [db[:users].count, db[:posts].count]
       end
     end
 
-    assert_equal([[0, 0]] * 3, result)
+    assert_equal([*[[0, 0]] * 4, [1, 0]], result)
+  end
+
+  # A string is the name of a table to leave alone, a symbol is not. database_cleaner-sequel 2.0.2 leaves
+  # and empties the same.
+  def test_sequel_empties_a_table_of_migrations_that_a_symbol_names
+    url = server('FAST_RSPEC_TEST_POSTGRES_URL')
+    result = in_project do
+      db = sequel_database(url)
+      db.create_table(:schema_migrations) { column :version, String }
+      options = [{}, { only: ['schema_migrations'] }, { only: [:schema_migrations] }]
+      %i[truncation deletion].product(options).map do |strategy|
+        DatabaseCleaner[:sequel].strategy = strategy
+        DatabaseCleaner.cleaning { db[:schema_migrations].insert(version: '1') }
+        db[:schema_migrations].count
+      end
+    end
+
+    assert_equal([1, 2, 0, 1, 2, 0], result)
   end
 
   def test_no_upstream_file_is_loaded
@@ -139,6 +169,18 @@ class DatabaseCleanerIntegrationTest < Minitest::Test
     end
 
     assert_equal([], loaded)
+  end
+
+  private
+
+  # An empty one, with DatabaseCleaner set up for it.
+  def sequel_database(url)
+    require 'sequel'
+    Sequel.connect("#{url}/postgres", keep_reference: false) do |db|
+      db.run('DROP DATABASE IF EXISTS frs_sequel_test')
+      db.run('CREATE DATABASE frs_sequel_test')
+    end
+    Sequel.connect("#{url}/frs_sequel_test").tap { require_battery('sequel') }
   end
 end
 # rubocop:enable Metrics/AbcSize

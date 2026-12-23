@@ -36,6 +36,9 @@ module WebMock
 
     def reset_executed_requests! = RequestRegistry.instance.reset!
 
+    # Every request since the last reset, in order.
+    def executed_requests = RequestRegistry.instance.executed_requests
+
     private
 
     def pattern_and_options(caller_name, stub_or_method, *args, &block)

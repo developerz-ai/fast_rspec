@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="fast_rspec">
+  <g fill="#d40024">
+    <rect x="9" y="25" width="84" height="20" rx="10"/>
+    <rect x="9" y="54" width="64" height="20" rx="10"/>
+    <rect x="9" y="83" width="44" height="20" rx="10"/>
+  </g>
+  <g fill="#12a332">
+    <circle cx="108" cy="35" r="10"/>
+    <circle cx="88" cy="64" r="10"/>
+    <circle cx="68" cy="93" r="10"/>
+  </g>
+</svg>

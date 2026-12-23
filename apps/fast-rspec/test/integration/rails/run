@@ -1,15 +1,8 @@
 #!/usr/bin/env bash
 # Rails integration, in apps made from ./app: `rails test`, rspec-rails, generators and wirings.
-# Another Rails: RAILS_VERSION='~> 7.2.0' test/integration/rails/run
+# Another Rails: RAILS_VERSION='~> 7.2.0' test/integration/rails/run, or RAILS_VERSION=main
 set -euo pipefail
-cd "$(dirname "$0")/../../.."
-export BUNDLE_PATH="$PWD/../../tmp/bundle/lib" # see bin/support/env.sh
 export RAILS_VERSION="${RAILS_VERSION:-~> 8.1.0}"
-# A lockfile per Rails version, so that switching does not resolve anew.
-bundle_dir="$PWD/tmp/rails_integration/$(tr -cd '0-9.' <<<"$RAILS_VERSION")"
-mkdir -p "$bundle_dir"
-sed "s#path: '../../..'#path: '$PWD'#" test/integration/rails/Gemfile > "$bundle_dir/Gemfile"
-export BUNDLE_GEMFILE="$bundle_dir/Gemfile"
-bundle check >/dev/null || bundle install
+. "$(dirname "$0")/../setup.sh" rails "$RAILS_VERSION"
 [ $# -gt 0 ] || set -- test/integration/rails/*_test.rb
 exec bundle exec ruby exe/minitest "$@"

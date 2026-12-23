@@ -3,17 +3,19 @@
 source 'https://rubygems.org'
 
 # The gems a Rails app brings along; they are the user's, never ours, so this bundle is separate
-# from the gem's own. RAILS_VERSION='~> 7.2.0' ./run tests another Rails.
+# from the gem's own. RAILS_VERSION='~> 7.2.0' ./run tests another Rails, RAILS_VERSION=main its edge.
 rails = ENV.fetch('RAILS_VERSION', '~> 8.1.0')
 gem 'capybara'
 gem 'cuprite'
 gem 'devise'
-gem 'json', '~> 2.0' unless rails.include?('8.1') # older Rails passes options that json 3 dropped
+gem 'json', '~> 2.0' if rails.match?(/7\.|8\.0/) # older Rails passes options that json 3 dropped
 gem 'minitest', '~> 5.0' if rails.include?('7.')
 gem 'puma'
-gem 'rails', rails
+rails == 'main' ? gem('rails', github: 'rails/rails', branch: 'main') : gem('rails', rails)
 gem 'shoulda'
 gem 'sidekiq'
+gem 'spring'
+gem 'spring-commands-rspec'
 gem 'sqlite3', '~> 2.1'
 
 gem 'fast_rspec', path: '../../..'

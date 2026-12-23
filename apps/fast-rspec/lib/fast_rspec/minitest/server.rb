@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'fileutils'
+require 'io/nonblock'
 require 'socket'
 require 'tmpdir'
 require_relative '../minitest'
@@ -8,8 +9,9 @@ require_relative '../minitest'
 module Minitest
   # Receives the results of a test run in another process, over a Unix socket. The client gets
   # `minitest_start` and `minitest_result` calls. Upstream speaks DRb here, which is no default gem
-  # since Ruby 3.4; both ends are ours, so a frame of Marshal does. The socket is its owner's
-  # alone, and only the reporter's calls are taken.
+  # since Ruby 3.4; both ends are ours, so a frame of Marshal does. As with DRb, a call returns
+  # once the client has handled it. The socket is its owner's alone, and only the reporter's calls
+  # are taken.
   class Server
     TOPDIR = "#{Dir.pwd}/".freeze
     CALLS = %i[start result report].freeze
@@ -22,31 +24,18 @@ module Minitest
       stop
       FileUtils.rm_f(path)
       @socket = owners_only { UNIXServer.new(path) }
-      @server = new(client)
-      @thread = Thread.new(@socket, @server) { |socket, server| server.listen(socket) }
+      stopped, @stop = IO.pipe
+      @thread = Thread.new(@socket, stopped, new(client)) { |socket, stop, server| server.listen(socket, stop) }
     end
 
-    # Not every Ruby wakes a thread waiting in `accept` when the socket closes: a last
-    # connection does.
     def self.stop
       return unless @thread
 
-      @server.stopping = true
-      UNIXSocket.new(path).close
+      @stop.close
       @thread.join
       @socket.close
       FileUtils.rm_f(path)
-      @socket = @thread = @server = nil
-    end
-
-    # Returns once the runs that have connected so far are heard to the end: connections are
-    # taken in turn, and this one comes after theirs. A run's process may exit before then.
-    def self.sync
-      wire = FastRspec::Runner::Wire.new(UNIXSocket.new(path))
-      wire.send_message([:sync])
-      wire.read_message
-    ensure
-      wire&.close
+      @socket = @thread = @stop = nil
     end
 
     def self.owners_only
@@ -57,20 +46,25 @@ module Minitest
     end
     private_class_method :owners_only
 
-    attr_writer :stopping
-
     def initialize(client)
       self.client = client
-      @stopping = false
     end
 
-    # One run at a time connects, sends its calls and hangs up.
-    def listen(socket)
-      until @stopping
-        connection = socket.accept
-        serve(FastRspec::Runner::Wire.new(connection))
-        connection.close
+    # Serves until +stopped+, a pipe, closes. A run may still be connected then.
+    def listen(socket, stopped)
+      wires = {}
+      loop do
+        ready, = IO.select([stopped, socket, *wires.keys])
+        break if ready.include?(stopped)
+
+        ready.each do |io|
+          next wires[connection = io.accept] = FastRspec::Runner::Wire.new(connection) if io == socket
+
+          wires.delete(io).close unless serve(wires[io])
+        end
       end
+    ensure
+      [stopped, *wires.keys].each(&:close)
     end
 
     def start = client.minitest_start
@@ -83,15 +77,17 @@ module Minitest
 
     private
 
+    # One call and its answer; false once the run has hung up.
     def serve(wire)
-      while (call = wire.read_message)
-        name, *args = call
-        if name == :sync
-          wire.send_message([:synced])
-        elsif CALLS.include?(name)
-          public_send(name, *args)
-        end
-      end
+      wire.io.nonblock = false # or on JRuby, after a select, a read does not wait for the rest of a frame
+      name, *args = wire.read_message
+      return false unless name
+
+      public_send(name, *args) if CALLS.include?(name)
+      wire.send_message([:done])
+      true
+    rescue FastRspec::Runner::Wire::Closed
+      false
     end
   end
 end

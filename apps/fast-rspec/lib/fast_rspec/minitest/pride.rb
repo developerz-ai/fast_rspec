@@ -3,5 +3,5 @@
 require_relative '../minitest'
 
 Minitest.load_plugins
-Minitest.load(:pride) unless Minitest.extensions.include?('pride')
+Minitest.load_by_name(:pride) unless Minitest.extensions.include?('pride')
 Minitest::PrideIO.pride!

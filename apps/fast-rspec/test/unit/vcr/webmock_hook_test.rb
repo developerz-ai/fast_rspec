@@ -6,6 +6,8 @@ require 'tmpdir'
 
 # In processes of their own: a hook cannot be taken out of WebMock again.
 class VCRWebMockHookTest < Minitest::Test
+  parallelize_me!
+
   LIB = File.expand_path('../../../lib', __dir__)
   SERVER = <<~RUBY
     require 'socket'
@@ -40,7 +42,7 @@ class VCRWebMockHookTest < Minitest::Test
     RUBY
 
     assert_includes out, 'An HTTP request has been made that VCR does not know how to handle:'
-    assert_includes out, '- :record => :none'
+    assert_includes out, '- record: :none'
     assert_includes out, 'One or more cassette names registered was not found.'
   end
 

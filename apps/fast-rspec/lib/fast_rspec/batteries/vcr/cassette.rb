@@ -32,7 +32,7 @@ module VCR
       reject_invalid_options
       extract_options
       reject_invalid_record_mode
-      log { "Initialized with options: #{@options.inspect}" }
+      log { "Initialized with options: #{described(@options)}" }
     end
 
     def eject(options = {})
@@ -86,8 +86,14 @@ module VCR
     end
 
     def serializable_hash
-      { 'http_interactions' => interactions_to_record.map(&:to_hash), 'recorded_with' => "VCR #{VCR.version}" }
+      hash = { 'http_interactions' => interactions_to_record.map(&:to_hash), 'recorded_with' => "VCR #{VCR.version}" }
+      hash['metadata'] = metadata unless metadata.empty? # which a before_record hook may just have filled
+      hash
     end
+
+    # Whatever a suite wants to keep with the recording. One that records, also with :new_episodes, starts
+    # without and is written with what it has been given since, as by VCR 6.4.1.
+    def metadata = @metadata ||= recording? ? {} : deserialized_hash['metadata'] || {}
 
     def originally_recorded_at
       @originally_recorded_at ||= previously_recorded_interactions.map(&:recorded_at).min
@@ -140,6 +146,13 @@ module VCR
       possible
     end
 
+    # Hash#inspect reads differently since Ruby 3.4.
+    def described(value)
+      return value.inspect unless value.is_a?(Hash)
+
+      "{#{value.map { |key, nested| "#{key.inspect}=>#{described(nested)}" }.join(', ')}}"
+    end
+
     def storage_key = @storage_key ||= "#{name}.#{@serializer.file_extension}"
 
     def raw_cassette_bytes
@@ -156,6 +169,7 @@ module VCR
     def load_interactions
       interactions = deserialized_hash['http_interactions'].map { |hash| HTTPInteraction.from_hash(hash) }
       invoke_hook(:before_playback, interactions)
+      invoke_hook(:recompress_response, interactions) # last: hooks replace text in what is readable
       # A hook may have put something else than a string there, for a custom matcher to use.
       interactions.reject do |interaction|
         interaction.request.uri.is_a?(String) && VCR.request_ignorer.ignore?(interaction.request)
@@ -175,20 +189,32 @@ module VCR
 
     def write_recorded_interactions
       return if new_recorded_interactions.empty?
-      return persist unless @persister.respond_to?(:exclusively)
+      return persist(content) unless @persister.respond_to?(:exclusively)
 
-      @persister.exclusively(storage_key) { persist unless recorded_meanwhile? }
+      loop do
+        current = @persister[storage_key]
+        return if recorded_meanwhile?(current)
+
+        # Not within the lock, as hooks may wait for a thread or a program that records a cassette, too.
+        new_content = content
+        break if @persister.exclusively(storage_key) { @persister[storage_key] == current && persist(new_content) }
+      end
     end
 
-    def persist
+    # nil if there is nothing to write.
+    def content
       hash = serializable_hash
-      @persister[storage_key] = @serializer.serialize(hash) if hash['http_interactions'].any?
+      @serializer.serialize(hash) if hash['http_interactions'].any?
+    end
+
+    def persist(content)
+      @persister[storage_key] = content if content
+      true
     end
 
     # Tests running in parallel can record the same cassette at the same time. With :once, the
     # first recording is the cassette; with other modes, ours is added to what is there by now.
-    def recorded_meanwhile?
-      current = @persister[storage_key]
+    def recorded_meanwhile?(current)
       return false if current.nil? || current == @stored_bytes
       return true if record_mode == :once
 

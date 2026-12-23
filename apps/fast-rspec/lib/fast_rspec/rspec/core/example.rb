@@ -4,6 +4,8 @@ module RSpec
   module Core
     # One `it` block.
     class Example
+      autoload :Procsy, 'fast_rspec/rspec/core/example/procsy'
+
       attr_reader :exception, :example_group_instance, :reporter
       attr_accessor :clock
 
@@ -22,7 +24,7 @@ module RSpec
         example_group_class.examples << self
         @index = example_group_class.next_runnable_index_for(nil)
         @inclusion_backtrace = SharedExampleGroupInclusionStackFrame.current_backtrace
-        @example_group_instance = @exception = @metadata = nil
+        @example_group_instance = @exception = @metadata = @generated_description = nil
         @clock = Core::Time
         @reporter = NullReporter
         build_metadata_now_or_later
@@ -30,11 +32,12 @@ module RSpec
 
       # Built on first use: most examples run without anyone looking at theirs.
       def metadata
-        @metadata ||= build_metadata
+        @metadata ||= add_generated_description(build_metadata)
       end
 
       # @private
-      def metadata_built? = !@metadata.nil?
+      # False if the metadata is as defined.
+      def metadata_touched? = !(@metadata || @generated_description).nil?
 
       # @private
       # As it was before anything changed it.
@@ -43,9 +46,8 @@ module RSpec
       # @private
       # One of the user's own metadata values, without building the hash for it.
       def tag(key, default = nil)
-        return @metadata.fetch(key, default) if @metadata
-
-        @user_metadata.fetch(key) { @example_group_class.own_metadata.fetch(key, default) }
+        source = @metadata || (@user_metadata.key?(key) ? @user_metadata : inherited_metadata)
+        source.fetch(key, default)
       end
 
       # @private
@@ -53,7 +55,8 @@ module RSpec
       def tag?(key)
         return @metadata.key?(key) || key == :example_group if @metadata
 
-        @user_metadata.key?(key) || @example_group_class.own_metadata.key?(key) || Metadata::RESERVED_KEYS.include?(key)
+        @user_metadata.key?(key) || inherited_metadata.key?(key) ||
+          Metadata::RESERVED_KEYS.include?(key)
       end
 
       def execution_result = @execution_result ||= ExecutionResult.new
@@ -129,8 +132,12 @@ module RSpec
       end
 
       # @private
-      # Not run yet, as far as reporting is concerned.
-      def forget_result = restore_result(ExecutionResult.new)
+      # As if it had not run. `metadata` is what it had then, nil if that was as defined.
+      def forget_run(metadata)
+        @metadata = metadata
+        @generated_description = nil unless metadata
+        restore_result(ExecutionResult.new)
+      end
 
       # Evaluates a block in the scope of the running example.
       def instance_exec(...)
@@ -141,8 +148,18 @@ module RSpec
 
       # Empty for an example that is to be named after its matcher.
       def own_description
-        (@metadata ? @metadata[:description] : @description_argument).to_s
+        (@metadata ? @metadata[:description] : @generated_description || @description_argument).to_s
       end
+
+      def add_generated_description(metadata)
+        return metadata unless @generated_description
+
+        metadata[:description] = @generated_description
+        metadata[:full_description] += @generated_description
+        metadata
+      end
+
+      def inherited_metadata = @example_group_class.inheritable_metadata(@index)
 
       # Derived metadata has to be applied as configured now, and without a block the caller
       # is the only source of the location.
@@ -151,12 +168,14 @@ module RSpec
           @metadata = build_metadata
           RSpec.configuration.apply_derived_metadata_to(@metadata)
         else
+          # An example may change the directory, or stub `File.expand_path`, before it asks.
+          Metadata::Builder.paths_for(@example_block.source_location.first)
           @example_group_class.defer_metadata_of(self)
         end
       end
 
       def build_metadata
-        hash = Metadata::ExampleHash.create(@example_group_class.own_metadata, @user_metadata, @index,
+        hash = Metadata::ExampleHash.create(inherited_metadata, @user_metadata, @index,
                                             @description_argument, @example_block)
         hash[:execution_result] = execution_result
         hash[:shared_group_inclusion_backtrace] = @inclusion_backtrace
@@ -169,5 +188,4 @@ end
 
 require_relative 'execution_result'
 require_relative 'example/running'
-require_relative 'example/procsy'
 require_relative 'example/suite_hook_context'

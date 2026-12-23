@@ -40,7 +40,7 @@ bundle exec ruby "$FAST_RSPEC_ROOT/exe/rspec" -r diff/lcs/version 2>&1 | tee "$l
 # The helper is plain Ruby, so RUBYOPT is cleared: it must not run inside the
 # shadowed bundle.
 totals_status=0
-RUBYOPT= ruby "$FAST_RSPEC_ROOT/test/oracles/support/totals.rb" \
+RUBYOPT='' ruby "$FAST_RSPEC_ROOT/test/oracles/support/totals.rb" \
   --dialect rspec \
   --oracle "${ORACLE_NAME:-?}" "$log" || totals_status=$?
 

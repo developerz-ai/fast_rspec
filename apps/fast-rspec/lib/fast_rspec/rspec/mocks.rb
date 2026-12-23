@@ -13,7 +13,27 @@ module RSpec
     # Stands in for the call site where there is none worth showing.
     IGNORED_BACKTRACE_LINE = 'this backtrace line is ignored'
 
-    { 'any_instance' => %i[AnyInstance],
+    # What the first double or stub loads. Many examples get by without.
+    BASICS = {
+      'argument_list_matcher' => %i[ArgumentListMatcher],
+      'error_generator' => %i[ErrorGenerator],
+      'implementation' => %i[AndInvokeImplementation AndReturnImplementation AndWrapOriginalImplementation
+                             AndYieldImplementation Implementation],
+      'instance_method_stasher' => %i[InstanceMethodStasher],
+      'message_expectation' => %i[MessageExpectation SimpleMessageExpectation],
+      'method_double' => %i[MethodDouble],
+      'order_group' => %i[OrderGroup],
+      'proxy' => %i[PartialClassDoubleProxy PartialClassDoubleProxyMethods PartialDoubleProxy Proxy ProxyForNil
+                    TestDoubleProxy],
+      'space' => %i[NestedSpace ROOT_SPACE RootSpace Space],
+      'targets' => %i[AllowanceTarget AnyInstanceAllowanceTarget AnyInstanceExpectationTarget ExpectationTarget
+                      ExpectationTargetMethods TargetBase TargetDelegationClassMethods TargetDelegationInstanceMethods],
+      'test_double' => %i[Double TestDouble TestDoubleFormatter]
+    }.freeze
+    private_constant :BASICS
+
+    { **BASICS,
+      'any_instance' => %i[AnyInstance],
       'marshal_extension' => %i[MarshalExtension],
       'message_chain' => %i[ExpectChain MessageChain StubChain],
       'mutate_const' => %i[Constant ConstantMutator],
@@ -38,6 +58,15 @@ module RSpec
     end
 
     class << self
+      # Once for all workers, before they are forked, and before anything is replaced that loading a
+      # file takes, such as `File.path`.
+      def load_basics
+        @load_basics ||= BASICS.each_key { |file| require "fast_rspec/rspec/mocks/#{file}" }
+      end
+
+      # For failures that concern no object in particular.
+      def error_generator = @error_generator ||= ErrorGenerator.new
+
       # The current scope's space; outside of any, one that refuses to be used.
       def space = WorkerState.current.space
 
@@ -80,17 +109,7 @@ end
 
 require 'fast_rspec/rspec/mocks/errors'
 require 'fast_rspec/rspec/mocks/worker_state'
-require 'fast_rspec/rspec/mocks/instance_method_stasher'
-require 'fast_rspec/rspec/mocks/method_double'
 require 'fast_rspec/rspec/mocks/argument_matchers'
-require 'fast_rspec/rspec/mocks/argument_list_matcher'
 require 'fast_rspec/rspec/mocks/example_methods'
-require 'fast_rspec/rspec/mocks/proxy'
-require 'fast_rspec/rspec/mocks/test_double'
-require 'fast_rspec/rspec/mocks/message_expectation'
-require 'fast_rspec/rspec/mocks/order_group'
-require 'fast_rspec/rspec/mocks/error_generator'
-require 'fast_rspec/rspec/mocks/space'
-require 'fast_rspec/rspec/mocks/targets'
 require 'fast_rspec/rspec/mocks/configuration'
 require 'fast_rspec/rspec/mocks/version'

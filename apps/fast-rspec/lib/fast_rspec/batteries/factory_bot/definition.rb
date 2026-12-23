@@ -7,9 +7,10 @@ module FactoryBot
     attr_reader :name, :declarations, :defined_traits, :registered_enums, :uri_manager
     attr_accessor :klass
 
-    def initialize(name, base_traits = [], uri_manager: nil)
+    def initialize(name, base_traits = [], uri_manager: nil, automatically_define_enum_traits: nil)
       @name = name
       @uri_manager = uri_manager
+      @automatically_define_enum_traits = automatically_define_enum_traits
       @declarations = DeclarationList.new(name)
       @callbacks = []
       @defined_traits = Set.new
@@ -26,6 +27,15 @@ module FactoryBot
     def overridable
       declarations.overridable
       self
+    end
+
+    # Its own setting, its parent's, or nil for FactoryBot's.
+    attr_reader :automatically_define_enum_traits
+
+    def inherit_enum_setting(parent)
+      return unless @automatically_define_enum_traits.nil?
+
+      @automatically_define_enum_traits = parent.automatically_define_enum_traits
     end
 
     def inherit_traits(names) = @implicit_traits += names
@@ -64,12 +74,13 @@ module FactoryBot
     def compile(klass = nil)
       return if @compiled
 
-      expand_enums(klass) if klass
-      declarations.attributes
-      self.klass ||= klass
-      share_defined_traits unless defined_traits.empty?
-      @compiled = true
-      Instrumentation.compiled(self, klass)
+      Instrumentation.compile(self) do
+        expand_enums(klass) if klass
+        declarations.attributes
+        self.klass ||= klass
+        share_defined_traits unless defined_traits.empty?
+        @compiled = true
+      end
     end
 
     # Forgets what `compile` worked out; the next use starts from the declarations again.
@@ -105,14 +116,22 @@ module FactoryBot
       end
     end
 
-    def base_traits
-      (@base_traits + @implicit_traits).map { |name| resolve_trait(name) }
+    def base_traits = resolve_traits(@base_traits + @implicit_traits)
+    def additional_traits = resolve_traits(@additional_traits)
+
+    def resolve_traits(names)
+      names.map { |name| resolve_trait(name) }
     rescue KeyError => e
-      message = "#{e.message} referenced within \"#{name}\" definition"
-      raise KeyError.new(message, key: e.key, receiver: e.receiver), cause: e.cause
+      raise unknown_trait(e), cause: e.cause
     end
 
-    def additional_traits = @additional_traits.map { |name| resolve_trait(name) }
+    # did_you_mean takes its suggestions from the keys of the receiver.
+    def unknown_trait(error)
+      known = (defined_traits_names + Internal.traits.map(&:name)).uniq.sort
+      list = known.empty? ? 'No registered traits' : "Registered traits: #{known.map(&:to_sym).inspect}"
+      KeyError.new("#{error.message}. #{list}. Referenced within \"#{name}\" definition",
+                   key: error.key, receiver: known.to_h { |trait| [trait, nil] })
+    end
 
     # A global trait is copied per definition: compiling binds it to this definition's traits
     # and class, and sharing that would make results depend on which factory ran first.
@@ -125,7 +144,9 @@ module FactoryBot
     def expand_enums(klass)
       return if @enums_expanded
 
-      if FactoryBot.automatically_define_enum_traits && klass.respond_to?(:defined_enums)
+      automatic = @automatically_define_enum_traits
+      automatic = FactoryBot.automatically_define_enum_traits if automatic.nil?
+      if automatic && klass.respond_to?(:defined_enums)
         klass.defined_enums.each_key { |name| register_enum(Enum.new(name)) }
       end
       registered_enums.each { |enum| enum.build_traits(klass).each { |trait| define_trait(trait) } }

@@ -5,19 +5,19 @@ module FactoryBot
   class Declaration
     attr_reader :name
 
-    def initialize(name, ignored = false) # rubocop:disable Style/OptionalBooleanParameter -- upstream signature
+    def initialize(name, transient = false) # rubocop:disable Style/OptionalBooleanParameter -- upstream signature
       @name = name
-      @ignored = ignored
+      @transient = transient
     end
 
     def ==(other) = self.class == other.class && state == other.state
 
     protected
 
-    attr_reader :ignored
+    attr_reader :transient
 
     # Everything that makes two declarations the same.
-    def state = [name, ignored]
+    def state = [name, transient]
   end
 end
 

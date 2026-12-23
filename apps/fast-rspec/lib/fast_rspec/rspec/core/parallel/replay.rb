@@ -7,19 +7,31 @@ module RSpec
       # were spread. Once stopped, by `--fail-fast` or an interrupt, it reports what a serial
       # run still would have: hooks that clean up, and the ends of the groups under way.
       class Replay
+        # Seconds that the report waits, in all, for units that failed and run again when the others
+        # are done. After that it goes on without them, and reports them last.
+        PATIENCE = 10
+
         def initialize(plan, configuration, reporter)
           @configuration = configuration
           @reporter = reporter
           @steps = plan.steps.dup
+          @units = plan.units
           @arrived = {}.compare_by_identity
+          @postponed = {}.compare_by_identity
+          @last = {}.compare_by_identity
           @histories = {}.compare_by_identity
           @seconds = Hash.new(0.0).compare_by_identity
           @after_suite = []
-          @before_suite_errors = []
           @open_groups = []
           @passed = true
-          @stopped = @before_suite_reported = @in_example = false
+          @stopped = @before_suite_reported = @in_example = @impatient = false
           @skipped_groups = 0
+        end
+
+        # The unit's result will take a while.
+        def postpone(unit)
+          @postponed[unit] = true
+          advance
         end
 
         def passed? = @passed && !@stopped && @steps.empty? && !RSpec.world.wants_to_quit
@@ -28,6 +40,17 @@ module RSpec
 
         def stop!
           @stopped = true
+        end
+
+        # Everything that has run is to be reported, though units before it have not.
+        def interrupt!
+          @steps = @steps.each_with_object([]) do |(kind, item), kept|
+            next if kind == :unit && !@arrived.key?(item)
+
+            kind == :close && kept.last == [:open, item] ? kept.pop : kept << [kind, item]
+          end
+          advance
+          stop!
         end
 
         def add(unit, events, seconds, history)
@@ -41,15 +64,13 @@ module RSpec
           add(unit, [Recorder.error_event("running #{unit.group.id}\n#{reason}")], 0.0, history)
         end
 
-        # Every worker process runs the suite hooks, but they are reported once. An error in
-        # any of them is reported, as that worker has run none of its examples.
+        # Every worker process runs the suite hooks, but they are reported once.
         def before_suite(events)
-          errors = events.select { |event| error?(event) }
-          fresh = @before_suite_reported ? errors - @before_suite_errors : events
+          return if @before_suite_reported
+
           @before_suite_reported = true
-          @before_suite_errors |= errors
-          fresh.each { |event| play(event, nil) }
-          stop! if errors.any?
+          events.each { |event| play(event, nil) }
+          stop! if events.any? { |event| Recorder.error?(event) }
         end
 
         def after_suite(events) = @after_suite << events
@@ -57,20 +78,25 @@ module RSpec
         def finish
           advance
           finish_group(@open_groups.last) while @open_groups.any?
+          @reporter.sort_examples(serial_positions) if @last.any?
           @skipped_groups = 0
           @in_example = false
           # One process stands for all, preferably one that got through its hooks.
           reported = @after_suite.max_by(&:size) || []
-          errors = @after_suite.flatten(1).select { |event| error?(event) }
+          errors = @after_suite.flatten(1).select { |event| Recorder.error?(event) }
           (reported + (errors.uniq - reported)).each { |event| play(event, nil) }
         end
 
-        # Repeats, in one process, what the worker with the first failure had run until then.
-        def reproduction_command
-          return unless @first_failure
+        # The unit with the first failure, if any, and what its worker had run until then.
+        attr_reader :first_failure
 
+        def before_first_failure
           history = @histories[@first_failure]
-          units = history.take(history.index { |unit| unit.equal?(@first_failure) } + 1)
+          history.take(history.index { |unit| unit.equal?(@first_failure) } + 1)
+        end
+
+        # Runs these units, one after another, in one process.
+        def reproduction_command(units)
           seed = @configuration.seed
           # `defined:SEED` keeps the order and still seeds the random numbers of each unit.
           order = @configuration.seed_used? ? "--seed #{seed}" : "--order defined:#{seed}"
@@ -81,32 +107,63 @@ module RSpec
 
         private
 
-        # Exactly the examples the units ran, so that filters such as `-e` need not be repeated:
-        # a unit's group where none of its examples was filtered out, otherwise each example.
+        # Exactly the examples the units ran, so that filters such as `-e` need not be repeated.
         def selection(units)
-          ids = units.flat_map do |unit|
-            whole = unit.examples.size == unit.groups.sum { |group| group.examples.size }
-            whole ? [unit.group.id] : unit.examples.map(&:id)
-          end
-          ids.uniq.group_by { |id| Example.parse_id(id).first }.map do |file, of_file|
+          units.flat_map { |unit| ids(unit) }.uniq.group_by { |id| Example.parse_id(id).first }.map do |file, of_file|
             Shellwords.escape("#{file}[#{of_file.map { |id| Example.parse_id(id).last }.join(',')}]")
           end
         end
 
-        def error?(event) = event.first == :non_example_error
+        # The unit's group if it has all of its examples, those of its children included, otherwise each
+        # example. A unit that has some positions among a group's examples needs all of these: positions
+        # count from the first.
+        def ids(unit)
+          examples = unit.groups.flat_map(&:filtered_examples)
+          whole = examples.size == unit.group.descendants.sum { |group| group.examples.size }
+          whole ? [unit.group.id] : examples.map(&:id)
+        end
 
         def advance
           until @steps.empty? || @stopped
             kind, item = @steps.first
-            return if kind == :unit && !@arrived.key?(item)
+            late = kind == :unit && late?(item)
+            return if kind == :unit && !late && !@arrived.key?(item)
 
             @steps.shift
-            case kind
-            when :open then start_group(item)
-            when :close then finish_group(item)
-            when :unit then play_unit(item)
-            end
+            late ? put_last(item) : take_step(kind, item)
           end
+        end
+
+        def take_step(kind, item)
+          case kind
+          when :open then start_group(item)
+          when :close then finish_group(item)
+          when :unit then play_unit(item)
+          end
+        end
+
+        # Whether the report has waited long enough. From then on every failure is reported last, and
+        # so they keep the order, and the numbers, of a serial run.
+        def late?(unit)
+          return false if @last.key?(unit)
+          return impatient? if @postponed.key?(unit) && !@arrived.key?(unit)
+
+          @impatient && @arrived.key?(unit) && Comparison.failures(@arrived[unit].first).any?
+        end
+
+        def impatient?
+          now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          @waiting_since ||= now
+          @impatient ||= now - @waiting_since > PATIENCE
+        end
+
+        # The groups around it start once more, unless they are the last already.
+        def put_last(unit)
+          @last[unit] = true
+          groups = unit.enclosing_groups
+          open = groups.drop_while { |group| @steps.last == [:close, group] && @steps.pop }
+          @steps.concat(open.map { |group| [:open, group] }, [[:unit, unit]],
+                        groups.reverse.map { |group| [:close, group] })
         end
 
         def play_unit(unit)
@@ -116,6 +173,14 @@ module RSpec
           events.each { |event| play(event, unit) }
           finish_group(@open_groups.last) while @open_groups.size > depth # cut short by `exit`
         end
+
+        def serial_positions
+          @units.each_with_index.with_object({}.compare_by_identity) do |(unit, index), positions|
+            unit.examples.each { |example| positions[example] = index }
+          end
+        end
+
+        def enter_or_leave(group, kind) = kind == :group_started ? start_group(group) : finish_group(group)
 
         def start_group(group)
           @open_groups.push(group)
@@ -134,12 +199,12 @@ module RSpec
           kind, *details = event
           case kind
           when :output then write(*details)
-          when :group_started then start_group(unit.groups[*details])
-          when :group_finished then finish_group(unit.groups[*details])
+          when :group_started, :group_finished then enter_or_leave(unit.groups[*details], kind)
           when :example_started then @reporter.example_started(unit.examples[*details])
           when :example_finished then example_finished(unit, *details)
-          when :uneventful_pass then uneventful_pass(unit, *details)
+          when :uneventful_passes then uneventful_passes(unit, *details)
           when :deprecation then deprecation(*details)
+          when :quit then stop!
           else @reporter.public_send(kind, *details)
           end
         end
@@ -152,7 +217,7 @@ module RSpec
           when :example_finished
             @in_example = false
             return true
-          when :uneventful_pass then return true
+          when :uneventful_passes then return true
           when :group_finished
             return false if @skipped_groups.zero?
 
@@ -162,18 +227,19 @@ module RSpec
           @in_example || @skipped_groups.positive?
         end
 
-        def uneventful_pass(unit, index, started_at, finished_at)
-          example = unit.examples[index]
-          @reporter.example_started(example)
-          example.restore_result(Result.passed(started_at, finished_at))
-          @reporter.example_finished(example)
-          @reporter.example_passed(example)
+        def uneventful_passes(unit, numbers)
+          numbers.unpack('q*').each_slice(3) do |index, started_at, finished_at|
+            example = unit.examples[index]
+            @reporter.example_started(example)
+            example.restore_result(Result.passed(started_at, finished_at))
+            @reporter.example_finished(example)
+            @reporter.example_passed(example)
+          end
         end
 
         def example_finished(unit, index, result)
           example = unit.examples[index]
-          result = Result.load(result) if result.is_a?(Array)
-          result.give_to(example)
+          Result.wrap(result).give_to(example)
           @reporter.example_finished(example)
           @reporter.public_send(:"example_#{example.execution_result.status}", example)
           return unless example.execution_result.status == :failed

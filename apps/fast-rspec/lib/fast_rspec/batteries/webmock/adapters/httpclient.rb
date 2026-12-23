@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'delegate'
+
 begin
   require 'jsonclient' # ships with httpclient, as a subclass that needs the same treatment
 rescue LoadError
@@ -16,6 +18,76 @@ module WebMock
         def http_version=(version); end
       end
 
+      # A client's request filters run when the signature is built, as they may add headers. While
+      # HTTPClient then sends the request, this keeps them from seeing it again.
+      module OnceFiltered
+        ResponseFilter = Struct.new(:original) do
+          def filter_request(_request) = nil
+          def filter_response(...) = original.filter_response(...)
+        end
+
+        # HTTPClient goes through them with one of these, depending on its version. Without a block they
+        # give an enumerator, which comes back with one.
+        def each
+          return super unless block_given? && Thread.current[:webmock_request_filtered]
+
+          super { |filter| yield ResponseFilter.new(filter) }
+        end
+
+        def collect
+          return super unless block_given? && Thread.current[:webmock_request_filtered]
+
+          [].tap { |results| each { |filter| results << yield(filter) } }
+        end
+
+        def reject
+          return super unless block_given? && Thread.current[:webmock_request_filtered]
+
+          super.map { |filter| ResponseFilter.new(filter) }
+        end
+      end
+
+      # An async request that has been looked up, on its way to the thread that sends it.
+      Prepared = Struct.new(:signature, :request)
+
+      # Hands on an async response, which the caller may take before its body is there, and keeps it.
+      RecordingConnection = Struct.new(:connection, :received, :response) do
+        def push(response)
+          self.response = response
+          # One that a test has queued in the client comes without a session.
+          received.replace(response.content.string) if response.content.is_a?(StringIO)
+          connection.push(response)
+        end
+      end
+
+      # HTTPClient writes the body of an async response to a pipe that is the caller's to read, late, in
+      # part or not at all. So the callbacks' copy is made before.
+      class RecordingSession < SimpleDelegator
+        def initialize(session, received)
+          super(session)
+          @received = received
+        end
+
+        def get_body # rubocop:disable Naming/AccessorMethodName -- HTTPClient's name for it
+          __getobj__.get_body do |part|
+            @received << part.b
+            yield part
+          end
+        end
+      end
+
+      # A client's session manager, for the request that has something to record to.
+      module RecordingSessions
+        def query(...)
+          session = super
+          received = Thread.current[:webmock_received]
+          Thread.current[:webmock_received] = nil # what a filter sends on this thread is another request
+          received ? RecordingSession.new(session, received) : session
+        end
+
+        def keep(session) = super(session.is_a?(RecordingSession) ? session.__getobj__ : session)
+      end
+
       # Both clients funnel every request through these three methods.
       module Interception
         def do_get_block(request, proxy, connection, &block)
@@ -24,16 +96,19 @@ module WebMock
           return replay(request, connection, signature, stubbed, &block) if stubbed
 
           received = +'' if block
-          super(request, proxy, connection, &(collecting(received, block) if block))
+          filtered { super(request, proxy, connection, &(collecting(received, block) if block)) }
           report(connection, signature, received)
         end
 
         # Only async requests get here, on a thread of their own.
         def do_get_stream(request, proxy, connection)
-          signature = take_pending(request)
-          HTTPClientAdapter.answer(signature = build_request_signature(request)) unless signature
-          super
-          report(connection, signature)
+          return filtered { super } unless CallbackRegistry.any_callbacks?(:httpclient)
+
+          recording = RecordingConnection.new(connection, +''.b)
+          filtered { receiving(recording.received) { super(request, proxy, recording) } }
+          HTTPClientAdapter.performed(Thread.current[:webmock_prepared].signature) do
+            HTTPClientAdapter.build_webmock_response(recording.response, recording.received)
+          end
         end
 
         # Stubs are looked up on the caller's thread, so an unregistered request raises there and
@@ -44,23 +119,34 @@ module WebMock
           stubbed = HTTPClientAdapter.answer(signature)
           return replay_async(request, signature, stubbed) if stubbed
 
-          webmock_lock.synchronize { (@webmock_pending ||= []) << signature }
-          super
+          super(method, uri, query, body, Prepared.new(signature, request))
         end
 
         private
 
-        def webmock_lock = HTTPClientAdapter.lock
+        # The thread of an async request comes here with the header that `do_request_async` was given.
+        def create_request(method, uri, query, body, header)
+          return super unless header.is_a?(Prepared)
 
-        # The thread builds its request again; everything but the Date header is the same.
-        def take_pending(request)
-          wanted = build_request_signature(request)
-          webmock_lock.synchronize do
-            index = @webmock_pending&.index do |signature|
-              signature.method == wanted.method && signature.uri == wanted.uri && signature.body == wanted.body
-            end
-            @webmock_pending.delete_at(index) if index
-          end
+          Thread.current[:webmock_prepared] = header
+          header.request
+        end
+
+        # A filter may send a request itself, for which the filters have to run.
+        def filtered(already: true)
+          before = Thread.current[:webmock_request_filtered]
+          Thread.current[:webmock_request_filtered] = already
+          yield
+        ensure
+          Thread.current[:webmock_request_filtered] = before
+        end
+
+        def receiving(received)
+          @session_manager.extend(RecordingSessions) unless @session_manager.is_a?(RecordingSessions)
+          Thread.current[:webmock_received] = received
+          yield
+        ensure
+          Thread.current[:webmock_received] = nil
         end
 
         def collecting(received, block)
@@ -97,9 +183,16 @@ module WebMock
         end
 
         def build_request_signature(request)
-          @request_filter.each { |filter| filter.filter_request(request) }
+          @request_filter.extend(OnceFiltered) unless @request_filter.is_a?(OnceFiltered)
+          filtered(already: false) { @request_filter.each { |filter| filter.filter_request(request) } }
+          signature_of(request)
+        end
+
+        def signature_of(request)
           uri = Util::URI.heuristic_parse(request.header.request_uri.to_s)
-          uri.query = query_string(request.header.request_query) || uri.query
+          queries = [uri.query, query_string(request.header.request_query)]
+          queries.reject! { |query| query.nil? || query.empty? }
+          uri.query = queries.join('&') if queries.any?
           headers = HTTPClientAdapter.group(request.header)
           RequestSignature.new(request.header.request_method, uri.to_s,
                                body: request.http_body.dump, headers: session_headers(uri).merge(headers))
@@ -125,11 +218,7 @@ module WebMock
         WebMockJSONClient = Class.new(OriginalJsonClient) { prepend Interception }
       end
 
-      @lock = Mutex.new
-
       class << self
-        attr_reader :lock
-
         def enable! = install(:WebMockHTTPClient, :WebMockJSONClient)
 
         def disable! = install(:OriginalHttpClient, :OriginalJsonClient)
@@ -148,7 +237,7 @@ module WebMock
         end
 
         def build_webmock_response(real, received = nil)
-          response([real.status, real.reason], group(real.header), received || content_of(real))
+          response([real.status, real.reason], group(real.header), received || real.content)
         end
 
         def group(header) = header.all.group_by(&:first).transform_values { |fields| fields.map(&:last) }
@@ -158,18 +247,6 @@ module WebMock
         def install(client, json_client)
           replace_constant(Object, :HTTPClient, const_get(client))
           replace_constant(Object, :JSONClient, const_get(json_client)) if const_defined?(:OriginalJsonClient)
-        end
-
-        # An async response is a pipe; reading it here would leave nothing for the caller.
-        def content_of(real)
-          content = real.content
-          return content unless content.respond_to?(:read)
-
-          content.read.tap do |text|
-            body = ::HTTP::Message::Body.new
-            body.init_response(StringIO.new(text))
-            real.http_body = body
-          end
         end
       end
     end

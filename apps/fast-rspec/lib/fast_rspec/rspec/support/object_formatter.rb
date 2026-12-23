@@ -20,6 +20,16 @@ module RSpec
         def pretty_print(printer) = printer.text(text)
       end
 
+      # An object and its text. Upstream has a class per kind of object, and sorts the keys of a hash
+      # by what Struct makes of these: class and object are what decides there.
+      Inspected = Struct.new(:object, :text, :kind) do
+        def inspect = text
+
+        def pretty_print(printer) = printer.text(text)
+
+        def to_s = "#<struct #{ObjectFormatter}::#{kind}Inspector object=#{object.inspect}, "
+      end
+
       class << self
         def default_instance = @default_instance ||= new
 
@@ -56,7 +66,7 @@ module RSpec
         when Hash
           elide(object, parents, '{...}') { |inside| prepare_hash(object, inside) }
         when Symbol then object
-        else InspectableItem.new(inspect_object(object))
+        else inspected(object)
         end
       end
 
@@ -66,6 +76,8 @@ module RSpec
         yield [*parents, collection]
       end
 
+      # An ordinary hash even of one that compares by identity, as upstream's: it asks its keys for their
+      # `hash`, and shows equal ones once.
       def prepare_hash(hash, parents)
         sorted_pairs(hash).to_h { |key, value| [prepare(key, parents), prepare(value, parents)] }
       end
@@ -76,30 +88,30 @@ module RSpec
         hash.sort_by { |key, _| key.to_s }
       end
 
-      def inspect_object(object)
-        if ::Time === object then object.strftime(TIME_FORMAT)
-        elsif defined?(::DateTime) && ::DateTime === object then inspect_date_time(object)
-        else inspect_other(object)
-        end
+      def inspected(object)
+        return Inspected.new(object, object.strftime(TIME_FORMAT), :Time) if ::Time === object
+        return inspected_other(object) unless defined?(::DateTime) && ::DateTime === object
+
+        Inspected.new(object, inspect_date_time(object), :DateTime)
       end
 
       def inspect_date_time(object)
         defined?(::ActiveSupport) ? object.strftime(DATE_TIME_FORMAT) : object.inspect
       end
 
-      def inspect_other(object)
+      def inspected_other(object)
         text = object.inspect
         if Support.is_a_matcher?(object) && object.respond_to?(:description)
-          object.description
+          Inspected.new(object, object.description, :DescribableMatcher)
         elsif defined?(::Delegator) && ::Delegator === object
-          "#<#{object.class}(#{self.format(object.__send__(:__getobj__))})>"
+          Inspected.new(object, "#<#{object.class}(#{self.format(object.__send__(:__getobj__))})>", :Delegator)
         else
-          text
+          Inspected.new(object, text, :InspectableObject)
         end
       rescue NoMethodError
         raise if text
 
-        "#<#{Support.class_of(object)}:#{address_of(object)}>"
+        Inspected.new(object, "#<#{Support.class_of(object)}:#{address_of(object)}>", :UninspectableObject)
       end
 
       # Mimics what Kernel#inspect prints for an object that has none.

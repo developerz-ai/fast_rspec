@@ -1,23 +1,32 @@
 # frozen_string_literal: true
 
-require 'etc'
-
 module FastRspec
   # User-facing knobs. Defaults are the zero-config path; every field is optional.
   class Configuration
     attr_accessor :pool
     attr_reader :workers
 
+    # What the project itself says in TEST_ENV_NUMBER, such as `_sys`, to keep two runs at the same
+    # time apart. Known from the start, as each worker replaces the variable. Empty if it is a number.
+    attr_reader :env_suffix
+
+    # Whether each of the workers starts, even if there is less to run than that: the project sets
+    # something up in each of them, and may count them afterwards.
+    attr_accessor :every_worker
+
+    # Whether what fails in a parallel run runs again, alone, before it counts as a failure.
+    attr_accessor :confirm_failures
+
     # The suite's seed, once a run knows it.
     attr_accessor :seed
 
     def initialize
       requested = ENV.fetch('FAST_RSPEC_WORKERS', nil)
-      @workers = Integer(requested || Etc.nprocessors)
+      read_env_number
+      @workers = Integer(requested || (divided? ? 1 : Runner::Machine.new.processors))
       @workers_forced = !requested.nil?
-      @pool = (ENV['FAST_RSPEC_POOL'] || default_pool).to_sym
-      # A CI matrix may set fork for every Ruby.
-      @pool = :thread if @pool == :fork && !Process.respond_to?(:fork)
+      @pool = requested_pool
+      @confirm_failures = ENV['FAST_RSPEC_CONFIRM'] != '0'
       @disabled = ENV.fetch('FAST_RSPEC_DISABLE', '').split(',').map { |name| name.strip.to_sym }
     end
 
@@ -29,6 +38,16 @@ module FastRspec
 
     def workers_forced? = @workers_forced
 
+    # Rails' `parallelize(workers: 4)`, which it calls with the number of cores by default, says how
+    # many there may be; not that a short run needs them all.
+    def limit_workers(count)
+      @workers = Integer(count) unless workers_forced?
+    end
+
+    # parallel_tests, turbo_tests and the like have started a process per core, this one among them,
+    # and numbered them. Workers of ours would take the numbers, and so the databases, of the others.
+    def divided? = @divided
+
     def batteries = self
 
     def disable(*names) = @disabled.concat(names.map(&:to_sym))
@@ -36,6 +55,20 @@ module FastRspec
     def disabled?(name) = @disabled.include?(name.to_sym)
 
     private
+
+    def requested_pool
+      pool = (ENV['FAST_RSPEC_POOL'] || default_pool).to_sym
+      # A CI matrix may set fork for every Ruby.
+      pool == :fork && !Process.respond_to?(:fork) ? :thread : pool
+    end
+
+    # Tools only count, and leave the first of their processes without a number.
+    def read_env_number
+      value = ENV.fetch('TEST_ENV_NUMBER', nil)
+      number = value.to_s.match?(/\A\d*\z/)
+      @env_suffix = number ? '' : value
+      @divided = ENV.key?('PARALLEL_TEST_GROUPS') || (number && !value.nil?)
+    end
 
     # fork where it's cheap and real (CRuby); threads where there is no GVL.
     def default_pool

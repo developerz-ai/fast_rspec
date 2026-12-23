@@ -1,14 +1,17 @@
 name: Release
 
-# Merging a version bump is the release: when apps/fast-rspec/lib/fast_rspec/version.rb changes on main and that
-# version is not on RubyGems yet, verify, build, publish via Trusted Publishing (OIDC, no API key
-# secret), then create the tag + GitHub release LAST — a tag always has a gem behind it.
-# Never tag or `gem push` by hand. The developerz.ai agent opens the release PR (.dz/briefs/release-due.md).
+# Merging a version bump is the release: when apps/fast-rspec/lib/fast_rspec/version.rb changes on
+# main and that version is not on RubyGems yet, all of CI runs on the commit, the gem is built and
+# tested as installed, signed and pushed, and the tag and GitHub release come LAST: a tag always
+# has a gem behind it, built from that very commit. Never tag or `gem push` by hand.
+# The developerz.ai agent opens the release PR (.dz/schedules/release-due.md).
+#
+# Every job looks at what is there already, so a failed run can be repeated from any point: "Re-run
+# failed jobs", "Re-run all jobs", or a new run by hand once main has the fix.
 #
 # Trusted publisher on rubygems.org: repository developerz-ai/fast_rspec, workflow release.yml,
-# environment release. A brand-new gem must name its owning account in the token exchange: the
-# repo variable RUBYGEMS_OWNER_ID: the ID shown on rubygems.org's Pending Trusted Publishers
-# page (not the public profile id), passed verbatim. Unused once the gem exists.
+# environment release. There is no API key to leak: only the publish job can ask for one, and the
+# code of this repository and of its dependencies does not run there.
 on:
   push:
     branches: [main]
@@ -22,90 +25,139 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  BUNDLE_GEMFILE: ${{ github.workspace }}/apps/fast-rspec/Gemfile
-
 defaults:
   run:
-    working-directory: apps/fast-rspec
+    shell: bash # by name: then a failure inside a pipe counts
 
 jobs:
   version:
-    name: Is VERSION unpublished?
+    name: What is left to do?
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       version: ${{ steps.v.outputs.version }}
-      due: ${{ steps.v.outputs.due }}
+      publish: ${{ steps.v.outputs.publish }}
+      release: ${{ steps.v.outputs.release }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - id: v
-        run: |
-          version=$(ruby -e 'require "./lib/fast_rspec/version"; print FastRspec::VERSION')
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          if curl -fsS -o /dev/null "https://rubygems.org/api/v2/rubygems/fast_rspec/versions/${version}.json"; then
-            echo "fast_rspec $version is already on RubyGems: nothing to release"
-            echo "due=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "due=true" >> "$GITHUB_OUTPUT"
-          fi
-
-  publish:
-    name: Publish v${{ needs.version.outputs.version }}
-    needs: version
-    if: needs.version.outputs.due == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    environment: release
-    permissions:
-      contents: write
-      id-token: write
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ruby/setup-ruby@v1
-        with: { ruby-version: '4.0', bundler-cache: true }
-
-      - name: Verify
-        run: bundle exec rake compile test smoke
-
-      - name: Refuse non-main refs
-        run: |
-          [ "$GITHUB_REF" = "refs/heads/main" ] || { echo "::error::only refs/heads/main releases"; exit 1; }
-
-      # OIDC token → short-lived RubyGems API key. Done by hand because the rubygems/* actions
-      # have no `owner` input, which RubyGems requires when trusted publishing creates a new gem.
-      - name: Trusted publishing credentials
-        env:
-          OWNER_ID: ${{ vars.RUBYGEMS_OWNER_ID }}
-        run: |
-          set -euo pipefail
-          jwt=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=rubygems.org" | jq -r .value)
-          body=$(jq -cn --arg jwt "$jwt" --arg owner "$OWNER_ID" \
-            'if $owner == "" then {jwt: $jwt} else {jwt: $jwt, owner: $owner} end')
-          # Never print the response: on success it carries the API key.
-          resp=$(curl -sS -w '\n%{http_code}' -H 'Content-Type: application/json' -d "$body" \
-            https://rubygems.org/api/v1/oidc/trusted_publisher/exchange_token)
-          code=$(tail -n1 <<<"$resp"); json=$(sed '$d' <<<"$resp")
-          key=$(jq -r '.rubygems_api_key // empty' <<<"$json" 2>/dev/null || true)
-          [ -n "$key" ] && echo "::add-mask::$key"
-          if [ -z "$key" ] || [ "${code:0:1}" != 2 ]; then
-            echo "::error::token exchange failed (HTTP $code): $(jq -r '.error // "no error field"' <<<"$json" 2>/dev/null)"
-            exit 1
-          fi
-          echo "GEM_HOST_API_KEY=$key" >> "$GITHUB_ENV"
-
-      - name: gem push
-        run: |
-          gem build fast_rspec.gemspec
-          gem push "fast_rspec-${VERSION}.gem"
-
-      - name: Tag + GitHub release (last)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="v${VERSION}"
-          if gh release view "$tag" >/dev/null 2>&1; then echo "release $tag exists"; exit 0; fi
-          gh release create "$tag" --target "$GITHUB_SHA" --title "fast_rspec $tag" --generate-notes "fast_rspec-${VERSION}.gem"
+          version=$(ruby -r ./apps/fast-rspec/lib/fast_rspec/version -e 'print FastRspec::VERSION')
+          # Only a clear answer counts: an outage must not look like an unpublished version.
+          missing() {
+            local status
+            status=$(curl -sS -o /dev/null -w '%{http_code}' --retry 3 "$@")
+            case "$status" in
+              200) echo false ;;
+              404) echo true ;;
+              *) echo "::error::HTTP $status from ${*: -1}" >&2; return 1 ;;
+            esac
+          }
+          publish=$(missing "https://rubygems.org/api/v2/rubygems/fast_rspec/versions/$version.json")
+          release=$(missing -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/v$version")
+          printf 'version=%s\npublish=%s\nrelease=%s\n' "$version" "$publish" "$release" | tee -a "$GITHUB_OUTPUT"
+
+  verify:
+    name: CI
+    needs: version
+    if: needs.version.outputs.publish == 'true'
+    uses: ./.github/workflows/ci.yml
+    with: { everything: true }
+    secrets:
+      PUBLIC_TREE_PRIVATE_WORDS: ${{ secrets.PUBLIC_TREE_PRIVATE_WORDS }}
+
+  build:
+    name: Build
+    needs: [version, verify]
+    if: ${{ !failure() && !cancelled() && (needs.version.outputs.publish == 'true' || needs.version.outputs.release == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BUNDLE_GEMFILE: ${{ github.workspace }}/apps/fast-rspec/Gemfile
+      SOURCE_DATE_EPOCH: '315619200' # what RubyGems takes by itself, so that two builds are equal
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      # No cache: what other workflows wrote does not get near a release.
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with: { ruby-version: .ruby-version, working-directory: apps/fast-rspec }
+      # Builds pkg/fast_rspec-VERSION.gem, installs that file and uses it as a project would.
+      - run: bundle install && bundle exec rake smoke
+        working-directory: apps/fast-rspec
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gem
+          path: apps/fast-rspec/pkg/fast_rspec-${{ needs.version.outputs.version }}.gem
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    name: Publish v${{ needs.version.outputs.version }}
+    needs: [version, verify, build]
+    if: ${{ !cancelled() && needs.version.outputs.publish == 'true' && needs.verify.result == 'success' && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      id-token: write
+    env:
+      GEM: fast_rspec-${{ needs.version.outputs.version }}.gem
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: gem }
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with: { ruby-version: '4.0' }
+      # A Sigstore attestation, shown on rubygems.org: this file was built by this workflow, from
+      # this commit. Before the credentials, which the signing tool has no use for.
+      - name: Sign
+        run: gem exec sigstore-cli:0.2.3 sign "$GEM" --bundle "$GEM.sigstore.json"
+      - uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
+      # RubyGems may have taken it in a run that failed only then. The last job compares the files.
+      - name: Push
+        run: |
+          status=$(curl -sS -o /dev/null -w '%{http_code}' --retry 3 "https://rubygems.org/api/v2/rubygems/fast_rspec/versions/$VERSION.json")
+          case "$status" in
+            200) echo "::notice::$GEM is on RubyGems already" ;;
+            404) gem push "$GEM" --attestation "$GEM.sigstore.json" ;;
+            *) echo "::error::HTTP $status from RubyGems"; exit 1 ;;
+          esac
+
+  release:
+    name: Tag + GitHub release (last)
+    needs: [version, build, publish]
+    if: ${{ !failure() && !cancelled() && needs.version.outputs.release == 'true' && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GEM: fast_rspec-${{ needs.version.outputs.version }}.gem
+      TAG: v${{ needs.version.outputs.version }}
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: gem }
+      # Builds are reproducible, so equal files prove that this commit is what RubyGems serves. They
+      # differ when a run by hand, on a later commit, finds the gem published but not released.
+      - name: RubyGems serves what this commit builds
+        run: |
+          curl -fsS --retry 30 --retry-delay 5 --retry-all-errors -o published.gem "https://rubygems.org/downloads/$GEM"
+          cmp "$GEM" published.gem || {
+            echo "::error::$GEM on RubyGems was not built from $GITHUB_SHA: re-run the run that published it"
+            exit 1
+          }
+      # `gh release create` would take a tag that is there already, wherever it points.
+      - name: The tag is new or on this commit
+        run: |
+          tagged=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .ref")
+          [ -z "$tagged" ] || [ "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$GITHUB_SHA" ] || {
+            echo "::error::$TAG is on another commit than $GITHUB_SHA"
+            exit 1
+          }
+      - run: gh release create "$TAG" --target "$GITHUB_SHA" --title "fast_rspec $TAG" --generate-notes "$GEM"

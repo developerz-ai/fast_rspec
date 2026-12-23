@@ -27,7 +27,7 @@ module RSpec
           variable = :"@#{name}"
           remove_method(name) if method_defined?(name, false)
           define_method(name) do
-            @preferred_options.fetch(name) { instance_variable_get(variable) }
+            @preferred_options.key?(name) ? @preferred_options[name] : instance_variable_get(variable)
           end
         end
 

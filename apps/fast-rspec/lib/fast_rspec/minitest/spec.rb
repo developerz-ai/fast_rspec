@@ -98,9 +98,11 @@ module Minitest
         alias value _
         alias expect _
 
-        def before_setup
-          super
-          Thread.current[:current_spec] = self
+        if Minitest.legacy_api?
+          def before_setup
+            super
+            Thread.current[:current_spec] = self
+          end
         end
       end
 
@@ -114,9 +116,6 @@ module Minitest
     TYPES = DSL::TYPES
 
     class << self
-      # The spec running on this thread.
-      def current = Thread.current[:current_spec]
-
       def define_expectation(owner, assertion, new_name, placement)
         by_block = placement == :block
         value_first = placement && !by_block
@@ -133,23 +132,30 @@ module Minitest
         end
         owner.__send__(:ruby2_keywords, new_name)
       end
-
-      # minitest 5 also has them on every object, deprecated: `(1 + 1).must_equal 2`.
-      def define_global_expectation(owner, new_name, by_block)
-        wrapper = by_block ? '_{obj.method}' : '_(obj)'
-        owner.define_method(new_name) do |*args|
-          where = Minitest.filter_backtrace(caller).first.split(':in ', 2).first
-          Kernel.warn "DEPRECATED: global use of #{new_name} from #{where}. " \
-                      "Use #{wrapper}.#{new_name} instead. This will fail in Minitest 6."
-          Expectation.new(self, Spec.current).__send__(new_name, *args)
-        end
-        owner.__send__(:ruby2_keywords, new_name)
-      end
     end
 
-    def initialize(name)
-      super
-      Thread.current[:current_spec] = self
+    if Minitest.legacy_api?
+      class << self
+        # The spec running on this thread.
+        def current = Thread.current[:current_spec]
+
+        # minitest 5 also has them on every object, deprecated: `(1 + 1).must_equal 2`.
+        def define_global_expectation(owner, new_name, by_block)
+          wrapper = by_block ? '_{obj.method}' : '_(obj)'
+          owner.define_method(new_name) do |*args|
+            where = Minitest.filter_backtrace(caller).first.split(':in ', 2).first
+            Kernel.warn "DEPRECATED: global use of #{new_name} from #{where}. " \
+                        "Use #{wrapper}.#{new_name} instead. This will fail in Minitest 6."
+            Expectation.new(self, Spec.current).__send__(new_name, *args)
+          end
+          owner.__send__(:ruby2_keywords, new_name)
+        end
+      end
+
+      def initialize(name)
+        super
+        Thread.current[:current_spec] = self
+      end
     end
   end
 end

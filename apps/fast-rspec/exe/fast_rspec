@@ -5,6 +5,9 @@
 lib = File.expand_path('../lib', __dir__)
 $LOAD_PATH.unshift(File.join(lib, 'compat'), lib) unless $LOAD_PATH.include?(File.join(lib, 'compat'))
 
+# Coverage begins with the suite, and it is named after what runs that.
+measure = ENV.delete('FAST_RSPEC_COVERAGE')
 require 'fast_rspec/base'
+ENV['FAST_RSPEC_COVERAGE'] = measure
 
 exit FastRspec::CLI.new(ARGV).run

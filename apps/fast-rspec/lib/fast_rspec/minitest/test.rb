@@ -11,9 +11,12 @@ module Minitest
     include Guard
     extend Guard
 
-    PASSTHROUGH_EXCEPTIONS = [NoMemoryError, SignalException, SystemExit].freeze
-    SETUP_METHODS = %w[before_setup setup after_setup].freeze
-    TEARDOWN_METHODS = %w[before_teardown teardown after_teardown].freeze
+    # Not frozen, and read on every run: gems add to them, minitest-proveit its check for one.
+    # rubocop:disable Style/MutableConstant
+    PASSTHROUGH_EXCEPTIONS = [NoMemoryError, SignalException, SystemExit]
+    SETUP_METHODS = %w[before_setup setup after_setup]
+    TEARDOWN_METHODS = %w[before_teardown teardown after_teardown]
+    # rubocop:enable Style/MutableConstant
 
     # `setup` and `teardown` belong to the suite; the before_/after_ pairs to libraries, which
     # must call super.
@@ -45,11 +48,16 @@ module Minitest
 
       # Declares the tests of this class and its subclasses thread-safe.
       def parallelize_me!
+        @__independent = true
         return unless Minitest.parallel_executor
 
         include Parallel::Test
         extend Parallel::Test::ClassMethods
       end
+
+      # Whether `parallelize_me!` was called for it, also on a single core, where that has no effect. Machines
+      # that divide a suite may not come to different answers.
+      def __independent? = @__independent || (equal?(Test) ? false : superclass.__independent?)
 
       # The class itself runs nothing; its subclasses do.
       def abstract_test_case!(klass = self)
@@ -73,15 +81,11 @@ module Minitest
     def run
       time_it do
         capture_exceptions do
-          before_setup
-          setup
-          after_setup
+          SETUP_METHODS.each { |hook| __send__(hook) }
           __send__(name)
         end
         # Each on its own: one that raises must not cost the others.
-        capture_exceptions { before_teardown }
-        capture_exceptions { teardown }
-        capture_exceptions { after_teardown }
+        TEARDOWN_METHODS.each { |hook| capture_exceptions { __send__(hook) } }
       end
       Result.from(self)
     end

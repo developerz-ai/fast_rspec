@@ -27,35 +27,56 @@ module WebMock
 
     def disable!(options = {}) = HttpLibAdapters.switch(false, options[:except])
 
-    def allow_net_connect!(options = {})
-      Config.instance.allow_net_connect = true
-      Config.instance.net_http_connect_on_start = options[:net_http_connect_on_start]
+    # `disallow:` takes what the other's `allow:` does.
+    def allow_net_connect!(options = {}, &)
+      Config.instance.decide_net_connect({ **options.slice(:disallow, :net_http_connect_on_start),
+                                           allow_net_connect: true }, &)
     end
     alias enable_net_connect! allow_net_connect!
 
-    # Replaces every earlier exception: a second call without `allow:` drops the first one's list.
-    def disable_net_connect!(options = {})
-      config = Config.instance
-      config.allow_net_connect = false
-      config.allow_localhost = options[:allow_localhost]
-      config.allow = options[:allow]
-      config.net_http_connect_on_start = options[:net_http_connect_on_start]
+    def disable_net_connect!(options = {}, &)
+      Config.instance.decide_net_connect({ **options.slice(:allow, :allow_localhost, :net_http_connect_on_start),
+                                           allow_net_connect: false }, &)
     end
     alias disallow_net_connect! disable_net_connect!
 
     def net_connect_allowed?(uri = nil)
-      config = Config.instance
-      return true if config.allow_net_connect
-      return false if uri.nil?
+      return Config.instance.allow_net_connect ? true : false if uri.nil?
 
+      connection_allowed?(uri)
+    end
+
+    # The settings alone. VCR replaces net_connect_allowed? and then decides each request in a stub,
+    # which what goes past the stubs never meets.
+    def connection_allowed?(uri)
+      config = Config.instance
       uri = Util::URI.normalize_uri(uri) if uri.is_a?(String)
+      return !net_connect_explicit_allowed?(config.disallow, uri) if config.allow_net_connect
       return true if config.allow_localhost && Util::URI.is_uri_localhost?(uri)
 
       net_connect_explicit_allowed?(config.allow, uri)
     end
 
+    # The same with the request at hand, which is what tells a Selenium driver's from others. A
+    # suite may have replaced net_connect_allowed? and expects a URI only.
+    def net_connect_allowed_for_request?(request_signature)
+      outer = Thread.current[:webmock_request]
+      Thread.current[:webmock_request] = request_signature
+      net_connect_allowed?(request_signature.uri)
+    ensure
+      Thread.current[:webmock_request] = outer
+    end
+
+    def selenium_request?(request_signature)
+      agent = request_signature&.headers&.[]('User-Agent')
+      agent.is_a?(String) && agent.b.start_with?('selenium/')
+    end
+
     def net_http_connect_on_start?(uri)
-      allowed = Config.instance.net_http_connect_on_start
+      config = Config.instance
+      return false if config.allow_net_connect && net_connect_explicit_allowed?(config.disallow, uri)
+
+      allowed = config.net_http_connect_on_start
       return allowed ? true : false if [true, false, nil].include?(allowed)
 
       net_connect_explicit_allowed?(allowed, uri)
@@ -65,10 +86,9 @@ module WebMock
       case allowed
       when Array then allowed.any? { |entry| net_connect_explicit_allowed?(entry, uri) }
       when Regexp then allowed.match?(uri.to_s) || allowed.match?(without_default_port(uri).to_s)
-      when String
-        allowed == uri.host || allowed == "#{uri.host}:#{uri.port}" || net_connect_allowed_url?(allowed, uri)
-      else
-        allowed.respond_to?(:call) && allowed.call(uri) ? true : false
+      when String then same_host?(allowed, uri) || net_connect_allowed_url?(allowed, uri)
+      when :selenium then selenium_request?(Thread.current[:webmock_request])
+      else allowed.respond_to?(:call) && allowed.call(uri) ? true : false
       end
     end
 
@@ -104,6 +124,13 @@ module WebMock
 
     private
 
+    def same_host?(allowed, uri)
+      return false if uri.host.nil?
+
+      port = uri.respond_to?(:inferred_port) ? uri.inferred_port : uri.port
+      [uri.host, "#{uri.host}:#{port}"].any? { |host| allowed.casecmp(host)&.zero? }
+    end
+
     # An entry without a path allows the whole origin; one with a path allows that path and query.
     def net_connect_allowed_url?(allowed, uri)
       return false unless allowed.match?(%r{\Ahttps?://}i)
@@ -121,7 +148,12 @@ module WebMock
       false
     end
 
-    def without_default_port(uri) = uri.port == uri.default_port ? uri.omit(:port) : uri
+    def without_default_port(uri)
+      return uri unless uri.port == uri.default_port
+
+      uri = Util::URI.wrap(uri) unless uri.respond_to?(:omit) # the stdlib's has no omit
+      uri.omit(:port)
+    end
   end
 
   %i[allow_net_connect! disable_net_connect! net_connect_allowed? reset_webmock reset_callbacks

@@ -130,6 +130,61 @@ module FactoryBotTests
       assert_equal [model, 'list', []], [list.class, list.name, list.to_a]
     end
 
+    class Task
+      attr_accessor :status
+
+      def self.defined_enums = { 'status' => statuses }
+      def self.statuses = { 'queued' => 0, 'done' => 1 }
+    end
+
+    def test_a_factory_decides_for_its_children_whether_enums_make_traits
+      define do
+        factory :task, class: Task, automatically_define_enum_traits: false do
+          factory(:late_task)
+          factory(:plain_task, automatically_define_enum_traits: true)
+        end
+      end
+
+      assert_equal 1, FactoryBot.build(:plain_task, :done).status
+      assert_equal 'Trait not registered: "done". No registered traits. Referenced within "late_task" definition',
+                   raised(KeyError) { FactoryBot.build(:late_task, :done) }.message
+      assert_equal 'automatically_define_enum_traits must be true or false',
+                   raised(ArgumentError) { define { factory(:task, automatically_define_enum_traits: 'no') } }.message
+    end
+
+    # The option is about traits of its own. It inherits all that its parent has, from enums or not, as with
+    # factory_bot 6.7.0.
+    def test_a_child_without_traits_for_enums_has_those_of_its_parent
+      define do
+        factory(:task, class: Task) { factory(:child_task, automatically_define_enum_traits: false) }
+        factory(:other_task, parent: :task, automatically_define_enum_traits: false)
+        factory(:plain_task, class: Task, automatically_define_enum_traits: false)
+      end
+
+      assert_equal([1, 1], %i[child_task other_task].map { |name| FactoryBot.build(name, :done).status })
+      assert_match(/\ATrait not registered: "done"/, raised(KeyError) { FactoryBot.build(:plain_task, :done) }.message)
+    end
+
+    # Beside a real trait it is an error, upstream too.
+    def test_nil_in_place_of_the_only_trait_means_none
+      define { factory(:user, class: User) { trait(:admin) { role { 'admin' } } } }
+
+      assert_equal [nil, nil], [FactoryBot.build(:user, nil), FactoryBot.build(:user, nil, false)].map(&:role)
+      assert_match(/\ATrait not registered: nil/, raised(KeyError) { FactoryBot.build(:user, nil, :admin) }.message)
+    end
+
+    def test_an_unknown_trait_is_answered_with_the_known_ones
+      define do
+        trait(:shared)
+        factory(:user, class: User) { trait(:admin) }
+      end
+      error = raised(KeyError) { FactoryBot.build(:user, :admim) }
+
+      assert_equal 'Trait not registered: "admim". Registered traits: [:admin, :shared]. ' \
+                   'Referenced within "user" definition', error.message
+      assert_includes error.detailed_message, 'Did you mean?'
+    end
+
     def test_enum_traits_without_active_support
       define { factory(:user, class: User) { traits_for_enum :role, %w[admin guest] } }
 
@@ -142,7 +197,7 @@ module FactoryBotTests
         factory(:post, class: 'NoSuchThing')
       end
 
-      assert_equal 'Trait not registered: "missing_trait" referenced within "user" definition',
+      assert_equal 'Trait not registered: "missing_trait". No registered traits. Referenced within "user" definition',
                    raised(KeyError) { FactoryBot.build(:user) }.message
       assert_includes raised(NameError) { FactoryBot.build(:post) }.message, 'NoSuchThing'
       assert_equal 'Factory already registered: user',

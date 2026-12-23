@@ -33,6 +33,20 @@ class RSpecDifferTest < Minitest::Test
     assert_includes diff({ a: 1, b: 2 }, { a: 1, b: 3 }), "-:b => 3,\n+:b => 2,"
   end
 
+  # Upstream sorts keys by a text that names their class first, and symbols by themselves.
+  def test_hashes_with_mixed_keys_are_listed_in_upstreams_order
+    { { 'b' => 1, 3 => 2, a: 3, nil => 4 } => '"b", 3, nil, :a', { 'name2' => 1, 'name' => 2 } => '"name", "name2"',
+      { '10' => 1, 9 => 2, 10 => 3 } => '"10", 10, 9', { 'a!' => 1, 'a b' => 2, 'a' => 3 } => '"a b", "a!", "a"',
+      { Time.utc(2000) => 1, 'x' => 2, [1] => 3 } => '"x", 2000-01-01 00:00:00.000000000 +0000, [1]' }
+      .each { |hash, order| assert_equal order, diff({}, hash).scan(/^-(.*) => /).join(', ') }
+  end
+
+  def test_keys_that_look_the_same_are_all_listed
+    keys = Array.new(2) { Object.new.tap { |key| def key.inspect = 'same' } }
+
+    assert_equal 2, diff({}, keys.to_h { |key| [key, 1] }).scan('-same => 1,').size
+  end
+
   def test_colors
     differ = RSpec::Support::Differ.new(color: true)
 

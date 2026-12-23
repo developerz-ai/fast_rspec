@@ -52,7 +52,7 @@ module Minitest
       libs.unshift(*ENV['MT_LIB_EXTRAS'].to_s.split(File::PATH_SEPARATOR))
       PATTERN_VARIABLES.each { |variable, flag| extra_args.push(flag, ENV[variable]) if ENV[variable] }
       ARGUMENT_VARIABLES.each { |variable| extra_args.concat(Shellwords.split(ENV[variable])) if ENV[variable] }
-      ENV.delete('N') # the suite would take it for a thread count
+      ENV.delete('N') if Minitest.legacy_api? # the suite would take it for a thread count
     end
 
     def define

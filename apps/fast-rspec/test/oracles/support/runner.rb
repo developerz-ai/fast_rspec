@@ -44,17 +44,19 @@ module Oracles
     def initialize(rows)
       @rows = rows
       @done = rows.count { |row| COMPLETED_VERDICTS.include?(row.verdict) }
+      @blocked = rows.count { |row| row.verdict == BLOCKED }
     end
 
     def to_s
       "oracle summary: #{counts} - #{verdict}"
     end
 
+    # A blocked suite may have lost examples, and nobody would know: it fails the run whatever the
+    # others did. What may be missing is a skip, with its reason in skip.txt.
     def exit_status
       return 1 if @rows.any?(&:regression?)
-      return 2 if @done.zero? && @rows.any? { |row| row.verdict == BLOCKED }
 
-      0
+      @blocked.zero? ? 0 : 2
     end
 
     private
@@ -70,7 +72,8 @@ module Oracles
                                                                     @rows.all? { |row| row.verdict == SKIP }
       return 'no compatibility verification: all available executions blocked' if @done.zero?
 
-      "compatibility verification completed for #{@done} suite(s)"
+      missing = ", not for the #{@blocked} blocked" if @blocked.positive?
+      "compatibility verification completed for #{@done} suite(s)#{missing}"
     end
   end
 
@@ -276,6 +279,12 @@ module Oracles
     end
   end
 
+  # What sets the files of one Ruby implementation apart from another's: floors, lockfiles, logs
+  # and results. CRuby's names have no suffix.
+  module Engine
+    def self.suffix(engine) = engine == 'ruby' ? '' : ".#{engine}"
+  end
+
   # Runs one oracle: bundle-installs the overlay Gemfile, executes the run
   # script, classifies the outcome into a Row. Checkout, install and
   # crash/timeout failures classify as blocked unless skip.txt accepts them;
@@ -286,13 +295,16 @@ module Oracles
     # What a run script prints for each suite it runs beside the counted one that fails.
     AUXILIARY_LINE = /\AORACLE AUXILIARY FAILED (.+)\z/
 
-    def initialize(name:, pin:, root:, env:, io:)
+    def initialize(name:, pin:, root:, env:, io:, engine:)
       @name = name
       @pin = pin
       @root = File.expand_path(root)
       @env = env
       @io = io
+      @engine = engine
       @timeout = Integer(env.fetch('ORACLE_TIMEOUT', Runner::DEFAULT_TIMEOUT))
+      @part = env['ORACLE_PART']
+      @floor = read_floor
     end
 
     def call
@@ -309,8 +321,10 @@ module Oracles
 
     private
 
+    attr_reader :floor
+
     def install(src)
-      log = File.join(tmp_dir, "#{@name}-install.log")
+      log = output_path('-install.log')
       status = Shell.run(child_env(src), %w[bundle install], chdir: @root, log: log, timeout: @timeout)
       return nil if status.is_a?(Process::Status) && status.success?
 
@@ -320,7 +334,7 @@ module Oracles
     end
 
     def finish(src)
-      log = File.join(tmp_dir, "#{@name}.log")
+      log = output_path('.log')
       FileUtils.rm_f(leaks_path)
       script = File.join(oracle_dir, 'run')
       status = Shell.run(child_env(src, shadow: true), [script], chdir: @root, log: log, timeout: @timeout)
@@ -375,7 +389,7 @@ module Oracles
       'no counted failure explains the exit' if counts[1].zero? && !status.success?
     end
 
-    def leaks_path = File.join(tmp_dir, "#{@name}.leaks")
+    def leaks_path = output_path('.leaks')
 
     def leak_reason
       return unless File.exist?(leaks_path)
@@ -388,13 +402,28 @@ module Oracles
       return "floor #{floor} held" if pass == floor
       return "regressed: #{floor} passed before" if pass < floor
 
-      "above the floor of #{floor}: raise test/oracles/#{@name}/.floor to #{pass}"
+      line = "line #{@part.to_i} of " if @part
+      "above the floor of #{floor}: raise #{line}test/oracles/#{@name}/#{File.basename(floor_path)} to #{pass}"
     end
 
-    def floor
-      path = File.join(oracle_dir, '.floor')
-      @floor ||= Integer(File.read(path).strip, 10) if File.file?(path)
+    # The .floor of a suite that is too long for one machine has a line for each part that its `run`
+    # can be asked for (ORACLE_PART=1/2). A part is held to its own line, the whole suite to their sum.
+    def read_floor
+      return unless File.file?(floor_path)
+
+      floors = File.readlines(floor_path, chomp: true).map { |line| Integer(line, 10) }
+      return floors.sum unless @part
+
+      parts = (1..floors.size).map { |number| "#{number}/#{floors.size}" }
+      raise ArgumentError, "ORACLE_PART=#{@part}: #{@name} has #{parts.join(', ')}" unless parts.include?(@part)
+
+      floors[parts.index(@part)]
     end
+
+    def floor_path = File.join(oracle_dir, ".floor#{suffix}")
+
+    # CRuby's floors are kept for every suite. Elsewhere nobody should take a run for a gate that is none.
+    def missing_floor = ("no floor for #{@engine}" unless floor || suffix.empty?)
 
     # The last totals, the auxiliary suites that failed and the last line with text, in one pass
     # that keeps nothing else: a suite can print a lot before it times out.
@@ -421,7 +450,8 @@ module Oracles
       # keep their raw counts for diagnosis, but a rate there would claim
       # compatibility evidence the run never produced.
       pct = COMPLETED_VERDICTS.include?(verdict) ? (pass * 100.0 / (pass + fail + skip)).floor : nil
-      attrs = counts.merge(name: @name, pin: @pin.sha, pct: pct, floor: floor)
+      reason = [counts.fetch(:reason), missing_floor].compact.join('; ')
+      attrs = counts.merge(name: @name, pin: @pin.sha, pct: pct, floor: floor, reason: (reason unless reason.empty?))
       Row.new(**attrs)
     end
 
@@ -466,12 +496,24 @@ module Oracles
       env['ORACLE_LEAKS'] = leaks_path
       env['FAST_RSPEC_ROOT'] = @root
       env['ORACLE_NAME'] = @name
-      env['BUNDLE_GEMFILE'] = File.join(oracle_dir, 'Gemfile')
+      env['XDG_CACHE_HOME'] = File::NULL # no run is to know anything of the last
+      env['BUNDLE_GEMFILE'] = gemfile
       # A bundle of its own: in the machine's gems, the dev bundle or another oracle's bundle, our
       # `rspec` command would replace upstream's. The path keeps `/lib/ruby/` in it, which rspec's
       # backtrace filter looks for.
       env['BUNDLE_PATH'] = File.expand_path("../../tmp/bundle/oracle-#{@name}/lib", @root)
       env
+    end
+
+    # Bundler keeps the lockfile beside the Gemfile, and each implementation resolves to other gems.
+    def gemfile
+      overlay = File.join(oracle_dir, 'Gemfile')
+      return overlay if suffix.empty?
+
+      output_path('.gemfile').tap do |path|
+        FileUtils.mkdir_p(tmp_dir)
+        File.write(path, "eval_gemfile #{overlay.dump}\n")
+      end
     end
 
     # With gems kept inside the repository `bundle exec` points these there, and Bundler itself,
@@ -485,18 +527,22 @@ module Oracles
       key == 'RUBYOPT' || key.start_with?('BUNDLE_') || key.start_with?('BUNDLER_')
     end
 
+    def suffix = Engine.suffix(@engine)
+
     def oracle_dir = File.join(@root, 'test', 'oracles', @name)
 
     def tmp_dir = File.join(@root, 'tmp', 'oracles')
+
+    def output_path(ending) = File.join(tmp_dir, "#{@name}#{suffix}#{ending}")
   end
 
   # Discovers test/oracles/<name>/ dirs, runs each pinned suite and reports one
-  # Row per suite. Exit 1 on a counted run failure, 2 when nothing completed
-  # and anything is blocked, 0 for completed runs or documented-only skips.
+  # Row per suite. Exit 1 on a counted run failure, 2 when a suite is blocked,
+  # 0 when all the others completed or are documented skips.
   class Runner
     # rspec releases from its monorepo (github.com/rspec/rspec): the split
     # repos are archived and stopped at 3.13.2/3.13.3, so the rspec oracles
-    # pin a monorepo tag (rspec-core-v3.13.6, ...) and run the component
+    # pin a monorepo tag (rspec-core-v3.13.7, ...) and run the component
     # directory from that checkout.
     REMOTES = {
       'minitest' => 'minitest/minitest',
@@ -522,10 +568,11 @@ module Oracles
       ['skip', 5, :rjust], ['%', 5, :rjust], ['verdict', 8, :ljust], ['reason', 0, nil]
     ].freeze
 
-    def initialize(app_root, env: ENV, io: $stdout)
+    def initialize(app_root, env: ENV, io: $stdout, engine: RUBY_ENGINE)
       @root = File.expand_path(app_root)
       @env = env
       @io = io
+      @engine = engine
       @timeout = resolve_timeout
     end
 
@@ -562,7 +609,7 @@ module Oracles
     end
 
     def suite(name, pin)
-      Suite.new(name: name, pin: pin, root: @root, env: @env, io: @io)
+      Suite.new(name: name, pin: pin, root: @root, env: @env, io: @io, engine: @engine)
     end
 
     def oracle_dir(name) = File.join(@root, 'test', 'oracles', name)
@@ -585,16 +632,25 @@ module Oracles
     end
 
     def write_results(rows)
-      FileUtils.mkdir_p(File.join(@root, 'tmp', 'oracles'))
-      File.write(File.join(@root, 'tmp', 'oracles', 'results.json'), "#{JSON.pretty_generate(rows.map(&:to_h))}\n")
+      FileUtils.mkdir_p(File.dirname(results_path))
+      File.write(results_path, "#{JSON.pretty_generate(rows.map(&:to_h))}\n")
     end
 
+    def results_path = File.join(@root, 'tmp', 'oracles', "results#{Engine.suffix(@engine)}.json")
+
+    # With the end of the log of a suite that got worse, which names what failed: on CI nobody has the file.
     def print_table(rows, summary)
-      lines = ['', header]
+      lines = rows.select(&:regression?).flat_map { |row| ['', "The end of #{row.name}'s log:", *last_lines(row)] }
+      lines.push('', header)
       rows.each { |row| lines << table_row(row) }
       lines << summary.to_s
-      lines << "#{rows.size} suites → #{File.join(@root, 'tmp', 'oracles', 'results.json')}"
+      lines << "#{rows.size} suites → #{results_path}"
       @io.puts(lines.join("\n"))
+    end
+
+    def last_lines(row)
+      log = File.join(@root, 'tmp', 'oracles', "#{row.name}#{Engine.suffix(@engine)}.log")
+      File.exist?(log) ? File.readlines(log, chomp: true).last(60).map { |line| "    #{line.scrub}" } : []
     end
 
     def header

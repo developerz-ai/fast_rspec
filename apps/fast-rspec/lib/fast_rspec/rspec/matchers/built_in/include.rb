@@ -32,6 +32,7 @@ module RSpec
         def diffable?
           return true if !actual.is_a?(String) || !expected.is_a?(Array) || Regexp === expecteds.first
 
+          # Raises if anything but strings is expected of a string, `include(1)` say, as upstream does.
           lines = actual.split("\n")
           expected.none? { |string| actual.include?(string) && !lines.include?(string) }
         end
@@ -97,6 +98,7 @@ module RSpec
 
         def included_in_collection?(item)
           return actual.match?(item) if Regexp === item && String === actual
+          return false if String === actual && !item.respond_to?(:to_str, true) # String#include? would raise
           return true if actual.include?(item)
 
           actual.respond_to?(:any?) && actual.any? { |value| values_match?(item, value) }

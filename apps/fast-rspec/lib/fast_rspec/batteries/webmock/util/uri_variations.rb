@@ -10,7 +10,7 @@ module WebMock
         normalized = normalize_uri(uri.dup)
         uris = [normalized]
         uris.push(normalized.omit(:path)) if normalized.path == '/'
-        uris.concat(uris.map { |variation| variation.omit(:port) }) if normalized.port == normalized.default_port
+        uris.concat(without_default_port(uris))
         strings = uris.flat_map { |variation| [variation.to_s, Percent.decode(variation.to_s)] }
         strings.concat(strings.map { |string| string.delete_prefix('http://') }) if schemeless?(normalized,
                                                                                                 only_with_scheme)
@@ -18,7 +18,24 @@ module WebMock
         strings.map(&:b).uniq
       end
 
+      # `{?q}` expands to a value with everything encoded that can be, which is not how a URI is
+      # normalized: "env%3Aproduction" and "env:production" are the same there.
+      def variations_with_encoded_query(uri)
+        return [] unless uri.query
+
+        normalized = normalize_uri(uri.dup)
+        query = normalized.query.to_s.split('&').map do |pair|
+          pair.split('=', 2).map { |part| Percent.encode(Percent.decode(part)) }.join('=')
+        end.join('&')
+        [normalized, *without_default_port([normalized])].flat_map do |variation|
+          paths = variation.path == '/' ? ['/', ''] : [variation.path]
+          paths.map { |path| "#{variation.site}#{path}?#{query}" }
+        end
+      end
+
       private
+
+      def without_default_port(uris) = uris.filter_map { |uri| uri.omit(:port) if uri.port == uri.default_port }
 
       def schemeless?(uri, only_with_scheme) = uri.scheme == 'http' && !only_with_scheme
     end

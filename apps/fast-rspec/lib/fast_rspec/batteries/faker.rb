@@ -1,5 +1,14 @@
 # frozen_string_literal: true
 
+# Time.parse, #to_json and these constants are there for any suite that loads upstream's.
+require 'json'
+require 'time'
+autoload :Digest,       'digest'
+autoload :OpenSSL,      'openssl'
+autoload :Psych,        'psych'
+autoload :SecureRandom, 'securerandom'
+autoload :YAML,         'yaml'
+
 require_relative 'faker/version'
 require_relative 'faker/translations'
 require_relative 'faker/config'
@@ -65,4 +74,4 @@ end
 # Upstream defines it at the top level, where user-written generators reach for it.
 autoload :PositionalGenerator, "#{__dir__}/faker/positional_generator.rb"
 
-FastRspec::Batteries::Faker::I18nBridge.attach_after_loaded_files
+FastRspec::Batteries::Faker::I18nBridge.attach_at_require

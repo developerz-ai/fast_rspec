@@ -57,8 +57,9 @@ module RSpec
         def configure_group(group)
           group.hooks.register_globals(group, hooks)
           metadata = group.own_metadata
-          @include_modules.items_for(metadata).each { |mod| safe_include(mod, group) }
+          # First, so an included module's hook may call what the group is extended with.
           @extend_modules.items_for(metadata).each { |mod| safe_extend(mod, group) }
+          @include_modules.items_for(metadata).each { |mod| safe_include(mod, group) }
           @prepend_modules.items_for(metadata).each { |mod| safe_prepend(mod, group) }
         end
 

@@ -1,108 +1,198 @@
 # frozen_string_literal: true
 
+require 'monitor'
+
 module FastRspec
   module Isolation
     module Redis
-      # Prefixes the keys in commands and takes the prefix off again where replies name keys.
-      # Pub/sub channels are left alone, as they are with logical databases.
+      # A worker's keys on one server: prefixes them in commands and takes the prefix off again
+      # where replies name keys.
       class Namespace
-        CLEAR = "for _, key in ipairs(redis.call('KEYS', ARGV[1])) do redis.call('DEL', key) end " \
-                "return redis.status_reply('OK')"
-        COUNT = "return #redis.call('KEYS', ARGV[1])"
-        ANY_KEY = "return redis.call('KEYS', ARGV[1])[1] or false"
+        START = 'fast_rspec:'
 
-        # Commands that work on the whole keyspace, in terms of the worker's part of it.
-        KEYSPACE = { 'FLUSHDB' => CLEAR, 'FLUSHALL' => CLEAR, 'DBSIZE' => COUNT, 'RANDOMKEY' => ANY_KEY }.freeze
+        # What a killed worker leaves would stay for good. So a prefix is entered here, in every
+        # database it is used in, before its first key, and struck out with its last. The score is
+        # the time, renewed for as long as the worker lives.
+        LIST = 'fast_rspec:namespaces'
+        PREFIX = /\A#{START}\h{12}:\z/
+        ABANDONED = 86_400 # seconds
+        RENEWAL = 600
 
-        # Where a reply names keys: it is one, each of its elements is one, its first element
-        # is one, the second element of a SCAN reply lists them, or a stream reply is keyed by them.
+        # Tests change the time and stub the method, or count on what it returns next.
+        CLOCK = Process.method(:clock_gettime)
+
+        # Keys that the server looks at in one go, which takes it a few milliseconds.
+        PAGE = 10_000
+
+        # Commands that work on the whole keyspace, in terms of the namespace's part of it.
+        KEYSPACE = %w[KEYS SCAN DBSIZE RANDOMKEY FLUSHDB FLUSHALL SWAPDB].freeze
+        # Without these the server says what is missing.
+        ARGUMENTS = { 'KEYS' => 2, 'SCAN' => 2, 'SWAPDB' => 3 }.freeze
+
+        # Where a reply names keys: its first element is one, or a stream reply is keyed by them.
         KEY_REPLIES = {
-          'RANDOMKEY' => :key, 'KEYS' => :each, 'SCAN' => :scan, 'XREAD' => :streams, 'XREADGROUP' => :streams
+          'XREAD' => :streams, 'XREADGROUP' => :streams
         }.merge(%w[BLPOP BRPOP BZPOPMIN BZPOPMAX LMPOP BLMPOP ZMPOP BZMPOP].to_h { |name| [name, :first] }).freeze
 
-        def initialize(prefix)
+        # What SORT gives patterns of keys to.
+        PATTERNS = %w[BY GET].freeze
+
+        FLUSHED = 'something has emptied a Redis database while the tests ran, their keys included: a run in one ' \
+                  'process beside this one, for instance, whose keys have no prefix, or a program that a test starts.'
+
+        def initialize(prefix, link)
           @prefix = prefix
-          @servers = {}.compare_by_identity
-          @lock = Mutex.new
+          @link = link
+          @scripts = Scripts.new(prefix)
+          @key_positions = KeyPositions.new(link)
+          @databases = {}.freeze # with whether the prefix is entered there
+          @renewed = clock
+          @lock = Monitor.new
         end
 
-        # Rewrites the command in place; returns its name, which `strip` needs. A command that is
-        # sent again after a reconnect arrives here twice, so what has a prefix is left alone.
-        def apply(command, client)
-          name = command.first.upcase
-          return name if KeyPositions::WITHOUT_KEYS.include?(name)
+        # Rewrites a command in place that is sent on a connection to one of these databases. Returns
+        # what the app is to get for a reply, if that is something else than what the server says.
+        def apply(name, command, databases)
+          databases.each { |database| enter(database) }
+          renew
+          return @scripts.apply(name, command, @databases.keys) if Scripts::COMMANDS.include?(name)
 
-          remember(client)
-          if (script = KEYSPACE[name]) then command.replace(['EVAL', script, '0', "#{@prefix}*"])
-          elsif name == 'KEYS' then command[1] = add(command[1])
-          elsif name == 'SCAN' then scan(command)
-          else KeyPositions.of(command, client).each { |index| command[index] = add(command[index]) }
+          case name
+          when *KEYSPACE
+            command.replace(@scripts.running(command, @databases.keys)) if command.size >= ARGUMENTS.fetch(name, 1)
+          else rename_keys(name, command)
           end
-          name
+          nil
         end
 
         # Takes the prefix off the keys a reply names, and off nothing else: values may well
         # start with it too.
         def strip(name, reply)
           case [KEY_REPLIES[name], reply]
-          in [:key, String] then unprefix(reply)
-          in [:each, Array] then reply.map { |key| unprefix(key) }
-          in [:scan, [cursor, Array => keys]] then [cursor, keys.map { |key| unprefix(key) }]
+          in [_, Exception] then strip_error(reply)
           in [:first, [String => key, *rest]] then [unprefix(key), *rest]
-          in [:streams, Hash | Array] then streams(reply)
+          in [:streams, Hash] then reply.transform_keys { |key| unprefix(key) } # RESP3
+          in [:streams, Array] then reply.map { |key, entries| [unprefix(key), entries] }
           else reply
           end
         end
 
-        # A transaction's replies all come with its EXEC, in the order its commands were queued.
-        def strip_all(names, replies)
-          queued = nil
-          names.zip(replies).map do |name, reply|
-            case name
-            when 'MULTI' then queued = []
-            when 'DISCARD' then queued = nil
-            when 'EXEC' then reply = strip_queued(queued, reply).tap { queued = nil }
-            else queued ? queued << name : reply = strip(name, reply)
-            end
-            reply
-          end
+        # An error like the one given, that names keys as the app does.
+        def strip_error(error)
+          text = error.to_s
+          text.include?(@prefix) ? error.exception(text.gsub(@prefix, '')) : error
         end
 
-        # Leaves nothing behind in the database the workers shared.
-        def clear
-          @servers.each_key do |config|
-            client = config.new_client
-            client.call_v(['EVAL', CLEAR, '0', "#{@prefix}*"])
-            client.close
+        # Shows the runs that come later that this one is still under way.
+        def renew
+          return unless due?
+
+          @lock.synchronize do
+            next unless due?
+
+            @renewed = clock
+            time = sign
+            entered = @databases.select { |_database, listed| listed }.keys
+            again = entered.map { |database| @link.ask_in(database, 'ZADD', LIST, time.to_s, @prefix) }
+            Redis.mention(:flushed, FLUSHED) if again.include?(1)
           end
+        rescue *Redis.errors
+          nil # there is time for another attempt
+        end
+
+        def clear
+          struck_out = remove(@prefix)
+          Redis.mention(:flushed, FLUSHED) if @databases.any? { |database, listed| listed && struck_out[database] != 1 }
+        ensure
+          @link.close
         end
 
         private
 
-        def add(key) = key.start_with?(@prefix) ? key : "#{@prefix}#{key}"
+        # Back in time is as good as forth, for CLOCK may be that of a library that changes it.
+        def due? = (clock - @renewed).abs > RENEWAL
+
+        def clock = CLOCK.call(Process::CLOCK_MONOTONIC)
+
+        def enter(database)
+          return if @databases.key?(database)
+
+          @lock.synchronize do
+            next if @databases.key?(database)
+
+            time = sign
+            listed = @link.ask_in(database, 'ZADD', LIST, time.to_s, @prefix)
+            remove_abandoned(database, time - ABANDONED)
+            @databases = @databases.merge(database => !listed.nil?).freeze
+          end
+        end
+
+        # Gives the connection the prefix for a name, and returns the server's time.
+        def sign
+          @link.ask('CLIENT', 'SETNAME', @prefix)
+          Integer(@link.call('TIME').first)
+        end
+
+        # The keys of workers that were killed. An old entry does not prove it: whoever is still
+        # connected may have been stopped in a debugger since yesterday, and the server's clock may
+        # have been put right in the meantime.
+        def remove_abandoned(database, time)
+          old = Array(@link.ask_in(database, 'ZRANGEBYSCORE', LIST, '-inf', time.to_s)).grep(PREFIX)
+          return if old.empty?
+
+          connected = @link.call('CLIENT', 'LIST').scan(/ name=(\S+)/).flatten
+          (old - connected).each { |prefix| remove(prefix) }
+        rescue *Redis.command_errors => e
+          Redis.mention_left('a run that was killed', e)
+        end
+
+        # Deletes the keys with this prefix, and strikes it out. In all databases, for scripts and the
+        # like get to some that no connection has been on. Returns by database how many entries there
+        # were. Page by page, for while a script runs the server answers nobody else.
+        def remove(prefix)
+          databases.to_h do |database|
+            cursor = nil
+            until cursor == '0'
+              cursor, keys = @link.call_in(database, 'SCAN', cursor || '0', 'MATCH', "#{prefix}*", 'COUNT', PAGE.to_s)
+              @link.call_in(database, 'DEL', *keys) if keys.any?
+            end
+            [database, @link.call_in(database, 'ZREM', LIST, prefix)]
+          end
+        end
+
+        # Those with something in them, or all there are for a user who may not ask.
+        def databases
+          keyspace = @link.ask('INFO', 'keyspace')
+          return keyspace.scan(/^db(\d+):/).map { |(number)| number.to_i } if keyspace
+
+          (0..).take_while { |number| @link.ask('SELECT', number.to_s) }
+        end
+
+        def rename_keys(name, command)
+          @key_positions.of(command).each { |index| command[index] = "#{@prefix}#{command[index]}" }
+          case name
+          when 'SORT', 'SORT_RO' then rename_patterns(command)
+          when 'MOVE' then enter_named(command[2])
+          when 'COPY' then enter_named(command.drop(3).drop_while { |option| !option.casecmp?('DB') }[1])
+          end
+        end
+
+        # BY and GET are followed by a pattern of keys, unless that has no asterisk.
+        def rename_patterns(command)
+          (2...(command.size - 1)).each do |index|
+            next unless PATTERNS.include?(command[index].upcase) && command[index + 1].include?('*')
+
+            command[index + 1] = "#{@prefix}#{command[index + 1]}"
+          end
+        end
+
+        # A database a command names, if it is one. The server tells the app what is wrong with others.
+        def enter_named(argument)
+          database = Integer(argument.to_s, 10, exception: false)
+          enter(database) if database
+        end
 
         def unprefix(key) = key.delete_prefix(@prefix)
-
-        # RESP3 answers with a hash, RESP2 with pairs.
-        def streams(reply)
-          return reply.transform_keys { |key| unprefix(key) } if reply.is_a?(Hash)
-
-          reply.map { |key, entries| [unprefix(key), entries] }
-        end
-
-        def strip_queued(names, replies)
-          names && replies.is_a?(Array) ? replies.zip(names).map { |reply, name| strip(name, reply) } : replies
-        end
-
-        def scan(command)
-          match = command.index { |argument| argument.casecmp?('MATCH') }
-          match ? command[match + 1] = add(command[match + 1]) : command.push('MATCH', "#{@prefix}*")
-        end
-
-        def remember(client)
-          config = client.config
-          @lock.synchronize { @servers[config] = true } unless @servers.key?(config)
-        end
       end
     end
   end

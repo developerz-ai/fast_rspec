@@ -19,6 +19,10 @@ module RSpec
         # Registered classes and their notifications.
         def self.formatters = @formatters ||= {}
 
+        def self.notifications_for(formatter_class)
+          formatter_class.ancestors.flat_map { |ancestor| formatters.fetch(ancestor, []) }.uniq
+        end
+
         def initialize(reporter)
           @formatters = []
           @reporter = reporter
@@ -42,14 +46,14 @@ module RSpec
         # Accepts a name, a class or an instance; outputs may be streams or paths.
         def add(formatter_to_use, *paths)
           if Loader.formatters.key?(formatter_to_use.class)
-            return register(formatter_to_use, notifications_for(formatter_to_use.class))
+            return register(formatter_to_use, Loader.notifications_for(formatter_to_use.class))
           end
 
           formatter_class = find_formatter(formatter_to_use)
           args = paths.map { |path| path.respond_to?(:puts) ? path : open_stream(path) }
 
           if Loader.formatters[formatter_class]
-            register(formatter_class.new(*args), notifications_for(formatter_class))
+            register(formatter_class.new(*args), Loader.notifications_for(formatter_class))
           elsif defined?(RSpec::LegacyFormatters)
             formatter = RSpec::LegacyFormatters.load_formatter(formatter_class, *args)
             register(formatter, formatter.notifications)
@@ -81,10 +85,6 @@ module RSpec
         end
 
         def handled?(notification) = @reporter.registered_listeners(notification).any?
-
-        def notifications_for(formatter_class)
-          formatter_class.ancestors.flat_map { |ancestor| Loader.formatters.fetch(ancestor, []) }.uniq
-        end
 
         def find_formatter(formatter_to_use)
           built_in = BUILT_IN[formatter_to_use.to_s]
@@ -126,7 +126,8 @@ module RSpec
         end
 
         def warn_about_legacy_formatter(formatter_class)
-          RSpec.warn_deprecation <<~WARNING.tr("\n", ' ')
+          RSpec.warn_deprecation <<~WARNING.chomp.tr("\n", ' ')
+
             The #{formatter_class} formatter uses the deprecated formatter
             interface not supported directly by RSpec 3.
 

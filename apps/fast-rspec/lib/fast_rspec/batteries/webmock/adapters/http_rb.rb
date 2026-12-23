@@ -39,7 +39,9 @@ module WebMock
           stubbed = HttpRbAdapter.answer(signature)
           return HttpRbAdapter.replay(stubbed, signature, request, options) if stubbed
 
-          super.tap { |real| HttpRbAdapter.performed(signature) { HttpRbAdapter.build_webmock_response(real) } }
+          super.tap do |real|
+            HttpRbAdapter.performed(signature) { HttpRbAdapter.build_webmock_response(real, options) }
+          end
         end
       end
       ::HTTP::Client.prepend(ClientInterception)
@@ -57,30 +59,81 @@ module WebMock
 
         def build_request_signature(request)
           parts = request.body.enum_for(:each).to_a
-          body = +''
+          body = ''.b
           parts.each { |part| body << part }
           body.force_encoding(parts.first.encoding) if parts.any?
           RequestSignature.new(request.verb, request.uri.to_s, headers: request.headers.to_h, body:)
         end
 
+        # Instrumentation sees a stubbed request as it does a real one. An instrumenter need not
+        # yield, or return what was yielded.
         def replay(stubbed, signature, request, options)
-          raise ::HTTP::TimeoutError, "connection error: #{Errno::ETIMEDOUT.new}" if stubbed.should_timeout
+          response = nil
+          exchange = lambda do |_request = request|
+            response = wrapped_response(stubbed, signature, request, options)
+          end
+          around = instrumentations(options).select { |feature| feature.respond_to?(:around_request) }
+          around.inject(exchange) { |inner, feature| -> { feature.around_request(request) { inner.call } } }.call
+          response || exchange.call
+        end
 
-          stubbed.raise_error_if_any
+        # Reading the body to report it uses it up, so the response gets a fresh one.
+        def build_webmock_response(real, options)
+          body = real.body
+          inflated = inflated?(body, options)
+          text = body.to_s
+          headers = real.headers.to_h
+          headers = headers_of_inflated(headers, text) if inflated && !text.empty?
+          response([real.status.to_i, real.reason], headers, text).tap do |response|
+            real.instance_variable_set(:@body, streaming_body(response.body))
+          end
+        end
+
+        private
+
+        def wrapped_response(stubbed, signature, request, options)
+          raise_error_of(stubbed, request, options)
           stubbed(signature, stubbed)
           features = options.features.values
           features = features.reverse if KEYWORDS
           features.inject(build_response(stubbed, request)) { |response, feature| feature.wrap_response(response) }
         end
 
-        # Reading the body to report it uses it up, so the response gets a fresh one.
-        def build_webmock_response(real)
-          response([real.status.to_i, real.reason], real.headers.to_h, real.body.to_s).tap do |response|
-            real.instance_variable_set(:@body, streaming_body(response.body))
-          end
+        # Errors of the connection are what the features hear of.
+        def raise_error_of(stubbed, request, options)
+          raise ::HTTP::TimeoutError, "connection error: #{Errno::ETIMEDOUT.new}" if stubbed.should_timeout
+
+          stubbed.raise_error_if_any
+        rescue ::HTTP::Error => e
+          instrumentations(options).each { |feature| feature.on_error(request, e) if feature.respond_to?(:on_error) }
+          raise
         end
 
-        private
+        def instrumentations(options)
+          return [] unless defined?(::HTTP::Features::Instrumentation)
+
+          options.features.values.grep(::HTTP::Features::Instrumentation)
+        end
+
+        # Whether auto_inflate has unpacked the body, while the headers still describe what came over
+        # the wire. Another feature on top may have packed it again, so only http.rb's own classes
+        # are trusted.
+        def inflated?(body, options)
+          return false unless defined?(::HTTP::Features::AutoInflate) && defined?(::HTTP::Response::Inflater)
+          return false unless options.features.values.any? { |feature| of?(::HTTP::Features::AutoInflate, feature) }
+          return false unless of?(::HTTP::Response::Body, body)
+
+          stream = body.instance_variable_get(:@stream)
+          stream = stream.instance_variable_get(:@stream) if stream.class.name == 'HTTP::Features::Logging::BodyLogger' # rubocop:disable Style/ClassEqualityComparison -- 6.0 has it
+          of?(::HTTP::Response::Inflater, stream)
+        end
+
+        def of?(type, object) = Util::NestedMatchers.class_of(object).equal?(type)
+
+        def headers_of_inflated(headers, text)
+          headers.to_h { |name, value| [name, name.casecmp?('Content-Length') ? text.bytesize.to_s : value] }
+                 .reject { |name, _| name.casecmp?('Content-Encoding') }
+        end
 
         def build_response(stubbed, request)
           parts = { status: ::HTTP::Response::Status.new(stubbed.status.first), version: '1.1',

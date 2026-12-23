@@ -3,7 +3,7 @@
 require 'test_helper'
 require_relative 'support/command'
 
-# Expected orders come from rspec-core 3.13.6: the same seed has to reproduce the same run.
+# Expected orders come from rspec-core 3.13.7: the same seed has to reproduce the same run.
 class RSpecCoreOrderingTest < Minitest::Test
   include RSpecCore::Command
 

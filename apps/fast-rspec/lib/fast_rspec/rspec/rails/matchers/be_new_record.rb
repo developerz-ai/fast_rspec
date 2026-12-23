@@ -3,8 +3,9 @@
 module RSpec
   module Rails
     module Matchers
+      # Keeps no `actual`, so that upstream's messages always say "expected nil".
       class BeANewRecord < BaseMatcher
-        def match(_expected, actual) = actual.new_record?
+        def matches?(actual) = actual.new_record?
 
         def failure_message = "expected #{actual.inspect} to be a new record, but was persisted"
 

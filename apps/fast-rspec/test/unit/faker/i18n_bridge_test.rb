@@ -19,6 +19,21 @@ class FakerI18nBridgeTest < Minitest::Test
     RUBY
   end
 
+  # Bundler.require has loaded upstream's before a Rails app adds its files. Ours comes with the first
+  # mention, which may be after the app has used them.
+  def test_files_of_a_rails_app_win_whenever_faker_loads
+    assert_equal ['Zed', 'APP 2024', 'Zed', 'APP 2024'], run_with_i18n(<<~RUBY * 2)
+      require 'i18n'
+      module Rails; class Railtie; end; end
+      File.write('en.yml', { 'en' => { 'faker' => { 'name' => { 'suffix' => ['Zed'] } },
+                                       'time' => { 'formats' => { 'us' => 'APP %Y' } } } }.to_yaml)
+      I18n.load_path |= [File.expand_path('en.yml')]
+      I18n.t('faker')
+      require 'faker'
+      puts Faker::Name.suffix, I18n.l(Time.utc(2024), format: :us)
+    RUBY
+  end
+
   def test_i18n_loaded_after_faker_keeps_what_the_app_stored
     assert_equal %w[Zed yummy true], run_with_i18n(<<~RUBY)
       require 'faker'

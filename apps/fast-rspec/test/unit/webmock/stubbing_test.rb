@@ -32,6 +32,25 @@ class WebMockStubbingTest < Minitest::Test
     end
   end
 
+  def test_a_template_without_a_port_means_the_default_one
+    with_webmock do
+      stub_request(:get, Addressable::Template.new('http://a.com/search{?q}'))
+
+      assert_equal '200', get('http://a.com:80/search?q=a%3Ab').code
+      assert_blocked { get('http://a.com:8080/search?q=1') }
+    end
+  end
+
+  def test_a_partial_query_that_expects_nothing_matches_a_uri_without_query
+    with_webmock do
+      { hash_including({}) => 'including', hash_excluding({}) => 'excluding' }.each do |query, body|
+        stub_request(:get, 'http://a.com/').with(query: query).to_return(body: body)
+
+        assert_equal [body, body], [get('http://a.com/').body, get('http://a.com/?b=1').body]
+      end
+    end
+  end
+
   def test_json_bodies_match_whatever_their_format
     with_webmock do
       stub_request(:post, 'a.com').with(body: { a: [1, { b: nil }], c: hash_including(d: /x/) })
@@ -53,6 +72,56 @@ class WebMockStubbingTest < Minitest::Test
 
       ['Unregistered request: POST http://a.com/ with body \'{"b":2,"a":1}\'', suggestion,
        WebMock::JsonBodyHint::STUB_HINT].each { |text| assert_includes error.message, text }
+    end
+  end
+
+  # It may count, or have changed its mind.
+  def test_a_lambda_for_the_uri_is_not_asked_again_for_a_diff_of_the_bodies
+    with_webmock do
+      asked = 0
+      any_uri = ->(_uri) { (asked += 1) == 1 || raise('asked again') }
+      stub_request(:post, any_uri).with(body: "a\nb")
+      error = assert_blocked { Net::HTTP.post(URI('http://a.com'), "a\nc", 'Content-Type' => 'text/plain') }
+
+      assert_equal 1, asked
+      refute_includes error.message, 'Body diff'
+    end
+  end
+
+  # As WebMock 6.0.0 does, whose hints about JSON ask it again, too.
+  def test_a_lambda_that_raises_when_asked_again_leaves_the_message_alone
+    with_webmock do
+      asked = 0
+      any_uri = ->(_uri) { (asked += 1) == 1 || raise('asked again') }
+      stub_request(:post, any_uri).with(body: '{"a":1,"b":2}')
+      error = assert_blocked { Net::HTTP.post(URI('http://a.com'), '{"b":2,"a":1}', 'Content-Type' => 'application/json') }
+
+      assert_equal 2, asked
+      assert_includes error.message, 'Unregistered request: POST http://a.com/'
+    end
+  end
+
+  # Nor does WebMock 6.0.0 catch what is no StandardError there.
+  def test_a_lambda_that_wants_to_end_the_process_when_asked_again_may
+    with_webmock do
+      asked = 0
+      any_uri = ->(_uri) { (asked += 1) == 1 || raise(Interrupt, 'asked again') }
+      stub_request(:post, any_uri).with(body: { a: 1 })
+
+      assert_raises(Interrupt) { Net::HTTP.post(URI('http://a.com'), '{a: 1}', 'Content-Type' => 'application/json') }
+    end
+  end
+
+  # As a lambda for the URI: WebMock 6.0.0 leaves the diff out as well.
+  def test_a_matcher_in_the_query_is_not_asked_again_for_a_diff_of_the_bodies
+    with_webmock do
+      asked = 0
+      matcher = ->(_value) { asked += 1 }
+      stub_request(:post, 'a.com').with(query: hash_including(id: matcher), body: { a: 1 })
+      error = assert_blocked { Net::HTTP.post(URI('http://a.com/?id=5'), '{"a":2}', 'Content-Type' => 'application/json') }
+
+      assert_equal 1, asked
+      refute_includes error.message, 'Body diff'
     end
   end
 

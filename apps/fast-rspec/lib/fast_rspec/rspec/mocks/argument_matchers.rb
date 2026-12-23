@@ -106,14 +106,12 @@ module RSpec
         end
       end
 
-      # Base for matchers of some elements of an array.
+      # Base for matchers of some elements of an array. The variables have upstream's names: WebMock
+      # reads them, to match a pattern with symbol keys against parsed JSON.
       class BaseArrayMatcher
-        def initialize(elements)
-          @elements = elements
-        end
-
         def description
-          "#{self.class::NAME}(#{@elements.map { |element| Support.rspec_description_for_object(element) }.join(', ')})"
+          elements = (@expected || @unexpected).map { |element| Support.rspec_description_for_object(element) }
+          "#{self.class::NAME}(#{elements.join(', ')})"
         end
 
         private
@@ -126,9 +124,14 @@ module RSpec
       class ArrayIncludingMatcher < BaseArrayMatcher
         NAME = 'array_including'
 
+        def initialize(expected)
+          super()
+          @expected = expected
+        end
+
         def ===(actual)
           actual = actual.uniq
-          @elements.uniq.all? { |element| in?(actual, element) }
+          @expected.uniq.all? { |element| in?(actual, element) }
         rescue NoMethodError
           false
         end
@@ -137,13 +140,14 @@ module RSpec
       class ArrayExcludingMatcher < BaseArrayMatcher
         NAME = 'array_excluding'
 
-        def initialize(elements)
-          super(elements.uniq)
+        def initialize(unexpected)
+          super()
+          @unexpected = unexpected.uniq
         end
 
         def ===(actual)
           actual = actual.uniq
-          @elements.none? { |element| in?(actual, element) }
+          @unexpected.none? { |element| in?(actual, element) }
         rescue NoMethodError
           false
         end

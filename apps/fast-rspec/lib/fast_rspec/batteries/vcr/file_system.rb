@@ -6,9 +6,13 @@ module VCR
   class Cassette
     class Persisters < Registry
       # Cassettes as files. Several test processes may record at once, so a file is replaced in one
-      # step, and `exclusively` lets a cassette look at the current file before replacing it.
+      # step, and `exclusively` lets a cassette make sure that it replaces what it has seen.
       module FileSystem
         extend self
+
+        # A constant, as persisters of the user's may extend or include this.
+        LOCK = Mutex.new
+        private_constant :LOCK
 
         attr_reader :storage_location
 
@@ -36,19 +40,34 @@ module VCR
           File.join(storage_location, sanitized(file_name)) if storage_location
         end
 
-        # One writer per cassette at a time, across processes and threads. The lock is a file in
-        # the system's temporary directory, so nothing is left next to the cassettes.
-        def exclusively(file_name)
-          require 'tmpdir'
-          require 'zlib'
-          id = Zlib.crc32(absolute_path_to_file(file_name).to_s)
-          File.open(File.join(Dir.tmpdir, "vcr-#{Process.uid}-#{id}.lock"), File::RDWR | File::CREAT, 0o600) do |lock|
-            lock.flock(File::LOCK_EX)
+        # One writer at a time, across threads and processes. The lock is on the directory of the cassettes:
+        # it leaves no file, and is the same for all who write there.
+        def exclusively(_file_name)
+          LOCK.synchronize do
+            directory = lock(storage_location) if storage_location
             yield
+          ensure
+            unlock(directory) if directory
           end
         end
 
         private
+
+        # nil where that cannot be done (on NFS or Windows, say). Of two processes that record one cassette
+        # the last one wins there, as it does without a lock.
+        def lock(path)
+          directory = File.new(path)
+          directory.flock(File::LOCK_EX)
+          directory
+        rescue SystemCallError
+          directory&.close
+        end
+
+        # Closing it is not enough if another thread has forked meanwhile: the child has it open, too.
+        def unlock(directory)
+          directory.flock(File::LOCK_UN)
+          directory.close
+        end
 
         # Everything but the extension is made safe for a file name; directories are kept.
         def sanitized(file_name)

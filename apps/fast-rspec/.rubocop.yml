@@ -11,6 +11,9 @@ AllCops:
     - 'vendor/**/*'
     - 'tmp/**/*'
     - 'pkg/**/*'
+    # Specs and tests written to fail in every way there is.
+    - 'test/integration/command_line/specs/**/*'
+    - 'test/integration/command_line/tests/*'
 
 Style/Documentation:
   Enabled: false

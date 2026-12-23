@@ -8,6 +8,9 @@ module RSpec
       # Stands in for $stdout or $stderr while threads run examples: each thread writes to a
       # buffer of its own. What child processes print cannot be told apart and appears at once.
       class ThreadOutput < OutputWrapper
+        # A buffer has these methods too, but no descriptor.
+        DESCRIPTOR = %i[fileno to_i to_io].freeze
+
         def self.install
           originals = [$stdout, $stderr]
           routers = { out: new(:fast_rspec_stdout, $stdout), err: new(:fast_rspec_stderr, $stderr) }
@@ -24,11 +27,34 @@ module RSpec
 
         def output = buffer || super
 
+        def respond_to?(name, include_private = false) # rubocop:disable Style/OptionalBooleanParameter -- Ruby's signature
+          receiver_of(name).respond_to?(name, include_private)
+        end
+
+        def respond_to_missing?(name, include_private = false) = respond_to?(name, include_private)
+
+        def method_missing(name, ...) = receiver_of(name).public_send(name, ...)
+
+        def initialize_copy(_original)
+          super
+          @output = @output.clone
+          @buffer = buffer
+        end
+
+        # Tests do this to see what child processes print, which is the stream's business. The thread's own
+        # output goes there too, until the stream is reopened with a copy made before.
+        def reopen(target, *)
+          copy = target if ThreadOutput === target
+          @output.reopen(copy ? copy.stream : target, *)
+          self.buffer = copy&.buffer_then
+          self
+        end
+
         def capture
-          Thread.current.thread_variable_set(@variable, StringIO.new)
+          self.buffer = StringIO.new(+'', 'w')
           yield
         ensure
-          Thread.current.thread_variable_set(@variable, nil)
+          self.buffer = nil
         end
 
         # What the thread has printed since the last call, or nil.
@@ -41,9 +67,23 @@ module RSpec
           end
         end
 
+        protected
+
+        def stream = @output
+        def buffer_then = @buffer
+
         private
 
+        # The stream itself for what only a stream can do: `ioctl`, or be handed to a child process.
+        def receiver_of(name)
+          DESCRIPTOR.include?(name) || !output.respond_to?(name) ? @output : output
+        end
+
         def buffer = Thread.current.thread_variable_get(@variable)
+
+        def buffer=(value)
+          Thread.current.thread_variable_set(@variable, value)
+        end
       end
 
       # The two routers, used like CapturedOutput.

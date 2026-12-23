@@ -40,7 +40,7 @@ module RSpec
           end
         end
 
-        def self.fetch_or_store(key)
+        def self.fetch_or_store(key, &)
           raise <<~MESSAGE
             #{key == :subject ? 'subject' : "let declaration `#{key}`"} accessed in #{article} #{hook_expression} hook at:
               #{CallerFilter.first_non_rspec_line}

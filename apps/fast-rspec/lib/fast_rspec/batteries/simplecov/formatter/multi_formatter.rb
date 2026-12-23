@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'fast_rspec/batteries/simplecov/formatter'
+
 module SimpleCov
   module Formatter
     # Runs several formatters; one that fails does not stop the others.
@@ -7,7 +9,7 @@ module SimpleCov
       module InstanceMethods
         def format(result)
           formatters.map do |formatter|
-            formatter.new.format(result)
+            Formatter.format(formatter, result)
           rescue StandardError => e
             warn "Formatter #{formatter} failed with #{e.class}: #{e.message} (#{e.backtrace&.first})"
             nil
@@ -26,7 +28,7 @@ module SimpleCov
       end
 
       def self.[](*formatters)
-        warn "#{caller(1..1).first}: [DEPRECATION] ::[] is deprecated. Use ::new instead."
+        Deprecation.warn('::[] is deprecated. Use ::new instead.')
         new(formatters)
       end
     end

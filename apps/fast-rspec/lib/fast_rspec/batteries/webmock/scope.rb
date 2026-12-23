@@ -1,11 +1,12 @@
 # frozen_string_literal: true
 
+require 'fast_rspec/worker_group'
+
 module WebMock
   # Which stubs, request history and configuration a thread sees.
   #
   # Upstream keeps one set per process, and threads a test starts rely on that. Under a thread
-  # pool several tests run at once, so each worker gets its own set. Ruby has no "parent thread",
-  # but a new thread joins its creator's ThreadGroup, which is what identifies the worker here.
+  # pool several tests run at once, so each worker gets its own set.
   module Scope
     @isolated = {}.compare_by_identity
     @lock = Mutex.new
@@ -15,8 +16,8 @@ module WebMock
       # from a copy of what was set up before.
       def isolate!
         parents = Scoped.classes.to_h { |klass| [klass, klass.instance] }
-        group = Thread.current.group
-        group = ThreadGroup.new.add(Thread.current) if group == ThreadGroup::Default
+        group = FastRspec::WorkerGroup.current
+        group = FastRspec::WorkerGroup.enter if group == ThreadGroup::Default
         @lock.synchronize do
           @isolated = @isolated.dup.compare_by_identity
           @isolated[group] = parents.transform_values(&:scoped_copy)
@@ -25,14 +26,14 @@ module WebMock
 
       # The worker is done: its state goes, and its threads see the process-wide set again.
       def release!
-        group = Thread.current.group
+        group = FastRspec::WorkerGroup.current
         @lock.synchronize { @isolated = @isolated.reject { |key, _| key.equal?(group) }.compare_by_identity }
       end
 
       def fetch(klass)
         return if @isolated.empty?
 
-        @isolated[Thread.current.group]&.fetch(klass)
+        @isolated[FastRspec::WorkerGroup.current]&.fetch(klass)
       end
     end
 

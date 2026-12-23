@@ -117,6 +117,40 @@ class ThreadPoolTest < Minitest::Test
     assert_equal [1, true], driver.results[:alone]
   end
 
+  # A SIGTERM is raised in the calling thread, and is not for the unit that happens to run there.
+  def test_a_sigterm_ends_the_run_even_if_it_comes_during_an_exclusive_unit
+    driver = Driver.new([:alone, 1]) { |unit| unit == :alone ? raise(SignalException, 'TERM') : unit }
+    error = assert_raised(SignalException) { run_pool(FastRspec::Runner::ThreadPool.new(2), driver) }
+
+    assert_equal ['SIGTERM', { 1 => 1 }, {}], [error.message, driver.results, driver.crashes]
+  end
+
+  def test_exclusive_units_run_in_serial_order
+    driver = Driver.new(%i[a b c]) { |unit| unit }
+    driver.define_singleton_method(:exclusive?) { |_unit| true }
+    driver.define_singleton_method(:weight) { |unit| unit == :b ? 9 : 1 }
+
+    assert_equal %i[a b c], run_pool(FastRspec::Runner::ThreadPool.new(2), driver).results.keys
+  end
+
+  # So that a suite which takes less than that stays serial from then on.
+  def test_the_log_learns_how_long_it_takes_to_get_ready_for_threads
+    log = FastRspec::Runner::RuntimeLog.new(nil)
+    driver = Driver.new([1, 2]) { |n| n }
+    scheduler = FastRspec::Runner::Scheduler.new(driver, log)
+    FastRspec::Autoloads.stub(:settle!, -> { sleep 0.2 }) { FastRspec::Runner::ThreadPool.new(2).run(driver, scheduler) }
+    scheduler.save
+
+    assert_includes 0.2..5.0, FastRspec::Runner::Scheduler.new(driver, log).setup
+  end
+
+  # As with most Minitest suites: only a class that says `parallelize_me!` shares the process.
+  def test_does_not_get_ready_for_threads_that_have_nothing_to_do
+    FastRspec::Autoloads.stub(:settle!, -> { flunk }) do
+      assert_equal({ alone: 1 }, run_pool(FastRspec::Runner::ThreadPool.new(2), Driver.new([:alone]) { 1 }).results)
+    end
+  end
+
   # Neither blocked units nor a blocking shutdown may keep the run, or a thread, alive.
   def test_a_second_interrupt_stops_threads_at_once
     [1, :alone].each do |unit|

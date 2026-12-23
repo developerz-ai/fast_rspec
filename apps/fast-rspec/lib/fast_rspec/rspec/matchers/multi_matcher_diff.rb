@@ -15,12 +15,13 @@ module RSpec
         end
 
         def for_many_matchers(matchers)
-          new(matchers.map { |matcher| [matcher.expected, label_for(matcher), matcher.actual] })
+          new(matchers.map { |matcher| [matcher.expected, diff_label_for(matcher), matcher.actual] })
         end
 
         private
 
-        def label_for(matcher)
+        # super_diff's version of `for_many_matchers` calls it.
+        def diff_label_for(matcher)
           description = Support::ObjectFormatter.format(matcher)
           if description.length > DESCRIPTION_MAX_LENGTH
             description = "#{description[0...(DESCRIPTION_MAX_LENGTH - 3)]}..."

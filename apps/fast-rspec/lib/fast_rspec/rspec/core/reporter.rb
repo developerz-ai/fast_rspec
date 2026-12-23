@@ -149,6 +149,14 @@ module RSpec
       end
 
       # @private
+      # Puts the examples in the order of these numbers, for everything that is told at the end.
+      def sort_examples(positions)
+        [@examples, @failed_examples, @pending_examples].each do |list|
+          list.sort_by!.with_index { |example, index| [positions.fetch(example), index] }
+        end
+      end
+
+      # @private
       def finish
         close_after do
           results = Notifications::ExamplesNotification.new(self)

@@ -37,9 +37,7 @@ module Minitest
     # Filters written by others look for lib/minitest and would show our files as the suite's.
     def without_our_frames(backtrace)
       return backtrace if backtrace.nil? || $DEBUG || ENV['MT_DEBUG']
-      if backtrace_filter.is_a?(BacktraceFilter) && backtrace_filter.regexp.equal?(BacktraceFilter::MT_RE)
-        return backtrace
-      end
+      return backtrace if backtrace_filter.is_a?(BacktraceFilter) && backtrace_filter.regexp.match?(__FILE__)
 
       frames = backtrace.reject { |line| BacktraceFilter::OURS.match?(line.to_s) }
       frames.empty? ? backtrace : frames

@@ -38,6 +38,12 @@ class FakerLocalesTest < Minitest::Test
     assert_includes english, Faker::Base.with_locale(:xx) { Faker::Name.prefix }
   end
 
+  def test_a_plate_without_letters_still_gets_its_checksum
+    Faker::Config.stub(:random, Random.new(1)) do
+      assert_equal '6895RGFU', Faker::Base.with_locale(:es) { Faker::Vehicle.singapore_license_plate }
+    end
+  end
+
   def test_data_is_frozen_and_scalars_are_copies
     assert_predicate LOCALES.translate('faker.name.prefix', locale: :en), :frozen?
     refute_predicate Faker::Base.translate('faker.separator'), :frozen?

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
-require 'fast_rspec/base'
+# With FAST_RSPEC_COVERAGE=1 it is base.rb itself that gets here.
+require 'fast_rspec/base' unless defined?(FastRspec::Runner)
 
 module FastRspec
   module Batteries
@@ -69,8 +70,9 @@ module FastRspec
           def enter(id)
             return if @parent_pid.nil? || pool_parent? || !Coverage.running?
 
-            # A replacement for a dead worker: the parent may have run code since it was zeroed.
-            Coverage.result(stop: false, clear: true) if Dir.glob(File.join(@dir, "#{id}-*")).any?
+            # Not among the first workers: the parent may have run code since it was zeroed, and a
+            # fork starts with its counts of methods.
+            Coverage.result(stop: false, clear: true) unless Dir.empty?(@dir)
             @file = File.join(@dir, "#{id}-#{Process.pid}")
             File.write(@file, '')
           end

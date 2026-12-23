@@ -20,8 +20,8 @@ module SimpleCov
         def to_s
           <<~HTML
             <section class="file_list_container" id="#{@id}" role="tabpanel">
-            <h2><span class="group_name">#{h(@name)}</span> <span class="covered_percent">#{percent(@files.covered_percent)}</span></h2>
-            <p><b>#{@files.size}</b> files in total. #{@files.covered_strength.round(2)} hits per line.</p>
+            <h2><span class="group_name">#{h(@name)}</span> <span class="covered_percent">#{percent(primary_percent(@files))}</span></h2>
+            <p><b>#{@files.size}</b> files in total.#{" #{@files.covered_strength.round(2)} hits per line." if lines?}</p>
             #{measured_criteria.map { |criterion| summary(criterion, @files.coverage_statistics.fetch(criterion)) }.join("\n")}
             <table class="file_list">
             <thead><tr>#{headings}</tr></thead>
@@ -36,13 +36,16 @@ module SimpleCov
         private
 
         def headings
-          names = ['File', '% covered', 'Lines', 'Relevant', 'Covered', 'Missed', 'Hits / line']
+          names = ['File']
+          names.push('% covered', 'Lines', 'Relevant', 'Covered', 'Missed', 'Hits / line') if lines?
           (measured_criteria - [:line]).each do |criterion|
             plural = PLURALS.fetch(criterion.to_s).capitalize
             names.push("#{criterion.capitalize} coverage", plural, "#{plural} missed")
           end
           names.map { |name| "<th><button type=\"button\">#{name}</button></th>" }.join
         end
+
+        def lines? = measured_criteria.include?(:line)
 
         def row(file)
           name = h(short_name(file))
@@ -60,7 +63,7 @@ module SimpleCov
         end
 
         def coverage_cell(criterion, stats)
-          percent = Kernel.format('%.2f', stats.percent.round(2))
+          percent = Kernel.format('%.2f', stats.percent.floor(2))
           "<td class=\"#{CELLS.fetch(criterion)} #{grade(stats.percent)}\">#{percent} %</td>"
         end
 

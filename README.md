@@ -1,3 +1,5 @@
+<img src="docs/assets/logo.svg" alt="" width="96" height="96">
+
 # FastRspec
 
 **One gem line. Your whole test stack. Every core.**
@@ -5,6 +7,8 @@
 A drop-in replacement for RSpec **and** Minitest (including Rails' `ActiveSupport::TestCase`), rebuilt lean with the same API. It runs in parallel by default and brings the usual companions along: factories, Faker, VCR, WebMock, database cleaning and coverage. For Rails and plain Ruby, on CRuby, JRuby and TruffleRuby, with zero runtime dependencies.
 
 > **Status: pre-1.0.** Everything below works and is checked against the upstream projects' own test suites; the numbers are in [`docs/compat.md`](docs/compat.md), known differences in [`docs/idea/parity-divergences.md`](docs/idea/parity-divergences.md). Try it on a branch and [report](https://github.com/developerz-ai/fast_rspec/issues) what behaves differently.
+
+🤖 **An AI-maintained project.** AI agents write the code, the tests and the docs, review the pull requests and keep up with the gems it replaces. A person decides where it goes. So nothing here asks for blind trust: the upstream projects' own test suites say what is right, and CI runs them on every change that touches their part.
 
 ## Install
 
@@ -18,7 +22,7 @@ group :development, :test do
 end
 ```
 
-Then delete the gems it replaces. Do delete them: with `gem 'rspec'` or `gem 'minitest'` still in the Gemfile, upstream's may load first.
+Then delete the gems it replaces:
 
 ```diff
 - gem 'rspec'
@@ -33,6 +37,22 @@ Then delete the gems it replaces. Do delete them: with `gem 'rspec'` or `gem 'mi
 + gem 'fast_rspec'
 ```
 
+And ask what is left to do:
+
+```bash
+bundle exec fast_rspec doctor
+```
+
+It reads your Gemfile, helpers and CI files, changes nothing, and names each line that still matters. What it finds most often:
+
+| If | Then |
+|---|---|
+| another gem needs minitest, rspec-core or simplecov (minitest-reporters, rspec-its, simplecov-cobertura) | make `require 'fast_rspec'` the first line of `test_helper.rb` or `spec_helper.rb`, so that ours loads first. Those gems keep working |
+| the tests were written for Minitest 5 | keep `gem 'minitest', '~> 5.0', require: false`. fast_rspec behaves like the Minitest version in your bundle, and like Minitest 6 if there is none |
+| you come from simplecov 0.22 and set `minimum_coverage` | check it against the first report: files that no test loads are counted as in simplecov 1 |
+| your own code requires a gem that only the old stack brought along (`diff/lcs`, `addressable`) | add it to the Gemfile |
+| CI calls `parallel_rspec` or sets `PARALLEL_WORKERS=1` | call `rspec` or `rails test`, without that variable. Both use every core, Rails' own tests once the suite calls `parallelize` |
+
 ## Run
 
 Your commands stay the same:
@@ -44,7 +64,9 @@ bundle exec rake test      # plain Ruby + Minitest
 bundle exec fast_rspec     # RSpec, Minitest or both, whichever the project has
 ```
 
-No spec, test, `spec_helper.rb`, `rails_helper.rb`, `test_helper.rb` or support file has to change. What you configured yourself wins over every default below, and no default changes what a passing test does: nothing cleans your database, blocks requests or swaps a job queue unless the project asks for it.
+[Spring](https://github.com/rails/spring) works as before, through `bin/rspec` and `bin/rails test`: it saves the start of the app, and the tests still run on every core. With spring-commands-rspec, Bundler remarks that the binstub belongs to a different gem and suggests `bundle binstub rspec-core`: leave it as it is.
+
+Apart from that one first line, no spec, test, helper or support file has to change for ours to take the place of the originals. Tests that share a file or a port may want a mark to run in parallel: see [Parallelism](#parallelism). What you configured yourself wins over every default below, and no default changes what a passing test does: nothing cleans your database, blocks requests or swaps a job queue unless the project asks for it.
 
 ## What's included
 
@@ -56,9 +78,9 @@ No spec, test, `spec_helper.rb`, `rails_helper.rb`, `test_helper.rb` or support 
 | 🧪 Minitest ✅ | minitest 5 and 6, `ActiveSupport::TestCase` | `parallelize` runs on our workers |
 | 🏭 Factories ✅ | factory_bot, factory_bot_rails 6 | definitions found when first needed, `create`/`build` included |
 | 🎲 Fake data ✅ | faker 3 | same values for the same seed |
-| 📼 HTTP ✅ | vcr 6, webmock 3 | a loaded but unconfigured VCR finds its cassettes and hooks into WebMock |
-| 🧹 Database ✅ | database_cleaner 2 | a database per worker (PostgreSQL, MySQL, SQLite) and a Redis database |
-| 📊 Coverage ✅ | simplecov 0.22 | results of all workers merged; `FAST_RSPEC_COVERAGE=1` measures without a line of code |
+| 📼 HTTP ✅ | vcr 6, webmock 3 to 6 | a loaded but unconfigured VCR finds its cassettes and hooks into WebMock |
+| 🧹 Database ✅ | database_cleaner 2 | a database per worker (PostgreSQL, MySQL, SQLite) and Redis keys of its own |
+| 📊 Coverage ✅ | simplecov 0.22 and 1 | results of all workers merged; `FAST_RSPEC_COVERAGE=1` measures without a line of code |
 | 🔍 Matchers 🔌 | shoulda-matchers, -context | integrated with the framework in use |
 | 🌐 Browser 🔌 | capybara, cuprite | headless Chrome, a server port per worker |
 | 🔐 Sign-in 🔌 | Devise | test helpers included |
@@ -76,54 +98,32 @@ FastRspec.configure { |c| c.disable :vcr, :capybara }
 | CRuby | the app loads once, then a process per core is forked from it and shares its memory |
 | JRuby, TruffleRuby | a thread per core; what changes the whole process (`stub_const`, `ENV`, `$stdout`) runs alone afterwards |
 
-Idle workers take the next file from one shared queue, longest first, measured in the previous run. Small runs stay in one process. The output reads as if the suite had run serially, and a failure comes with a command that repeats what its worker ran.
+Workers take the next test class or example group from one shared queue. In no process does one run before another that a serial run has before it, so what a test leaves behind does not reach those that usually come first. What failed last time goes ahead, and so does what would hold up the end, as measured in the previous run. There are as many workers as the suite is worth, up to one per CPU the container may use; small runs stay in one process. The output reads as if the suite had run serially, and a failure comes with a command that repeats what its worker ran.
+
+Test files that share a directory, a port or a service are green on upstream and get in each other's way here. So what fails in a parallel run runs once more, alone, and has failed if it fails again. The run says at its end what passed only then, and how it had failed; the next runs keep those files apart from the others. That cannot bring back a file of the repository that such a clash has overwritten: commit before the first parallel run, and give tests that write to a fixed directory one each, or with RSpec `exclusive: true`.
 
 | | |
 |---|---|
-| `FAST_RSPEC_WORKERS=4`, `fast_rspec -n 4` | number of workers; `1` is a plain serial run |
+| `FAST_RSPEC_WORKERS=4`, `fast_rspec -n 4` | exactly that many workers; `1` is a plain serial run |
+| `FAST_RSPEC_PARTITION=2/5`, `fast_rspec --partition 2/5` | the second of five parts, for a suite that five CI machines share; `auto` on CI systems that number their jobs. `fast_rspec timings` makes the parts take equally long. To copy, for GitHub Actions and others: [`docs/ci.md`](docs/ci.md) |
 | `FAST_RSPEC_POOL=thread` or `fork` | kind of workers |
-| `exclusive: true` (RSpec metadata) | never at the same time as other threads |
+| `FAST_RSPEC_CONFIRM=0` | the first failure counts |
+| `exclusive: true` (RSpec metadata) | runs alone, after everything else: for examples that share a file, a port or other state |
 | `FAST_RSPEC_DEBUG=1` | says what was found and set up |
 
-How it compares to the upstream gems, with the script that measures it: [`docs/benchmarks.md`](docs/benchmarks.md).
+On 8 cores, whole suites of public projects took between a fifth and two fifths of the time that they take in one process: 2,244 RSpec examples 33 s instead of 179 s, 465 Minitest tests 19 s instead of 46 s. That is the work of the cores. All numbers, also against parallel runners that projects have made for themselves (one of them is ahead by a tenth), and the script that compares the frameworks alone: [`docs/benchmarks.md`](docs/benchmarks.md).
 
 ## Contributing
 
-The gem lives in `apps/fast-rspec/`; the repository root holds the shared tooling (`bin/`, CI, docs, demos) — **not an application server**. Its contributor cycle is setup → tests → pre-PR checks:
+A difference from upstream is a bug, and a small spec or test that shows one is the best contribution there is.
 
 ```bash
-./bin/setup
-./bin/dev
-./bin/check
+bin/setup        # Ruby and the bundle, inside tmp/
+bin/test         # the unit suite, or single files: bin/test test/unit/cli_test.rb:12
+bin/check        # before a pull request: what your change can break
 ```
 
-### Prerequisites and setup
-
-- Bash, Ruby and Bundler, plus access to RubyGems to install the development bundle. The gem requires Ruby >= 3.2; `mise.toml` and `apps/fast-rspec/.ruby-version` both select Ruby 4.0.
-- With `mise` installed, setup installs and selects the configured toolchain. Without `mise`, setup uses the Ruby already on `PATH`; provide a supported Ruby and Bundler yourself.
-- CRuby needs a C compiler, make and Ruby development headers for the native extension. Setup's build-tool provisioning uses Debian/Ubuntu's `dpkg` and `apt-get`; if `build-essential` is missing, it requires passwordless `sudo` and package-repository access. This is not a portable OS provisioning script.
-
-`./bin/setup` installs the bundle into `tmp/bundle` and compiles the native extension on CRuby. JRuby and TruffleRuby use the pure-Ruby path and skip that compilation step. Toolchain or dependency installation failures must be resolved before continuing.
-
-`./bin/test path/to/file_test.rb` runs single test files (also `file:line`, `-n NAME`), without arguments the whole unit suite. fast_rspec runs its own tests. `./bin/dev` does the same through `rake test`, which first checks that a failing test still fails. `./bin/stop` is an idempotent no-op; there is currently nothing at the root to stop.
-
-### Checks and packaging
-
-| Command | Stages |
-|---|---|
-| `./bin/check` | What your change can break, side by side: RuboCop lint and the public-tree guard; with code changes also native compilation on CRuby, unit tests and the package smoke test |
-| `./bin/check fast` | RuboCop lint and unit tests; skips compilation |
-| `./bin/check full` | Every stage whatever changed, then upstream oracles and demo-app suites |
-
-There is **no configured static typechecker**. The gate returns nonzero if a stage fails. Demo apps have their own dependencies and dual-stack harness; they are not a root development server.
-
-For a build-plus-install smoke test, use:
-
-```bash
-./bin/rake smoke
-```
-
-That task builds the gem before invoking `./bin/gem-smoke`, which installs it into a temporary gem home and runs an RSpec and a Minitest suite with nothing else in the Gemfile. Direct `./bin/gem-smoke` needs an already-built `apps/fast-rspec/pkg/fast_rspec-*.gem`; it is not a standalone fresh-checkout gate.
+The rest is in [`CONTRIBUTING.md`](.github/CONTRIBUTING.md). The gem lives in `apps/fast-rspec/`; the root holds tooling, demo apps and docs.
 
 ## Docs
 

@@ -1,20 +1,21 @@
 # frozen_string_literal: true
 
+require 'fast_rspec/worker_group'
+
 module VCR
   # While one hook handles a request, the hooks of the libraries underneath stand back.
   class LibraryHooks
     def initialize
-      # Per ThreadGroup: a pool's workers each have one, and must not switch off each other's.
+      # Per worker of a pool: they must not switch off each other's.
       @exclusive = {}.compare_by_identity
       @lock = Mutex.new
     end
 
-    def exclusive_hook = @lock.synchronize { @exclusive[Thread.current.group] }
+    def exclusive_hook = @lock.synchronize { @exclusive[FastRspec::WorkerGroup.current] }
 
     def exclusive_hook=(hook)
-      @lock.synchronize do
-        hook ? @exclusive[Thread.current.group] = hook : @exclusive.delete(Thread.current.group)
-      end
+      group = FastRspec::WorkerGroup.current
+      @lock.synchronize { hook ? @exclusive[group] = hook : @exclusive.delete(group) }
     end
 
     def disabled?(hook)

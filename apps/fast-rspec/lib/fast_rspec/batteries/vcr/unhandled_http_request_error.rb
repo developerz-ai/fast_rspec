@@ -114,8 +114,8 @@ module VCR
                 end
         details = @cassettes.map do |cassette|
           "  - #{cassette.file}\n    " \
-            "- :record => #{cassette.record_mode.inspect}\n    " \
-            "- :match_requests_on => #{cassette.match_requests_on.inspect}"
+            "- record: #{cassette.record_mode.inspect}\n    " \
+            "- match_requests_on: #{cassette.match_requests_on.inspect}"
         end
         [intro, *details].join("\n")
       end

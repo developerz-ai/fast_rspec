@@ -14,11 +14,12 @@ module WebMock
 
       # Records the request and returns the stubbed response for it, or nil when it may go out.
       def answer(signature)
-        RequestRegistry.instance.requested_signatures.put(signature)
+        RequestRegistry.instance.put(signature)
         response = StubRegistry.instance.response_for_request(signature)
-        return response if response || WebMock.net_connect_allowed?(signature.uri)
+        return response if response || WebMock.net_connect_allowed_for_request?(signature)
 
-        raise NetConnectNotAllowedError, signature
+        # webmock-twirp has a `new` of its own there, which `raise` with two arguments does not call.
+        raise NetConnectNotAllowedError.new(signature) # rubocop:disable Style/RaiseArgs
       end
 
       def stubbed(signature, response)
@@ -37,6 +38,12 @@ module WebMock
       def replace_constant(owner, name, value)
         owner.send(:remove_const, name)
         owner.const_set(name, value)
+      end
+
+      # Libraries define constants inside whichever class the client is at the time, and Marshal
+      # looks for one in that class only, not in what it inherits from.
+      def share_constants(from, to)
+        (from.constants(false) - to.constants(false)).each { |name| to.const_set(name, from.const_get(name)) }
       end
 
       def response(status, headers, body)
@@ -118,7 +125,12 @@ module WebMock
 
       private
 
-      def loaded_client?(lib) = Object.const_defined?(CLIENTS.fetch(lib).constant)
+      # Applications have an HTTP::Client of their own, some with a version. Only the gem's has this.
+      def loaded_client?(lib)
+        return false unless Object.const_defined?(CLIENTS.fetch(lib).constant)
+
+        lib != :http_rb || ::HTTP.const_defined?(:Chainable, false)
+      end
 
       def load(lib)
         @installed ||= {}

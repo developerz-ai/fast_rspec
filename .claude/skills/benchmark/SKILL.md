@@ -10,17 +10,16 @@ Pillar 3: no claim without numbers. Numbers go in `docs/benchmarks.md`.
 ## Tools
 | Command | Measures |
 |---|---|
-| `bundle exec rake bench` | vs our own past self: boot, per-example cost, scheduler, IPC |
-| `bundle exec rake bench:vs_stock` | vs stock rspec, minitest, `rails test`, parallel_tests, upstream batteries |
+| `bundle exec rake bench` | generated suites on upstream and on this checkout: wall clock, CPU, memory (`BENCH_RUNS=N`) |
 | `bundle exec ruby -e '…require…'` + `GC.stat(:total_allocated_objects)` | require cost / allocations |
 | `stackprof`, `memory_profiler` | where time / allocations go (parent and worker) |
 
-Variants: `--yjit`, `FAST_RSPEC_DISABLE_EXT=1`, `FAST_RSPEC_WORKERS=1|N`, `FAST_RSPEC_POOL=fork|thread|spawn`.
+Variants: `RUBY_YJIT_ENABLE=0|1` (set it: a shell may export it), `FAST_RSPEC_WORKERS=1|N`, `FAST_RSPEC_POOL=fork|thread`.
 
 ## Procedure
 1. Record environment: `ruby -v`, `nproc`, `uname -m`, variant flags.
-2. **Baseline** without worktrees or stash: `git archive <base-rev> | tar -x -C "$SCRATCH/base"`, `bundle install && bundle exec rake compile` there, run the command, save output.
-3. **Candidate**: in this checkout, `bundle exec rake compile`, identical command, save output.
+2. **Baseline** without worktrees or stash: `git archive <base-rev> | tar -x -C "$SCRATCH/base"`, `bundle install` there, run the command, save output.
+3. **Candidate**: in this checkout, identical command, save output.
 4. Repeat each side ≥ 2× if delta < 10%; overlapping error bars = "no measurable change".
 5. Correctness: `bin/check`.
 6. Report: table (benchmark, before, after, ratio, error) + environment line. Never round away regressions. Delete `$SCRATCH/base`.

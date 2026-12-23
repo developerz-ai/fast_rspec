@@ -37,12 +37,15 @@ module Minitest
       def runnable_methods = raise(NotImplementedError, 'subclass responsibility')
 
       # :random, :parallel, or :alpha / :sorted.
-      def run_order = test_order
+      # minitest 6 no longer asks for the test order under its old name.
+      def run_order = Minitest.legacy_api? ? test_order : :random
 
       def test_order = :random
 
       def filter_runnable_methods(options = {})
         names = runnable_methods
+        # The tests that this machine runs, by class, of those that are divided among several.
+        names &= options[:__parts].fetch(self, names) if options[:__parts]
         names &= options[:only_methods] if options[:only_methods]
         options.values_at(:include, :filter).each { |pattern| names = __matching(names, pattern) if pattern }
         names -= __matching(names, options[:exclude]) if options[:exclude]

@@ -1,7 +1,21 @@
 #!/usr/bin/env bash
 # one-command stop, run by developerz.ai when a session ends — owned by this repository's maintainers. One command; adjust as the repo grows.
+# Clears up after runs that were killed: processes (see support/limits.sh) and the throwaway servers of
+# bin/integration, which hold nothing but test data. Both carry the number of the script that started
+# them, so a run that is still going keeps its own, and so does one on another host with the same Docker.
 set -euo pipefail
-cd "$(dirname "$0")/.."
-# Nothing detected to stop (no compose file at the repo root). Replace with the command
-# that stops what bin/dev starts: idempotent, exit 0 when nothing runs, never remove data.
-true
+running() { kill -0 "$1" 2>/dev/null; }
+
+if command -v systemctl >/dev/null; then
+  { systemctl --user list-units --plain --no-legend 'fast_rspec-*.scope' 2>/dev/null || true; } | while read -r scope _; do
+    script="${scope#fast_rspec-}"
+    running "${script%.scope}" || systemctl --user stop "$scope"
+  done
+fi
+
+command -v docker >/dev/null || exit 0
+docker ps -a --filter label=fast_rspec.integration --format '{{.ID}} {{.Label "fast_rspec.integration"}}' |
+  while read -r container script; do
+    [ "${script%:*}" = "$HOSTNAME" ] || continue
+    running "${script##*:}" || docker rm -f "$container" >/dev/null
+  done

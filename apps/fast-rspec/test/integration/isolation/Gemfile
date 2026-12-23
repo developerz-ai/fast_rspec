@@ -2,13 +2,19 @@
 
 source 'https://rubygems.org'
 
-# The clients the isolation layer and the database_cleaner adapters talk through. They are the
-# user's gems, never ours, so this bundle is separate from the gem's own.
-# Rails names worker databases differently since 8.1; CI can run both: ACTIVERECORD_VERSION='~> 7.2.0'.
+# The clients the isolation layer and the database_cleaner adapters talk through, and what apps put
+# between themselves and Redis. They are the user's gems, never ours, so this bundle is separate
+# from the gem's own.
+# Rails names worker databases differently since 8.1, and the redis gem before version 5 has a client
+# of its own; CI can run them all: ACTIVERECORD_VERSION='~> 7.2.0' REDIS_VERSION='~> 4.8'.
+gem 'actioncable', ENV.fetch('ACTIVERECORD_VERSION', '~> 8.1.0')
 gem 'activerecord', ENV.fetch('ACTIVERECORD_VERSION', '~> 8.1.0')
+gem 'dalli'
 gem 'pg'
-gem 'redis', '~> 5.4'
+gem 'redis', ENV.fetch('REDIS_VERSION', '~> 5.4')
 gem 'sequel', '~> 5.80'
+gem 'sequel-activerecord_connection', '~> 2.0'
+gem 'sidekiq', '~> 8.1'
 gem 'sqlite3', '~> 2.1'
 gem 'trilogy'
 

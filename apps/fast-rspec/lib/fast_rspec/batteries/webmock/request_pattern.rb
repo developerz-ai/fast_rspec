@@ -6,6 +6,9 @@ module WebMock
   class RequestPattern
     attr_reader :method_pattern, :uri_pattern, :body_pattern, :headers_pattern, :with_block
 
+    # Whether it decides what a stub answers, rather than what an assertion counts.
+    attr_accessor :for_stub
+
     def initialize(method, uri, options = {})
       @method_pattern = MethodPattern.new(method)
       @uri_pattern = create_uri_pattern(uri)
@@ -22,15 +25,15 @@ module WebMock
       end
 
       assign_options(options)
-      @with_block = block
+      @with_block = block if block
       self
     end
 
     def matches?(request_signature)
       @method_pattern.matches?(request_signature.method) &&
         @uri_pattern.matches?(request_signature.uri) &&
-        (@body_pattern.nil? || @body_pattern.matches?(request_signature.body, request_signature.content_type)) &&
-        (@headers_pattern.nil? || @headers_pattern.matches?(request_signature.headers)) &&
+        body_match?(request_signature) &&
+        headers_match?(request_signature) &&
         (@with_block.nil? || @with_block.call(request_signature))
     end
 
@@ -41,7 +44,23 @@ module WebMock
         "#{' with given block' if @with_block}"
     end
 
+    # Also what the snippets and hints ask.
+    def headers_match?(signature)
+      return true if @headers_pattern.nil? || @headers_pattern.matches?(signature.headers)
+
+      signature.boundary_generated && @headers_pattern.matches?(signature.headers_without_boundary)
+    end
+
     private
+
+    # An uploaded file is compared by content, and as the object it is: `with(body: File)`.
+    def body_match?(signature)
+      return true if @body_pattern.nil?
+
+      @body_pattern.matches?(signature.serialized_body, signature.content_type) ||
+        (signature.serialized? && !@body_pattern.parsed? &&
+          @body_pattern.matches?(signature.body, signature.content_type))
+    end
 
     def create_uri_pattern(uri)
       case uri
@@ -64,13 +83,24 @@ module WebMock
     def assign_options(options)
       return if options.empty?
 
-      options = Util::HashKeysStringifier.stringify_keys!(options, deep: true)
+      options = Util::HashKeysStringifier.stringify_keys!(options)
       HashValidator.new(options).validate_keys('body', 'headers', 'query', 'basic_auth')
-      credentials = options['basic_auth']
-      options['headers'] = (options['headers'] || {}).merge(authorization(credentials)) if credentials
+      add_basic_auth(options) if options['basic_auth']
       @body_pattern = BodyPattern.new(options['body']) if options.key?('body')
-      @headers_pattern = HeadersPattern.new(options['headers']) if options.key?('headers')
-      @uri_pattern.add_query_params(options['query']) if options.key?('query')
+      @headers_pattern = HeadersPattern.build(options['headers']) if options.key?('headers')
+      return unless options.key?('query')
+
+      @uri_pattern.add_query_params(Util::HashKeysStringifier.stringify_keys!(options['query'], deep: true))
+    end
+
+    def add_basic_auth(options)
+      headers = options['headers']
+      if PartialHash.from(headers)
+        raise ArgumentError, "basic_auth can't be combined with headers given as hash_including or hash_excluding. " \
+                             'With hash_including, put the Authorization header in it instead.'
+      end
+
+      options['headers'] = (Util::Headers.normalize_headers(headers) || {}).merge(authorization(options['basic_auth']))
     end
 
     def authorization(credentials)

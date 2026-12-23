@@ -16,15 +16,18 @@ class ChangedTest < Minitest::Test
   end
 
   def test_battery_change_runs_its_own_oracle_and_the_demos
-    assert_equal areas(demo: true, oracles: %w[webmock]), changed("#{LIB}/fast_rspec/batteries/webmock/stub.rb")
+    assert_equal areas(demo: true, oracles: %w[webmock webmock-6]),
+                 changed("#{LIB}/fast_rspec/batteries/webmock/stub.rb")
     assert_equal areas(demo: true, oracles: %w[factory_bot]), changed("#{LIB}/compat/factory_bot_rails.rb")
   end
 
   def test_every_entry_point_of_a_gem_runs_its_oracle
     assert_equal areas(demo: true, integration: true, oracles: %w[database_cleaner]),
                  changed("#{LIB}/compat/database_cleaner-active_record.rb")
-    assert_equal areas(demo: true, oracles: %w[simplecov]), changed("#{LIB}/compat/simplecov_json_formatter.rb")
-    assert_equal areas(demo: true, integration: true), changed("#{LIB}/compat/rspec-rails.rb")
+    assert_equal areas(demo: true, oracles: %w[simplecov simplecov-1]),
+                 changed("#{LIB}/compat/simplecov_json_formatter.rb")
+    assert_equal areas(demo: true, integration: true, oracles: %w[rspec-rails]),
+                 changed("#{LIB}/compat/rspec-rails.rb")
   end
 
   def test_unusual_file_names_still_count
@@ -32,19 +35,36 @@ class ChangedTest < Minitest::Test
   end
 
   def test_shared_engine_change_runs_both_frontends
-    assert_equal areas(demo: true, integration: true, oracles: %w[minitest rspec-core]),
+    assert_equal areas(demo: true, integration: true, command_line: true, oracles: %w[minitest minitest-6 rspec-core]),
                  changed("#{LIB}/fast_rspec/runner/wire.rb")
   end
 
   def test_rails_and_database_changes_run_the_integration_suites
-    assert_equal areas(demo: true, integration: true), changed("#{LIB}/generators/rspec/model/model_generator.rb")
+    assert_equal areas(demo: true, integration: true, oracles: %w[rspec-rails]),
+                 changed("#{LIB}/generators/rspec/model/model_generator.rb")
     assert_equal areas(integration: true), changed('apps/fast-rspec/test/integration/rails/run')
     assert_equal areas(demo: true, integration: true, oracles: %w[database_cleaner]),
                  changed("#{LIB}/fast_rspec/batteries/database_cleaner/redis.rb")
   end
 
+  def test_what_starts_the_integration_suites_runs_them
+    assert_equal areas(integration: true), changed('bin/integration')
+    assert_equal areas(integration: true), changed('bin/support/env.sh')
+    assert_equal areas(integration: true, command_line: true), changed('apps/fast-rspec/test/integration/setup.sh')
+  end
+
+  def test_what_the_commands_do_is_compared_with_upstream
+    assert_equal areas(demo: true, command_line: true), changed('apps/fast-rspec/exe/minitest')
+    assert_equal areas(command_line: true), changed('apps/fast-rspec/test/integration/command_line/helper.rb')
+  end
+
+  def test_an_oracles_script_runs_the_newer_majors_that_share_it
+    assert_equal areas(oracles: %w[webmock webmock-6]), changed('apps/fast-rspec/test/oracles/webmock/run')
+    assert_equal areas(oracles: %w[webmock-6]), changed('apps/fast-rspec/test/oracles/webmock-6/.sha')
+  end
+
   def test_support_change_runs_every_rspec_oracle
-    assert_equal areas(demo: true, oracles: %w[rspec-core rspec-expectations rspec-mocks]),
+    assert_equal areas(demo: true, command_line: true, oracles: %w[rspec-core rspec-expectations rspec-mocks]),
                  changed("#{LIB}/fast_rspec/rspec/support/differ.rb")
   end
 
@@ -52,15 +72,36 @@ class ChangedTest < Minitest::Test
     assert_equal areas, changed('apps/fast-rspec/test/unit/version_test.rb', 'bin/check')
   end
 
-  def test_extension_change
-    assert_equal areas(ext: true, demo: true), changed('apps/fast-rspec/ext/fast_rspec/fast_rspec.c')
+  def test_packaging_change_runs_the_demos
+    assert_equal areas(demo: true), changed('apps/fast-rspec/fast_rspec.gemspec')
+    assert_equal areas(demo: true), changed('apps/fast-rspec/Rakefile')
   end
 
   def test_all_and_workflow_change_run_everything
-    every = JSON.parse(run_script('.', '--all').fetch('oracles'))
+    every = run_script('.', '--all').fetch('oracles')
 
-    assert_equal 10, every.size
-    assert_equal areas(ext: true, demo: true, integration: true, oracles: every), changed('.github/workflows/ci.yml')
+    assert_equal Dir.children(File.expand_path('../oracles', __dir__)).sort - %w[support], every.sort
+    assert_equal areas(demo: true, integration: true, command_line: true, oracles: every),
+                 changed('.github/workflows/ci.yml')
+  end
+
+  def test_an_entry_point_beside_its_directory_counts_as_much
+    assert_equal areas(demo: true, oracles: %w[webmock webmock-6]), changed("#{LIB}/fast_rspec/batteries/webmock.rb")
+    assert_equal areas(demo: true, command_line: true, oracles: %w[rspec-core]),
+                 changed("#{LIB}/compat/rspec/autorun.rb")
+  end
+
+  # A part without a line in .floor, or a line without a part, is a share of the suite that nobody checks.
+  def test_the_parts_of_a_suite_are_those_its_floor_has_lines_for
+    parts = jobs(output_of('.', '--all')).group_by { |job| job['suite'] }
+    parts.transform_values! { |of_suite| of_suite.map { |job| job['part'] } }
+
+    assert_equal %w[1/2 2/2], parts['simplecov-1']
+    parts.each do |suite, given|
+      size = File.readlines(File.expand_path("../oracles/#{suite}/.floor", __dir__)).size
+
+      assert_equal size == 1 ? [nil] : (1..size).map { |number| "#{number}/#{size}" }, given, suite
+    end
   end
 
   def test_a_file_renamed_out_of_the_gem_still_counts
@@ -76,9 +117,9 @@ class ChangedTest < Minitest::Test
 
   private
 
-  def areas(code: true, ext: false, demo: false, integration: false, oracles: [])
-    { 'code' => code.to_s, 'ext' => ext.to_s, 'demo' => demo.to_s, 'integration' => integration.to_s,
-      'oracles' => JSON.generate(oracles) }
+  def areas(code: true, demo: false, integration: false, command_line: false, oracles: [])
+    { 'code' => code.to_s, 'demo' => demo.to_s, 'integration' => integration.to_s,
+      'command_line' => command_line.to_s, 'oracles' => oracles }
   end
 
   def changed(*paths)
@@ -106,8 +147,16 @@ class ChangedTest < Minitest::Test
     git(root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '--quiet', '--allow-empty', '-m', 'base')
   end
 
-  # The script works on the repository it sits in, so the fixture gets its own copy.
+  # With the names of the suites in place of their jobs.
   def run_script(root, *)
+    answer = output_of(root, *)
+    answer.merge('oracles' => jobs(answer).map { |job| job['suite'] }.uniq)
+  end
+
+  def jobs(answer) = JSON.parse(answer.fetch('oracles'))
+
+  # The script works on the repository it sits in, so the fixture gets its own copy.
+  def output_of(root, *)
     script = root == '.' ? SCRIPT : File.join(root, '.git', 'changed').tap { |copy| FileUtils.cp(SCRIPT, copy) }
     output, status = Open3.capture2e('bash', script, *)
 

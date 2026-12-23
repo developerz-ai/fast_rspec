@@ -41,6 +41,51 @@ module FactoryBotTests
       end
     end
 
+    # As in a suite that calls FactoryBot by its name, and has shortcuts of its own.
+    def test_methods_at_the_top_level_win_but_not_over_an_include
+      in_project do |dir|
+        File.write("#{dir}/spec/own_spec.rb", <<~RUBY)
+          def create(*) = :mine
+          def build(name) = [:mine, FactoryBot.build(name).class]
+          RSpec.configure { |config| config.include FactoryBot::Syntax::Methods, :asked }
+          RSpec.describe('factories') do
+            it('are its own') { expect([create(:thing), build(:thing)]).to eq [:mine, [:mine, Object]] }
+            it('are ours', :asked) { expect(build(:thing).class).to eq Object }
+          end
+        RUBY
+
+        assert_includes command('rspec', chdir: dir), '2 examples, 0 failures'
+      end
+    end
+
+    def test_the_methods_of_a_strategy_that_the_suite_registers_are_there
+      in_project do |dir|
+        File.write("#{dir}/spec/own_spec.rb", <<~RUBY)
+          class Named < FactoryBot::Strategy::Build; def result(_) = :named; end
+          FactoryBot.register_strategy(:named, Named)
+          RSpec.describe('strategy') { it('works') { expect([named(:thing), *named_pair(:thing)]).to eq [:named] * 3 } }
+        RUBY
+
+        assert_includes command('rspec', chdir: dir), '1 example, 0 failures'
+      end
+    end
+
+    # Threads load the definitions before their first test.
+    def test_factories_of_another_kind_are_not_ours_to_load
+      in_project do |dir|
+        File.write("#{dir}/spec/factories.rb", "OWN = defined?(OWN) ? raise('loaded twice') : 1\n")
+        2.times do |index|
+          File.write("#{dir}/spec/own#{index}_spec.rb", <<~RUBY)
+            require_relative 'factories'
+            RSpec.describe('own') { it('works') { expect(OWN).to eq 1 } }
+          RUBY
+        end
+        env = { 'FAST_RSPEC_POOL' => 'thread', 'FAST_RSPEC_WORKERS' => '2' }
+
+        assert_includes command('rspec', chdir: dir, env: env), '2 examples, 0 failures'
+      end
+    end
+
     def test_install_twice_registers_definitions_once
       in_project do |dir|
         script = "#{PREAMBLE} 2.times { W.install! }; FactoryBot.build(:thing); p FactoryBot.factories.map(&:name)"
@@ -84,7 +129,7 @@ module FactoryBotTests
           W.install!
           FactoryBot.find_definitions
           compiled = []
-          FactoryBot::Blueprint.singleton_class.prepend(Module.new { define_method(:new) { |*a| compiled << a[1]; super(*a) } })
+          FactoryBot::CompiledFactory.singleton_class.prepend(Module.new { define_method(:new) { |*a| compiled << a[1]; super(*a) } })
           FastRspec::Runner::Hooks.run(:before_fork)
           FactoryBot.build(:thing)
           p compiled, (FactoryBot.build(:broken) rescue $!.class)
@@ -96,9 +141,9 @@ module FactoryBotTests
 
     private
 
-    def command(name, *, chdir:)
+    def command(name, *, chdir:, env: {})
       paths = %w[lib/compat lib].map { |dir| "-I#{File.join(ROOT, dir)}" }
-      Open3.capture2e(RbConfig.ruby, *paths, File.join(ROOT, 'exe', name), *, chdir: chdir).first
+      Open3.capture2e(env, RbConfig.ruby, *paths, File.join(ROOT, 'exe', name), *, chdir: chdir).first
     end
 
     def in_project

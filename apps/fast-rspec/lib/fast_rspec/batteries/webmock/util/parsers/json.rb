@@ -1,35 +1,29 @@
 # frozen_string_literal: true
 
 require 'json'
-require 'yaml'
 
 module WebMock
   module Util
     module Parsers
-      # Real JSON goes to the JSON parser. Upstream reads bodies as YAML, so near-JSON (single
-      # quotes, missing outer braces) matches there; it does here too, as a second attempt.
+      # Reads a body as the server at the other end would: strictly, and as UTF-8.
       class JSON
-        QUOTED_OR_SEPARATOR = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[:,]/m
+        ERROR_PREFIX = 'Invalid JSON string: '
+        MAX_NESTING = 1000
+        BYTES = [Encoding::BINARY, Encoding::US_ASCII].freeze
 
         class << self
           def parse(json)
-            ::JSON.parse(json)
-          rescue ::JSON::ParserError, EncodingError
-            parse_as_yaml(json)
+            ::JSON.parse(text(json), max_nesting: MAX_NESTING, allow_duplicate_key: true)
+          rescue ::JSON::ParserError, EncodingError => e
+            raise ParseError, "#{ERROR_PREFIX}#{e.message}"
           end
 
-          # YAML wants a space after ":" and ",".
-          def convert_json_to_yaml(json)
-            json.gsub(QUOTED_OR_SEPARATOR) { |token| token.size == 1 ? "#{token} " : token.gsub('\/', '/') }
-          end
+          # The body in UTF-8, without a byte order mark.
+          def text(json)
+            json = BYTES.include?(json.encoding) ? json.dup.force_encoding(Encoding::UTF_8) : json.encode(Encoding::UTF_8)
+            raise ParseError, "#{ERROR_PREFIX}not valid UTF-8" unless json.valid_encoding?
 
-          private
-
-          def parse_as_yaml(json)
-            yaml = convert_json_to_yaml(json)
-            ::YAML.load(yaml)
-          rescue ArgumentError, ::Psych::Exception => e
-            raise ParseError, "Invalid JSON string: #{yaml}, Error: #{e.inspect}"
+            json.delete_prefix("\uFEFF")
           end
         end
       end

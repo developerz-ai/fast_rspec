@@ -10,6 +10,6 @@
 | M4 | Our factory_bot, faker, webmock, vcr, database_cleaner (each ≥ 90% of its upstream oracle) + wiring for time, devise, jobs | oracles ✅, demo apps green ✅; still to try with their support files deleted |
 | M5 | Wiring: upstream shoulda + capybara/cuprite (per-worker ports/browsers); our simplecov | system tests parallel; coverage = serial coverage |
 | M6 | Our factory_bot (after profiling `create` hot path) | factory_bot oracle ✅; win not measured yet |
-| M7 | Thread pool + sandbox for JRuby/TruffleRuby | unit suite green on both ✅; oracles there not run yet |
-| M8 | C ext hot paths, bench vs stock, `llms.txt`, 1.0 | numbers in `docs/benchmarks.md` |
+| M7 | Thread pool + sandbox for JRuby/TruffleRuby | unit suite green on both ✅; minitest's and RSpec's suites as on upstream there ✅ ([compat.md](../compat.md#jruby-and-truffleruby)); the batteries' and Rails still to run |
+| M8 | bench vs stock, `llms.txt`, 1.0 | numbers in `docs/benchmarks.md` |
 | Later | `--stale` (test impact), `--failed`, `--partition i/n`, distributed queue | |

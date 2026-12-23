@@ -62,7 +62,7 @@ module RSpec
       def any_instance_recorder_for(klass, only_return_existing = false) # rubocop:disable Style/OptionalBooleanParameter -- upstream's signature
         any_instance_mutex.synchronize do
           any_instance_recorders[klass.__id__] || inherited_recorder(klass) ||
-            (any_instance_recorders[klass.__id__] = AnyInstance::Recorder.new(klass) unless only_return_existing)
+            (any_instance_recorders[klass.__id__] = build_recorder(klass) unless only_return_existing)
         end
       end
 
@@ -102,15 +102,27 @@ module RSpec
       def inherited_proxy(_object) = nil
       def inherited_recorder(_klass) = nil
 
+      def build_recorder(klass)
+        WorkerState.current.claim
+        AnyInstance::Recorder.new(klass)
+      end
+
       def build_proxy(object)
+        return object.__build_mock_proxy_unless_expired(@expectation_ordering) if TestDouble === object
+
+        claim(object)
         case object
         when nil then ProxyForNil.new(@expectation_ordering)
-        when TestDouble then object.__build_mock_proxy_unless_expired(@expectation_ordering)
         when Class then build_class_proxy(object, VERIFYING_DOUBLE_CALLBACKS)
         else
           type = Mocks.configuration.verify_partial_doubles? ? VerifyingPartialDoubleProxy : PartialDoubleProxy
           type.new(object, @expectation_ordering)
         end
+      end
+
+      def claim(object)
+        worker = WorkerState.current
+        Module === object || nil.equal?(object) || ENV.equal?(object) ? worker.claim : worker.claim(object)
       end
 
       def build_class_proxy(klass, callbacks)

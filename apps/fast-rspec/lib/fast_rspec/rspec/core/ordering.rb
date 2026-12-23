@@ -30,11 +30,12 @@ module RSpec
         def order(items)
           used!
           seeded = absorb(0, @configuration.seed.to_s)
-          # Ids mostly differ after the file's path, which is hashed once for all of them.
-          by_path = Hash.new { |hashes, path| hashes[path] = absorb(seeded, path) }
+          # The ids of a group's examples differ after the last colon. What is before it is hashed
+          # once for all of them.
+          by_prefix = Hash.new { |hashes, prefix| hashes[prefix] = absorb(absorb(seeded, prefix), ':') }
           items.sort_by do |item|
-            path, bracket, scoped_id = item.id.rpartition('[')
-            avalanche(absorb(absorb(by_path[path], bracket), scoped_id))
+            prefix, colon, index = item.id.rpartition(':')
+            avalanche(absorb(colon.empty? ? seeded : by_prefix[prefix], index))
           end
         end
 

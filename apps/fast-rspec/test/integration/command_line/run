@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# The command lines of RSpec and Minitest, each run on upstream and on fast_rspec: same output, same
+# exit status, same files. The other Minitest: MINITEST_VERSION=5.27.0 test/integration/command_line/run
+set -euo pipefail
+export MINITEST_VERSION="${MINITEST_VERSION:-6.1.0}"
+. "$(dirname "$0")/../setup.sh" command_line "$MINITEST_VERSION"
+[ $# -gt 0 ] || set -- test/integration/command_line/*_test.rb
+exec bundle exec ruby exe/minitest "$@"

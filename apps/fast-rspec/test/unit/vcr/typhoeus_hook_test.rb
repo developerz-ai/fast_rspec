@@ -7,8 +7,8 @@ require 'rbconfig'
 # FAST_RSPEC_REQUIRE_TYPHOEUS=1 there, so a missing Typhoeus fails rather than skips.
 class VCRTyphoeusHookTest < Minitest::Test
   LIB = File.expand_path('../../../lib', __dir__)
-  ORACLE_GEMS = File.expand_path("../../../../../tmp/bundle/oracle-vcr/lib/ruby/#{RbConfig::CONFIG['ruby_version']}",
-                                 __dir__)
+  ORACLE_GEMS = File.expand_path("../../../../../tmp/bundle/oracle-vcr/lib/#{RUBY_ENGINE}/" \
+                                 "#{RbConfig::CONFIG['ruby_version']}", __dir__)
 
   # `a.invalid` never resolves: only the cassette can answer.
   def test_replays_a_recompressed_response

@@ -7,20 +7,6 @@ require_relative 'helper'
 class RspecRailsTest < Minitest::Test
   include RailsAppHelper
 
-  def in_rspec_app(files = {})
-    in_app(files) do
-      FileUtils.rm_rf(File.join(@app, 'test'))
-      # Rails knows the test framework by the spec directory, or by the gem if it is there.
-      FileUtils.mkdir_p(File.join(@app, 'spec'))
-
-      assert_passes(rails('generate', 'rspec:install'))
-      yield
-    end
-  end
-
-  def empty_spec(subject) = "RSpec.describe(#{subject}) { it('is') { expect(1).to eq(1) } }"
-  def spec(body) = "require 'rails_helper'\n\n#{body}"
-
   def test_generated_scaffold_specs_pass
     in_rspec_app do
       generated = rails('generate', 'scaffold', 'Comment', 'body:string')
@@ -51,6 +37,8 @@ class RspecRailsTest < Minitest::Test
 
         assert_output(rails('generate', generator, *arguments), %r{create\s+spec/#{path}\w*(?:\.\w+)*\.rb})
       end
+      # rspec-rails takes no part in this one.
+      assert_output(rails('generate', 'system_test', 'things'), %r{create\s+test/system/things_test\.rb})
       # `ruby -c` checks only its first file.
       Dir.chdir(@app) { Dir['spec/**/*_spec.rb'] }.each do |path|
         checked = run_command('ruby', '-wc', path)
@@ -143,7 +131,25 @@ class RspecRailsTest < Minitest::Test
     in_rspec_app('spec/models/post_spec.rb' => "# TODO: write one\n") do
       assert_output(rails('notes'), %r{spec/models/post_spec\.rb:\n.*TODO.*write one})
       assert_output(rails('stats'), /Model specs/)
-      assert_output(rails('runner', 'puts ActionMailer::Base.preview_paths'), %r{/spec/mailers/previews$})
+    end
+  end
+
+  # Rails autoloads from there.
+  def test_the_directory_of_mail_previews_is_known_where_previews_are_shown
+    preview = "class PostPreview < ActionMailer::Preview\nend\n"
+    database = "development:\n  adapter: sqlite3\n  database: storage/development.sqlite3\n"
+
+    in_rspec_app('spec/mailers/previews/post_preview.rb' => preview) do
+      write('config/database.yml', read('config/database.yml') + database)
+      directory = %r{/spec/mailers/previews$}
+      command = ['runner', 'puts Rails.autoloaders.main.dirs']
+
+      refute_output(rails(*command), directory)
+      assert_output(rails(*command, env: { 'RAILS_ENV' => 'development' }), directory)
+
+      write('config/environments/test.rb', 'Rails.application.configure { config.action_mailer.show_previews = true }')
+
+      assert_output(rails(*command), directory)
     end
   end
 

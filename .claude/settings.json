@@ -11,7 +11,6 @@
       "Bash(bundle outdated *)",
       "Bash(bundle update *)",
       "Bash(bundle lock *)",
-      "Bash(FAST_RSPEC_DISABLE_EXT=1 bundle exec rake *)",
       "Bash(FAST_RSPEC_WORKERS=* bundle exec rake *)",
       "Bash(bin/*)",
       "Bash(ruby *)",

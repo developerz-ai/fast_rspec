@@ -28,11 +28,29 @@ class RSpecCoreCommandTest < Minitest::Test
     assert_equal 9, run_spec('raise "load"', '--error-exit-code', '9').status
   end
 
+  # Upstream means to take 0 for `--no-fail-fast`, but compares it with a string.
+  def test_a_failure_limit_of_zero_stops_like_one
+    spec = "RSpec.describe('g') { it('a') {}; 3.times { it('b') { raise 'x' } } }"
+
+    assert_includes run_spec(spec, '--fail-fast=0').out, '2 examples, 1 failure'
+    assert_includes run_spec(spec, '--no-fail-fast').out, '4 examples, 3 failures'
+  end
+
   # A configuration setting only: upstream has no command line flag for it.
   def test_fail_if_no_examples
     spec = "RSpec.configure { |c| c.fail_if_no_examples = true }\n#{SPEC}"
 
     assert_equal [0, 1], [run_spec(spec).status, run_spec(spec, '-e', 'nothing').status]
+  end
+
+  # Not to be told from a part without work by the number of its examples.
+  def test_a_selection_without_examples_fails_in_every_part
+    spec = "RSpec.configure { |c| c.fail_if_no_examples = true }\nRSpec.describe('g') { it('a') {} }"
+    statuses = %w[1/1 1/2 2/2].map do |part|
+      run_spec(spec, '-e', 'nothing', env: { 'FAST_RSPEC_PARTITION' => part }).status
+    end
+
+    assert_equal [1, 1, 1], statuses
   end
 
   def test_examples_by_line_id_tag_and_name

@@ -1,0 +1,17 @@
+# frozen_string_literal: true
+
+source 'https://rubygems.org'
+
+gem 'fast_rspec', path: File.expand_path('../../..', __dir__)
+# The pinned checkout has no gemspec (it is a Hoe project), so `path:` cannot resolve it. The
+# same release from rubygems takes its place: fast_rspec reads the bundled version to decide
+# between minitest 5 and 6 behaviour, exactly as in an app. None of its files may load
+# (test/unit/minitest/compat_test.rb); the suite itself comes from ORACLE_SRC.
+gem 'minitest', '6.1.0'
+# minitest's Rakefile is a Hoe project; `bundle exec rake` needs hoe (whose
+# default task is :test) and the :seattlerb plugin the Rakefile loads. Hoe
+# skips missing optional plugins with a warning, so nothing else is required.
+gem 'hoe'
+gem 'hoe-seattlerb'
+gem 'net-smtp' # hoe-seattlerb requires it; Ruby 3.1 took it out of the default gems
+gem 'rake'

@@ -113,13 +113,14 @@ module RSpec
         @configuration = configuration
         @world = world
         @parallel = false
+        @partition = nil
       end
 
       def run(err, out)
         setup(err, out)
         return @configuration.reporter.exit_early(exit_code) if RSpec.world.wants_to_quit
 
-        status = run_specs(@world.ordered_example_groups)
+        status = run_specs(partitioned(@world.ordered_example_groups))
         persist_example_statuses
         status
       end
@@ -140,13 +141,13 @@ module RSpec
       def run_specs(example_groups)
         examples_count = @world.example_count(example_groups)
         passed = @configuration.reporter.report(examples_count) do |reporter|
-          if examples_count.zero? && @configuration.fail_if_no_examples
+          if examples_count.zero? && @configuration.fail_if_no_examples && !empty_part?
             return @configuration.with_suite_hooks { @configuration.failure_exit_code }
           end
 
           run_groups(example_groups, reporter)
         end
-        print_reproduction_command if parallel?
+        print_aftermath if parallel?
 
         exit_code(passed)
       end
@@ -168,6 +169,22 @@ module RSpec
 
       private
 
+      # The groups that are for this machine, if several divide the suite among them.
+      def partitioned(example_groups)
+        return example_groups unless @parallel && (@partition = FastRspec::Runner::Partition.take)
+
+        require 'fast_rspec/rspec/core/parallel'
+        with_examples = example_groups.reject { |group| group.descendant_filtered_examples.empty? }
+        parts = @partition.select(with_examples, chunks: Parallel::Pieces.method(:of)) do |group|
+          [Parallel.log_group(group), group.descendant_filtered_examples.map(&:id)]
+        end
+        parts.each { |group, ids| Parallel::Pieces.keep(group, ids) if ids }.map(&:first)
+      end
+
+      # A part may be empty, but not the whole selection. Its files are the same for every part, so all of
+      # them come to the same answer.
+      def empty_part? = @partition&.files&.any?
+
       def run_groups(example_groups, reporter)
         if parallel?
           passed = Parallel.run(example_groups, @configuration, reporter)
@@ -175,40 +192,52 @@ module RSpec
         end
 
         @configuration.with_suite_hooks do
-          next Parallel.run_serially(example_groups, reporter) if parallel?
+          next Parallel.run_serially(example_groups, reporter) if parallel? || (@partition && measurable?)
 
           example_groups.map { |group| group.run(reporter) }.all?
         end
       end
 
-      # A bisect depends on everything running here, in order.
       def parallel?
-        return false if !@parallel || @configuration.dry_run?
-        return false if @configuration.formatters.any?(Formatters::BaseBisectFormatter)
-
-        return false unless workers_wanted?(FastRspec.configuration)
+        return false if FastRspec.configuration.workers < 2 || !measurable?
 
         require 'fast_rspec/rspec/core/parallel'
         true
       end
 
-      # parallel_tests has already started a process per core, unless told otherwise.
-      def workers_wanted?(settings)
-        settings.workers > 1 && (settings.workers_forced? || !ENV.key?('PARALLEL_TEST_GROUPS'))
+      # Whether this run says how long the groups take. The timings of a divided suite are made from all of
+      # its parts, so each has to, even one with a single worker. A bisect depends on everything running
+      # here, in order.
+      def measurable?
+        @parallel && !@configuration.dry_run? && !bisecting? && !FastRspec::Detect.measuring?
       end
 
-      # Only between lines meant for people, never in the output of, say, the JSON formatter.
-      def print_reproduction_command
-        command = Parallel.take_reproduction_command
+      # Not loaded means there cannot be one.
+      def bisecting?
+        !Formatters.autoload?(:BaseBisectFormatter) &&
+          @configuration.formatters.any?(Formatters::BaseBisectFormatter)
+      end
+
+      # Only between lines meant for people, never in the output of, say, the JSON formatter. That a
+      # result is not the first one has to be said all the same.
+      def print_aftermath
+        clashes, first_failure = Parallel.take_aftermath
+        if read_by_people?
+          lines = clashes + first_failure
+          @configuration.output_stream.puts(*lines) if lines.any?
+        elsif clashes.any?
+          @configuration.error_stream.puts(*clashes)
+        end
+      end
+
+      def read_by_people?
         output = @configuration.output_stream
         writers = @configuration.formatters.grep(Formatters::BaseFormatter).select do |formatter|
           stream = formatter.output
           stream = stream.output if stream.is_a?(OutputWrapper)
           stream.equal?(output)
         end
-        return if command.nil? || writers.empty? || !writers.all?(Formatters::BaseTextFormatter)
-
-        output.puts "Ran in parallel. The worker with the first failure alone: #{command}"
+        writers.any? && writers.all?(Formatters::BaseTextFormatter)
       end
 
       def persist_example_statuses

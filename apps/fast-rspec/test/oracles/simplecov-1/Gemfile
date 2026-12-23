@@ -1,0 +1,11 @@
+# frozen_string_literal: true
+
+source 'https://rubygems.org'
+
+# simplecov is absent on purpose: fast_rspec replaces it. It comes in through the load path, as its
+# `rspec` command would clash with the one that runs this suite.
+gem 'json_schemer' # checks coverage.json against the published schemas
+gem 'parallel_tests' # run by a sandbox project
+gem 'rake'
+gem 'rspec'
+gem 'test-unit' # run by the exit code specs

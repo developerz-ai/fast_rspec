@@ -12,12 +12,9 @@ module RSpec
       autoload :ExpressionSequenceNode, 'fast_rspec/rspec/support/source/node'
       autoload :Token,                  'fast_rspec/rspec/support/source/token'
 
-      # Captured before any spec can stub them.
+      # The real one.
       class File
-        READ = ::File.method(:read)
-        EXPAND_PATH = ::File.method(:expand_path)
-
-        def self.read(...) = READ.call(...)
+        def self.read(...) = READ_FILE.call(...)
         def self.expand_path(...) = EXPAND_PATH.call(...)
       end
 

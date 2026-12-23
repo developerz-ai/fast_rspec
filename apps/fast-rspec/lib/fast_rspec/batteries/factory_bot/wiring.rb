@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative 'project'
+
 module FastRspec
   module Batteries
     module FactoryBot
@@ -7,14 +9,9 @@ module FastRspec
       # factories compiled once before the workers fork. Sequences are not offset per worker:
       # each worker has its own database, and tests may assert on exact values.
       module Wiring
-        DEFINITION_PATHS = %w[factories test/factories spec/factories].freeze
-        private_constant :DEFINITION_PATHS
-
         module_function
 
-        def applies?
-          loaded? || DEFINITION_PATHS.any? { |path| Dir.exist?(path) || File.file?("#{path}.rb") }
-        end
+        def applies? = loaded? || Project.uses_it?
 
         # Loading definitions a second time raises, so existing ones mean hands off.
         def configured_by_user? = loaded? && ::FactoryBot.factories.any?
@@ -33,17 +30,19 @@ module FastRspec
         # later and wins, as it does over an `include` in a spec_helper.
         def include_syntax(frontend)
           require 'fast_rspec/batteries/factory_bot'
-          return ::RSpec.configuration.include(::FactoryBot::Syntax::Methods) if frontend == :rspec
+          helpers = FastRspec::Wiring::OptionalHelpers
+          syntax = ::FactoryBot::Syntax::Methods
+          optional = helpers.of(syntax)
+          # A strategy that the suite registers brings methods of its own.
+          syntax.define_singleton_method(:method_added) { |name| helpers.add(optional, instance_method(name)) }
+          return ::RSpec.configuration.include(optional) if frontend == :rspec
 
-          ::Minitest::Test.include(::FactoryBot::Syntax::Methods)
+          ::Minitest::Test.include(optional)
         end
 
         def load_library
-          if Detect.rails?
-            require 'fast_rspec/batteries/factory_bot_rails' unless defined?(::FactoryBotRails::Railtie)
-          else
-            require 'fast_rspec/batteries/factory_bot' unless loaded?
-          end
+          rails = Detect.rails? && Project.uses_rails_gem?
+          require rails ? 'fast_rspec/batteries/factory_bot_rails' : 'fast_rspec/batteries/factory_bot'
         end
 
         # In a Rails app that is still booting the railtie loads them, once the models are there.

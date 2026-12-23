@@ -5,6 +5,8 @@ require_relative 'support/project'
 
 # A parallel run must report what a serial one does.
 class SimpleCovWorkerCoverageTest < Minitest::Test
+  parallelize_me!
+
   include CoverageProject
 
   DRIVER = <<~RUBY
@@ -12,10 +14,19 @@ class SimpleCovWorkerCoverageTest < Minitest::Test
       def initialize(units, &work) = (@units, @work = units, work)
       attr_reader :units
       def id(unit) = unit.to_s
+      def group(unit) = FastRspec::Runner::Group.new('suite.rb', unit.to_s)
       def weight(_unit) = 1
+      def filtered? = false
+      def random_order? = false
+      def failed_before?(_unit) = false
       def exclusive?(_unit) = false
+      def fail_fast? = false
+      def held(_unit, _payload, _soon) = nil
       def boot(_id) = nil
-      def call(unit) = (sleep 0.01; @work.call(unit); nil)
+      def test_on(_thread) = nil
+      def stop_early = nil
+      def heeds_exit_status? = true
+      def call(unit, _notes) = (sleep 0.01; @work.call(unit); nil)
       def shutdown = nil
       def result(*) = nil
       def crashed(*) = nil
@@ -23,11 +34,14 @@ class SimpleCovWorkerCoverageTest < Minitest::Test
     end
 
     def run_units(units, &work)
-      pool = { 'serial' => ['SerialPool'], 'fork' => ['ForkPool', 3], 'thread' => ['ThreadPool', 3] }.fetch(ENV.fetch('POOL'))
-      name, *size = pool
+      runner = FastRspec::Runner
+      pool = case ENV.fetch('POOL')
+             when 'serial' then runner::SerialPool.new
+             when 'fork' then runner::ForkPool.new(3)
+             when 'thread' then runner::ThreadPool.new(3)
+             end
       driver = Driver.new(units, &work)
-      log = FastRspec::Runner::RuntimeLog.new(nil)
-      FastRspec::Runner.const_get(name).new(*size).run(driver, FastRspec::Runner::Scheduler.new(driver, log))
+      pool.run(driver, runner::Scheduler.new(driver, runner::RuntimeLog.new(nil)))
     end
   RUBY
 
@@ -77,6 +91,31 @@ class SimpleCovWorkerCoverageTest < Minitest::Test
     end
   end
 
+  # Workers are only hired when the first results are in, which the parent may have worked on.
+  def test_parent_work_before_a_worker_is_hired_counts_once
+    script = SUITE.sub('def result(*) = nil', 'def result(*) = Calculator.new.sign(-1) && nil')
+                  .sub('sleep 0.01', 'sleep(unit == 1 ? 0.001 : 0.2)')
+                  .sub('ForkPool.new(3)', 'ForkPool.new(3, all: false)')
+    in_fresh_project do |run|
+      serial = outcome(run.call(script, 'POOL' => 'serial'))
+
+      pools.each { |pool| assert_equal serial, outcome(run.call(script, 'POOL' => pool)) }
+    end
+  end
+
+  # A line that several workers ran is still one that ran.
+  def test_oneshot_lines
+    skip unless pools.include?('fork')
+
+    script = SUITE.sub('enable_coverage :method;', '').sub('enable_coverage :branch;', 'enable_coverage :oneshot_line;')
+    in_fresh_project do |run|
+      serial, forked = %w[serial fork].map { |pool| outcome(run.call(script, 'POOL' => pool)) }
+
+      assert_equal [0, 1], serial[:coverage]['suite'].values.first['lines'].compact.uniq.sort
+      assert_equal serial, forked
+    end
+  end
+
   def outcome(result)
     { coverage: coverage(result), out: result.out, err: result.err, exit: result.status.exitstatus }
   end
@@ -104,7 +143,7 @@ class SimpleCovWorkerCoverageTest < Minitest::Test
       result = run.call(script, 'POOL' => 'fork')
 
       assert_includes result.err, 'a test worker died before reporting'
-      assert_includes result.out, 'Coverage report generated'
+      assert_includes result.err, 'Coverage report generated'
     end
   end
 
@@ -123,7 +162,27 @@ class SimpleCovWorkerCoverageTest < Minitest::Test
       result = run.call(script, 'POOL' => 'fork')
 
       assert_equal [], result.err.scan('died')
-      assert_includes result.out, '6 / 7 LOC'
+      assert_includes result.err, 'Line coverage: 6 / 7'
+    end
+  end
+
+  # As minitest-parallel_fork's users do it: one name per worker, looked up in the resultset later.
+  def test_a_worker_named_through_at_fork_is_stored_under_that_name
+    skip unless pools.include?('fork')
+
+    script = SUITE.sub('def boot(_id) = nil', <<~'RUBY')
+      def boot(id)
+        SimpleCov.at_fork.call("worker-#{id}")
+        at_exit { SimpleCov.result }
+      end
+    RUBY
+    in_project do |run|
+      result = run.call(script, 'POOL' => 'fork')
+
+      names = result.resultset.keys.grep(/\A[^,]*worker/).sort
+
+      assert_equal (0..2).map { |id| "suite (subprocess: worker-#{id})" }, names
+      assert_includes result.err, 'Line coverage: 6 / 7'
     end
   end
 
@@ -131,14 +190,15 @@ class SimpleCovWorkerCoverageTest < Minitest::Test
     skip unless pools.include?('fork')
 
     in_project do |run|
-      script = SUITE.sub('{ enable_coverage :branch;', '{ enable_for_subprocesses true; enable_coverage :branch;')
+      script = SUITE.sub('{ enable_coverage :branch;', '{ merge_subprocesses true; enable_coverage :branch;')
                     .sub(/^run_units.*/, <<~RUBY)
                       run_units([1, -1]) { |number| Process.wait(Process.fork { Calculator.new.sign(number) }) }
                     RUBY
       result = run.call(script, 'POOL' => 'fork')
 
-      assert_equal 3, result.resultset.size
-      assert_includes result.out, '6 / 7 LOC'
+      # Two workers' first child each: one name, and the hits of both.
+      assert_equal ['suite', 'suite (subprocess: 1)'], result.resultset.keys.sort
+      assert_includes result.err, 'Line coverage: 6 / 7'
     end
   end
 end

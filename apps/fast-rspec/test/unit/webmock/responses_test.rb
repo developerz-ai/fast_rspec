@@ -1,0 +1,82 @@
+# frozen_string_literal: true
+
+require_relative 'support'
+require 'zlib'
+
+class WebMockResponsesTest < Minitest::Test
+  include WebMockTestSupport
+
+  def test_body_chunks_arrive_one_by_one
+    with_webmock do
+      stub_request(:get, 'a.com').to_return(body_chunks: %w[ab cd])
+      chunks = []
+      Net::HTTP.start('a.com') { |http| http.request_get('/') { |r| r.read_body { |chunk| chunks << chunk } } }
+
+      assert_equal %w[ab cd], chunks
+      assert_equal 'abcd', get('http://a.com/').body
+      assert_raises(ArgumentError) { stub_request(:get, 'a.com').to_return(body: 'a', body_chunks: ['a']) }
+    end
+  end
+
+  # WebMock takes a list for a body, though only curb makes something of it.
+  def test_net_http_leaves_a_list_as_it_is
+    with_webmock do
+      stub_request(:get, 'a.com').to_return({ body: [] }, { body: %w[ab cd] })
+      read = []
+
+      assert_equal [], get('http://a.com/').body
+      assert_equal %w[ab cd], get('http://a.com/').body
+      Net::HTTP.start('a.com') { |http| http.request_get('/') { |response| response.read_body { |body| read << body } } }
+
+      assert_equal [%w[ab cd]], read
+    end
+  end
+
+  # Some clients tell files from text by it.
+  def test_net_http_leaves_a_stubbed_body_its_encoding
+    with_webmock do
+      [String.new('ascii', encoding: 'BINARY'), 'ascii', "\xFF".b, ''.b, 'é'.encode('ISO-8859-1')].each do |body|
+        stub_request(:get, 'a.com').to_return(body: body)
+
+        assert_equal [body, body.encoding], [get('http://a.com/').body, get('http://a.com/').body.encoding]
+      end
+    end
+  end
+
+  # Net::HTTP asks for it by itself, and unpacks it by itself.
+  def test_net_http_unpacks_a_stubbed_gzip_body
+    body = Zlib.gzip('plain') # once: it contains the time
+    with_webmock do
+      stub_request(:get, 'a.com').to_return(body: body, headers: { 'Content-Encoding' => 'gzip' })
+
+      response = get('http://a.com/')
+
+      assert_equal ['plain', nil], [response.body, response['Content-Encoding']]
+      assert_equal body, get('http://a.com/', 'Accept-Encoding' => 'gzip').body
+    end
+  end
+
+  def test_cookies_keep_their_order
+    with_webmock do
+      stub_request(:get, 'a.com').to_return(headers: { 'Set-Cookie' => ['z=1; path=/', 'a=2'] })
+
+      assert_equal ['z=1; path=/', 'a=2'], get('http://a.com/').get_fields('Set-Cookie')
+    end
+  end
+
+  def test_a_raw_response_may_be_of_a_version_without_a_minor_one
+    with_webmock do
+      stub_request(:get, 'a.com').to_return("HTTP/2 404 \r\nx-id: 1\r\n\r\ngone")
+      response = get('http://a.com/')
+
+      assert_equal %w[404 1 gone], [response.code, response['X-Id'], response.body]
+    end
+  end
+
+  def test_a_declaration_without_a_response_is_refused
+    stub = WebMock::RequestStub.new(:get, 'a.com')
+
+    [-> { stub.to_return }, -> { stub.to_raise }, -> { stub.to_return({ body: 'a' }) { {} } },
+     -> { stub.to_raise(:timeout) }].each { |declaration| assert_raises(ArgumentError, &declaration) }
+  end
+end

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Install everything the gate needs on a bare box: the C toolchain, Ruby (mise),
-# the bundle, and the compiled extension.
+# Install everything the gate needs on a bare box: the C toolchain, Ruby (mise) and the bundle.
 set -euo pipefail
 . "$(dirname "$0")/support/env.sh"
 
-# The gem ships a C extension (ext/fast_rspec) — a bare Ubuntu box has no compiler.
-if ! dpkg -s build-essential >/dev/null 2>&1; then
+# RuboCop's json and racc are built from source, and a bare Ubuntu box has no compiler. Elsewhere it
+# is up to you: Xcode's command line tools on macOS, gcc and make on other Linuxes.
+if command -v apt-get >/dev/null 2>&1 && ! dpkg -s build-essential >/dev/null 2>&1; then
   sudo -n apt-get update && sudo -n apt-get install -y --no-install-recommends build-essential
 fi
 
@@ -21,7 +21,19 @@ fi
 [ -z "${BUNDLE_PATH:-}" ] || bundle config set --local path "$BUNDLE_PATH"
 bundle install
 
-# CRuby gets the C fast path; JRuby/TruffleRuby use the pure-Ruby twin.
-if [ "$(ruby -e 'print RUBY_ENGINE')" = ruby ]; then
-  bundle exec rake compile
+# Lint before each commit (.githooks/pre-commit), unless this clone has hooks of its own: Git takes
+# all of them from one directory.
+if [ -z "${CI:-}" ] && ! git config core.hooksPath >/dev/null; then
+  own=""
+  for hook in "$(git rev-parse --git-path hooks)"/*; do
+    case "$hook" in *.sample) ;; *) if [ -f "$hook" ] && [ -x "$hook" ]; then own="$hook"; fi ;; esac
+  done
+  if [ -z "$own" ]; then
+    git config core.hooksPath .githooks
+  else
+    echo "bin/setup: this clone has hooks of its own. To lint before each commit, call .githooks/pre-commit from yours."
+  fi
 fi
+
+echo
+echo '✓ ready: bin/test [files] for the inner loop, bin/check before a pull request'

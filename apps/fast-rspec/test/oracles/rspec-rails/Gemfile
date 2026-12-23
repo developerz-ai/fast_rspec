@@ -1,0 +1,18 @@
+# frozen_string_literal: true
+
+source 'https://rubygems.org'
+
+# Runs the generators in the specs. It depends on rspec-rails, for which the gem in ./rspec-rails
+# stands in: with upstream's in the bundle, a require path we lack would quietly test it.
+gem 'ammeter', '~> 1.1.5'
+gem 'capybara'
+# rspec-support's spec helpers require it.
+gem 'diff-lcs'
+gem 'fast_rspec', path: File.expand_path('../../..', __dir__)
+gem 'rails', '~> 8.1.0'
+gem 'rspec-rails', path: 'rspec-rails'
+# For `rspec/support/spec`, the helpers upstream ships for specs. Its library stays unused, behind
+# lib/compat on the load path.
+gem 'rspec-support', '~> 3.13.0'
+gem 'selenium-webdriver', require: false
+gem 'sqlite3', '~> 2.0'

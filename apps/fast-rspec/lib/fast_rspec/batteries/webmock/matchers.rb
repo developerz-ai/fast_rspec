@@ -8,6 +8,7 @@ module WebMock
       def initialize(_ignored); end
 
       def ==(_other) = true
+      alias === ==
 
       def inspect = 'anything'
     end
@@ -17,9 +18,19 @@ module WebMock
       # rspec-mocks' own `hash_including(...)` wins in specs; both kinds mean the same here.
       def self.from_rspec_matcher(matcher) = new(matcher.instance_variable_get(:@expected))
 
+      # `declared` still tells `:x_token` from "x_token", which are two different headers.
+      attr_reader :declared, :expected
+
       def initialize(expected)
+        @declared = expected
         @expected = Util::HashKeysStringifier.stringify_keys!(expected, deep: true).sort.to_h
       end
+
+      # Nothing expected is met by anything, a request without a query included.
+      def ==(other) = matches_everything? || (other.respond_to?(:key?) && matches_pairs?(other))
+      alias === ==
+
+      def matches_everything? = @expected.empty?
 
       private
 
@@ -30,19 +41,19 @@ module WebMock
     end
 
     class HashIncludingMatcher < HashArgumentMatcher
-      def ==(other)
-        other.respond_to?(:key?) && @expected.all? { |key, value| matches_pair?(other, key, value) }
-      end
-
       def inspect = "hash_including(#{@expected.inspect})"
+
+      private
+
+      def matches_pairs?(actual) = @expected.all? { |key, value| matches_pair?(actual, key, value) }
     end
 
     class HashExcludingMatcher < HashArgumentMatcher
-      def ==(other)
-        other.respond_to?(:key?) && @expected.none? { |key, value| matches_pair?(other, key, value) }
-      end
-
       def inspect = "hash_excluding(#{@expected.inspect})"
+
+      private
+
+      def matches_pairs?(actual) = @expected.none? { |key, value| matches_pair?(actual, key, value) }
     end
   end
 end

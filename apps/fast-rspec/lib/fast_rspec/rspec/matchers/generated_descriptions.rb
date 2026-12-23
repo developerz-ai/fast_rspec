@@ -52,7 +52,7 @@ module RSpec
       private
 
       def last_expectation
-        thread = Thread.current
+        thread = Thread.__fast_rspec_current
         thread.thread_variable_get(:__rspec_last_expectation) ||
           thread.thread_variable_set(:__rspec_last_expectation, LastExpectation.new)
       end

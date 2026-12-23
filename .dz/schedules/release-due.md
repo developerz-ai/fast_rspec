@@ -19,7 +19,7 @@ A fix for a security advisory that a first-tier source confirms ships right away
 
 ```bash
 last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' origin/main)
-git log --format='%h %cI %s' "$last"..origin/main -- 'apps/fast-rspec/lib/**' 'apps/fast-rspec/ext/fast_rspec/*.c' 'apps/fast-rspec/ext/fast_rspec/*.h' 'apps/fast-rspec/ext/fast_rspec/extconf.rb' 'apps/fast-rspec/exe/*' apps/fast-rspec/fast_rspec.gemspec
+git log --format='%h %cI %s' "$last"..origin/main -- 'apps/fast-rspec/lib/**' 'apps/fast-rspec/exe/*' apps/fast-rspec/fast_rspec.gemspec
 ```
 
 Those paths are what the gemspec ships. Docs, tests, CI and benchmarks ship nothing.

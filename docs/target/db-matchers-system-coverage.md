@@ -208,6 +208,25 @@ Selenium: chromedriver also picks a free port by default; same memory caveat; se
 fast_rspec flow (fork pool): parent `SimpleCov.start` (user's) → fork → in child `SimpleCov.at_fork.call("worker-#{i}")` (respect user's `at_fork`) → child at end stores via `ResultMerger.store_result(SimpleCov.result)` explicitly, before any other at_exit can change status → parent `Process.waitall` then normal at_exit merge/format/`minimum_coverage` check. Thread pool (JRuby): `Coverage` is process-global → nothing to merge; JRuby needs `--debug`/`jruby.debug.fullTrace` for coverage at all.
 Children inherit pre-fork counters → hit counts inflated for preload-executed lines; percent unaffected.
 
+### 4.1 SimpleCov 1.x
+
+The rows above are 0.22's, and all of them still hold but for `parallel_tests`: 1.x lets the **first** worker report
+instead of the last, finds the workers of any runner that sets `TEST_ENV_NUMBER`, and waits up to
+`parallel_wait_timeout` for them.
+
+| Surface | Names |
+|---|---|
+| Criteria | `coverage :line { minimum 90; minimum 80, per: :file; maximum_drop 1 }`, or the same as options (also `:branch`, `:method`, `:eval`) |
+| Files | `cover 'lib/**/*.rb'` (reported even if never loaded), `skip`, `group` |
+| Limits | `maximum_missed`, `expected_coverage`, baseline files |
+| Source comments | `# simplecov:disable` / `:enable`, per criterion; `# :nocov:` is deprecated |
+| Output | `coverage.json` with schema 1.3 beside `index.html`; status lines on stderr |
+| Strictness | `SimpleCov::ConfigurationError`, `deprecations :raise` |
+| Old names | `add_filter`, `add_group`, `track_files`, `minimum_coverage` and the rest work and print a deprecation warning |
+
+Where 0.22 and 1.x disagree we follow 1.x, see `docs/idea/parity-divergences.md`. Not offered: the `simplecov`
+command, `SimpleCov::Production`, and `track_tests`, which is accepted with a warning.
+
 ## 5. Sidekiq & Devise (supporting batteries seen alongside)
 
 | Item | Source | Parallel note |

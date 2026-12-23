@@ -51,6 +51,9 @@ module RSpec
 
       def visibility_for(_method_name) = :public
 
+      # A double answers whoever gets hold of it.
+      def stranger_calls? = false
+
       # Nobody prepends to a double.
       def prepended_modules = []
 
@@ -177,10 +180,10 @@ module RSpec
       # Wording the failure inspects the object; if that calls the mocked method, let the original
       # answer instead of failing without end.
       def unexpected_arguments(method_double, args, block)
-        return method_double.original_method.call(*args, &block) if @failing_in.equal?(Thread.current)
+        return method_double.original_method.call(*args, &block) if @failing_in.equal?(Thread.__fast_rspec_current)
 
         begin
-          @failing_in = Thread.current if method_double.original_method
+          @failing_in = Thread.__fast_rspec_current if method_double.original_method
           yield
         ensure
           @failing_in = nil
@@ -248,10 +251,17 @@ module RSpec
 
     # For real objects, whose methods have to come back.
     class PartialDoubleProxy < Proxy
+      def initialize(...)
+        super
+        @worker = WorkerState.current
+      end
+
+      def stranger_calls? = @worker.stranger_calls?
+
       def original_method_handle_for(message)
         message = AnyInstance::Recorder.alias_for(message) if observed_by_any_instance?(message)
-        Support.method_handle_for(object, message)
-      rescue NameError
+        Support.method_handle_if_any(object, message)
+      rescue NameError # a BasicObject has no `class` to look for recorders of
         nil
       end
 
@@ -279,7 +289,7 @@ module RSpec
       end
 
       ruby2_keywords def message_received(message, *args, &block)
-        Mocks.space.any_instance_recorders_from_ancestry_of(object).each do |recorder|
+        @worker.space.any_instance_recorders_from_ancestry_of(object).each do |recorder|
           recorder.notify_received_message(object, message, args, block)
         end
         super
@@ -288,7 +298,7 @@ module RSpec
       private
 
       def observed_by_any_instance?(message)
-        space = Mocks.space
+        space = @worker.space
         return false if space.any_instance_recorders.empty?
 
         klass = object.class

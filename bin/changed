@@ -5,14 +5,15 @@
 #   bin/changed --all    every area, as on a push to main
 # Prints `key=value` lines, ready for $GITHUB_OUTPUT:
 #   code=true|false      the gem or its tooling: unit tests, package, other Rubies
-#   ext=true|false       the C extension or its pure-Ruby twin
 #   demo=true|false      the demo apps, or the code they run on
 #   integration=true|false  worker isolation or the Rails integration: real servers, sample apps
-#   oracles=["…"]        the upstream suites whose implementation changed, as a JSON list
+#   command_line=true|false  what `rspec` and `minitest` accept, print and exit with, compared with upstream's
+#   oracles=[{…}]        the upstream suites whose implementation changed, as a JSON list of jobs:
+#                        {"suite":"vcr"}, or {"suite":"simplecov-1","part":"1/2"} and one for 2/2
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-ALL_ORACLES="database_cleaner factory_bot faker minitest rspec-core rspec-expectations rspec-mocks simplecov vcr webmock"
+ALL_ORACLES="database_cleaner factory_bot faker minitest minitest-6 rspec-core rspec-expectations rspec-mocks rspec-rails simplecov simplecov-1 vcr webmock webmock-6"
 
 paths="$(mktemp)"
 trap 'rm -f "$paths"' EXIT
@@ -20,51 +21,78 @@ trap 'rm -f "$paths"' EXIT
 if [ "${1:-}" = --all ]; then
   printf '.github/workflows/ci.yml\0' >"$paths"
 else
-  base="${1:-$(git merge-base HEAD origin/main)}"
+  base="${1:-$(git merge-base HEAD origin/main)}" || {
+    echo "bin/changed: nothing to compare with; run: git fetch origin main:refs/remotes/origin/main" >&2
+    exit 1
+  }
   git diff -z --name-only --no-renames "$base" >"$paths"
   git ls-files -z --others --exclude-standard >>"$paths"
 fi
 
-code=false ext=false demo=false integration=false oracles=""
+code=false demo=false integration=false command_line=false oracles=""
 while IFS= read -r -d '' path; do
   rel="${path#apps/fast-rspec/}"
   case "$path" in
     *.md | '') continue ;;
     demo/*) demo=true ;;
     apps/* | bin/* | Gemfile* | mise.toml) code=true ;;
-    .github/workflows/ci.yml) code=true ext=true demo=true integration=true oracles="$ALL_ORACLES" ;;
+    .github/workflows/ci.yml) code=true demo=true integration=true command_line=true oracles="$ALL_ORACLES" ;;
   esac
   case "$rel" in
-    ext/* | lib/fast_rspec/render* | Rakefile | *.gemspec) ext=true demo=true ;;
-    exe/*) demo=true ;;
+    exe/* | Rakefile | *.gemspec) demo=true ;;
+  esac
+  case "$rel" in
+    lib/fast_rspec/*/*) ;;
+    lib/fast_rspec*) integration=true ;; # loaded in every project
   esac
   case "$rel" in
     lib/fast_rspec/isolation* | lib/fast_rspec/rails/* | lib/fast_rspec/wiring/* | lib/fast_rspec/runner* | \
       lib/fast_rspec/rspec/rails* | lib/fast_rspec/batteries/database_cleaner* | lib/compat/rspec/rails* | \
-      lib/compat/rspec-rails* | lib/compat/database_cleaner* | lib/generators/* | test/integration/*) integration=true ;;
+      lib/compat/rspec-rails* | lib/compat/database_cleaner* | lib/generators/* | \
+      test/integration/isolation/* | test/integration/rails/* | test/integration/setup.sh | bin/integration | bin/support/*) integration=true ;;
+  esac
+  # The comparison is about all that `rspec` and `minitest` load where there is no Rails, database or
+  # battery in use. So a new file is compared unless it is one of those.
+  case "$rel" in
+    lib/fast_rspec/batteries/*/wiring.rb | lib/fast_rspec/batteries/factory_bot/project.rb) command_line=true ;;
+    lib/fast_rspec/batteries/* | lib/fast_rspec/isolation/*/* | lib/fast_rspec/wiring/* | lib/fast_rspec/doctor* | \
+      lib/fast_rspec/rails/* | lib/fast_rspec/rspec/rails* | lib/compat/rspec/rails* | lib/compat/rspec-rails*) ;;
+    lib/fast_rspec* | lib/compat/rspec* | lib/compat/minitest* | exe/* | test/integration/command_line/* | \
+      test/integration/setup.sh)
+      command_line=true ;;
   esac
   case "$rel" in
-    lib/compat/rspec/rails* | lib/compat/rspec-rails* | lib/fast_rspec/rspec/rails* | lib/fast_rspec/rails/* | lib/generators/*) demo=true ;;
-    lib/fast_rspec/rspec/core* | lib/compat/rspec/core* | lib/compat/rspec.rb | exe/rspec)
-      demo=true oracles+=" rspec-core" ;;
+    lib/compat/rspec/rails* | lib/compat/rspec-rails* | lib/fast_rspec/rspec/rails* | lib/fast_rspec/rails/* | lib/generators/*)
+      demo=true oracles+=" rspec-rails" ;;
     lib/fast_rspec/rspec/support* | lib/compat/rspec/support*)
       demo=true oracles+=" rspec-core rspec-expectations rspec-mocks" ;;
     lib/fast_rspec/rspec/expectations* | lib/fast_rspec/rspec/matchers* | lib/compat/rspec/expectations* | lib/compat/rspec/matchers*)
       demo=true oracles+=" rspec-expectations" ;;
     lib/fast_rspec/rspec/mocks* | lib/compat/rspec/mocks*) demo=true oracles+=" rspec-mocks" ;;
-    lib/fast_rspec/minitest* | lib/compat/minitest*) demo=true oracles+=" minitest" ;;
-    lib/fast_rspec/batteries/*/* | lib/compat/*)
+    lib/fast_rspec/rspec* | lib/compat/rspec* | exe/rspec) demo=true oracles+=" rspec-core" ;;
+    lib/fast_rspec/minitest* | lib/compat/minitest*) demo=true oracles+=" minitest minitest-6" ;;
+    lib/fast_rspec/batteries/* | lib/compat/*)
       name="${rel#lib/fast_rspec/batteries/}" name="${name#lib/compat/}" demo=true
-      # A gem's other entry points (database_cleaner-redis, simplecov-html, factory_bot_rails) are its.
-      for oracle in $ALL_ORACLES; do case "$name" in "$oracle"*) oracles+=" $oracle" ;; esac; done ;;
+      # A gem's other entry points (database_cleaner-redis, simplecov-html, factory_bot_rails) are its,
+      # and so is the suite of a newer major (webmock-6).
+      for oracle in $ALL_ORACLES; do case "$name" in "${oracle%-[0-9]}"*) oracles+=" $oracle" ;; esac; done ;;
     test/oracles/support/*) oracles="$ALL_ORACLES" ;;
-    test/oracles/*/*) name="${rel#test/oracles/}" oracles+=" ${name%%/*}" ;;
-    lib/*) demo=true oracles+=" minitest rspec-core" ;; # shared engine: both frontends run on it
+    test/oracles/*/*)
+      name="${rel#test/oracles/}" name="${name%%/*}"
+      # A newer major's suite (webmock-6) runs by the script of the older one.
+      for oracle in $ALL_ORACLES; do case "$name" in "$oracle" | "${oracle%-[0-9]}") oracles+=" $oracle" ;; esac; done ;;
+    lib/*) demo=true oracles+=" minitest minitest-6 rspec-core" ;; # shared engine: both frontends run on it
   esac
 done <"$paths"
 
 json=""
 for name in $ALL_ORACLES; do
-  case " $oracles " in *" $name "*) json+="${json:+,}\"$name\"" ;; esac
+  case " $oracles " in *" $name "*) ;; *) continue ;; esac
+  case "$name" in
+    # Too long for one machine. Its .floor has a line for each part.
+    simplecov-1) for part in 1/2 2/2; do json+="${json:+,}{\"suite\":\"$name\",\"part\":\"$part\"}"; done ;;
+    *) json+="${json:+,}{\"suite\":\"$name\"}" ;;
+  esac
 done
-printf 'code=%s\next=%s\ndemo=%s\nintegration=%s\noracles=[%s]\n' "$code" "$ext" "$demo" "$integration" "$json"
+printf 'code=%s\ndemo=%s\nintegration=%s\ncommand_line=%s\noracles=[%s]\n' \
+  "$code" "$demo" "$integration" "$command_line" "$json"

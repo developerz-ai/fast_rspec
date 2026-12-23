@@ -19,7 +19,7 @@ module RSpec
         # Hooks and matchers add metadata, for instance the generated description, and may
         # delete keys. Returns the changed values and the deleted keys.
         def self.changes_in(example, before)
-          return [{}, []] unless example.metadata_built?
+          return [{}, []] unless example.metadata_touched?
 
           before ||= example.rebuilt_metadata
           metadata = example.metadata
@@ -36,6 +36,15 @@ module RSpec
             result.record_finished(:passed, ::Time.at(0, finished_at, :nanosecond))
           end
         end
+
+        # The same as a Result.
+        def self.uneventful(...)
+          result = passed(...)
+          new(FIELDS.map { |name| result.public_send(name) }, nil, nil, {}, [])
+        end
+
+        # What a worker sends, as a thread or as a process.
+        def self.wrap(result) = result.is_a?(Array) ? load(result) : result
 
         def initialize(fields, exception, pending_exception, metadata, deleted_keys)
           @fields = fields
@@ -55,6 +64,11 @@ module RSpec
           new(fields, Transfer.load_exception(exception), Transfer.load_exception(pending_exception), metadata,
               deleted_keys)
         end
+
+        # Why the example failed, or nil if it did not.
+        def failure = (@exception if @fields.first == :failed)
+
+        def pending? = @fields.first == :pending
 
         def give_to(example)
           result = Example::ExecutionResult.new

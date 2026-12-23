@@ -10,9 +10,12 @@ module FastRspec
     #   each_fork     in the parent, right before every fork, replacements for dead workers
     #                 included: close sockets a child must not share
     #   worker_boot   in the worker, before its first unit; gets the worker id
+    #   unit_end      in a forked worker, after each unit, whether or not it came to its end
     #   worker_exit   in the worker, after its last unit; gets the worker id
+    #   worker_lost   in the parent, for a worker process that was killed, has ended with an error or did not
+    #                 get through its exit handlers, and so may have left something; gets the worker id
     module Hooks
-      EVENTS = %i[before_fork each_fork worker_boot worker_exit].freeze
+      EVENTS = %i[before_fork each_fork worker_boot unit_end worker_exit worker_lost].freeze
       @hooks = EVENTS.to_h { |event| [event, {}] }
 
       class << self

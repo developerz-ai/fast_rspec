@@ -13,12 +13,15 @@ module Minitest
       nil
     end
 
-    def load(*names)
+    def load_by_name(*names)
       names.each do |name|
         require "minitest/#{name}_plugin"
         extensions << name.to_s
       end
     end
+    # In minitest 5 only minitest/manual_plugins brings this. ActiveSupport calls it wherever it
+    # exists, and then needs the plugin that only railties has.
+    alias load load_by_name unless Minitest.legacy_api?
 
     def load_plugins
       return unless defined?(Gem)

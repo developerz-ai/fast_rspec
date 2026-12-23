@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+. "$(dirname "$0")/support/limits.sh"
 . "$(dirname "$0")/support/env.sh"
 export BUNDLE_GEMFILE="$PWD/Gemfile"
 exec bundle exec rake "$@"

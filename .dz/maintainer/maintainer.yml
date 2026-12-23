@@ -32,7 +32,7 @@ triage:
     - "Adding a runtime dependency to the gemspec, or copying upstream source (implement public behavior from docs/target + oracles)"
     - "Changing an upstream CLI flag, output format, exit code or --seed semantics"
     - "Overriding configuration the user wrote themselves (user config always wins)"
-    - "Divergence between the C extension and the pure-Ruby implementation"
+    - "A C extension without a benchmark that justifies it and a pure-Ruby twin"
     - "Dropping support for a Ruby engine (CRuby, JRuby, TruffleRuby) to make another faster"
     - "Speed claims in docs without numbers in docs/benchmarks.md"
     - "Backwards-compatibility shims, dead-code comments, or speculative abstractions"
@@ -86,10 +86,6 @@ review:
       instructions: >-
         Each battery: applies? / configured_by_user? / idempotent install!. User config wins; never
         double-configure. Plain Ruby must not load Rails.
-    - path: "apps/fast-rspec/ext/fast_rspec/**"
-      instructions: >-
-        C hot path. GC safety (RB_GC_GUARD), buffer sizing, and the matching change in
-        apps/fast-rspec/lib/fast_rspec/render/pure_ruby.rb with a parity test. Speed claims need before/after numbers.
 
 release:
   manager: none

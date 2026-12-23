@@ -23,7 +23,7 @@ module VCR
 
           encoding = Encoding.find(encoding_name)
           return string if string.encoding == encoding
-          return string.force_encoding(encoding) if encoding == Encoding::BINARY
+          return string.b if encoding == Encoding::BINARY
 
           string.encode(encoding)
         rescue EncodingError => e

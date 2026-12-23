@@ -11,29 +11,140 @@ CI runs the suites whose implementation a change touches. Falling below the pass
 
 ## Latest run
 
-2026-12-21, Ruby 4.0.10 on x86_64-linux. Skips are upstream's own (platform or Ruby version guards).
+2026-12-22, Ruby 4.0.10 on x86_64-linux. Skips are upstream's own: platform and
+Ruby version guards, and examples that run in a child process.
+WebMock's suites ran with the status service CI starts for them; without it some 160 more fail.
 
 | Suite | Version | Pass | Fail | Skip | Failures are |
 |---|---|---|---|---|---|
-| rspec-core | 3.13 (`4d8e9c36`) | 2239 | 0 | 19 |  |
-| rspec-expectations | 3.13 (`cafd53dd`) | 2433 | 0 | 8 |  |
-| rspec-mocks | 3.13 (`712e3ca9`) | 1836 | 0 | 11 |  |
+| rspec-core | 3.13.7 | 2240 | 0 | 19 |  |
+| rspec-expectations | 3.13.6 | 2439 | 0 | 17 |  |
+| rspec-mocks | 3.13.9 | 1850 | 0 | 11 |  |
+| rspec-rails | 8.1.0 | 974 | 11 | 5 | specs that stub a private method of rspec-core (10) or look at the controller class's `view_paths` (1) |
 | minitest | 5.27.0 | 446 | 0 | 10 |  |
-| factory_bot | 6.6.0 | 764 | 0 | 0 |  |
+| minitest | 6.1.0 | 427 | 1 | 4 | `must_verify` is there too: `minitest/autorun` brings our mock under 6 as well |
+| factory_bot | 6.7.0 | 785 | 0 | 0 |  |
 | faker | 3.8.0 | 2178 | 1 | 0 | a private helper nothing calls |
-| vcr | 6.4.0 | 1989 | 7 | 1 | specs that stub VCR's private methods |
-| webmock | 3.34.0 | 5526 | 159 | 0 | specs against live hosts; upstream's own code fails about as many |
-| simplecov | 0.22.0 | 389 | 1 | 0 | `open("\|cmd")`, which Ruby 4.0 removed |
+| vcr | 6.4.1 | 1991 | 7 | 1 | specs that stub VCR's private methods |
+| webmock | 3.34.0 | 5647 | 38 | 0 | what WebMock 6 changed |
+| webmock | 6.0.0 | 6723 | 1 | 0 | a spec of the hashdiff gem |
+| simplecov | 0.22.0 | 357 | 33 | 0 | each of them is [accounted for](idea/parity-divergences.md#the-33-failures-of-simplecov-022s-suite); 31 fail on simplecov 1.3.2 too |
+| simplecov | 1.3.2 | 2610 | 730 | 0 | each has [a reason](idea/parity-divergences.md#the-730-failures-of-simplecov-132s-suite); 627 are about parts that upstream marks private or uses only itself. All 372 examples that run a whole project pass |
 | database_cleaner | 2.1 (`23fb7a71`) | 87 | 0 | 0 |  |
 
 Also run against fast_rspec, outside the oracle runner: the demo apps' RSpec and Minitest suites
 (Rails 8.1 and plain Ruby, with coverage equal to upstream's), the Rails integration suite on
 Rails 8.1 and 7.2, and isolation on real PostgreSQL, MySQL, SQLite and Redis.
 
+## JRuby and TruffleRuby
+
+2026-12-22, JRuby 10.1.3.1 and TruffleRuby 34.0.1 on x86_64-linux, each suite on upstream's library and on ours on the same
+Ruby. Some of upstream's specs fail there on upstream's own code, so only the last column is about us.
+
+| Suite | Engine | Upstream: pass / fail / skip | Ours | Failing on ours only |
+|---|---|---|---|---|
+| minitest 5.27.0 | JRuby | 439 / 4 / 13 | 439 / 4 / 13 | 0 |
+| | TruffleRuby | 438 / 5 / 13 | 438 / 5 / 13 | 0 |
+| rspec-expectations | JRuby | 2431 / 5 / 5 | 2431 / 5 / 5 | 0 |
+| | TruffleRuby | 2405 / 6 / 4 | 2406 / 5 / 4 | 0 |
+| rspec-mocks | JRuby | 1832 / 0 / 15 | 1832 / 0 / 15 | 0 |
+| | TruffleRuby | 1834 / 0 / 13 | 1834 / 0 / 13 | 0 |
+| rspec-core | JRuby | 2190 / 10 / 59 | 2188 / 12 / 59 | 3: they expect `--bisect` to call `Open3.popen3` there; ours calls `capture2e`, and `--bisect` works |
+| | TruffleRuby | 2182 / 10 / 67 | 2186 / 6 / 67 | 0 |
+
+`RBENV_VERSION=jruby-10.1.3.1 bin/rake test:oracles ORACLE=minitest` runs a suite there, after `bin/setup` with the same
+variable. Each engine has a floor of its own, `.floor.jruby` and `.floor.truffleruby`; the monthly canary runs those that have one.
+
+On JRuby three more of rspec-core's specs, about "a named (rather than anonymous) module", fail on both if they come after one
+with a syntax error in its spec file: that makes JRuby load prism, which adds a module without a name to every object.
+
+rspec-core's suite does not load on TruffleRuby as it is: its helper turns on a warning category that this Ruby does not
+know. For both runs a file loaded before it ignores that.
+
+These gems' suites ran there too, on upstream and on ours with one worker and with four threads, the same seed, outcomes
+compared one by one:
+
+| Suite | Engine | Tests | One worker | Four threads |
+|---|---|---|---|---|
+| money, tty-prompt | JRuby | 514, 494 | same | same, also with `FAST_RSPEC_CONFIRM=0` |
+| hanami-utils | JRuby | 623 | same but for two that depend on which of them runs first | as with one worker; 13 failures with `FAST_RSPEC_CONFIRM=0` |
+| rack, i18n (Minitest) | JRuby | 1309, 1607 | same | same |
+| connection_pool (Minitest) | JRuby | 87 | same | same but for one by timing, which fails on upstream |
+| money, jwt, tty-prompt, hanami-utils, thor, httparty, mail | TruffleRuby | 514 to 1837 | same number of failures | same number of failures; up to 23 with `FAST_RSPEC_CONFIRM=0` |
+| gitlab | TruffleRuby | 1368 | same 7 failures | same 7 failures |
+
+## Other projects' suites
+
+On 2026-12-22 the RSpec suites of these projects ran on upstream and on fast_rspec, serially and on
+forked workers. Only the gems in the Gemfile or gemspec changed. Examples, their order, outcomes,
+messages, and progress, documentation and JSON output were compared one by one, with the same seed.
+"Same" leaves out what differs between any two runs, such as object ids, and WebMock's own lines in
+backtraces, which ours hides. Failures are the project's own, on this machine with Ruby 4.0.10.
+
+| Suite | Commit | Examples | Failing on both | Serial | Parallel |
+|---|---|---|---|---|---|
+| aruba | `287a779` | 436 | 0 | same | same |
+| dry-types | `2a4f7f1` | 1272 | 0 | same | same |
+| dry-validation | `9db360e` | 228 | 0 | same | same |
+| hanami-utils | `dd4dd91` | 623 | 1 | same | same |
+| httparty | `ba2d808` | 1068 | 0 | same | same |
+| i18n-tasks | `42f1368` | 693 | 0 | same | unmodified: no failures. Same with the files that share a directory `exclusive: true` ([below](#two-suites-that-share-a-directory)) |
+| jwt | `3b90423` | 1359 | 0 | same | same |
+| mail | `d645d7b` | 1837 | 0 | same | same |
+| monetize | `1ed31b1` | 354 | 0 | same | same |
+| money | `7da2765` | 514 | 0 | same | same |
+| octokit | `6d02a4b` | 964 | 1, by timing | same | same but for that one |
+| omniauth | `67f5604` | 587 | 0 | same | same |
+| pry | `cc86253` | 1460 | 0 | same | same but for one that allows a child process one second |
+| reek | `2255842` | 1252 | 1, by timing | same | same |
+| restforce | `9020216` | 460 | 120 | same | same, but one description comes from a matcher the example before it left behind |
+| rspec-collection_matchers | `2ec6325` | 72 | 0 | same | same |
+| rspec-its | `8fa34ce` | 65 | 0 | same | same |
+| rspec-parameterized | `5caa77b` | 113 | 0 | same | same |
+| rubocop-ast | `e7f9ec9` | 2914 | 2 | same | same |
+| rubocop-rspec | `2f7b251` | 2559, without the one file that needs yard | 0 | same | same |
+| thor | `e0c1eff` | 997 | 0 | same | unmodified: **fails in some runs**. Same with `spec/actions` `exclusive: true` ([below](#two-suites-that-share-a-directory)) |
+| tty-prompt | `2c2c44e` | 494 | 0 | same | same |
+
+### Two suites that share a directory
+
+Spec files of i18n-tasks and thor write to one fixed directory, so they fail beside each other. "Same" in their rows is
+for a copy with `exclusive: true` on those files. As they are, with nothing but the Gemfile changed, they ran twelve
+times each from a clean checkout, six of them with two more runs after it (4 workers, code of `e024319`, only counts
+compared):
+
+| Suite | First run, no runtime log | Second and third run | With `FAST_RSPEC_CONFIRM=0` |
+|---|---|---|---|
+| i18n-tasks | 12 of 12 without a failure; 27 to 36 groups failed at first and passed alone | 12 of 12 without a failure; 0 to 5 groups | 128 to 163 failures |
+| thor | 8 of 12 without a failure; 4 to 6 groups failed at first and passed alone | 4 of 12, after the first runs without a failure; no groups | 39 to 52 failures |
+
+In thor's other 4 first runs 1 to 61 examples failed for good. Its `link_file` specs put a symlink to a fixture of the
+repository into the shared directory. If another file writes to that path at this moment, it empties the fixture
+(`spec/fixtures/command.thor` or `spec/fixtures/doc/README`), and every run fails until Git restores it. So thor needs
+`exclusive: true`.
+
+Three more depend on something else than their code, so their runs are not equal:
+
+- faraday (`06fb85c`, 1357 examples) has no network here. The same 130 fail serially on both. In
+  parallel 14 of those pass, as they do on upstream when their file runs alone.
+- mustermann (`7e7440f`, 4315): two examples compare object ids and depend on the garbage collector.
+  Upstream failed one of them, ours none serially and the other in parallel.
+- concurrent-ruby (`aa56313`, 2747) measures time, on a busy machine: 7 failures on upstream, 4
+  serially and 1 in parallel on ours.
+
+With every expectation turned around, so that what passes fails, aruba, concurrent-ruby, httparty,
+i18n-tasks, jwt, mail, monetize, money, pry, restforce, the three `rspec-*` suites and tty-prompt
+printed the same 11,000 failures on both.
+
 ## Not covered yet
 
-- Newer majors: webmock 6, simplecov 1.x and minitest 6.1's own suite. Projects on them run, but
-  have no oracle.
-- rspec-rails' own suite (its acceptance specs build Rails apps); the Rails integration suite
-  stands in for it.
-- The oracles on JRuby and TruffleRuby. The unit suite runs there in CI.
+- simplecov 1.x's `simplecov` command, `SimpleCov::Production` and per-test coverage. The settings
+  `track_tests` and `production_coverage` print a warning and the suite runs on.
+- rspec-rails' cucumber features and smoke tests, which build Rails apps; the Rails integration
+  suite stands in for them.
+- On JRuby and TruffleRuby: the suites of vcr, webmock, database_cleaner and simplecov, and Rails. CI runs only the unit
+  suite there.
+- Rails on TruffleRuby. While one thread autoloads a class, others see it half-defined. So tests that are the first to
+  use Active Record, at the same moment, can fail with `wrong number of arguments`, and pass when they run again. The
+  same happens without fast_rspec, to plain threads with Active Record 8.1 on TruffleRuby 34.0.1. Loading everything
+  before the tests avoids it: `config.eager_load = true` in `config/environments/test.rb`, or `ActiveRecord.eager_load!`.

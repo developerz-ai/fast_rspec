@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require 'stringio'
 require_relative 'helpers'
 
 module RSpec

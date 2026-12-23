@@ -4,6 +4,7 @@
 # table: wall time, CPU time of the whole process tree, and peak memory of its largest process.
 #
 #   bundle exec rake bench          # BENCH_RUNS=5 samples per cell, the median is reported
+#   BENCH_SUITE='1 file' bundle exec rake bench          # only suites with this in their title
 #
 # On an idle machine only. YJIT is off unless RUBY_YJIT_ENABLE=1 is set; the output says which.
 require 'etc'
@@ -19,10 +20,12 @@ module Bench
 
   Suite = Struct.new(:title, :files, :examples, :body)
   SUITES = [
+    Suite.new('5 trivial examples, 1 file', 1, 5, ''),
     Suite.new('10,000 trivial examples, 1 file', 1, 10_000, ''),
     Suite.new('10,000 trivial examples, 100 files', 100, 100, ''),
+    Suite.new('40,000 trivial examples, 2,000 files', 2000, 20, ''),
     Suite.new('64 files, 20 examples of 10 ms CPU', 64, 20, 'burn; ')
-  ].freeze
+  ].select { |suite| suite.title.include?(ENV.fetch('BENCH_SUITE', '')) }.freeze
 
   BURN = <<~RUBY
     def burn

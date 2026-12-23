@@ -22,7 +22,7 @@ module VCR
       rescue NameError => e
         raise Errors::MissingERBVariableError,
               "The ERB in the #{@cassette_name} cassette file references undefined variable #{e.name}.  " \
-              "Pass it to the cassette using :erb => #{variables.merge(e.name => 'some value').inspect}."
+              "Pass it to the cassette using erb: #{variables.merge(e.name => 'some value').inspect}."
       end
 
       private

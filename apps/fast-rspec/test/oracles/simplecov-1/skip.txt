@@ -1,0 +1,3 @@
+# Known-failing oracle runs for the simplecov 1.x suite.
+# Format: `<id> <reason> (<issue url>)` - id is `<oracle>:<stage>` (stage is
+# fetch, install, run or timeout). Zero entries: failures are counted, not skipped.

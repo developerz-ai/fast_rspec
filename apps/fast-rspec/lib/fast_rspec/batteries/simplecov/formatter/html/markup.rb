@@ -16,13 +16,9 @@ module SimpleCov
         # Source that is not valid UTF-8 shows replacement characters instead of breaking the page.
         def h(text) = CGI.escapeHTML(text.to_s.scrub)
 
-        def percent(value) = "<span class=\"#{grade(value)}\">#{value.round(2)}%</span>"
+        def percent(value) = "<span class=\"#{grade(value)}\">#{value.floor(2)}%</span>"
 
-        def grade(value)
-          return 'green' if value > 90
-
-          value > 80 ? 'yellow' : 'red'
-        end
+        def grade(value) = Color.for_percent(value).to_s
 
         def summary(criterion, stats)
           name = PLURALS.fetch(criterion.to_s)
@@ -33,14 +29,17 @@ module SimpleCov
         end
 
         def measured_criteria
-          @measured_criteria ||= [
-            :line, (:branch if ::SimpleCov.branch_coverage?), (:method if ::SimpleCov.method_coverage?)
-          ].compact
+          @measured_criteria ||= %i[line branch method].select { |name| ::SimpleCov.public_send(:"#{name}_coverage?") }
+        end
+
+        # Of the criterion that speaks for all of them.
+        def primary_percent(files)
+          files.covered_percent(::SimpleCov.coverage_statistics_key(::SimpleCov.primary_coverage)) || 100.0
         end
 
         def file_id(file) = Digest::SHA1.hexdigest(file.filename)
 
-        def short_name(file) = file.project_filename.delete_prefix('/')
+        def short_name(file) = file.project_filename
       end
     end
   end

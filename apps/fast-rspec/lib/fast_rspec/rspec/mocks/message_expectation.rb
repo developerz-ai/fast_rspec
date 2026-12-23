@@ -15,7 +15,7 @@ module RSpec
         @received = false
       end
 
-      def invoke(*_args)
+      def invoke(*_args, &)
         @received = true
         @response
       end
@@ -209,13 +209,13 @@ module RSpec
         # Wording a failure inspects the object, which may call the very method that is mocked.
         # Such a call must neither count nor fail in turn.
         def failing
-          @failing_in = Thread.current
+          @failing_in = Thread.__fast_rspec_current
           yield
         ensure
           @failing_in = nil
         end
 
-        def failing_in_this_thread? = !@failing_in.nil? && @failing_in.equal?(Thread.current)
+        def failing_in_this_thread? = !@failing_in.nil? && @failing_in.equal?(Thread.__fast_rspec_current)
 
         def raise_count_error(actual_count, args, expected_from = nil)
           type = @count_type unless @count_type == :exactly
@@ -313,9 +313,10 @@ module RSpec
         wrap_original(__method__, block)
       end
 
-      def and_raise(*args)
+      # +options+: `cause:`, or what the exception's class takes.
+      def and_raise(*args, **options)
         raise_already_invoked_error_if_necessary(__method__)
-        implementation.terminal_action = proc { raise(*args) }
+        implementation.terminal_action = proc { raise(*args, **options) }
         nil
       end
 

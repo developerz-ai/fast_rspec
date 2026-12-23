@@ -5,7 +5,8 @@ module RSpec
     module Metadata
       # Computes the reserved keys shared by groups and examples.
       class Builder
-        JOINED_TO_MODULE = /\A(?:#|::|\.)/
+        # At the start of any line, as upstream: names of examples end up in reports and filters.
+        JOINED_TO_MODULE = /^(?:#|::|\.)/
 
         # Joining rule for descriptions: "Array#size" and "Array.new", but "Array when empty".
         def self.join_descriptions(parent, child, parent_part = parent, child_part = child)
@@ -87,7 +88,7 @@ module RSpec
         end
 
         def location
-          backtrace = @user_metadata.delete(:caller)
+          backtrace = @user_metadata.delete(:caller) if @user_metadata.key?(:caller)
           return @block.source_location if !backtrace && @block
 
           backtrace ||= caller
@@ -110,8 +111,8 @@ module RSpec
           metadata = group_metadata.dup
           # Group hashes answer deprecated keys through their default proc; the copy that
           # examples expose as :example_group needs one that resolves to the *parent* group.
-          group = Hash.new(&LegacyKeys.example_group_proc)
-          group.update(metadata)
+          group = group_metadata.dup
+          group.default_proc = LegacyKeys.example_group_proc
           metadata[:example_group] = group
           metadata.delete(:parent_example_group)
 

@@ -84,7 +84,7 @@ class MinitestLibraryTest < Minitest::Test
     large = suite(60)
     parallel = suite(40) { parallelize_me! }
     ordered = suite(60) { i_suck_and_my_tests_are_order_dependent! }
-    units = planner(4).units([plain, large, parallel, ordered]).group_by(&:klass)
+    units = units([plain, large, parallel, ordered], 4).group_by(&:klass)
 
     sizes = [plain, large, parallel, ordered].map { |klass| units[klass].size }
 
@@ -94,11 +94,26 @@ class MinitestLibraryTest < Minitest::Test
     forget(plain, large, parallel, ordered)
   end
 
+  # One test takes 6 of 9 seconds, more than a worker's share. The names of the slices tell which
+  # tests they have, so that they can be made again without the log.
+  def test_slices_follow_the_time_their_tests_take
+    klass = suite(4) { parallelize_me! }
+    whole = units([klass], 1).first
+    log = FastRspec::Runner::RuntimeLog.new(nil)
+    log.record(whole.group, FastRspec::Runner::RuntimeLog::Entry.new(9.0, 4, false, { whole.names[1] => 6.0 }))
+    slices = units([klass], 2, log)
+
+    assert_equal [whole.names[0, 1], whole.names[1, 1], whole.names[2, 2]], slices.map(&:names)
+    assert_equal slices, FastRspec::MinitestPool::Planner.new({}).named(slices.map(&:id), [klass])
+  ensure
+    forget(klass)
+  end
+
   def test_units_of_classes_with_the_same_name_have_different_ids
     same = Array.new(2) { suite(1) { define_singleton_method(:name) { 'Same' } } }
 
-    assert_equal %w[Same Same~2], planner(2).units(same).map(&:id)
-    assert_equal %w[Same~2 Same], planner(2).units(same.reverse).map(&:id)
+    assert_equal %w[Same Same~2], units(same, 2).map(&:id)
+    assert_equal %w[Same~2 Same], units(same.reverse, 2).map(&:id)
   ensure
     forget(*same)
   end
@@ -136,7 +151,9 @@ class MinitestLibraryTest < Minitest::Test
     e
   end
 
-  def planner(workers) = FastRspec::MinitestPool::Planner.new({}, workers)
+  def units(suites, workers, log = FastRspec::Runner::RuntimeLog.new(nil))
+    FastRspec::MinitestPool::Planner.new({}).units(suites, workers, log)
+  end
 
   def suite(size, &)
     Minitest.seed ||= 1

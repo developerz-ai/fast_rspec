@@ -13,15 +13,21 @@ module WebMock
       stub
     end
 
+    # A form that is no text, or repeats what :flat notation allows once, stays as it is.
     def self.readable_body(signature)
-      return signature.body unless signature.url_encoded?
+      body = signature.serialized_body
+      return body unless signature.url_encoded? && body.is_a?(String)
+      return body unless body.dup.force_encoding(Encoding::UTF_8).valid_encoding?
 
-      Util::QueryMapper.query_to_values(signature.body, notation: Config.instance.query_values_notation)
+      Util::QueryMapper.query_to_values(body, notation: Config.instance.query_values_notation)
+    rescue ArgumentError
+      body
     end
     private_class_method :readable_body
 
     def initialize(method, uri)
       @request_pattern = RequestPattern.new(method, uri)
+      @request_pattern.for_stub = true
       @sequences = []
       @lock = Mutex.new
     end
@@ -32,14 +38,16 @@ module WebMock
     end
 
     def to_return(*responses, &block)
-      add_responses(block ? [block] : responses.flatten)
+      raise ArgumentError, '#to_return does not accept both responses and a block' if block && !responses.empty?
+
+      add_responses(block ? [block] : declared(responses, 'response', '#to_return'))
     end
     alias and_return to_return
 
     def to_return_json(*responses)
       raise ArgumentError, '#to_return_json does not support passing a block' if block_given?
 
-      add_responses(responses.flatten.map { |response| as_json(response) })
+      add_responses(declared(responses, 'response', '#to_return_json').map { |response| as_json(response) })
     end
     alias and_return_json to_return_json
 
@@ -49,14 +57,23 @@ module WebMock
     end
 
     def to_raise(*exceptions)
-      add_responses(exceptions.flatten.map { |exception| { exception: } })
+      exceptions = declared(exceptions, 'exception', '#to_raise')
+      exceptions.each do |exception|
+        next if raisable?(exception)
+
+        raise ArgumentError, "#{exception.inspect} is not a valid exception for #to_raise"
+      end
+      add_responses(exceptions.map { |exception| { exception: } })
     end
     alias and_raise to_raise
 
     def to_timeout = add_responses([{ should_timeout: true }])
     alias and_timeout to_timeout
 
-    def then = self
+    # Between responses it only reads well. With a block, the stub goes to that, as with any object.
+    def then
+      block_given? ? yield(self) : self
+    end
 
     def times(number)
       raise 'times(N) accepts integers >= 1 only' unless number.is_a?(Integer) && number >= 1
@@ -84,12 +101,29 @@ module WebMock
 
     private
 
+    # Mistakes show where the stub is written, rather than in the request that gets it.
+    def declared(values, kind, method)
+      values = values.flatten
+      raise ArgumentError, "#{method} requires at least one #{kind}" if values.empty?
+      raise ArgumentError, "nil is not a valid #{kind} for #{method}" if values.any?(NilClass)
+
+      values
+    end
+
+    def raisable?(exception)
+      exception.is_a?(String) || exception.is_a?(Exception) || (exception.is_a?(Class) && exception <= Exception)
+    end
+
     def add_responses(declarations)
       @sequences << ResponsesSequence.new(declarations.map { |options| ResponseFactory.response_for(options) })
       self
     end
 
     def as_json(response)
+      if response.key?(:body_chunks) || response.key?('body_chunks')
+        raise ArgumentError, 'Use #to_return with body_chunks to stream a response'
+      end
+
       body = response[:body]
       json = body.respond_to?(:call) ? lazy_json(body) : json_text(body)
       response.merge(headers: { content_type: 'application/json' }.merge(response[:headers].to_h), body: json)

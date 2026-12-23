@@ -12,7 +12,6 @@ module FastRspec
     if Detect.rspec?
       config.app_generators.test_framework :rspec
       config.app_generators.integration_tool :rspec
-      config.app_generators.system_tests :rspec
     end
 
     # Rails hides them from `rails generate` once they are what it calls itself.
@@ -26,6 +25,9 @@ module FastRspec
       require 'fast_rspec/rails/spec_directories'
       SpecDirectories.new(app).register
     end
+
+    # In a subprocess of a test, `rails db:test:prepare` say.
+    Isolation::Databases::Remade.resume if ENV.key?('FAST_RSPEC_CLONES')
 
     ::ActiveSupport.on_load(:active_support_test_case) do
       require 'fast_rspec/rails/test_case'

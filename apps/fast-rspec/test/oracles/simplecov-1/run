@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# Oracle suite runner for simplecov 1.x: runs the upstream suite against fast_rspec's compat
+# shims. The runner injects ORACLE_SRC, FAST_RSPEC_ROOT, ORACLE_NAME and BUNDLE_GEMFILE (this
+# oracle's overlay Gemfile).
+#
+# The suite runs in a copy of the checkout whose lib/ holds our simplecov and what it needs, so
+# there is no upstream code left to test by accident. Its sandbox specs bundle that copy as the
+# `simplecov` gem in small projects and run those with RSpec, Test::Unit, Minitest, Cucumber and
+# Rails. The installed RSpec runs all of it: what runs this suite is not what it tests.
+#
+#   run spec/a_spec.rb ...   those files only
+#   ORACLE_PART=1/2 run      a share of the suite, for one of two machines
+set -euo pipefail
+
+oracle="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+workspace="$(mktemp -d)"
+trap 'rm -rf "$workspace"' EXIT
+# With .git: some specs ask it for the commit they are at.
+tar -C "$ORACLE_SRC" --exclude=./lib --exclude=./tmp -cf - . | tar -C "$workspace" -xf -
+mkdir -p "$workspace/lib/minitest"
+cp -R "$FAST_RSPEC_ROOT/lib/fast_rspec" "$FAST_RSPEC_ROOT/lib/compat"/simplecov* "$workspace/lib/"
+cp "$FAST_RSPEC_ROOT/lib/compat/minitest/simplecov_plugin.rb" "$workspace/lib/minitest/"
+cd "$workspace"
+
+# The specs ask upstream's extractor whether its parser loaded.
+grep -rl 'StaticCoverageExtractor\.prism_loaded?' spec |
+  xargs sed -i.orig 's/StaticCoverageExtractor\.prism_loaded?/StaticCoverageExtractor.available?/'
+# index.html is a page of our own. The sandbox specs read the report out of upstream's, which has
+# the contents of coverage.json in a script; ours writes that file beside it. The suite fails if Ruby
+# warns, which it does when a method is defined twice.
+cat >> spec/support/sandbox_project.rb << 'RUBY'
+
+module SandboxProject
+  remove_method :html_report_data
+  def html_report_data(coverage_dir: "coverage") = coverage_json(coverage_dir: coverage_dir)
+end
+RUBY
+# Sandbox projects without a Gemfile use the one here: this oracle's, in place of upstream's.
+cp "$oracle/Gemfile" "$oracle/Gemfile.lock" .
+
+# In place of the runner's own RUBYOPT, which sets up this bundle in every process: the sandbox
+# projects have theirs. Its check for upstream files has nothing to find here.
+export RUBYOPT="-I$workspace/lib"
+export SIMPLECOV_NO_DOGFOOD=1 # it measures its own coverage with upstream's internals
+
+# Most sandbox specs run this project as it is, with the gems its lockfile names.
+faked=(env RUBYOPT= BUNDLE_GEMFILE="$workspace/test_projects/faked_project/Gemfile" BUNDLE_WITH=cucumber:minitest)
+RUBYLIB="$workspace/lib" "${faked[@]}" bundle check > /dev/null 2>&1 ||
+  RUBYLIB="$workspace/lib" "${faked[@]}" bundle install >&2
+
+left_out() {
+  local entry
+  while IFS= read -r entry; do
+    # A line that ends in a slash is a directory, with all below it.
+    [[ "$1" == "$entry" || ("$entry" == */ && "$1" == "$entry"*) ]] && return 0
+  done < <(grep '^spec/' "$oracle/left_out.txt")
+  return 1
+}
+
+# One process: its output once it is done, and its counts in a file. It is parsed by itself, since a
+# failing sandbox spec shows the totals line of the project it ran.
+# shellcheck disable=SC2317 # xargs calls it
+run_specs() {
+  local log status=0
+  log="$(mktemp "$logs/XXXXXX")"
+  # Some specs leave settings behind for the next. One seed, or the floor would depend on it.
+  bundle exec rspec --seed 1 --require "$oracle/spec_setup" "$@" > "$log" 2>&1 || status=$?
+  cat "$log"
+  # Without a totals line there is no result at all: 255 makes xargs give up.
+  RUBYOPT='' ruby "$FAST_RSPEC_ROOT/test/oracles/support/totals.rb" \
+    --dialect rspec --oracle "${ORACLE_NAME:-?}" "$log" > "$log.counts" || exit 255
+  # The known failures of another process would explain this exit to the runner.
+  if ((status != 0)) && grep -q ' fail=0 ' "$log.counts"; then
+    echo "ORACLE AUXILIARY FAILED ${1##*/} (exit $status, but no example failed)"
+  fi
+  return "$status"
+}
+export -f run_specs
+export oracle logs="$workspace/oracle-logs"
+mkdir "$logs"
+
+# One line is what one process runs. The sandbox specs start projects of their own, a quarter of an
+# hour for one core, so each file is a process: upstream runs them side by side too. The largest
+# files come first, as they take longest: that keeps all cores busy to the end, and parts equal.
+if (($# > 0)); then
+  processes=("$*")
+else
+  all=("")
+  # shellcheck disable=SC2012 # upstream's file names are plain
+  while IFS= read -r file; do
+    left_out "$file" && continue
+    if [[ "$file" == spec/sandbox/* ]]; then all+=("$file"); else all[0]+=" $file"; fi
+  done < <(find spec -name '*_spec.rb' -not -path 'spec/sandbox/*' | sort; LC_ALL=C ls -S spec/sandbox/*_spec.rb)
+  part="${ORACLE_PART:-1/1}" processes=()
+  if ! [[ "$part" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || ((BASH_REMATCH[1] > BASH_REMATCH[2])); then
+    echo "ORACLE_PART=$part is no part such as 1/2" >&2; exit 64
+  fi
+  for index in "${!all[@]}"; do
+    if ((index % ${part#*/} == ${part%/*} - 1)); then processes+=("${all[index]}"); fi
+  done
+fi
+suite_status=0
+printf '%s\n' "${processes[@]}" |
+  xargs -P "${FAST_RSPEC_WORKERS:-$(getconf _NPROCESSORS_ONLN)}" -L 1 bash -c 'run_specs "$@"' _ || suite_status=$?
+
+counts=("$logs"/*.counts)
+if ((${#counts[@]} < ${#processes[@]})) || [[ -n "$(find "$logs" -name '*.counts' -empty)" ]]; then
+  echo "oracle ${ORACLE_NAME:-?}: a process ended without a result"
+  exit 1
+fi
+awk -F'[= ]' '{ pass += $4; fail += $6; skip += $8 }
+  END { printf "ORACLE RESULT pass=%d fail=%d skip=%d\n", pass, fail, skip }' "${counts[@]}"
+exit "$suite_status"

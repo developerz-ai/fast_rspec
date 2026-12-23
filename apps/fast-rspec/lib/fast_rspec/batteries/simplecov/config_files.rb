@@ -24,11 +24,17 @@ module FastRspec
 
         # The nearest file at or above `root`; the filesystem's root is not searched.
         def load_project(root)
-          path = project_file(root)
-          load path if path
+          path = project_file(root) or return
+          @loading = true
+          load path
         rescue LoadError, StandardError => e
           warn "Warning: Error occurred while trying to load #{path}. Error message: #{e.message}"
+        ensure
+          @loading = false
         end
+
+        # While the project's file runs.
+        def loading? = @loading ? true : false
 
         def project_file(dir)
           until dir == File.dirname(dir)

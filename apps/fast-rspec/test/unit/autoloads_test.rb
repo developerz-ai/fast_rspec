@@ -2,8 +2,9 @@
 
 require 'test_helper'
 require 'open3'
+require 'tmpdir'
 
-# What TruffleRuby's threads need loaded before they start.
+# What threads need loaded before they start.
 class AutoloadsTest < Minitest::Test
   parallelize_me!
 
@@ -14,6 +15,36 @@ class AutoloadsTest < Minitest::Test
       require 'rspec/core'
       FastRspec::Autoloads.settle!
       p RSpec::Core::Formatters.autoload?(:ExceptionPresenter)
+    RUBY
+  end
+
+  # Where one thread autoloads a constant that another defines, having required its file, both can
+  # wait for ever. Every worker here meets the same matchers for the first time.
+  def test_the_thread_pool_settles_them_first
+    Dir.mktmpdir do |dir|
+      File.write("#{dir}/a_spec.rb", <<~RUBY)
+        LAZY = RSpec::Matchers::BuiltIn.constants.select { |name| RSpec::Matchers::BuiltIn.autoload?(name) }
+        2.times { |i| RSpec.describe(i.to_s) { it('a') { sleep 0.01; print RSpec::Matchers::BuiltIn.autoload?(LAZY.last).inspect } } }
+      RUBY
+      out, err, = Open3.capture3({ 'FAST_RSPEC_POOL' => 'thread', 'FAST_RSPEC_WORKERS' => '2' }, RbConfig.ruby,
+                                 '-I', "#{LIB}/compat", '-I', LIB, "#{LIB}/../exe/rspec", 'a_spec.rb', chdir: dir)
+
+      assert_equal 'nil.nil.', out.lines.first&.chomp, err
+    end
+  end
+
+  def test_leaves_what_no_worker_thread_will_ask_for
+    assert_equal ":Isolation\n", ruby(<<~RUBY)
+      FastRspec::Autoloads.settle!
+      p(%i[Isolation Runner].find { |name| FastRspec.autoload?(name) })
+    RUBY
+  end
+
+  def test_settles_the_standard_library_that_minitest_leaves
+    assert_equal "[]\n", ruby(<<~RUBY)
+      require 'minitest'
+      FastRspec::Autoloads.settle!
+      p %i[Delegator Etc FileUtils OptionParser StringIO Tempfile].select { |name| Object.autoload?(name) }
     RUBY
   end
 
@@ -37,7 +68,8 @@ class AutoloadsTest < Minitest::Test
         name = file[%r{/gems/([^/]+?)-\\d[^/]*/lib/}, 1] || file[%r{/lib/([^/]+)/lib/}, 1]
         name && FastRspec::Autoloads.send(:shipped?, name)
       end
-      rubys = RbConfig::CONFIG.values_at('rubylibdir', 'rubyarchdir')
+      # TruffleRuby keeps its own versions of some files beside the others.
+      rubys = [*RbConfig::CONFIG.values_at('rubylibdir', 'rubyarchdir'), "\#{RbConfig::CONFIG['prefix']}/lib/truffle/"]
       p(($LOADED_FEATURES - before).reject { |file| file.start_with?(FastRspec::LIB, *rubys) || shipped.call(file) })
     RUBY
   end

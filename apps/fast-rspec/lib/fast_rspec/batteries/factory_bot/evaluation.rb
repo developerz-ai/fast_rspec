@@ -3,9 +3,9 @@
 module FactoryBot
   # One run of a factory, as strategies see it.
   class Evaluation
-    def initialize(blueprint, strategy, overrides)
-      @blueprint = blueprint
-      @assignment = blueprint.assignment_for(overrides)
+    def initialize(factory, strategy, overrides)
+      @factory = factory
+      @assignment = factory.assignment_for(overrides)
       @evaluator = @assignment.evaluator_class.new(strategy, overrides)
       @built = false
       @completed = nil
@@ -30,13 +30,13 @@ module FactoryBot
     end
 
     def create(instance)
-      to_create = @blueprint.to_create
+      to_create = @factory.to_create
       to_create.arity == 2 ? to_create.call(instance, @evaluator) : to_create.call(instance)
     end
 
     # Runs each callback once per instance, however many traits brought it in.
     def notify(name, instance)
-      @blueprint.callbacks_named(name).each do |callback|
+      @factory.callbacks_named(name).each do |callback|
         next if completed?(callback, instance)
 
         callback.run(instance, @evaluator)
@@ -48,10 +48,10 @@ module FactoryBot
 
     # Returns the new instance and the attributes its constructor already used.
     def construct
-      constructor = @blueprint.constructor
-      return [@blueprint.build_class.new, nil] if constructor.equal?(Configuration::DEFAULT_CONSTRUCTOR)
+      constructor = @factory.constructor
+      return [@factory.build_class.new, nil] if constructor.equal?(Configuration::DEFAULT_CONSTRUCTOR)
 
-      scope = Decorator::ConstructorScope.new(@evaluator, @blueprint.build_class, @assignment.names)
+      scope = Decorator::ConstructorScope.new(@evaluator, @factory.build_class, @assignment.names)
       [scope.instance_exec(&constructor), scope.__invoked_methods__]
     end
 

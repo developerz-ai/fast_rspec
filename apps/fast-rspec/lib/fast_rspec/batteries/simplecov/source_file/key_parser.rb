@@ -6,7 +6,8 @@ module SimpleCov
     # those arrays, which this reads back without evaluating anything.
     module KeyParser
       BRANCH = /\A\[:(\w+|"&\."), (\d+), (\d+), (\d+), (\d+), (\d+)\]\z/
-      METHOD = /\A\["((?:[^"\\]|\\.)*)", :(.+), (\d+), (\d+), (\d+), (\d+)\]\z/m
+      # Older files have the class without quotes.
+      METHOD = /\A\[(?:"((?:[^"\\]|\\.)*)"|([^"].*?)), :(.+), (\d+), (\d+), (\d+), (\d+)\]\z/m
 
       module_function
 
@@ -19,8 +20,8 @@ module SimpleCov
       # [owner, name, start_line, start_column, end_line, end_column]
       def parse_method(key)
         parse(key, METHOD) do |match|
-          owner, name, *numbers = match.captures
-          [owner, name.delete_prefix('"').delete_suffix('"').to_sym, *numbers.map(&:to_i)]
+          quoted, bare, name, *numbers = match.captures
+          [quoted&.gsub(/\\(.)/, '\1') || bare, name.delete_prefix('"').delete_suffix('"').to_sym, *numbers.map(&:to_i)]
         end
       end
 

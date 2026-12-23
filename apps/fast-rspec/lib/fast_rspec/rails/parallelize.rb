@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'active_support/testing/parallelize_executor'
+require 'fast_rspec/minitest/pool/settings'
 
 module FastRspec
   module RailsTestCase
@@ -8,6 +9,7 @@ module FastRspec
     module Parallelize
       def parallelize(...)
         super
+        MinitestPool.split_classes = true
         theirs = ::Minitest.parallel_executor
         # Threads were asked for: Minitest's executor is just that.
         return unless theirs.is_a?(::ActiveSupport::Testing::ParallelizeExecutor)
@@ -43,6 +45,13 @@ module FastRspec
         super(size: theirs.size, with: theirs.parallelize_with, threshold: theirs.threshold)
       end
 
+      # How many workers there may be. A number that FastRspec was told goes before Rails', unless
+      # that one asks for a serial run, as PARALLEL_WORKERS=1 does.
+      def size
+        configuration = FastRspec.configuration
+        configuration.workers_forced? && super > 1 ? configuration.workers : super
+      end
+
       # Called by our Minitest with the whole run.
       def run_suites(suites, reporter, options)
         configuration = FastRspec.configuration
@@ -52,15 +61,43 @@ module FastRspec
           return suites.each { |suite| suite.run_suite(reporter, options) }
         end
 
-        configuration.workers = size unless configuration.workers_forced?
+        Isolation::Databases.schema_only = true
+        # A run too short for workers would be on the test database itself. What is left in there
+        # from another run no test must see, as none would with Rails.
+        Isolation::Databases.rows? ? configuration.workers = size : configuration.limit_workers(size)
+        get_ready(options)
         @pool = ::Minitest::Parallel::PoolExecutor.new(size)
         @pool.run_suites(suites, reporter, options)
         WorkerHooks.after_run
       end
 
-      def reproduction = @pool&.reproduction
+      # Before anybody asks which classes may be divided.
+      def get_ready(options)
+        MinitestPool.transparent = line_filtering unless picked?(options)
+      end
+
+      def aftermath = @pool ? @pool.aftermath : []
 
       private
+
+      # Rails runs each class its own way only to narrow the filter down to a line, as for
+      # `rails test file:12`.
+      def line_filtering
+        return [] unless defined?(::Rails::LineFiltering)
+
+        filtering = ::Rails::LineFiltering
+        [filtering, *filtering.constants.map { |name| filtering.const_get(name) }]
+      end
+
+      def picked?(options)
+        options.values_at(:include, :filter, :exclude).any? ||
+          (defined?(::Rails::TestUnit::Runner) && ::Rails::TestUnit::Runner.filters.any? { |_file, lines| lines.any? })
+      end
+
+      # One of the processes that parallel_tests started is a worker already.
+      def many_workers?
+        super && (!FastRspec.configuration.divided? || FastRspec.configuration.workers_forced?)
+      end
 
       def build_parallel_executor = Inline.new(size)
     end

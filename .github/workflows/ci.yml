@@ -2,27 +2,37 @@ name: CI
 
 # Branch protection only needs to require the final "CI OK" check. Every job runs only when
 # bin/changed says the change can break it; bin/check reads the same map locally.
+#
+# Actions are pinned to commits; Dependabot moves the pins (.github/dependabot.yml).
 on:
   push: { branches: [main] }
   pull_request:
+  # release.yml runs all of it on the commit it is about to publish.
+  workflow_call:
+    inputs:
+      everything: { type: boolean, default: false }
+    secrets:
+      PUBLIC_TREE_PRIVATE_WORDS: { required: false }
 
 permissions:
   contents: read
 
-# A newer push to a PR cancels its older run; every main push keeps its own group and verdict.
+# A newer push to a PR cancels its older run; every main push keeps its own group and verdict,
+# and so does a release (`github.workflow` is the caller's name).
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CI: '1'
   # Test runs are short: start fast instead of compiling for peak speed.
   JRUBY_OPTS: '--dev'
-  TRUFFLERUBYOPT: '--engine.Mode=latency'
+  TRUFFLERUBYOPT: '--engine.Mode=latency --engine.CompilerThreads=1'
   BUNDLE_GEMFILE: ${{ github.workspace }}/apps/fast-rspec/Gemfile
 
 defaults:
   run:
+    shell: bash # by name: then a failure inside a pipe counts
     working-directory: apps/fast-rspec
 
 jobs:
@@ -37,22 +47,24 @@ jobs:
       code: ${{ steps.changed.outputs.code }}
       demo: ${{ steps.changed.outputs.demo }}
       integration: ${{ steps.changed.outputs.integration }}
+      command_line: ${{ steps.changed.outputs.command_line }}
       oracles: ${{ steps.changed.outputs.oracles }}
     steps:
       # Depth 2: a pull request is checked out as its merge commit and main only takes squashed
       # commits, so the first parent is what the change is measured against in both cases.
-      - uses: actions/checkout@v7
-        with: { fetch-depth: 2 }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 2, persist-credentials: false }
       - id: changed
-        run: bin/changed HEAD^1 | tee -a "$GITHUB_OUTPUT"
+        run: bin/changed ${{ inputs.everything && '--all' || 'HEAD^1' }} | tee -a "$GITHUB_OUTPUT"
 
   lint:
     name: Lint / RuboCop
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: ruby/setup-ruby@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with: { ruby-version: .ruby-version, bundler-cache: true, working-directory: apps/fast-rspec }
       - run: bundle exec rubocop --parallel
       - name: Public tree
@@ -63,30 +75,48 @@ jobs:
           PUBLIC_TREE_PRIVATE_WORDS_REQUIRED: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.actor != 'dependabot[bot]' && '1' || '' }}
         working-directory: .
         run: bash bin/check-public-tree --self-test && bash bin/check-public-tree
+      - name: Scripts / shellcheck
+        run: ../../bin/check-scripts
+      # Checks the scripts in the workflows with shellcheck, too.
+      - name: Workflows / actionlint
+        working-directory: .
+        run: docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.12 -color
 
   test:
-    name: Test / ${{ matrix.ruby }}
+    name: Test / ${{ matrix.ruby }}${{ matrix.part && format(' ({0})', matrix.part) }}
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    # Most tests start Ruby processes, which take seconds each on the JVM and on GraalVM.
-    timeout-minutes: ${{ contains(matrix.ruby, 'ruby') && 30 || 10 }}
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
         # The support floor (the gemspec minimum catches a too-new API), the pinned Ruby, and the
         # two engines nobody develops on. Canary covers the Rubies in between and head.
-        ruby: ['3.2', '4.0', jruby, truffleruby]
+        # Most tests start a Ruby of their own, which takes seconds of every core on the JVM and on
+        # GraalVM, so several machines share the suite.
+        include:
+          - { ruby: '3.2' }
+          - { ruby: '4.0' }
+          - { ruby: jruby, part: 1/4 }
+          - { ruby: jruby, part: 2/4 }
+          - { ruby: jruby, part: 3/4 }
+          - { ruby: jruby, part: 4/4 }
+          - { ruby: truffleruby, part: 1/2 }
+          - { ruby: truffleruby, part: 2/2 }
+    env:
+      FAST_RSPEC_PARTITION: ${{ matrix.part }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: ruby/setup-ruby@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with: { ruby-version: '${{ matrix.ruby }}', bundler-cache: true, working-directory: apps/fast-rspec }
-      - if: ${{ !contains(matrix.ruby, 'ruby') }}
-        run: bundle exec rake compile
+      # JRuby shares loaded classes between its starts, in an archive that its first run makes. That
+      # was setup-ruby's `ruby --version`, which loads next to nothing. The next one is made from a
+      # test run and saves each start an eighth of its CPU time.
+      - if: matrix.ruby == 'jruby'
+        run: ruby --rmcache
       - run: bundle exec rake test
-      - name: PureRuby twin
-        if: ${{ !contains(matrix.ruby, 'ruby') }}
-        run: FAST_RSPEC_DISABLE_EXT=1 bundle exec rake test
       - name: Package / build + smoke
         if: matrix.ruby == '4.0'
         run: bundle exec rake smoke
@@ -102,8 +132,9 @@ jobs:
       matrix:
         app: [ruby, rails]
     steps:
-      - uses: actions/checkout@v7
-      - uses: ruby/setup-ruby@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with: { ruby-version: .ruby-version, bundler-cache: true, working-directory: apps/fast-rspec }
       # A runner's first Chrome start is slow enough to time out the one JavaScript spec; load it once.
       - if: matrix.app == 'rails'
@@ -116,70 +147,94 @@ jobs:
 
   # The upstream projects' own suites, only those whose implementation changed.
   oracle:
-    name: Oracle / ${{ matrix.suite }}
+    name: Oracle / ${{ matrix.suite }}${{ matrix.part && format(' ({0})', matrix.part) }}
     needs: changes
     if: needs.changes.outputs.oracles != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(needs.changes.outputs.oracles) }}
+        include: ${{ fromJSON(needs.changes.outputs.oracles) }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: ruby/setup-ruby@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with: { ruby-version: .ruby-version, bundler-cache: true, working-directory: apps/fast-rspec }
-      # Pinned checkouts and their bundles: a suite is downloaded again only when its pin moves.
-      - uses: actions/cache@v5
+      # Pinned checkouts, their bundles and what those resolved to: a suite is downloaded and
+      # built again only when its pin, its Gemfile or our Ruby moves.
+      - id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             apps/fast-rspec/tmp/oracles
+            apps/fast-rspec/test/oracles/${{ matrix.suite }}/Gemfile.lock
             tmp/bundle/oracle-${{ matrix.suite }}
-          key: oracle-${{ matrix.suite }}-${{ hashFiles(format('apps/fast-rspec/test/oracles/{0}/.sha', matrix.suite), format('apps/fast-rspec/test/oracles/{0}/Gemfile*', matrix.suite)) }}
+          key: oracle-${{ matrix.suite }}-${{ hashFiles('apps/fast-rspec/.ruby-version', format('apps/fast-rspec/test/oracles/{0}/.sha', matrix.suite), format('apps/fast-rspec/test/oracles/{0}/Gemfile', matrix.suite)) }}
       # Their specs drive the curb and patron clients, which build against libcurl.
-      - if: matrix.suite == 'vcr' || matrix.suite == 'webmock'
+      - if: steps.cache.outputs.cache-hit != 'true' && (matrix.suite == 'vcr' || startsWith(matrix.suite, 'webmock'))
         run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev
-      - run: bundle exec rake test:oracles ORACLE=${{ matrix.suite }}
+      # What WebMock's own CI runs beside its specs, for those that make real requests.
+      - if: startsWith(matrix.suite, 'webmock')
+        run: |
+          docker run -d -p 127.0.0.1:80:80 -e ASPNETCORE_URLS=http://+:80 ghcr.io/aaronpowell/httpstatus:f1c763d1f33cd10566f18ec190fc853895bdbdd7
+          curl -fsS -o /dev/null --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1/200
+          echo 'HTTP_STATUS_SERVICE=http://127.0.0.1' >> "$GITHUB_ENV"
+      - run: bundle exec rake test:oracles ORACLE=${{ matrix.suite }} ${{ matrix.part && format('ORACLE_PART={0}', matrix.part) }}
       # VCR's Typhoeus hook is tested where the oracle's bundle has Typhoeus; missing, it fails.
       - if: matrix.suite == 'vcr'
         run: FAST_RSPEC_REQUIRE_TYPHOEUS=1 ../../bin/test test/unit/vcr/typhoeus_hook_test.rb
+      # The same for what the oracle does not ask of curb and HTTPClient.
+      - if: matrix.suite == 'webmock-6'
+        run: FAST_RSPEC_REQUIRE_CLIENTS=1 ../../bin/test test/unit/webmock/clients_test.rb
 
   integration:
     name: Integration / ${{ matrix.suite }}
     needs: changes
     if: needs.changes.outputs.integration == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        suite: [databases, rails 8.1, rails 7.2]
+        suite: [databases, rails-8.1, rails-7.2]
     steps:
-      - uses: actions/checkout@v7
-      - uses: ruby/setup-ruby@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with: { ruby-version: .ruby-version, bundler-cache: true, working-directory: apps/fast-rspec }
-      # Not `services:`, which would start them for the Rails suites as well.
-      - if: matrix.suite == 'databases'
-        run: |
-          docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres --tmpfs /var/lib/postgresql postgres:18 -c fsync=off
-          docker run -d -p 3306:3306 -e MYSQL_ROOT_PASSWORD=mysql --tmpfs /var/lib/mysql mysql:8.4
-          docker run -d -p 6379:6379 redis:8
-          for port in 5432 3306 6379; do timeout 90 bash -c "until nc -z 127.0.0.1 $port; do sleep 1; done"; done
-          timeout 90 bash -c 'until docker exec $(docker ps -qf ancestor=mysql:8.4) mysqladmin -h127.0.0.1 -uroot -pmysql ping; do sleep 1; done'
-          test/integration/isolation/run
+      # Starts the servers it needs, here as on a developer's machine.
+      - run: ../../bin/integration ${{ matrix.suite }}
+
+  # What `rspec` and `minitest` accept, print, exit with and leave behind, against upstream's.
+  command-line:
+    name: Command line / ${{ matrix.part || format('Minitest {0}', matrix.minitest) }}
+    needs: changes
+    if: needs.changes.outputs.command_line == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: 1/3 }
+          - { part: 2/3 }
+          - { part: 3/3 }
+          - { minitest: 5.27.0, files: test/integration/command_line/minitest_test.rb }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with: { ruby-version: .ruby-version, bundler-cache: true, working-directory: apps/fast-rspec }
+      - run: test/integration/command_line/run ${{ matrix.files }}
         env:
-          FAST_RSPEC_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432
-          FAST_RSPEC_TEST_MYSQL_URL: mysql://root:mysql@127.0.0.1:3306
-          FAST_RSPEC_TEST_REDIS_URL: redis://127.0.0.1:6379
-      - if: startsWith(matrix.suite, 'rails')
-        run: RAILS_VERSION="~> ${SUITE#rails }.0" test/integration/rails/run
-        env:
-          SUITE: ${{ matrix.suite }}
+          FAST_RSPEC_PARTITION: ${{ matrix.part }}
+          MINITEST_VERSION: ${{ matrix.minitest }}
 
   ci-ok:
     name: CI OK
     if: always()
-    needs: [changes, lint, test, demo, oracle, integration]
+    needs: [changes, lint, test, demo, oracle, integration, command-line]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # No checkout step here, so the workflow-level working-directory would not exist for its shell.
@@ -195,9 +250,10 @@ jobs:
           DEMO: ${{ needs.demo.result }} ${{ needs.changes.outputs.demo }}
           ORACLE: ${{ needs.oracle.result }} ${{ needs.changes.outputs.oracles != '[]' }}
           INTEGRATION: ${{ needs.integration.result }} ${{ needs.changes.outputs.integration }}
+          COMMAND_LINE: ${{ needs.command-line.result }} ${{ needs.changes.outputs.command_line }}
         run: |
-          echo "always: $ALWAYS | test: $TEST | demo: $DEMO | oracle: $ORACLE | integration: $INTEGRATION"
+          echo "always: $ALWAYS | test: $TEST | demo: $DEMO | oracle: $ORACLE | integration: $INTEGRATION | command line: $COMMAND_LINE"
           [ "$ALWAYS" = 'success success' ]
-          for job in "$TEST" "$DEMO" "$ORACLE" "$INTEGRATION"; do
+          for job in "$TEST" "$DEMO" "$ORACLE" "$INTEGRATION" "$COMMAND_LINE"; do
             [ "$job" = 'success true' ] || [ "$job" = 'skipped false' ]
           done

@@ -7,7 +7,7 @@ module RSpec
       # redirecting the file descriptors themselves.
       class CapturedOutput
         def initialize
-          @files = { out: redirect($stdout), err: redirect($stderr) }
+          @files = { out: redirect($stdout), err: redirect($stderr) }.compact
           @taken = { out: 0, err: 0 }
         end
 
@@ -29,19 +29,30 @@ module RSpec
 
         private
 
+        # Returns the file that it goes to. The stream itself knows nothing of it: reopened, it would be a File, and
+        # have lost its settings and the methods that a helper has defined on it. A StringIO, which a project may
+        # have put in its place, has no descriptor and keeps what is printed.
         def redirect(stream)
+          descriptor = stream.fileno or return
           file = temporary_file
-          # Appending, as other processes may write to it too.
-          stream.reopen(file.path, 'ab')
-          File.unlink(file.path)
+          IO.for_fd(descriptor, 'w', autoclose: false).reopen(file)
           file
         end
 
-        # The tempfile library would take longer to load than the rest of RSpec's core. Workers
-        # are only forked where /tmp exists.
+        # Its name is gone at once, or a worker that is killed would leave it. Appending, as other processes may
+        # write to it too. The tempfile library would take longer to load than the rest of RSpec's core.
         def temporary_file
-          name = "fast_rspec-#{Process.pid}-#{Random.urandom(8).unpack1('H*')}"
-          File.open(File.join(ENV['TMPDIR'] || '/tmp', name), File::RDWR | File::CREAT | File::EXCL, 0o600)
+          path = File.join(directory, "fast_rspec-#{Process.pid}-#{Random.urandom(8).unpack1('H*')}")
+          file = File.new(path, File::RDWR | File::CREAT | File::EXCL | File::APPEND, 0o600)
+          File.unlink(path)
+          file
+        end
+
+        # Containers may have no /tmp, or none that can be written to.
+        def directory
+          places = [ENV.fetch('TMPDIR', nil), '/tmp', '/var/tmp', Dir.pwd].compact
+          places.find { |place| File.directory?(place) && File.writable?(place) } ||
+            raise(FastRspec::Error, "nowhere to keep what examples print: cannot write to #{places.join(', ')}")
         end
       end
     end

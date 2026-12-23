@@ -22,17 +22,13 @@ Gem::Specification.new do |spec|
   spec.metadata['bug_tracker_uri'] = "#{spec.homepage}/issues"
   spec.metadata['rubygems_mfa_required'] = 'true'
 
-  # Everything under lib/ but build products: templates, rake files and Faker's locale data
-  # (with its LICENSE) ship too. README.md and CHANGELOG.md remain repo-root docs.
-  spec.files = Dir['lib/**/*', 'ext/fast_rspec/*.{c,h,rb}', 'exe/*', 'LICENSE'].select { |path| File.file?(path) }
-                                                                               .grep_v(/\.(?:so|bundle)\z/)
+  # Everything under lib/: templates, rake files and Faker's locale data (with its LICENSE) too.
+  # README.md and CHANGELOG.md remain repo-root docs.
+  spec.files = Dir['lib/**/*', 'exe/*', 'LICENSE'].select { |path| File.file?(path) }
   spec.bindir        = 'exe'
   spec.executables   = %w[fast_rspec minitest rspec]
   # lib/compat holds upstream's require paths. First, so that they win over a gem of that name.
   spec.require_paths = ['lib/compat', 'lib']
-
-  # C fast path on CRuby; extconf writes a no-op Makefile elsewhere → PureRuby twin.
-  spec.extensions = ['ext/fast_rspec/extconf.rb']
 
   # Zero runtime dependencies, ever. See docs/idea/02-architecture.md.
 end

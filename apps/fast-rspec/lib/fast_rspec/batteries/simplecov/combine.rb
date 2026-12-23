@@ -1,80 +1,75 @@
 # frozen_string_literal: true
 
+require 'fast_rspec/batteries/simplecov/namespace'
+
 module SimpleCov
   # Adds up coverage of the same code from different runs.
   module Combine
-    module_function
-
-    # A side without data does not change the other.
-    def combine(combiner, coverage_a, coverage_b)
-      return coverage_a || coverage_b unless coverage_a && coverage_b
-
-      combiner.combine(coverage_a, coverage_b)
-    end
-
     # Whole results, keyed by file.
     module ResultsCombiner
       module_function
 
       def combine(*results)
         results.each_with_object({}) do |result, combined|
-          result.each { |file, coverage| combined[file] = combine_file_coverage(combined[file], coverage) }
+          result&.each { |path, modes| combined[path] = combined.key?(path) ? add(combined[path], modes) : modes }
         end
       end
 
-      def combine_file_coverage(coverage_a, coverage_b) = Combine.combine(FilesCombiner, coverage_a, coverage_b)
-    end
-
-    # The modes of one file.
-    module FilesCombiner
-      module_function
-
-      def combine(coverage_a, coverage_b)
-        combined = combiners.to_h do |mode, combiner|
-          [mode, Combine.combine(combiner, coverage_a[mode], coverage_b[mode])]
-        end
-        combined.compact
-      end
-
-      def combiners
-        combiners = { 'lines' => LinesCombiner }
-        combiners['branches'] = BranchesCombiner if ::SimpleCov.branch_coverage?
-        combiners['methods'] = MethodsCombiner if ::SimpleCov.method_coverage?
-        combiners
+      # What only one side measured stays as it is.
+      def add(modes_a, modes_b)
+        modes_a.merge(modes_b) { |mode, a, b| a && b ? COMBINERS.fetch(mode).combine(a, b) : a || b }
       end
     end
 
+    # A line is relevant when either side says so.
     module LinesCombiner
       module_function
 
       def combine(coverage_a, coverage_b)
-        coverage_a.zip(coverage_b).map { |hits_a, hits_b| merge_line_coverage(hits_a, hits_b) }
-      end
-
-      # An unhit line one side calls irrelevant is irrelevant: a simulated file guesses 0 where
-      # Ruby itself knows better.
-      def merge_line_coverage(hits_a, hits_b)
-        sum = hits_a.to_i + hits_b.to_i
-        sum unless sum.zero? && (hits_a.nil? || hits_b.nil?)
-      end
-    end
-
-    module BranchesCombiner
-      module_function
-
-      def combine(coverage_a, coverage_b)
-        coverage_a.merge(coverage_b) do |_condition, arms_a, arms_b|
-          arms_a.merge(arms_b) { |_arm, hits_a, hits_b| hits_a + hits_b }
+        longer, shorter = coverage_a.size >= coverage_b.size ? [coverage_a, coverage_b] : [coverage_b, coverage_a]
+        longer.each_with_index.map do |hits, index|
+          other = shorter[index]
+          hits && other ? hits + other : hits || other
         end
       end
     end
 
+    # Coverage numbers the conditions of a file, and a file loaded another way gets other numbers:
+    # the same type at the same place is the same branch.
+    module BranchesCombiner
+      module_function
+
+      def combine(coverage_a, coverage_b)
+        conditions = {}
+        [coverage_a, coverage_b].each do |table|
+          table.each do |condition, arms|
+            _condition, combined = conditions[identity(condition)] ||= [condition, {}]
+            arms.each { |arm, hits| (combined[identity(arm)] ||= [arm, 0])[1] += hits }
+          end
+        end
+        conditions.each_value.to_h { |condition, arms| [condition, arms.each_value.to_h { |arm, hits| [arm, hits] }] }
+      end
+
+      def identity(key)
+        type, _id, *position = SourceFile::KeyParser.parse_branch(key)
+        [type, *position]
+      end
+    end
+
+    # A macro's method belongs to many classes and is one piece of code.
     module MethodsCombiner
       module_function
 
       def combine(coverage_a, coverage_b)
-        coverage_a.merge(coverage_b) { |_method, hits_a, hits_b| hits_a + hits_b }
+        methods = {}
+        [coverage_a, coverage_b].each do |table|
+          table.each { |key, hits| (methods[SourceFile::KeyParser.parse_method(key).drop(2)] ||= [key, 0])[1] += hits }
+        end
+        methods.each_value.to_h { |key, hits| [key, hits] }
       end
     end
+
+    COMBINERS = { 'lines' => LinesCombiner, 'branches' => BranchesCombiner, 'methods' => MethodsCombiner }.freeze
+    private_constant :COMBINERS
   end
 end

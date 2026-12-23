@@ -8,7 +8,6 @@ gem 'benchmark-ips', require: false
 # The tests run RSpec's bisect, which talks DRb; no default gem since Ruby 3.4.
 gem 'drb', require: false
 gem 'rake', '~> 13.2'
-gem 'rake-compiler', '~> 1.2', platforms: :ruby
 gem 'rubocop', '~> 1.75', require: false
 gem 'rubocop-minitest', require: false
 gem 'rubocop-performance', require: false

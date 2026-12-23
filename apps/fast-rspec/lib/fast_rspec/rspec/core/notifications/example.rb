@@ -9,8 +9,6 @@ module RSpec
 
         def self.for(example)
           result = example.execution_result
-          return SkippedExampleNotification.new(example) if result.example_skipped?
-
           case result.status
           when :pending, :failed then notification_class_for(result).new(example)
           else new(example)
@@ -18,6 +16,7 @@ module RSpec
         end
 
         def self.notification_class_for(result)
+          return SkippedExampleNotification if result.example_skipped?
           return PendingExampleFixedNotification if result.pending_fixed?
 
           result.status == :pending ? PendingExampleFailedAsExpectedNotification : FailedExampleNotification

@@ -41,6 +41,18 @@ class RSpecDoublesTest < Minitest::Test
     end
   end
 
+  # Upstream fails as it puts the diff into the message, too.
+  def test_arguments_whose_diff_fits_into_no_message_fail_with_upstreams_error
+    error = assert_raises(Encoding::CompatibilityError) do
+      failure do
+        allow(subject = double).to receive(:go).with("a\nb".encode('UTF-16LE'))
+        subject.go("a\nc".encode('UTF-16LE'))
+      end
+    end
+
+    assert_match(/\Aincompatible character encodings/, error.message)
+  end
+
   def test_a_falsy_argument_after_a_wildcard_still_counts
     assert_includes failure {
       expect(subject = double).to receive(:go).with(any_args, nil)
@@ -147,12 +159,14 @@ class RSpecDoublesTest < Minitest::Test
   private
 
   # How much longer the example takes for 10,000 calls than for 2,500: about 4 when linear, 16
-  # when quadratic. A clock limit would depend on the machine.
+  # when quadratic. Counted in CPU time, as other tests run at the same time; JRuby has no such
+  # clock.
   def growth_in_time(&example)
+    clock = RUBY_ENGINE == 'jruby' ? Process::CLOCK_MONOTONIC : Process::CLOCK_THREAD_CPUTIME_ID
     small, large = [2_500, 10_000].map do |calls|
-      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      started = Process.clock_gettime(clock)
       assert_passes { instance_exec(calls, &example) }
-      Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+      Process.clock_gettime(clock) - started
     end
     large / small
   end

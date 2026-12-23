@@ -5,6 +5,7 @@ require 'rake/tasklib'
 require 'fast_rspec/rspec/support'
 require 'fast_rspec/rspec/support/ruby_features'
 require_relative 'shell_escape'
+require_relative 'stdlib'
 
 module RSpec
   module Core

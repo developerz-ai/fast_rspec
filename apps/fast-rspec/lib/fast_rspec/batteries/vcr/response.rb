@@ -46,12 +46,15 @@ module VCR
 
     def content_encoding = get_header('Content-Encoding')&.first
 
-    def compressed? = %w[gzip deflate].include?(content_encoding)
+    # The answer to HEAD names an encoding for a body that it does not have.
+    def compressed? = !body.to_s.empty? && %w[gzip deflate].include?(content_encoding)
 
     def vcr_decompressed? = adapter_metadata['vcr_decompressed']
 
     # Replaces the body and remembers how it was compressed, for `recompress` on playback.
     def decompress
+      return self if body.to_s.empty?
+
       type = content_encoding
       self.class.decompress(body, type) do |plain|
         self.body = plain

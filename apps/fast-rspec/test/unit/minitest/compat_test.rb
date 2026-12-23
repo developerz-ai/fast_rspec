@@ -33,15 +33,33 @@ class MinitestCompatTest < Minitest::Test
     assert_equal ours, out.lines(chomp: true).grep(%r{\A/})
   end
 
-  def test_each_path_can_be_required_first
-    PATHS.each { |path| ruby("require #{path.inspect}; exit!(true)") }
+  PATHS.each do |path|
+    define_method(:"test_#{path}_can_be_required_first") { ruby("require #{path.inspect}; exit!(true)") }
   end
 
   def test_version_follows_the_bundle
     code = "require 'minitest'; puts Minitest::VERSION"
 
-    assert_equal "6.0.6\n", ruby(code)
+    assert_equal "6.1.0\n", ruby(code)
     assert_equal "5.27.0\n", ruby("#{MinitestRuns::LEGACY}; #{code}")
+  end
+
+  # Upstream's 6 leaves it to the minitest-mock gem.
+  def test_autorun_brings_the_mock_with_either_major
+    code = "require 'minitest/autorun'; puts [Minitest::VERSION, 'a'.dup.stub(:size, 7, &:size), " \
+           "defined?(Minitest::Mock)].join(' '); exit!(true)"
+
+    assert_equal "6.1.0 7 constant\n", ruby("$stdout.sync = true; #{code}")
+    assert_equal "5.27.0 7 constant\n", ruby("$stdout.sync = true; #{MinitestRuns::LEGACY}; #{code}")
+  end
+
+  # ActiveSupport asks before it loads the plugin of railties, which may not be installed.
+  def test_plugins_are_loaded_by_name_in_minitest_6_only
+    code = "require 'minitest'; puts Minitest.respond_to?(:load)"
+
+    assert_equal "true\n", ruby(code)
+    assert_equal "false\n", ruby("#{MinitestRuns::LEGACY}; #{code}")
+    assert_equal "true\n", ruby("#{MinitestRuns::LEGACY}; require 'minitest/manual_plugins'; #{code}")
   end
 
   private

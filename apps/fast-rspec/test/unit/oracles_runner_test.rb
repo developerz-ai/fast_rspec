@@ -3,6 +3,8 @@
 require 'test_helper'
 require 'fileutils'
 require 'json'
+require 'open3'
+require 'rbconfig'
 require 'stringio'
 require 'tmpdir'
 require_relative '../oracles/support/runner'
@@ -186,15 +188,16 @@ class OracleFixtureTest < Minitest::Test
   end
 
   # Returns [exit-status, parsed results.json rows, runner output].
-  def run_runner(root, filter: nil, env: {}, bundle: BUNDLE_STUB)
+  # `engine` is the Ruby the runner takes itself to be on, whatever runs this test.
+  def run_runner(root, filter: nil, env: {}, bundle: BUNDLE_STUB, engine: 'ruby')
     stubs = File.join(root, 'bin')
     FileUtils.mkdir_p(stubs)
     write_stub(stubs, 'bundle', bundle)
     write_stub(stubs, 'git', SCM_STUB)
     io = StringIO.new
-    runner = Oracles::Runner.new(root, env: base_env(root, stubs).merge(env), io: io)
+    runner = Oracles::Runner.new(root, env: base_env(root, stubs).merge(env), io: io, engine: engine)
     status = runner.run(filter)
-    rows = JSON.parse(File.read(File.join(root, 'tmp', 'oracles', 'results.json')))
+    rows = JSON.parse(File.read(io.string[/ suites → (.+)$/, 1]))
     [status, rows, io.string]
   end
 
@@ -223,7 +226,7 @@ class OracleFixtureTest < Minitest::Test
     write_stub(stubs, 'git', SCM_STUB)
     with_env(base_env(root, stubs).merge(overrides)) do
       io = StringIO.new
-      status = Oracles::Runner.new(root, io: io).run
+      status = Oracles::Runner.new(root, io: io, engine: 'ruby').run
       rows = JSON.parse(File.read(File.join(root, 'tmp', 'oracles', 'results.json')))
       [status, rows, io.string]
     end
@@ -407,8 +410,7 @@ class OraclesRunnerTest < OracleFixtureTest
   end
 
   def assert_matrix(by_name, status)
-    # A completed failing suite gates with 1; the blocked crash does not add
-    # its own status because at least one suite completed.
+    # A regression gates with 1, whatever else is blocked.
     assert_equal 1, status
     assert_pass_row(by_name.fetch('alpha'))
     assert_fail_row(by_name.fetch('beta'))
@@ -515,6 +517,19 @@ class OraclesRunnerTest < OracleFixtureTest
     assert_equal [0, 'fail'], [status, row['verdict']]
   end
 
+  def test_a_suite_that_got_worse_shows_the_end_of_its_log
+    script = "#!/bin/sh\necho 'rspec ./a_spec.rb:3 # a b'\necho 'ORACLE RESULT pass=1 fail=1 skip=0'\n"
+    { 1 => false, 2 => true }.each do |floor, shown|
+      Dir.mktmpdir do |root|
+        build_oracle(root, 'beta', sha: local_pin(root, 'beta'), run: script)
+        File.write(File.join(root, 'test/oracles/beta/.floor'), "#{floor}\n")
+        _status, _rows, output = run_runner(root)
+
+        assert_equal shown, output.include?("The end of beta's log:\n    rspec ./a_spec.rb:3 # a b\n"), output
+      end
+    end
+  end
+
   def test_missing_examples_are_a_regression_even_when_nothing_failed
     status, row = run_with_floor('alpha', PASS_SCRIPT, 1_000)
 
@@ -522,13 +537,44 @@ class OraclesRunnerTest < OracleFixtureTest
     assert_includes row['reason'], 'regressed'
   end
 
+  # A suite in parts has a floor for each: one that lost examples must not hide behind the other.
+  def test_a_part_is_held_to_its_own_line_of_the_floor
+    script = "#!/bin/sh\necho \"ORACLE RESULT pass=${ORACLE_PART%/*} fail=0 skip=0\"\n"
+
+    status, row = run_with_floor('alpha', script, "1\n9", env: { 'ORACLE_PART' => '1/2' })
+
+    assert_equal [0, 1], [status, row['floor']]
+
+    status, row = run_with_floor('alpha', script, "1\n9", env: { 'ORACLE_PART' => '2/2' })
+
+    assert_equal [1, 9, 'regressed: 9 passed before'], [status, row['floor'], row['reason']]
+    _status, row = run_with_floor('alpha', script, "1\n1", env: { 'ORACLE_PART' => '2/2' })
+
+    assert_equal 'above the floor of 1: raise line 2 of test/oracles/alpha/.floor to 2', row['reason']
+  end
+
+  def test_the_whole_suite_is_held_to_the_sum_of_its_parts
+    assert_equal 0, run_with_floor('alpha', PASS_SCRIPT, "1\n2").first
+    assert_equal 1, run_with_floor('alpha', PASS_SCRIPT, "2\n2").first
+  end
+
+  # It would run the whole suite, or another share than the floor is for.
+  def test_a_part_that_a_suite_does_not_have_is_refused
+    error = assert_raises(ArgumentError) do
+      run_with_floor('alpha', PASS_SCRIPT, "1\n2", env: { 'ORACLE_PART' => '1/3' })
+    end
+
+    assert_equal 'ORACLE_PART=1/3: alpha has 1/2, 2/2', error.message
+    assert_raises(ArgumentError) { run_with_floor('alpha', PASS_SCRIPT, 3, env: { 'ORACLE_PART' => '1/2' }) }
+  end
+
   # `beside`: the script of another oracle, `alpha`, in the same run.
-  def run_with_floor(name, script, floor, beside: nil)
+  def run_with_floor(name, script, floor, beside: nil, env: {})
     Dir.mktmpdir do |root|
       build_oracle(root, 'alpha', sha: local_pin(root, 'alpha'), run: beside) if beside
       build_oracle(root, name, sha: local_pin(root, name), run: script)
       File.write(File.join(root, 'test/oracles', name, '.floor'), "#{floor}\n")
-      status, rows, = run_runner(root)
+      status, rows, = run_runner(root, env: env)
       [status, rows.find { |row| row['name'] == name }]
     end
   end
@@ -671,7 +717,8 @@ class OraclesVerdictTest < OracleFixtureTest
     assert_includes row['reason'], 'exit 2'
   end
 
-  def test_a_completed_suite_reports_blocked_runs_in_the_summary
+  # What the other suite proves says nothing about the floor of the one that crashed.
+  def test_a_blocked_suite_fails_the_run_beside_one_that_completed
     Dir.mktmpdir do |root|
       build_completed(root, 'alpha')
       build_oracle(root, 'fake', sha: local_pin(root, 'fake'), run: CRASH_SCRIPT)
@@ -682,11 +729,12 @@ class OraclesVerdictTest < OracleFixtureTest
   end
 
   def assert_mixed_summary(status, by_name, output)
-    assert_equal 0, status
+    assert_equal 2, status
     assert_equal 'pass', by_name.fetch('alpha')['verdict']
     assert_equal 'blocked', by_name.fetch('fake')['verdict']
     assert_includes output, 'completed=1'
     assert_includes output, 'blocked=1'
+    assert_includes output, 'completed for 1 suite(s), not for the 1 blocked'
   end
 end
 
@@ -846,6 +894,56 @@ class OracleLifecycleTest < OracleFixtureTest
   end
 end
 
+# On JRuby and TruffleRuby the same suites run beside CRuby's, with floors and files of their own.
+class OracleEnginesTest < OracleFixtureTest
+  def test_another_engine_is_held_to_its_own_floor
+    floors = { '.floor' => 3, '.floor.jruby' => 2, '.floor.truffleruby' => 4 }
+
+    assert_equal [0, 3, nil], outcome('ruby', floors)
+    assert_equal [0, 2, 'above the floor of 2: raise test/oracles/alpha/.floor.jruby to 3'], outcome('jruby', floors)
+    assert_equal [1, 4, 'regressed: 4 passed before'], outcome('truffleruby', floors)
+  end
+
+  def test_a_run_on_another_engine_says_that_it_has_no_floor
+    assert_equal [0, nil, nil], outcome('ruby', {})
+    assert_equal [0, nil, 'no floor for jruby'], outcome('jruby', { '.floor' => 4 })
+    assert_equal [1, nil, '2 failure(s); no floor for jruby'], outcome('jruby', { '.floor' => 1 }, run: FAIL_SCRIPT)
+  end
+
+  def test_so_does_one_that_came_to_nothing
+    status, _floor, reason = outcome('truffleruby', {}, run: CRASH_SCRIPT)
+
+    assert_equal 2, status
+    assert_equal 'no ORACLE RESULT after exit 1: upstream boom; no floor for truffleruby', reason
+  end
+
+  # A run on one engine must leave what the others wrote, and have a lockfile of its own.
+  def test_engines_share_no_files
+    script = "#{ENV_SCRIPT}\ncat \"$BUNDLE_GEMFILE\"\necho leak >> \"$ORACLE_LEAKS\"\n"
+    Dir.mktmpdir do |root|
+      build_oracle(root, 'alpha', sha: local_pin(root, 'alpha'), run: script)
+      env = { 'RUN_ENV_LOG' => File.join(root, 'run-env.log') }
+      %w[ruby jruby].each { |engine| run_runner(root, env: env, engine: engine) }
+
+      assert_equal %w[alpha-install.log alpha.jruby-install.log alpha.jruby.gemfile alpha.jruby.leaks alpha.jruby.log
+                      alpha.leaks alpha.log results.jruby.json results.json], Dir.children("#{root}/tmp/oracles").sort
+      assert_includes File.read(env['RUN_ENV_LOG']), "BUNDLE_GEMFILE=#{root}/tmp/oracles/alpha.jruby.gemfile"
+      assert_includes File.read("#{root}/tmp/oracles/alpha.jruby.log"),
+                      %(eval_gemfile "#{root}/test/oracles/alpha/Gemfile")
+    end
+  end
+
+  # The exit status, the floor and the reason of one suite on that engine.
+  def outcome(engine, floors, run: PASS_SCRIPT)
+    Dir.mktmpdir do |root|
+      dir = build_oracle(root, 'alpha', sha: local_pin(root, 'alpha'), run: run)
+      floors.each { |name, count| File.write(File.join(dir, name), "#{count}\n") }
+      status, rows, = run_runner(root, engine: engine)
+      [status, *rows[0].values_at('floor', 'reason')]
+    end
+  end
+end
+
 class OracleResultsTest < OracleFixtureTest
   def test_run_script_receives_contract_env_and_rubyopt_prefix
     Dir.mktmpdir do |root|
@@ -930,6 +1028,42 @@ class OracleResultsTest < OracleFixtureTest
   end
 end
 
+class OracleKnownFailuresTest < Minitest::Test
+  ORACLES = File.expand_path('../oracles', __dir__)
+  LEDGER = File.expand_path('../../../../docs/idea/parity-divergences.md', __dir__)
+  SIMPLECOV_0_EXAMPLES = 390
+
+  # Its floor is as low as it is on purpose. It may not go lower for an example that nobody has explained.
+  def test_every_example_that_the_floor_of_simplecov_0_leaves_out_is_in_the_ledger
+    table = File.read(LEDGER)[/^## The \d+ failures of simplecov 0\.22's suite$.*?(?=^## )/m]
+    rows = table.scan(/^\| (`.+?) \| (\d+) \|/).to_h { |examples, count| [examples, Integer(count)] }
+
+    assert_equal(rows, rows.to_h { |examples, _count| [examples, examples.scan(/:\d+`|\[[\d:]+\]/).size] })
+    assert_equal SIMPLECOV_0_EXAMPLES - Integer(File.read("#{ORACLES}/simplecov/.floor")), rows.values.sum
+  end
+
+  # The suite of simplecov 1 cannot load without some of upstream's private classes. Only those it lists get an empty
+  # one: a private constant of ours stays private, and a name that nobody has stays unknown.
+  def test_the_stand_ins_for_simplecov_1_hide_no_other_constant
+    Dir.mktmpdir do |dir|
+      File.write("#{dir}/helper.rb", "require 'simplecov/no_defaults'; require 'rspec/core'")
+      code = <<~RUBY
+        p SimpleCov::SourceFile::RubyDataParser.instance_methods(false)
+        [-> { SimpleCov::Baseline::KEYS }, -> { SimpleCov::Unheard }].each do |look_up|
+          look_up.call
+        rescue NameError => e
+          puts e.name
+        end
+      RUBY
+      lib = File.expand_path('../../lib', __dir__)
+      out, err, = Open3.capture3(RbConfig.ruby, "-I#{lib}/compat", "-I#{lib}", "-I#{dir}",
+                                 '-r', "#{ORACLES}/simplecov-1/spec_setup", '-e', code)
+
+      assert_equal "[]\nKEYS\nUnheard\n", out, err
+    end
+  end
+end
+
 # The oracle run scripts parse the upstream suite's totals line through
 # test/oracles/support/totals.rb: the unit suite pins that parsing so a wrong
 # regex cannot ship unnoticed and turn a failing suite into a skip.
@@ -1001,7 +1135,7 @@ end
 # no totals line was parsed, fails here.
 class OracleLauncherExitTest < OracleFixtureTest
   LAUNCHERS = %w[database_cleaner factory_bot faker minitest rspec-core rspec-expectations rspec-mocks
-                 simplecov vcr webmock].freeze
+                 rspec-rails simplecov vcr webmock].freeze
 
   # Compare a name-keyed map so a failure identifies the offending launcher.
   def launcher_statuses(root, suite_exit:, totals_exit:)
@@ -1039,8 +1173,9 @@ class OracleLauncherExitTest < OracleFixtureTest
   def launcher_status(root, name, suite_exit:, totals_exit:)
     bin = launcher_bin(root, suite_exit, totals_exit)
     src = File.join(root, 'src', name)
-    # faker's launcher copies these two out of the checkout.
-    FileUtils.mkdir_p([src, File.join(root, 'src/test'), File.join(root, 'src/tasks')])
+    # faker's launcher copies two of these out of the checkout, webmock's corrects the server.
+    FileUtils.mkdir_p([src, *%w[src/test src/tasks src/spec/support].map { |dir| File.join(root, dir) }])
+    File.write(File.join(root, 'src/spec/support/webmock_server.rb'), "socket.read(1)\nsocket.puts <<EOT\nEOT\n")
     launcher = File.join(real_root, 'oracles', name, 'run')
     Dir.chdir(src) do
       _out, _err, status = Open3.capture3(launcher_env(root, bin, name), 'bash', launcher)

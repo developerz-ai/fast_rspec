@@ -41,6 +41,22 @@ class DatabasesIsolationTest < Minitest::Test
     separator
   end
 
+  # Our own handlers come after that of the test.
+  def test_a_worker_that_does_not_get_through_its_exit_handlers_leaves_no_database
+    left = in_project do
+      connect_sqlite
+      define_users
+      run_workers(workers: 2, units: 2, work: lambda { |_|
+        User.create!(name: 'x') && at_exit { exit!(true) }
+        sleep 0.1
+        nil
+      })
+      Dir['*.sqlite3*']
+    end
+
+    assert_equal ['app_test.sqlite3'], left
+  end
+
   %i[fork thread].each do |pool|
     define_method(:"test_postgresql_#{pool}") do
       assert_isolated('frs_pg_test', isolated_run(postgres('frs_pg_test'), pool: pool))
@@ -64,6 +80,97 @@ class DatabasesIsolationTest < Minitest::Test
 
       assert_equal([1], results.values.uniq)
     end
+
+    # One that a model has connected to while the suite was loaded, one of a model that a test connects, and
+    # two that a test opens itself.
+    define_method(:"test_databases_in_memory_are_private_#{pool}") do
+      results = in_project do
+        connect_sqlite(':memory:')
+        define_users
+        early, late = Array.new(2) { |i| Class.new(ActiveRecord::Base) { define_singleton_method(:name) { "Own#{i}" } } }
+        own = { adapter: 'sqlite3', database: ':memory:' }
+        early.establish_connection(own)
+        early.connection.create_table(:logs)
+        run_workers(pool: pool) do
+          late.establish_connection(own)
+          adapters = Array.new(2) { ActiveRecord::ConnectionAdapters::SQLite3Adapter.new(own) }
+          adapters.each { |adapter| adapter.create_table(:notes) }
+          connections = [User, early, late].map(&:connection) + adapters
+          connections.map { |connection| connection.tables & %w[users logs notes] }
+        end
+      end
+
+      assert_equal([[%w[users], %w[logs], [], %w[notes], %w[notes]]], results.values.uniq)
+    end
+  end
+
+  # Active Record 8.1 does so every 20 seconds with what is idle in a pool. PostgreSQL makes no clone while
+  # somebody is connected to the template.
+  { 'postgres' => 'frs_pg_test', 'mysql' => 'frs_my_test' }.to_a.product(%i[fork thread]).each do |(server, name), pool|
+    define_method(:"test_the_reaper_finds_nothing_to_connect_again_#{server}_#{pool}") do
+      connected = in_project do
+        create_database(send(server, name))
+        define_users
+        ActiveRecord::Base.release_connection if pool == :thread
+        FastRspec::Isolation::Databases.singleton_class.prepend(Module.new do
+          def disconnect
+            super
+            ActiveRecord::Base.release_connection
+            pools = ActiveRecord::Base.connection_handler.connection_pool_list(:all)
+            pools.each { |known| known.preconnect if known.respond_to?(:preconnect) }
+            File.write('connected', pools.sum { |known| known.connections.count(&:connected?) }, mode: 'a')
+          end
+        end)
+        run_workers(pool: pool) { User.create! }
+        File.read('connected')
+      end
+
+      assert_match(/\A0+\z/, connected)
+    end
+  end
+
+  # As when a suite has it in a variable: it opens again by itself, whether it was given back or not.
+  %i[fork thread].each do |pool|
+    define_method(:"test_a_connection_that_the_parent_goes_on_using_is_closed_again_#{pool}") do
+      open = in_project do
+        create_database(postgres('frs_pg_test'))
+        define_users
+        kept = ActiveRecord::Base.connection
+        ActiveRecord::Base.release_connection
+        FastRspec::Isolation::Databases.singleton_class.prepend(Module.new do
+          define_method(:disconnect) do
+            kept.select_value('SELECT 1')
+            super()
+            File.write('open', "#{kept.connected?}\n", mode: 'a')
+          end
+        end)
+        2.times { run_workers(pool: pool) { User.create! } }
+        File.readlines('open', chomp: true).uniq
+      end
+
+      assert_equal(%w[false], open)
+    end
+  end
+
+  def test_databases_in_memory_that_share_a_cache_are_one
+    results = in_project do
+      require 'sequel'
+      shared = 'file:frs_shared?mode=memory&cache=shared'
+      connect_sqlite(shared)
+      define_users
+      one, other = Array.new(2) { Sequel.sqlite('file::memory:?cache=shared') }
+      one.create_table(:logs) { primary_key :id }
+      run_workers(units: WORKERS) do
+        User.create!
+        one[:logs].insert
+        again, private = [shared, 'file:frs_shared?mode=memory'].map do |name|
+          ActiveRecord::ConnectionAdapters::SQLite3Adapter.new(adapter: 'sqlite3', database: name)
+        end
+        [again.select_value('SELECT COUNT(*) FROM users'), other[:logs].count, private.tables]
+      end
+    end
+
+    assert_equal([[1, 1, []]], results.values.uniq)
   end
 
   def test_sqlite_clones_are_deleted_and_the_template_is_untouched
@@ -198,7 +305,7 @@ class DatabasesIsolationTest < Minitest::Test
     end
 
     assert_equal([[%w[ann]], 0], [results.values.uniq, template])
-    assert_includes message, 'names it in a string, which may be SQL to run'
+    assert_includes message, 'names frs_pre-pared_test in a string, which may be SQL to run'
   end
 
   def test_mysql_clones_views_triggers_and_generated_columns
@@ -238,8 +345,8 @@ class DatabasesIsolationTest < Minitest::Test
       require 'pg'
       other = PG.connect(host: config['host'], port: config['port'], user: config['username'],
                          password: config['password'], dbname: config['database'])
-      results = run_workers(workers: 2, work: ->(_) { User.create! }) do
-        [ActiveRecord::Base.connection_db_config.database, User.exists?]
+      results = run_workers(workers: 2) do
+        [ActiveRecord::Base.connection_db_config.database, User.create!.persisted?]
       end
       other.close
       results
@@ -295,11 +402,11 @@ class DatabasesIsolationTest < Minitest::Test
     results, untouched = in_project do
       create_database(config.merge('database' => 'frs_named_test'))
       define_users
-      ActiveRecord::Base.connection.execute('CREATE DATABASE frs_named_test3 TEMPLATE template0')
       FileUtils.mkdir_p('config')
       yaml = { 'test' => config.merge('database' => 'NAME') }.to_yaml
       File.write('config/database.yml', yaml.sub('NAME', "frs_named_test<%= ENV['TEST_ENV_NUMBER'] %>"))
-      results = run_workers(work: ->(_) { User.create! }) { ActiveRecord::Base.connection_db_config.database }
+      work = ->(_) { User.create! if all_have_begun }
+      results = run_workers(work: work) { ActiveRecord::Base.connection_db_config.database }
       [results, run_workers { User.exists? }]
     end
 
@@ -396,25 +503,78 @@ class DatabasesIsolationTest < Minitest::Test
     assert_equal(['app_test.sqlite3'], (by_config.values + by_hook.values).uniq)
   end
 
+  # Its tests fail by themselves; those that need no database pass without a server, as they
+  # do in a serial run.
+  def test_an_unreachable_server_leaves_the_run_alone
+    _out, err = capture_subprocess_io do
+      in_project do
+        load_active_record
+        require 'sequel'
+        nowhere = { 'adapter' => 'trilogy', 'host' => '127.0.0.1', 'port' => 1, 'database' => 'app_test' }
+        ActiveRecord::Base.configurations = { 'test' => nowhere }
+        ActiveRecord::Base.establish_connection(:test)
+        Sequel.connect(adapter: 'trilogy', host: '127.0.0.1', port: 1, database: 'other_test', test: false)
+        run_workers
+      end
+    end
+
+    %w[app_test other_test].each { |name| assert_match(/workers share #{name}, which cannot be reached: ./, err) }
+  end
+
+  # What a unit that failed has written is not there when it runs again.
+  %i[fork thread].product(%i[postgres mysql sqlite]).each do |pool, engine|
+    define_method(:"test_a_second_run_gets_a_clean_#{engine}_database_#{pool}") do
+      config = send(engine, 'frs_again_test') unless engine == :sqlite
+      in_project do
+        config ? create_database(config) : connect_sqlite
+        define_users
+        work = lambda do |unit|
+          again = File.exist?("ran#{unit}")
+          FileUtils.touch("ran#{unit}")
+          raise "#{User.count} rows left" if again && User.any?
+
+          User.create!
+          raise 'at first' if unit == 3 && !again
+        end
+        run_workers(pool: pool, work: work)
+
+        assert_path_exists('ran3')
+      end
+    end
+  end
+
   def test_a_worker_that_replaces_a_crashed_one_gets_a_clean_database
-    counts = in_project do
+    crashed, strays = in_project do
       connect_sqlite
       define_users
+      own = 0 # in this process
       work = lambda do |unit|
         User.create!
+        own += 1
         next unless unit.zero? && !File.exist?('crashed')
 
         FileUtils.touch('crashed')
         exit!(1)
       end
-      run_workers(workers: 2, work: work) { User.count }
+      run_workers(workers: 2, work: work) { File.write('strays', "#{User.count - own}\n", mode: 'a') }
+      [File.exist?('crashed'), File.readlines('strays', chomp: true).uniq]
     end
 
-    assert_equal(8, counts.values.sum)
+    assert_equal([true, ['0']], [crashed, strays])
   end
 
-  def test_each_worker_has_its_own_active_storage_root
-    roots = in_project do
+  # Two runs at once may both clear their files between tests.
+  def test_each_worker_of_each_run_has_its_own_active_storage_root
+    services = Array.new(2) { storage_roots_of_workers }.flat_map(&:values)
+
+    services.each { |default, again, _named| assert_equal(default, again) }
+    services.flat_map { |default, _again, named| [default, named] }.tap do |roots|
+      assert_equal(roots, roots.grep(%r{\Atmp/(?:storage|local)/fast_rspec-\h+-w\d\z}).uniq)
+    end
+  end
+
+  def storage_roots_of_workers
+    in_project do
       require 'active_support'
       Object.const_set(:ActiveStorage, Module.new)
       disk = Struct.new(:root)
@@ -422,10 +582,6 @@ class DatabasesIsolationTest < Minitest::Test
       registry = { test: service, local: disk.new('tmp/local') } # fetched from, as Active Storage's registry is
       ActiveSupport.run_load_hooks(:active_storage_blob, Struct.new(:service, :services).new(service, registry))
       run_workers { [service.root, registry.fetch(:test).root, registry.fetch(:local).root] }
-    end
-
-    roots.each do |id, (default, again, named)|
-      assert_equal(["tmp/storage/w#{id}", "tmp/storage/w#{id}", "tmp/local/w#{id}"], [default, again, named])
     end
   end
 

@@ -19,9 +19,9 @@ module RSpec
         def pairs
           head = common_prefix
           tail = common_suffix(head)
-          Array.new(head) { |index| [index, index] } +
+          (0...head).map { |index| [index, index] } +
             middle_pairs(head...(@old.size - tail), head...(@new.size - tail)) +
-            Array.new(tail) { |index| [@old.size - tail + index, @new.size - tail + index] }
+            (0...tail).map { |index| [@old.size - tail + index, @new.size - tail + index] }
         end
 
         private

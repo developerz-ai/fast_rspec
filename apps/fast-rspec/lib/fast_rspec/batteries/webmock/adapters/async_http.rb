@@ -50,7 +50,16 @@ module WebMock
           stubbed = @responses.fetch(Array(request.headers[ID]).first)
           headers = (stubbed.headers || {}).except(*FRAMING.map { |name| Util::Headers.normalize_name(name) })
           fields = headers.flat_map { |name, values| Array(values).map { |value| [name, value] } }
-          ::Protocol::HTTP::Response[stubbed.status[0], fields, stubbed.body]
+          ::Protocol::HTTP::Response[stubbed.status[0], fields, body_for(request, stubbed)]
+        end
+
+        # The answer to HEAD tells how long the body would be. Older protocol-http cannot say that.
+        def body_for(request, stubbed)
+          return stubbed.body unless request.method == 'HEAD' && defined?(::Protocol::HTTP::Body::Head)
+
+          length = Array(stubbed.headers&.fetch('Content-Length', nil)).first&.to_i
+          length ||= stubbed.body.bytesize unless stubbed.body.empty?
+          ::Protocol::HTTP::Body::Head.new(length) if length
         end
 
         def inspect = "#<#{self.class} #{scheme}://#{authority} protocol=#{protocol}>"
@@ -69,19 +78,32 @@ module WebMock
           ::Protocol::HTTP::Status::DESCRIPTIONS
         end
 
-        # Reads the body, which can only be read once, and puts a copy back.
+        # Reads the body, which can only be read once, and puts a copy back. One that has nothing to
+        # read may still tell its length: the answer to HEAD does.
         def buffer(message)
-          message.read.tap { |body| message.body = ::Protocol::HTTP::Body::Buffered.wrap(body) }
+          original = message.body
+          message.read.tap do |body|
+            message.body = body ? ::Protocol::HTTP::Body::Buffered.wrap(body) : (original if original&.length)
+          end
+        end
+
+        # The headers of a response to HEAD lack the length, which the body then has.
+        def real_headers(real)
+          if defined?(::Protocol::HTTP::Body::Head) && real.body.is_a?(::Protocol::HTTP::Body::Head)
+            length = real.body&.length
+          end
+          headers = group(real.headers)
+          length ? { 'content-length' => [length.to_s], **headers } : headers
         end
 
         def build_webmock_response(real)
-          response([real.status, status_descriptions[real.status]], group(real.headers), buffer(real))
+          response([real.status, status_descriptions[real.status]], real_headers(real), buffer(real))
         end
 
         # From the raw fields: Headers#to_h parses values, which fails for some and loses others.
         def group(headers)
           headers.each.with_object({}) do |(name, value), grouped|
-            (grouped[name.downcase] ||= []) << value unless value.nil?
+            (grouped[name.to_s.downcase] ||= []) << value unless value.nil?
           end
         end
       end
@@ -117,7 +139,17 @@ module Async # rubocop:disable Style/OneClassPerFile -- upstream's name for it
         @stub_client.close
       end
 
+      # Who takes a connection from here, as async-websocket does, sends past the stubs.
+      def pool
+        url = "#{endpoint.scheme.to_s.sub(/\Aws/, 'http')}://#{webmock_host}:#{endpoint.port}/"
+        return super if WebMock.connection_allowed?(url)
+
+        raise WebMock::NetConnectNotAllowedError, WebMock::RequestSignature.new(:get, url)
+      end
+
       private
+
+      def webmock_host = endpoint.hostname.include?(':') ? "[#{endpoint.hostname}]" : endpoint.hostname
 
       def replay(request, signature, stubbed)
         stubbed.raise_error_if_any

@@ -6,7 +6,7 @@ module FactoryBot
   # A named recipe for instances of a class. Compiled on first use, because parents, traits
   # and classes may be defined after it.
   class Factory
-    OPTIONS = %i[class parent aliases traits].freeze
+    OPTIONS = %i[class parent aliases traits automatically_define_enum_traits].freeze
     # Compiling reaches into parents and shared traits, so one lock covers all factories. It is
     # reentrant: resolving a class may load code that uses factories.
     COMPILE_LOCK = Monitor.new
@@ -16,11 +16,17 @@ module FactoryBot
 
     def initialize(name, options = {})
       reject_unknown(options)
+      enum_traits = options[:automatically_define_enum_traits]
+      unless [true, false, nil].include?(enum_traits)
+        raise ArgumentError, 'automatically_define_enum_traits must be true or false'
+      end
+
       @name = name.respond_to?(:to_sym) ? name.to_sym : Naming.underscore(name.to_s).to_sym
       @parent_name = options[:parent]
       @aliases = options[:aliases] || []
       @class_name = options[:class]
-      @definition = Definition.new(@name, options[:traits] || [], uri_manager: UriManager.new(names))
+      @definition = Definition.new(@name, options[:traits] || [], uri_manager: UriManager.new(names),
+                                                                  automatically_define_enum_traits: enum_traits)
       @variants = {}
     end
 
@@ -32,7 +38,7 @@ module FactoryBot
     end
 
     def compile
-      @blueprint || COMPILE_LOCK.synchronize { @blueprint ||= build_blueprint }
+      @compiled || COMPILE_LOCK.synchronize { @compiled ||= build_compiled }
     end
 
     def run(build_strategy, overrides)
@@ -56,7 +62,7 @@ module FactoryBot
       COMPILE_LOCK.synchronize do
         definition.recompile
         @variants = {}
-        @blueprint = nil
+        @compiled = nil
       end
     end
 
@@ -76,30 +82,33 @@ module FactoryBot
     def initialize_copy(source)
       super
       @definition = definition.clone
-      @blueprint = nil
+      @compiled = nil
       @variants = {}
     end
 
     def parent = @parent_name ? Internal.factory_by_name(@parent_name) : NullFactory.new
 
-    def build_blueprint
-      parent_blueprint = parent.compile
+    def build_compiled
+      compiled_parent = parent.compile
       inherit_parent_traits
+      definition.inherit_enum_setting(parent.definition)
       definition.compile(build_class)
-      Blueprint.new(definition, build_class, parent_blueprint)
+      CompiledFactory.new(definition, build_class, compiled_parent)
     end
 
+    # Those it has from enums as well, whatever `automatically_define_enum_traits` says here: that is about
+    # traits of our own. The same in factory_bot 6.7.0.
     def inherit_parent_traits
       parent.defined_traits.each do |trait|
         define_trait(trait.clone) unless defined_traits_names.include?(trait.name)
       end
     end
 
-    # Copy-on-write, and compiled before it is published to other threads.
+    # Copy-on-write. It compiles when it runs, so that a trait that is not there is a failure of the run,
+    # as those who listen to `factory_bot.run_factory` get to hear.
     def add_variant(key, traits)
       variant = clone
       variant.definition.append_traits(traits)
-      variant.compile
       @variants = @variants.merge(key => variant)
       variant
     end

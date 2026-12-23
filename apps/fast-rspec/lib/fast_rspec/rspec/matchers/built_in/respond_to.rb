@@ -5,6 +5,7 @@ require 'fast_rspec/rspec/support/method_signature_verifier'
 module RSpec
   module Matchers
     module BuiltIn
+      # super_diff builds its own message from the instance variables, so their names matter.
       class RespondTo < BaseMatcher
         def initialize(*names)
           super()
@@ -43,14 +44,14 @@ module RSpec
 
         def matches?(actual)
           @actual = actual
-          @failing_names = @names.reject { |name| responds?(name) }
-          @failing_names.empty?
+          @failing_method_names = @names.reject { |name| responds?(name) }
+          @failing_method_names.empty?
         end
 
         def does_not_match?(actual)
           @actual = actual
-          @failing_names = @names.select { |name| responds?(name) }
-          @failing_names.empty?
+          @failing_method_names = @names.select { |name| responds?(name) }
+          @failing_method_names.empty?
         end
 
         def failure_message = "expected #{actual_formatted} to #{failure}"
@@ -69,7 +70,7 @@ module RSpec
         private
 
         def failure
-          "respond to #{@failing_names.map { |name| description_of(name) }.join(', ')}#{signature_description}"
+          "respond to #{@failing_method_names.map { |name| description_of(name) }.join(', ')}#{signature_description}"
         end
 
         def responds?(name) = @actual.respond_to?(name) && signature_fits?(name)

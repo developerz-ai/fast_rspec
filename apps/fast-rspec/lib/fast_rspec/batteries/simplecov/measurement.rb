@@ -8,8 +8,9 @@ module FastRspec
     module SimpleCov
       # The only place that talks to Ruby's Coverage in the reporting process.
       module Measurement
-        MODES = { line: :lines, branch: :branches, method: :methods }.freeze
-        EVAL_TOO_LATE = 'SimpleCov: FAST_RSPEC_COVERAGE started coverage before enable_coverage_for_eval ' \
+        MODES = { line: :lines, branch: :branches, method: :methods, oneshot_line: :oneshot_lines }.freeze
+        EARLY = %i[line branch method].freeze
+        EVAL_TOO_LATE = 'SimpleCov: FAST_RSPEC_COVERAGE started coverage before enable_coverage :eval ' \
                         'was set, so eval is not measured. Set it in .simplecov to measure eval.'
 
         class << self
@@ -24,6 +25,7 @@ module FastRspec
             options = modes.to_h { |mode| [mode, true] }
             options[:eval] = true if eval
             Coverage.start(**options)
+            @ours = true
           end
 
           # Measures before anyone configured SimpleCov. Every mode is on because the user's
@@ -32,7 +34,7 @@ module FastRspec
           def start_early
             @needs_profile = true
             @early = true
-            start(MODES.keys)
+            start(EARLY)
           end
 
           def configured!
@@ -55,18 +57,24 @@ module FastRspec
 
           private
 
-          # Decided at the end: before the app loads there is no Rails to detect.
+          # Decided at the end: before the app loads there is no Rails to detect. Tests are left out by
+          # default anyway.
           def apply_default_profile
             @needs_profile = false
-            ::SimpleCov.load_profile(Detect.rails? ? 'rails' : 'test_frameworks')
+            ::SimpleCov.load_profile('rails') if Detect.rails?
           end
 
           def only_enabled(coverage)
-            unwanted = []
-            unwanted << 'branches' unless ::SimpleCov.coverage_criterion_enabled?(:branch)
-            unwanted << 'methods' unless ::SimpleCov.coverage_criterion_enabled?(:method)
-            coverage.transform_values { |modes| modes.except(*unwanted) }
+            wanted = ::SimpleCov::UnloadedFiles.enabled_modes
+            reported = coverage.transform_values { |modes| modes.slice(*wanted) }
+            # Who started Coverage before us gets the counts it was started for, as with simplecov 1.3.2.
+            return reported unless @ours && ::SimpleCov.coverage_criterion_enabled?(:oneshot_line)
+
+            reported.each_value { |modes| modes['lines'] = oneshot(modes['lines']) }
           end
+
+          # That a line ran, not how often: an early start has counted, and each worker reports a line once.
+          def oneshot(lines) = lines&.map { |hits| hits&.clamp(0, 1) }
         end
       end
     end

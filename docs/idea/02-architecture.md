@@ -14,7 +14,7 @@ RSpec DSL ─┐                         ┌─ RSpec formatters (progress, docu
 Minitest ──┘    hooks · let · world  └─ Minitest reporters (summary, progress, plugins)
                 filters · ordering
                        │
-                    Runner (preload → pool → work-steal)
+                    Runner (preload → pool → shared queue)
 ```
 - Engine knows nothing about RSpec vs Minitest; frontends compile DSL → engine structs at load time.
 - One unit type for the scheduler → mixed suites (`spec/` + `test/`) run in one pool.
@@ -24,7 +24,7 @@ Minitest ──┘    hooks · let · world  └─ Minitest reporters (summary,
 |---|---|
 | `require 'rspec/core'`, `'rspec/expectations'`, `'rspec/mocks'`, `'rspec/rails'`, `'rspec/autorun'` | shim files in `lib/compat/` loading ours |
 | `require 'minitest'`, `'minitest/autorun'`, `'minitest/spec'`, `'minitest/mock'`, `'minitest/pride'` | same; `lib/compat` is unshifted onto `$LOAD_PATH` when `fast_rspec` loads |
-| minitest gem still installed (activesupport depends on it) | our path wins; guard raises a clear error if upstream `Minitest` loaded first |
+| minitest gem still installed (activesupport depends on it) | our path wins; where upstream `Minitest` was loaded first, the process starts over with ours, or raises an error that names a way around |
 | `rspec` executable | `exe/rspec` (users drop rspec-core, so no clash) |
 | Battery require paths (`factory_bot`, `factory_bot_rails`, `faker`, `vcr`, `webmock`, `webmock/rspec`, `webmock/minitest`, `database_cleaner/active_record`, `simplecov`) | shims in `lib/compat/` → ours; same constants. **No** shims for shoulda/capybara — those load upstream |
 | Other third-party gems that hook RSpec/Minitest (e.g. `rspec-sidekiq`, `minitest-reporters`, `pundit-matchers`) | they call our public API; top ones get oracle runs |
@@ -34,10 +34,10 @@ Minitest ──┘    hooks · let · world  └─ Minitest reporters (summary,
 ```
 fast_rspec (parent)
 ├─ boot: load Gemfile, app, spec_helper/test_helper ONCE
-├─ prepare isolation: template DB, worker DB clones, Redis DBs
+├─ prepare isolation: template DB, worker DB clones
 ├─ close parent sockets (DB, Redis, HTTP pools)
-├─ fork N workers ──► each: reconnect, set TEST_ENV_NUMBER, install per-worker isolation
-├─ queue: longest-first work units over a pipe/UNIX socket; idle workers steal
+├─ fork up to N workers ──► each: reconnect, set TEST_ENV_NUMBER, install per-worker isolation
+├─ queue: work units in serial order over UNIX sockets; whoever is done gets the next
 ├─ collect: serialized notifications → one ordered reporter
 └─ exit with upstream's exit code
 ```
@@ -60,12 +60,11 @@ See the table in [`AGENTS.md`](../../AGENTS.md#layout-planned). Rules:
 | Rails code behind Railtie | `lib/fast_rspec/rails/**` loads only under `defined?(Rails::Railtie)` |
 | Capybara/cuprite/simplecov | loaded only if `spec/system` / `test/system` exist / `COVERAGE=1` |
 | Upstream requires are deferred in workers too | a worker running no system test never loads Capybara |
-| C ext loaded on first hot-path use | `FastRspec::Render` resolves `IMPL` at first reference |
 
 ## 🧵 Concurrency primitives — no concurrent-ruby in core
 | Need | Use | Why not concurrent-ruby |
 |---|---|---|
-| fork pool IPC | `IO.pipe` / `UNIXSocket.pair` + `IO.select` (epoll) | processes, not threads — concurrent-ruby doesn't help |
+| fork pool IPC | `UNIXSocket.pair` + `IO.select` | processes, not threads — concurrent-ruby doesn't help |
 | thread pool (JRuby/Truffle) | `Thread` + `Thread::Queue` / `SizedQueue` | core Ruby is enough; one less dep and fork-safety surface |
 | atomic counters (fail-fast, sequences) | parent-owned (fork) / `Mutex` (threads) | trivial; no CAS needed off the hot path |
 | Ractors | 🔬 research only | upstream gems aren't Ractor-safe; tests mutate globals |

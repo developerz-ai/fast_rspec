@@ -62,6 +62,52 @@ class RailsTestCommandTest < Minitest::Test
     end
   end
 
+  # Rails gives each test to whoever is free, so a class that takes long must not hold up the run.
+  def test_the_tests_of_one_class_are_spread_over_the_workers
+    tests = <<~RUBY
+      require 'test_helper'
+
+      class SlowTest < ActiveSupport::TestCase
+        6.times { |index| test("sleeps \#{index}") { self.class.note("pid \#{Process.pid}") and sleep 0.2 } }
+      end
+    RUBY
+    in_app('test/slow_test.rb' => tests) do
+      write('test/test_helper.rb', read('test/test_helper.rb') + HOOKS)
+      outcome = rails('test')
+
+      assert_output(outcome, /6 runs, 0 assertions, 0 failures, 0 errors, 0 skips/)
+      assert_operator(log.grep(/\Apid/).uniq.size, :>, 1) # the third may be ready too late
+      assert_output(rails('test', '-n', 'sleeps 3'), /1 runs, 0 assertions/)
+    end
+  end
+
+  # Each empties the directory they all write to before it starts.
+  def test_generator_tests_take_turns_with_their_directory
+    files = %w[Alpha Beta Gamma].to_h do |name|
+      ["test/generators/#{name.downcase}_test.rb", <<~RUBY]
+        require 'test_helper'
+        require 'rails/generators/test_case'
+        require 'rails/generators/rails/helper/helper_generator'
+
+        class #{name}Test < Rails::Generators::TestCase
+          tests Rails::Generators::HelperGenerator
+          destination File.expand_path('../../tmp/generated', __dir__)
+          setup :prepare_destination
+
+          3.times do |index|
+            test "writes \#{index}" do
+              run_generator ['#{name}']
+              sleep 0.1
+              assert_equal ['#{name.downcase}_helper.rb'], Dir.children(File.join(destination_root, 'app/helpers'))
+            end
+          end
+        end
+      RUBY
+    end
+
+    in_app(files) { assert_passes(rails('test', env: { 'FAST_RSPEC_WORKERS' => '3' })) }
+  end
+
   def test_a_run_below_the_threshold_stays_in_one_process
     in_parallel_app do
       outcome = rails('test', 'test/models/alpha_test.rb')
@@ -79,14 +125,59 @@ class RailsTestCommandTest < Minitest::Test
     end
   end
 
+  # The hint after a failure says to try that. Rows in the test database, which fixtures leave there,
+  # make a run have workers however short it is, but not against the user's word.
+  def test_the_number_of_workers_fast_rspec_was_told_wins_over_rows_and_the_code
+    in_parallel_app do
+      write('test/test_helper.rb', "#{read('test/test_helper.rb')}\nPost.create!(title: 'left')\n")
+      write('test/pid_test.rb', "require 'test_helper'\nclass PidTest < ActiveSupport::TestCase\n  " \
+                                "6.times { |i| test(i.to_s) { self.class.note(\"pid \#{Process.ppid}\") } }\nend\n")
+      serial, two = %w[1 2].map { |count| rails('test', 'test/pid_test.rb', env: { 'FAST_RSPEC_WORKERS' => count }) }
+
+      [serial, two].each { |outcome| assert_passes(outcome) }
+      refute_output(serial, /in parallel/)
+      assert_output(two, /in parallel using 2 processes/)
+      assert_equal(['setup 0', 'setup 1'], log.grep(/\Asetup/).sort)
+    end
+  end
+
+  # parallel_tests numbers its processes; workers would take the databases of the others.
+  def test_one_of_several_processes_starts_no_workers
+    in_parallel_app do
+      outcome = rails('test', env: { 'PARALLEL_TEST_GROUPS' => '2', 'TEST_ENV_NUMBER' => '2' })
+
+      assert_passes(outcome)
+      assert_output(outcome, /6 runs, 6 assertions, 0 failures/)
+      refute_output(outcome, /in parallel/)
+      assert_equal(1, log.uniq.size, log)
+    end
+  end
+
+  # `rails test` beside `rails test:system`, say, each with databases of its own. Rails adds the
+  # worker's number to whatever name the file gives, before 8.1 with a dash.
+  def test_a_suffix_of_the_projects_own_stays_in_the_names_of_the_databases
+    in_parallel_app do
+      yaml = read('config/database.yml')
+      write('config/database.yml', yaml.sub('test.sqlite3', "test<%= ENV['TEST_ENV_NUMBER'] %>.sqlite3"))
+      outcome = rails('test', env: { 'PARALLEL_WORKERS' => '2', 'TEST_ENV_NUMBER' => '_sys' })
+
+      assert_passes(outcome)
+      assert_equal(['database storage/test_sys.sqlite3_0', 'database storage/test_sys.sqlite3_1'],
+                   log.grep(/\Adatabase/).uniq.sort.map { |line| line.sub(/-(\d)\z/, '_\1') })
+    end
+  end
+
   def test_a_failed_setup_fails_the_tests_of_its_worker
     hooks = "ActiveSupport::TestCase.parallelize_setup { |worker| raise 'no disk left' if worker == 1 }\n"
     in_parallel_app(hooks: HOOKS + hooks) do
-      outcome = rails('test')
+      outcome = rails('test', env: { 'FAST_RSPEC_CONFIRM' => '0' })
 
       refute_predicate(outcome, :success?)
       assert_output(outcome, /no disk left/)
       assert_output(outcome, /6 runs, .*, 0 failures, [1-9] errors/)
+      # The tests pass in another worker, and the run says what was wrong with this one.
+      assert_passes(confirmed = rails('test'))
+      assert_output(confirmed, /passed alone.*no disk left/m)
     end
   end
 

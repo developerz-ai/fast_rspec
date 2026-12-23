@@ -1,0 +1,3 @@
+# Spec files `run` leaves out, one `<path> <reason>` line each, and known-failing runs of the
+# whole suite as `rspec-rails:<stage> <reason>` (stage is fetch, install, run or timeout).
+spec/sanity_check_spec.rb starts scripts in the bundle of upstream's own Gemfile, not in this one

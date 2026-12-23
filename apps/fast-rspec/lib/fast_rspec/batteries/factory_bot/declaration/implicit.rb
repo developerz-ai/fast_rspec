@@ -4,14 +4,14 @@ module FactoryBot
   class Declaration
     # A bare word: an association, a global sequence or a trait, whichever is registered.
     class Implicit < Declaration
-      def initialize(name, factory = nil, ignored = false) # rubocop:disable Style/OptionalBooleanParameter -- upstream signature
-        super(name, ignored)
+      def initialize(name, factory = nil, transient = false) # rubocop:disable Style/OptionalBooleanParameter -- upstream signature
+        super(name, transient)
         @factory = factory
       end
 
       def to_attributes
         if FactoryBot.factories.registered?(name) then [Attribute::Association.new(name, name, {})]
-        elsif Internal.sequences.registered?(name) then [Attribute::Sequence.new(name, name, ignored)]
+        elsif Internal.sequences.registered?(name) then [Attribute::Sequence.new(name, name, transient)]
         else
           inherit_trait
           []
@@ -20,7 +20,7 @@ module FactoryBot
 
       protected
 
-      def state = [name, @factory, ignored]
+      def state = [name, @factory, transient]
 
       private
 

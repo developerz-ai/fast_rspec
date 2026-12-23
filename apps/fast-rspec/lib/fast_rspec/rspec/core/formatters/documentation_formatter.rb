@@ -25,7 +25,7 @@ module RSpec
 
         def example_group_started(notification)
           output.puts if @group_level.zero?
-          output.puts "#{indentation}#{notification.group.description.strip}"
+          output.puts "#{current_indentation}#{notification.group.description.strip}"
           @group_level += 1
         end
 
@@ -34,16 +34,15 @@ module RSpec
         end
 
         def example_passed(passed)
-          print_result(passed.example, '', :success)
+          print_result(passed_output(passed.example))
         end
 
         def example_pending(pending)
-          print_result(pending.example, " (PENDING: #{pending.example.execution_result.pending_message})", :pending)
+          print_result(pending_output(pending.example, pending.example.execution_result.pending_message))
         end
 
         def example_failed(failure)
-          @failure_index += 1
-          print_result(failure.example, " (FAILED - #{@failure_index})", :failure)
+          print_result(failure_output(failure.example))
         end
 
         # A running example is printed only once it has finished, so its messages have to wait.
@@ -51,20 +50,38 @@ module RSpec
           if @example_running
             @messages << notification.message
           else
-            output.puts "#{indentation}#{notification.message}"
+            output.puts "#{current_indentation}#{notification.message}"
           end
         end
 
         private
 
-        def print_result(example, suffix, color)
-          output.puts ConsoleCodes.wrap("#{indentation}#{example.description.strip}#{suffix}", color)
-          @messages.each { |message| output.puts "#{indentation(1)}#{message}" }
+        # Formatters derived from this one call and override what follows, down to the names.
+
+        def passed_output(example) = result_line(example, '', :success)
+
+        def pending_output(example, message) = result_line(example, " (PENDING: #{message})", :pending)
+
+        def failure_output(example) = result_line(example, " (FAILED - #{next_failure_index})", :failure)
+
+        def next_failure_index = @failure_index += 1
+
+        def current_indentation(offset = 0) = '  ' * (@group_level + offset)
+
+        def flush_messages
+          @messages.each { |message| output.puts "#{current_indentation(1)}#{message}" }
           @messages.clear
-          @example_running = false
         end
 
-        def indentation(offset = 0) = '  ' * (@group_level + offset)
+        def result_line(example, suffix, color)
+          ConsoleCodes.wrap("#{current_indentation}#{example.description.strip}#{suffix}", color)
+        end
+
+        def print_result(line)
+          output.puts line
+          flush_messages
+          @example_running = false
+        end
       end
     end
   end

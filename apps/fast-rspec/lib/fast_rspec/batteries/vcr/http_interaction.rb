@@ -40,26 +40,28 @@ module VCR
         replacement_text = replacement_text.to_s
         return self if text.empty? || replacement_text.empty?
 
-        filter_object!(self, text, replacement_text)
+        filter(self, text, replacement_text)
+        self
       end
 
       private
 
-      def filter_object!(object, text, replacement_text)
-        if object.respond_to?(:gsub)
-          object.gsub!(text, replacement_text) if object.include?(text)
-        elsif object.is_a?(Hash)
-          filter_hash!(object, text, replacement_text)
-        elsif object.respond_to?(:each)
-          object.each { |member| filter_object!(member, text, replacement_text) }
+      # Gives the object, or another string for a string: that may be frozen, or in use elsewhere.
+      def filter(object, text, replacement_text)
+        return object.include?(text) ? object.gsub(text, replacement_text) : object if object.respond_to?(:gsub)
+
+        if object.is_a?(Array)
+          object.map! { |element| filter(element, text, replacement_text) }
+        elsif object.respond_to?(:each_pair)
+          object.each_pair { |name, value| object[name] = filter(value, text, replacement_text) }
+          filter_keys(object, text, replacement_text) if object.is_a?(Hash)
         end
         object
       end
 
-      def filter_hash!(hash, text, replacement_text)
-        hash.each_value { |value| filter_object!(value, text, replacement_text) }
+      def filter_keys(hash, text, replacement_text)
         hash.keys.each do |key|
-          new_key = filter_object!(key.dup, text, replacement_text)
+          new_key = filter(key, text, replacement_text)
           hash[new_key] = hash.delete(key) unless key == new_key
         end
       end

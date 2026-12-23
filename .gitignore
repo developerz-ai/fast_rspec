@@ -1,9 +1,4 @@
 *.gem
-*.so
-*.bundle
-*.o
-Makefile
-mkmf.log
 .bundle/
 Gemfile.lock
 pkg/

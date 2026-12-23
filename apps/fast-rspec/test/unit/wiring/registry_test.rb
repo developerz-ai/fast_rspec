@@ -4,6 +4,8 @@ require 'open3'
 
 # In plain Ruby, where there is nothing to wire: test/integration/rails has the gems.
 class WiringRegistryTest < Minitest::Test
+  parallelize_me!
+
   LIB = File.expand_path('../../../lib', __dir__)
 
   STAND_IN = <<~RUBY

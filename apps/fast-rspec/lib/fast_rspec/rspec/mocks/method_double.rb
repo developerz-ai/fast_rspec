@@ -9,7 +9,9 @@ module RSpec
       # the method; a singleton method would never be reached.
       class RSpecPrependedModule < Module
       end
-      private_constant :RSpecPrependedModule
+      # What a backtrace calls Kernel#inspect. JRuby leaves the module out, TruffleRuby 40 has a helper that asks.
+      INSPECT = /\A(?:(?:Kernel#)?inspect|Truffle::Type\.check_funcall_respond_to\?)\z/
+      private_constant :RSpecPrependedModule, :INSPECT
 
       attr_reader :method_name, :object, :expectations, :stubs, :method_stasher
 
@@ -58,6 +60,8 @@ module RSpec
       ruby2_keywords def proxy_method_invoked(_object, *, &)
         @proxy.message_received(method_name, *, &)
       end
+
+      def stranger_calls? = @proxy.stranger_calls?
 
       def restore_original_method
         return unless @method_is_proxied
@@ -150,8 +154,19 @@ module RSpec
 
       def install_proxy_method(target, visibility)
         method_double = self
+        own = @method_stasher.original_method&.unbind
+        asked = :instance_variables_to_inspect if method_name == :respond_to?
         target.__send__(:define_method, method_name) do |*args, &block|
-          method_double.proxy_method_invoked(self, *args, &block)
+          # Since Ruby 4.0 Kernel#inspect asks this, which is not a call the example made.
+          if asked && args.first == asked && INSPECT.match?(caller_locations(1, 1).first.label)
+            next super(*args, &block)
+          end
+          next method_double.proxy_method_invoked(self, *args, &block) unless method_double.stranger_calls?
+          # What was there before, for `self`: a subclass has the replacement too. An inherited method
+          # may be one that the caller itself has replaced since.
+          next own.bind_call(self, *args, &block) if own
+
+          defined?(super) ? super(*args, &block) : method_missing(__method__, *args, &block)
         end
         target.__send__(:ruby2_keywords, method_name)
         target.__send__(visibility, method_name)

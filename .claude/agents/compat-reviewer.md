@@ -1,6 +1,6 @@
 ---
 name: compat-reviewer
-description: Reviews a fast_rspec diff for drop-in breakage against upstream RSpec, Minitest, rspec-rails, ActiveSupport::TestCase and the rebuilt batteries (webmock, vcr, faker, factory_bot, database_cleaner, simplecov). Use proactively after changes to apps/fast-rspec/lib/fast_rspec/{engine,rspec,minitest,rails,batteries}/ or apps/fast-rspec/lib/compat/.
+description: Reviews a fast_rspec diff for drop-in breakage against upstream RSpec, Minitest, rspec-rails, ActiveSupport::TestCase and the rebuilt batteries (webmock, vcr, faker, factory_bot, database_cleaner, simplecov). Use proactively after changes to apps/fast-rspec/lib/fast_rspec/{rspec,minitest,rails,batteries}/ or apps/fast-rspec/lib/compat/.
 tools: Read, Grep, Glob, Bash, WebFetch
 ---
 

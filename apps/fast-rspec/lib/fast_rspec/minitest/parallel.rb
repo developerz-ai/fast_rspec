@@ -59,7 +59,8 @@ module Minitest
     class PoolExecutor < Executor
       def run_suites(suites, reporter, options)
         require_relative 'pool/settings'
-        if FastRspec::MinitestPool.configuration.workers < 2 && !ENV['FAST_RSPEC_SEQUENCE']
+        config = FastRspec::MinitestPool.configuration
+        if config.workers < 2 && !config.every_worker && !ENV['FAST_RSPEC_SEQUENCE']
           return run_here(suites, reporter, options)
         end
 
@@ -68,8 +69,8 @@ module Minitest
         @run.call
       end
 
-      # One line that replays the failing worker's sequence, or nil.
-      def reproduction = @run&.reproduction
+      # Lines about what failed, and how to repeat it.
+      def aftermath = @run ? @run.aftermath : []
 
       private
 

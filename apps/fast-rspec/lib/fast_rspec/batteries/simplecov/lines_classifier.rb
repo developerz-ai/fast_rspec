@@ -18,7 +18,7 @@ module SimpleCov
       def whitespace_line?(line) = line.valid_encoding? && WHITESPACE_OR_COMMENT_LINE.match?(line)
 
       def no_cov_line
-        token = ::SimpleCov.nocov_token
+        token = ::SimpleCov.current_nocov_token
         return @no_cov_line if @token == token
 
         @token = token
@@ -27,14 +27,14 @@ module SimpleCov
     end
 
     def classify(lines)
+      lines = lines.to_a
+      disabled = Directive.disabled_ranges(lines).fetch(:line)
       skipping = false
-      lines.map do |line|
-        if self.class.no_cov_line?(line)
-          skipping = !skipping
-          NOT_RELEVANT
-        else
-          skipping || self.class.whitespace_line?(line) ? NOT_RELEVANT : RELEVANT
-        end
+      lines.each_with_index.map do |line, index|
+        skipping = !skipping if (mark = self.class.no_cov_line?(line))
+        next NOT_RELEVANT if mark || skipping || self.class.whitespace_line?(line)
+
+        disabled.any? { |range| range.cover?(index + 1) } ? NOT_RELEVANT : RELEVANT
       end
     end
   end

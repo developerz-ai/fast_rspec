@@ -13,7 +13,8 @@ module FactoryBot
     def run(strategy = @strategy, &)
       factory = Internal.factory_by_name(@name)
       factory.compile
-      factory = factory.with_traits(@traits) unless @traits.empty?
+      # `create(:user, (:admin if boss))` has nil for a trait, which means none.
+      factory = factory.with_traits(@traits) if @traits.any?
       return factory.run(strategy, @overrides, &) unless Instrumentation.run_listeners?
 
       payload = { name: @name, strategy: strategy, traits: @traits, overrides: @overrides, factory: factory }

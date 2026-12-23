@@ -62,7 +62,7 @@ module WebMock
   class RequestPatternMatcher
     include CountingMatcher
 
-    ANY_URI = ->(_uri) { true }
+    ANY_URI = // # a lambda would keep the bodies from being compared, see PatternParts
     private_constant :ANY_URI
 
     # The subject narrowed by the expectation's own conditions; the subject itself is not changed.

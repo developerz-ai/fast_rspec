@@ -2,21 +2,23 @@
 
 require 'test_helper'
 require_relative 'support/command'
+require_relative 'support/pools'
 
 # The line printed after a parallel run with a failure, pasted into a shell.
 class RSpecCoreReproductionTest < Minitest::Test
   include RSpecCore::Command
+  include RSpecCore::Pools
 
-  POOLS = Process.respond_to?(:fork) ? %w[fork thread] : %w[thread]
   # bash failing as zsh does on a glob that matches nothing, and zsh where there is one.
   SHELLS = [%w[bash -O failglob -c], (%w[zsh -c] if system('command -v zsh >/dev/null 2>&1'))].compact.freeze
 
   def test_a_line_of_its_own_for_people_only
     spec = groups('it(%q(a)) { raise %q(x) if i == 2 }')
 
+    command = /The worker with the first failure alone: .* rspec --order defined:\d+ \S*a_spec\.rb\\\[[\d,]*3\\\]/
+
     each_pool(spec) do |result|
-      assert_match(/\ARan in parallel\..* rspec --order defined:\d+ \S*a_spec\.rb\\\[[\d,]*3\\\]\n/,
-                   result.out.lines.last, result.out)
+      assert_match(/^Ran in parallel\..* FAST_RSPEC_WORKERS=1, a serial run.*\n#{command}\n\z/, result.out, result.out)
     end
     each_pool(spec, '-fj') { |result| refute_includes result.out, 'Ran in parallel' }
     refute_includes run_spec(spec).out, 'Ran in parallel'
@@ -35,9 +37,10 @@ class RSpecCoreReproductionTest < Minitest::Test
     RUBY
     POOLS.each do |pool|
       with_specs('a_spec.rb' => spec) do |dir|
-        first = rspec(dir, 'a_spec.rb', env: workers(pool))
+        first = rspec(dir, 'a_spec.rb', env: workers(pool), clashes: true)
         again = rerun(dir, first.out[/alone: (.*)$/, 1])
-        values = ->(result) { result.out[/RuntimeError:\s+\[(\d+), (\d+)\]/, pool == 'fork' ? 0 : 1] }
+        numbers = pool == 'fork' ? /RuntimeError:\s+\[(\d+, \d+)\]/ : /RuntimeError:\s+\[(\d+)/
+        values = ->(result) { result.out[numbers, 1] }
 
         refute_nil values.call(first), first.out
         assert_equal values.call(first), values.call(again), again.out
@@ -59,7 +62,7 @@ class RSpecCoreReproductionTest < Minitest::Test
       end
     RUBY
     with_specs('cart prices%7C_spec.rb' => spec) do |dir|
-      first = rspec(dir, 'cart prices%7C_spec.rb', '-e', 'victim', env: workers(POOLS.first))
+      first = rspec(dir, 'cart prices%7C_spec.rb', '-e', 'victim', env: workers(POOLS.first), clashes: true)
       line = first.out[/alone: (.*)$/, 1]
       history = first.out[/after (\[\d, \d\])/, 1]
 
@@ -73,7 +76,7 @@ class RSpecCoreReproductionTest < Minitest::Test
     end
   end
 
-  # Not the order of a serial run: the worker's, which takes the longest units first.
+  # Even if it is not the one of a serial run, to try out which unit gets in the way of which.
   def test_sequence_runs_its_units_in_its_own_order
     spec = <<~RUBY
       RSpec.describe('g') do
@@ -97,14 +100,5 @@ class RSpecCoreReproductionTest < Minitest::Test
     path = [File.dirname(EXECUTABLE), RbConfig::CONFIG['bindir'], ENV.fetch('PATH', '')].join(File::PATH_SEPARATOR)
     out, err, status = Open3.capture3(ENVIRONMENT.merge('PATH' => path), *shell, command, chdir: dir)
     Result.new(out, err, status.exitstatus)
-  end
-
-  def workers(pool) = { 'FAST_RSPEC_WORKERS' => '3', 'FAST_RSPEC_POOL' => pool }
-
-  # Four groups; `i` is the number of the group.
-  def groups(body) = "4.times { |i| RSpec.describe(\"g\#{i}\") { #{body} } }"
-
-  def each_pool(spec, *args)
-    POOLS.each { |pool| yield run_spec(spec, *args, env: workers(pool)) }
   end
 end

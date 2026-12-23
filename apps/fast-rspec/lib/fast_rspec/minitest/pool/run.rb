@@ -2,7 +2,6 @@
 
 require_relative 'driver'
 require_relative 'planner'
-require_relative 'reproduction'
 require_relative 'settings'
 require_relative 'third_party'
 
@@ -10,6 +9,8 @@ module FastRspec
   # The bridge between Minitest and FastRspec::Runner. (Not FastRspec::Minitest: inside
   # FastRspec that would hide the real one.)
   module MinitestPool
+    autoload :Reproduction, 'fast_rspec/minitest/pool/reproduction'
+
     # One whole `Minitest.run` on the worker pool.
     class Run
       # See Minitest::Parallel::Test.
@@ -29,22 +30,44 @@ module FastRspec
 
         # Benchmarks measure; neighbours on every core would measure the neighbours.
         benchmarks, suites = @suites.partition { |suite| benchmark?(suite) }
-        units = Planner.new(@options, @config.workers).units(suites)
-        sequence = Reproduction.requested
-        return replay(units, sequence) if sequence
+        planner = Planner.new(@options)
+        return replay(planner.named(Reproduction.requested, suites)) if ENV['FAST_RSPEC_SEQUENCE']
 
         run_here(benchmarks)
-        @driver = Driver.new(units, @reporter, @options)
-        @driver.run(@config)
+        log = Runner::RuntimeLog.default
+        @driver = Driver.new(planner.units(suites, @config.workers, log), @reporter, @options)
+        begin
+          @driver.run(@config, log)
+        ensure
+          @driver.sort_failures
+        end
         raise Interrupt if @driver.interrupted?
       end
 
-      def reproduction
-        sequence = @driver&.failing_sequence
-        Reproduction.new(sequence, workers: @config.workers, options: @options).to_s if sequence
+      # What there is to say about failures, in lines, once all has been reported.
+      def aftermath
+        return (@reporter.passed? ? [Reproduction::PASSED] : []) if @replayed
+
+        [*clashes, *first_failure]
       end
 
       private
+
+      def clashes
+        verdicts = @driver&.verdicts
+        return if verdicts.nil? || verdicts.clashes.empty?
+
+        Runner::Aftermath.clashes(verdicts, reproduction(verdicts.clashes.first.ran))
+      end
+
+      def first_failure
+        sequence = @driver&.failing_sequence
+        return unless sequence
+
+        [Runner::Aftermath.hint(@driver.verdicts, sequence.last, Reproduction::SERIAL), reproduction(sequence)]
+      end
+
+      def reproduction(units) = Reproduction.new(units.map(&:id), workers: @config.workers, options: @options).to_s
 
       def benchmark?(suite) = defined?(::Minitest::Benchmark) && suite <= ::Minitest::Benchmark
 
@@ -52,13 +75,10 @@ module FastRspec
 
       # As in the worker, `parallelize_me!` tests run inline: queued, they would run beside the
       # units after them.
-      def replay(units, sequence)
+      def replay(units)
+        @replayed = true
         @reporter.extend(Inline)
-        by_id = units.to_h { |unit| [unit.id, unit] }
-        sequence.each do |id|
-          unit = by_id[id] || raise(Error, "nothing here is called #{id}; run the command as it was printed")
-          unit.run(@reporter, @options)
-        end
+        units.each { |unit| unit.run(@reporter, @options) }
       end
     end
   end

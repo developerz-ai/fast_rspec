@@ -2,11 +2,11 @@
 
 require 'test_helper'
 require_relative 'support/command'
+require_relative 'support/pools'
 
 class RSpecCoreParallelTest < Minitest::Test
   include RSpecCore::Command
-
-  POOLS = Process.respond_to?(:fork) ? %w[fork thread] : %w[thread]
+  include RSpecCore::Pools
 
   def test_suite_hooks_run_once_per_process
     spec = <<~RUBY
@@ -48,6 +48,26 @@ class RSpecCoreParallelTest < Minitest::Test
     end
   end
 
+  # For suites whose files share a directory, a port or the like.
+  def test_exclusive_groups_and_examples_run_alone
+    spec = <<~RUBY
+      RSpec.configure do |c|
+        c.around do |example|
+          running = "run \#{example.full_description}"
+          File.write(running, '')
+          sleep 0.05
+          example.metadata[:alone] = Dir['run*'].size == 1
+          example.run
+          File.delete(running)
+        end
+      end
+      4.times { |i| RSpec.describe("g\#{i}") { it('a') {} } }
+      RSpec.describe('group', exclusive: true) { it('a') { |e| expect(e.metadata[:alone]).to be true } }
+      RSpec.describe('group with one') { it('a', exclusive: true) { |e| expect(e.metadata[:alone]).to be true } }
+    RUBY
+    each_pool(spec) { |result| assert_includes result.out, '6 examples, 0 failures' }
+  end
+
   def test_stubs_on_the_described_class_do_not_reach_other_threads
     spec = <<~RUBY
       class Clock; def self.now = :real; end
@@ -71,6 +91,21 @@ class RSpecCoreParallelTest < Minitest::Test
       assert_includes result.out, '0 examples, 0 failures, 1 error occurred outside of examples'
       assert_equal 1, result.status
     end
+  end
+
+  # The handlers of the parent must not run in a worker, whatever happens to the worker's own.
+  def test_an_exit_handler_that_raises_where_warnings_do_too
+    skip unless POOLS.include?('fork')
+
+    spec = <<~RUBY
+      def Warning.warn(*, **) = raise('a warning')
+      at_exit { puts "handler of \#{Process.pid == PARENT ? 'the parent' : 'the parent in a worker'}" }
+      PARENT = Process.pid
+      #{groups('it(%q(a)) { at_exit { raise %q(late) } if i == 1 }')}
+    RUBY
+    out = run_spec(spec, env: workers('fork')).out
+
+    assert_equal ['handler of the parent'], out.scan(/^handler of .*/)
   end
 
   # `exit 0` must not make an unfinished run look like a success.
@@ -111,15 +146,6 @@ class RSpecCoreParallelTest < Minitest::Test
       RSpec.describe('h') { it('a') {} }
     RUBY
     each_pool(spec) { |result| assert_includes result.out, 'seen 8' }
-  end
-
-  # Output of other programs is attributed by redirecting the file descriptor.
-  def test_output_appears_where_a_serial_run_prints_it
-    spec = groups(%{it(%q(a)) { sleep(0.1 * (3 - i)); $stdout.puts "out\#{i}"; $stderr.puts "err\#{i}" }})
-    each_pool(spec) do |result|
-      assert_equal %w[out0 out1 out2 out3], result.out.scan(/out\d/)
-      assert_equal %w[err0 err1 err2 err3], result.err.scan(/err\d/)
-    end
   end
 
   def test_status_file_is_written_by_the_parent
@@ -213,28 +239,6 @@ class RSpecCoreParallelTest < Minitest::Test
     end
   end
 
-  # The worker whose `before(:suite)` failed ran none of its examples.
-  def test_error_before_the_suite_in_any_worker_fails_the_run
-    skip unless POOLS.include?('fork')
-
-    spec = <<~RUBY
-      RSpec.configure do |c|
-        c.before(:suite) do
-          File.open('first', File::WRONLY | File::CREAT | File::EXCL).close
-        rescue Errno::EEXIST
-          sleep 0.5
-          raise 'early'
-        end
-      end
-      12.times { |i| RSpec.describe("g\#{i}") { it('a') { sleep 0.1 } } }
-    RUBY
-    result = run_spec(spec, env: workers('fork'))
-
-    assert_equal 1, result.status
-    assert_includes result.out, 'error occurred outside of examples'
-    assert_includes result.out, 'early'
-  end
-
   def test_metadata_a_forked_example_deletes_is_gone
     skip unless POOLS.include?('fork')
 
@@ -250,16 +254,5 @@ class RSpecCoreParallelTest < Minitest::Test
 
     assert_includes serial, 'foo false'
     assert_equal serial, run_spec(spec, '-f', 'Keys', '-r', './a_spec', env: workers('fork')).out
-  end
-
-  private
-
-  def workers(pool) = { 'FAST_RSPEC_WORKERS' => '3', 'FAST_RSPEC_POOL' => pool }
-
-  # Four groups; `i` is the number of the group.
-  def groups(body) = "4.times { |i| RSpec.describe(\"g\#{i}\") { #{body} } }"
-
-  def each_pool(spec, *args)
-    POOLS.each { |pool| yield run_spec(spec, *args, env: workers(pool)) }
   end
 end

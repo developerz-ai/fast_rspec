@@ -87,7 +87,7 @@ module RSpec
 
         def failure_limit_from(argument)
           return 1 if argument.nil? || argument == true
-          return false if [false, 0, '0'].include?(argument)
+          return false if argument == false
 
           Integer(argument)
         rescue ArgumentError

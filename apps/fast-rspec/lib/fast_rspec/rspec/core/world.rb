@@ -95,8 +95,7 @@ module RSpec
       # @private
       # Says which filters apply, and settles what to do when they leave nothing to run.
       def announce_filters
-        abort_without_status_file if @configuration.only_failures_but_not_configured?
-
+        fail_if_config_and_cli_options_invalid
         report_run_options
         run_all_instead if run_all_instead?
         return unless example_count.zero?
@@ -142,7 +141,10 @@ module RSpec
                                              .transform_values { |locations| locations.map(&:last).uniq.sort.reverse }
       end
 
-      def abort_without_status_file
+      # Knapsack Pro, whose queue mode loads the files later, calls this by name.
+      def fail_if_config_and_cli_options_invalid
+        return unless @configuration.only_failures_but_not_configured?
+
         reporter.abort_with(
           "\nTo use `--only-failures`, you must first set `config.example_status_persistence_file_path`.", 1
         )

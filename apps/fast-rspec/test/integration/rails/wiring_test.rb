@@ -78,6 +78,24 @@ class RailsWiringTest < Minitest::Test
     end
   end
 
+  # Suites from before fast_rspec do this by hand.
+  def test_a_port_that_a_parallelize_setup_block_gives_stays
+    in_app('test/system/posts_test.rb' => SYSTEM) do
+      write('test/test_helper.rb', <<~RUBY)
+        #{read('test/test_helper.rb')}
+        require 'capybara/rails'
+        ActiveSupport::TestCase.parallelize_setup do |worker|
+          Capybara.server_port = 9900 + worker
+          Capybara.app_host = "http://localhost:\#{Capybara.server_port}"
+        end
+        ActiveSupport::TestCase.parallelize(workers: 3, threshold: 0)
+      RUBY
+
+      assert_passes(rails('test:all'))
+      assert_equal(%w[9900 9901 9902], read('ports.log').lines.map { |line| line[/\d+/] }.sort)
+    end
+  end
+
   # A suite that pushes to a real Redis has to keep doing so.
   SIDEKIQ = <<~RUBY
     require 'test_helper'
@@ -104,7 +122,20 @@ class RailsWiringTest < Minitest::Test
     end
   RUBY
 
+  OWN_SIGN_IN = <<~RUBY
+    require 'test_helper'
+
+    class ActiveSupport::TestCase
+      def sign_in(user) = "in: \#{user}"
+    end
+
+    class OwnSignInTest < ActionDispatch::IntegrationTest
+      test('is the one of the project') { assert_equal 'in: a', sign_in(:a) }
+    end
+  RUBY
+
   def test_devise_helpers
     in_app('test/integration/sign_in_test.rb' => DEVISE) { assert_passes(rails('test')) }
+    in_app('test/integration/own_sign_in_test.rb' => OWN_SIGN_IN) { assert_passes(rails('test')) }
   end
 end
