@@ -141,3 +141,7 @@ printed the same 11,000 failures on both.
   suite stands in for them.
 - On JRuby and TruffleRuby: the suites of vcr, webmock, database_cleaner and simplecov, and Rails. CI runs only the unit
   suite there.
+- Rails on TruffleRuby. While one thread autoloads a class, others see it half-defined. So tests that are the first to
+  use Active Record, at the same moment, can fail with `wrong number of arguments`, and pass when they run again. The
+  same happens without fast_rspec, to plain threads with Active Record 8.1 on TruffleRuby 34.0.1. Loading everything
+  before the tests avoids it: `config.eager_load = true` in `config/environments/test.rb`, or `ActiveRecord.eager_load!`.

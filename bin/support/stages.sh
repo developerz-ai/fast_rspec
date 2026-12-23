@@ -46,9 +46,13 @@ report_progress() {
 # Bash itself knows what runs, also a stage it has started just now, and none that is through: the number of
 # that one may be another process.
 stop_stages() {
-  local group groups deadline=$((SECONDS + grace))
+  local group groups deadline
   trap '' INT TERM
   groups="$(jobs -rp)"
+  [ -n "$groups" ] || return 0
+  # What bash has forked a moment ago does not listen before it has become the command it is to run.
+  sleep 0.3
+  deadline=$((SECONDS + grace + 1)) # the second that has begun does not count
   for group in $groups; do kill -TERM -- "-$group" 2>/dev/null || true; done
   for group in $groups; do
     while kill -0 -- "-$group" 2>/dev/null; do

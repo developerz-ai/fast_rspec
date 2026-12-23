@@ -41,23 +41,32 @@ module VCR
         # One writer at a time, across threads and processes. The lock is on the directory of the cassettes:
         # it leaves no file, and is the same for all who write there.
         def exclusively(_file_name)
+          return yield if @lock.owned? # a hook that records a cassette while another is written
+
           @lock.synchronize do
-            directory = File.new(storage_location) if File.directory?(storage_location.to_s)
-            lock(directory) if directory
+            directory = lock(storage_location)
             yield
           ensure
-            directory&.close
+            unlock(directory) if directory
           end
         end
 
         private
 
-        # Of two processes that record one cassette the last one wins where this fails (on NFS, say), as it
-        # does without a lock.
-        def lock(directory)
+        # nil where that cannot be done (on NFS or Windows, say). Of two processes that record one cassette
+        # the last one wins there, as it does without a lock.
+        def lock(path)
+          directory = File.new(path)
           directory.flock(File::LOCK_EX)
+          directory
         rescue SystemCallError
-          nil
+          directory&.close
+        end
+
+        # Closing it is not enough if another thread has forked meanwhile: the child has it open, too.
+        def unlock(directory)
+          directory.flock(File::LOCK_UN)
+          directory.close
         end
 
         # Everything but the extension is made safe for a file name; directories are kept.

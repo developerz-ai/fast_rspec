@@ -171,11 +171,10 @@ module FastRspec
         signal_to(Process.pid, early) if early # the handler above got it, in this process or before the fork
       end
       signal_to(running, early) if early
-      status = Process.wait2(running).last
-      end_by(ended_by) if ended_by
-      status.success?
+      Process.wait2(running).last.success?
     ensure
       previous&.each { |signal, handler| trap(signal, handler) }
+      end_by(ended_by) if ended_by
     end
 
     def end_by(signal)

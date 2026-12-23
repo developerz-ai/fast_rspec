@@ -125,11 +125,17 @@ module CommandLineHelper
                         chdir: project, in: File::NULL, out: writers[0], err: writers[1], pgroup: true)
     writers.each(&:close)
     texts = readers.map { |reader| Thread.new { drain(reader) } }
-    status = Timeout.timeout(120) { Process.wait2(pid).last }
+    status = status_of(pid, command)
     [*texts.map(&:value), status.exitstatus || "signal #{status.termsig}"]
+  end
+
+  # Once it has ended, which it does with us if we are told to stop.
+  def status_of(pid, command)
+    status = Timeout.timeout(120) { Process.wait2(pid).last }
   rescue Timeout::Error
-    Process.kill(:KILL, -pid)
     raise "#{command} did not end"
+  ensure
+    Process.kill(:KILL, -pid) unless status
   end
 
   def drain(reader)

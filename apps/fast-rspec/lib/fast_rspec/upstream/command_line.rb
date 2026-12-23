@@ -10,6 +10,9 @@ module FastRspec
       JAVA_MAIN = /\Aorg\.jruby\.(?:main\.)?Main\z/
       # Options of Ruby whose value may be the next word, alone or behind others: `-wI lib`.
       WORD_FOLLOWS = /\A-[acdlnpsvwy]*[CEIXr]\z/
+      # Options of Minitest, RSpec, Rails and `m` that nothing comes after, and those with a number.
+      PLAIN = /\A(?:-[bpqvw]|--(?:backtrace|no-plugins|pride|quiet|verbose|warnings)|--(?:line|seed)=\d+)\z/
+      NUMBER_FOLLOWS = /\A(?:-[ls]|--(?:line|seed))\z/
 
       class << self
         # What would start this suite by itself, if `fast_rspec` has started it in its own process. The command line of
@@ -62,17 +65,18 @@ module FastRspec
 
         private
 
-        # Whether these are surely as many arguments: options, their numbers, and Ruby files, with or without a
-        # line. A name after an option may go on in the next word.
+        # Whether these are surely as many arguments. After any other option may come a name, which may go
+        # on in the next word: `--name=adds 2`.
         def apart?(words)
-          files = words.map { |word| word.match?(/\.rb(?::\d+)*\z/) && File.file?(word.sub(/(?::\d+)+\z/, '')) }
-          words.each_with_index.all? do |word, index|
-            next true if word.start_with?('-')
-            next files[index] unless index.positive? && words[index - 1].start_with?('-')
+          [nil, *words].each_cons(2).all? do |before, word|
+            next word.match?(/\A\d+\z/) if before&.match?(NUMBER_FOLLOWS)
 
-            word.match?(/\A\d+\z/) || (files[index] && index == words.size - 1)
+            word.match?(PLAIN) || word.match?(NUMBER_FOLLOWS) || ruby_file?(word)
           end
         end
+
+        # With or without a line.
+        def ruby_file?(word) = word.match?(/\.rb(?::\d+)*\z/) && File.file?(word.sub(/(?::\d+)+\z/, ''))
 
         def read(pid)
           words = File.binread("/proc/#{pid}/cmdline").delete_suffix("\0").split("\0", -1)

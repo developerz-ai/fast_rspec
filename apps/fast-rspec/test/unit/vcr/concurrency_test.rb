@@ -53,16 +53,50 @@ class VCRConcurrencyTest < Minitest::Test
   COMMAND = [RbConfig.ruby, "-I#{LIB}/compat", "-I#{LIB}", '-e'].freeze
   LOADED = "require 'vcr'\nVCR::Cassette::Persisters::FileSystem.storage_location = '.'\n"
 
-  # On NFS, say. There it is as upstream, which locks nothing.
+  # On NFS, say, or without the right to read it. There it is as upstream, which locks nothing.
   def test_a_directory_that_cannot_be_locked
-    code = <<~RUBY
-      #{LOADED}
-      class File; def flock(_how) = raise(Errno::EBADF); end
-      VCR::Cassette::Persisters::FileSystem.exclusively('x.yml') { puts 'recorded' }
-    RUBY
-    out = Dir.mktmpdir { |dir| IO.popen([*COMMAND, code, { chdir: dir, err: %i[child out] }], &:read) }
+    ['class File; def flock(_how) = raise(Errno::EBADF); end',
+     "Dir.mkdir('x')\nFile.chmod(0o300, 'x')"].each do |obstacle|
+      code = <<~RUBY
+        #{LOADED}
+        #{obstacle}
+        VCR::Cassette::Persisters::FileSystem.storage_location = File.directory?('x') ? 'x' : '.'
+        VCR::Cassette::Persisters::FileSystem.exclusively('x.yml') { puts 'recorded' }
+      RUBY
+      out = Dir.mktmpdir { |dir| IO.popen([*COMMAND, code, { chdir: dir, err: %i[child out] }], &:read) }
 
-    assert_equal "recorded\n", out
+      assert_equal "recorded\n", out
+    end
+  end
+
+  # A token that the application fetches, say.
+  def test_a_hook_that_records_another_cassette
+    with_vcr do |dir|
+      VCR.configure do |config|
+        config.before_record(:needs_token) do
+          VCR.use_cassette('token') { |token| token.record_http_interaction(interaction('http://a.com/token')) }
+        end
+      end
+      VCR.use_cassette('page', tag: :needs_token) do |page|
+        page.record_http_interaction(interaction('http://a.com/page'))
+      end
+      recorded = %w[token page].map { |name| recorded_uris(dir, name) }
+
+      assert_equal [['http://a.com/token'], ['http://a.com/page']], recorded
+    end
+  end
+
+  # A server that a test has started, say. It may live longer than the next test waits.
+  def test_a_process_that_is_forked_meanwhile_does_not_keep_the_lock
+    skip unless Process.respond_to?(:fork)
+
+    with_vcr do |dir|
+      child = VCR::Cassette::Persisters::FileSystem.exclusively('x.yml') { Process.fork { sleep } }
+
+      assert File.new(dir).flock(File::LOCK_EX | File::LOCK_NB)
+    ensure
+      Process.kill('KILL', child) && Process.wait(child)
+    end
   end
 
   # Making a directory fails if it is there.

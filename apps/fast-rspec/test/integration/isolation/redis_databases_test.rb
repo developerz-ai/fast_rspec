@@ -144,19 +144,19 @@ class RedisDatabasesTest < Minitest::Test
     assert_equal([[[3], [3], [4], [4, 5], [4], [6], [6, 1], [2]]], results.values.uniq)
   end
 
-  # The server refuses that and goes on with the first.
-  def test_a_transaction_that_is_begun_twice
+  # The server refuses these and goes on with the transaction.
+  def test_a_transaction_with_commands_that_are_refused
     results = with_redis do |redis|
       run_workers do
-        [%w[MULTI], %w[RPUSH list a], %w[MULTI], %w[BLPOP list 1], %w[EXEC]].map do |line|
+        [%w[MULTI], %w[RPUSH list a], %w[MULTI], %w[WATCH x], %w[BLPOP list 1], %w[EXEC]].map do |line|
           command(redis, *line)
         rescue Redis::CommandError => e
-          e.message[/nested/]
+          e.message[/nested|WATCH/]
         end
       end
     end
 
-    assert_equal([['OK', 'QUEUED', 'nested', 'QUEUED', [1, %w[list a]]]], results.values.uniq)
+    assert_equal([['OK', 'QUEUED', 'nested', 'WATCH', 'QUEUED', [1, %w[list a]]]], results.values.uniq)
   end
 
   # Else a command meant for it would be carried out in another one.

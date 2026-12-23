@@ -107,13 +107,26 @@ class UpstreamConflictTest < Minitest::Test
     skip 'JRuby does not set a title: the system still knows the arguments' if RUBY_ENGINE == 'jruby'
 
     with_bundle("gem 'minitest', '~> 5.0', path: 'vendor'", 'one' => '', 'two' => '', **STARTS_LATE) do |run|
-      ['/a b|it/', 'one two', 'a_test.rb loader.rb'].each do |name|
+      ['/a b|it/', 'one two'].each do |name|
         out = run.call('loader.rb', 'a_test.rb', '--title', '-n', name)
 
         assert_includes out, 'start the suite with `bundle exec fast_rspec`, or make'
         refute_includes out, ' runs, '
       end
     end
+  end
+
+  # What comes after an option that may have a name, attached or not, may belong to it.
+  def test_which_titles_can_be_taken_apart
+    require 'fast_rspec/upstream/command_line'
+    parse = ->(words) { FastRspec::Upstream::CommandLine.parse("ruby m #{words}", program: 'm', argv: []) }
+    file = __FILE__
+    whole = ["#{file}:12", "-v #{file} #{file}:3", "-l 4 #{file}", "--seed 7 --verbose #{file}", "--seed=7 #{file}"]
+    unclear = ['--example=returns 404', '--name=adds 2', '-nadds 2', '--name=is -v', "--name=/a|b/ #{file}",
+               "-n 2 #{file}", "-n #{file} -v", 'one two', "-l #{file} #{file}", 'missing_test.rb other_test.rb']
+
+    assert_equal(whole.map { |words| ['m', *words.split] }, whole.map(&parse))
+    assert_equal [nil], unclear.map(&parse).uniq
   end
 
   # The options of `ruby -I support -S rspec`, which upstream's Rake task takes, too.

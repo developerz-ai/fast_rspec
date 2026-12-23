@@ -32,7 +32,7 @@ module FastRspec
           when 'MULTI' then @queued = [] unless reply.is_a?(Exception)
           when 'DISCARD', 'EXEC' then return finish(reply)
           else
-            return restore(sent, reply) unless @queued
+            return restore(sent, reply) if @queued.nil? || reply.is_a?(Exception) # which EXEC says nothing about
 
             @queued << sent
           end
