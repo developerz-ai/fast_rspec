@@ -12,7 +12,9 @@ module ClonesHelper
   # Leaves Active Record connected to a test database of that name, with the users and posts tables.
   def template(engine, name)
     if engine == 'sqlite'
-      connect('adapter' => 'sqlite3', 'database' => "#{name}.sqlite3")
+      # The timeout is the one that Rails writes into database.yml. Without it a process that opens the file while
+      # another closes it gets "database is locked".
+      connect('adapter' => 'sqlite3', 'database' => "#{name}.sqlite3", 'timeout' => 5000)
     else
       create_database(public_send(engine, name))
     end
