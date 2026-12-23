@@ -8,6 +8,8 @@ A drop-in replacement for RSpec **and** Minitest (including Rails' `ActiveSuppor
 
 > **Status: pre-1.0.** Everything below works and is checked against the upstream projects' own test suites; the numbers are in [`docs/compat.md`](docs/compat.md), known differences in [`docs/idea/parity-divergences.md`](docs/idea/parity-divergences.md). Try it on a branch and [report](https://github.com/developerz-ai/fast_rspec/issues) what behaves differently.
 
+🤖 **An AI-maintained project.** AI agents write the code, the tests and the docs, review the pull requests and keep up with the gems it replaces. A person decides where it goes. So nothing here asks for blind trust: the upstream projects' own test suites say what is right, and CI runs them on every change that touches their part.
+
 ## Install
 
 Not released yet: the 0.1.0 on RubyGems is an early scaffold without any of this. Until the next
@@ -61,6 +63,8 @@ bin/rails test             # all cores once the suite calls `parallelize`, as in
 bundle exec rake test      # plain Ruby + Minitest
 bundle exec fast_rspec     # RSpec, Minitest or both, whichever the project has
 ```
+
+[Spring](https://github.com/rails/spring) works as before, through `bin/rspec` and `bin/rails test`: it saves the start of the app, and the tests still run on every core.
 
 Apart from that one first line, no spec, test, helper or support file has to change. What you configured yourself wins over every default below, and no default changes what a passing test does: nothing cleans your database, blocks requests or swaps a job queue unless the project asks for it.
 
