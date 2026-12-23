@@ -7,6 +7,10 @@ require 'timeout'
 require 'tmpdir'
 
 # A scriptable driver and the ways the pool tests run it.
+#
+# Not for a class whose tests run on threads (`parallelize_me!`, `RSpecCore::Command`) and also start programs.
+# Process.spawn makes a pipe of its own and may let other threads run before it is done. A worker forked just
+# then inherits the pipe, and spawn waits for the worker to end, which waits for this process: for good.
 module PoolFixtures
   class Driver
     attr_reader :units, :results, :crashes, :farewells, :receivers, :threads, :failures

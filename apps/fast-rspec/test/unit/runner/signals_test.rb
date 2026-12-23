@@ -7,7 +7,6 @@ require_relative '../rspec_core/support/command'
 # Signals of the user, which are for the run, and those that tests send to themselves.
 class SignalsTest < Minitest::Test
   include PoolFixtures
-  include RSpecCore::Command
 
   # Workers are given several short units at a time.
   def test_after_an_interrupt_a_worker_begins_nothing_that_it_was_given_before
@@ -19,6 +18,21 @@ class SignalsTest < Minitest::Test
       Process.pid
     end
     assert_raises(Interrupt) { run_pool(FastRspec::Runner::ForkPool.new(2), driver, seconds: 0.0001) }
+
+    assert_equal([1], shares(driver).find { |units| units.include?(1) })
+  end
+
+  # The word of the parent counts, however late its signal comes.
+  def test_a_worker_begins_nothing_between_the_interrupt_and_its_signal
+    skip unless FORK
+
+    parent = Process.pid
+    driver = Driver.new((1..40).to_a) do |n|
+      Process.kill('INT', parent) if n == 1
+      sleep 0.1
+      Process.pid
+    end
+    assert_raises(Interrupt) { run_pool(pool_with_late_signals, driver, seconds: 0.0001) }
 
     assert_equal([1], shares(driver).find { |units| units.include?(1) })
   end
@@ -36,9 +50,41 @@ class SignalsTest < Minitest::Test
     end
   end
 
+  private
+
+  def pool_with_late_signals
+    late = Module.new do
+      def signal(name, *)
+        sleep 0.3 if name == 'INT'
+        super
+      end
+    end
+    pool = FastRspec::Runner::ForkPool.new(2)
+    pool.define_singleton_method(:supervisor_of) { |*args, **options| super(*args, **options).extend(late) }
+    pool
+  end
+
+  def sent_to_itself(signal)
+    Process.kill(signal, Process.pid) && sleep
+  rescue SignalException => e
+    e.message
+  end
+
+  def child_ended_by(signal)
+    child = fork { $stderr.reopen(File::NULL) && sleep }
+    sleep 0.1 # until it does
+    Process.kill(signal, child)
+    Process.wait2(child).last.termsig
+  end
+end
+
+# The same of whole runs.
+class SignalsCommandTest < Minitest::Test
+  include RSpecCore::Command
+
   # As upstream has it, a test may rescue it; one that does not would end a serial run.
   def test_a_minitest_test_that_interrupts_its_process
-    skip unless FORK
+    skip unless Process.respond_to?(:fork)
 
     code = <<~RUBY
       class A < Minitest::Test
@@ -72,7 +118,7 @@ class SignalsTest < Minitest::Test
 
   # RSpec has a handler: to it that is a Ctrl-C.
   def test_an_rspec_example_that_interrupts_its_process
-    skip unless FORK
+    skip unless Process.respond_to?(:fork)
 
     spec = <<~RUBY
       RSpec.describe('a') { it('x') { Process.kill(:INT, Process.pid); sleep 0.1 }; it('y') { raise 'too late' } }
@@ -85,20 +131,5 @@ class SignalsTest < Minitest::Test
       assert_includes result.out, '1 example, 0 failures'
       assert_includes result.err, 'RSpec is shutting down'
     end
-  end
-
-  private
-
-  def sent_to_itself(signal)
-    Process.kill(signal, Process.pid) && sleep
-  rescue SignalException => e
-    e.message
-  end
-
-  def child_ended_by(signal)
-    child = fork { $stderr.reopen(File::NULL) && sleep }
-    sleep 0.1 # until it does
-    Process.kill(signal, child)
-    Process.wait2(child).last.termsig
   end
 end

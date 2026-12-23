@@ -25,7 +25,8 @@ module FastRspec
 
       def run
         booted = false
-        finished = catch(:leave) do
+        finished = catch do |tag|
+          @way_out = tag # an object of its own, as tests throw symbols
           work if (booted = boot)
           @leaving = true # what comes now is not to be cut off, and nothing would catch the `throw`
         end
@@ -52,7 +53,7 @@ module FastRspec
 
       def work
         while !@leaving && (index = @wire.read_index) && !Wire::WORDS.cover?(index)
-          break if @stopping # it was given before the interrupt
+          break if @stopping || interrupted_since? # it was given before that
 
           entitle(@driver.id(@driver.units[index]))
           serve(index)
@@ -62,6 +63,9 @@ module FastRspec
         entitle('ending')
         @wire.send_message([:bye, shutdown])
       end
+
+      # The parent's word is there before its signal. STOP does not count: units may still come before it.
+      def interrupted_since? = @wire.word(0) == Wire::INTERRUPT
 
       # For `top` and `ps`, as Rails' workers do.
       def entitle(state) = Process.setproctitle("fast_rspec worker #{@id} - #{state}")
@@ -75,7 +79,7 @@ module FastRspec
         case copy? ? nil : @wire.word(AHEAD)
         when Wire::LEAVE
           @leaving = true
-          throw :leave
+          throw @way_out
         when Wire::INTERRUPT
           @stopping = true
           @driver.stop_early if @running
@@ -99,6 +103,7 @@ module FastRspec
         @wire.send_message([:ready, answers])
         true
       rescue Exception => e # rubocop:disable Lint/RescueException -- reported by the parent
+        @leaving = true # the parent will have all workers leave as soon as it knows
         # Ours say what to do about them; where they were raised would only bury that.
         reason = e.is_a?(FastRspec::Error) ? e.message : "#{e.class}: #{e.message}\n#{Array(e.backtrace).join("\n")}"
         @wire.send_message([:fatal, reason])

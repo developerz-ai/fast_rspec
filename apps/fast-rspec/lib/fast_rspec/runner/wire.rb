@@ -84,8 +84,9 @@ module FastRspec
 
       private
 
+      # Into the same string each time: a new one of that size takes ten times as long.
       def waiting
-        bytes = @io.recv_nonblock(READ_AHEAD, Socket::MSG_PEEK, exception: false)
+        bytes = @io.recv_nonblock(READ_AHEAD, Socket::MSG_PEEK, @ahead ||= +'', exception: false)
         bytes.is_a?(String) ? bytes.unpack('N*') : []
       rescue IOError, SystemCallError
         []

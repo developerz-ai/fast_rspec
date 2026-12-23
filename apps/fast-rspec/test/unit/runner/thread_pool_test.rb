@@ -117,6 +117,14 @@ class ThreadPoolTest < Minitest::Test
     assert_equal [1, true], driver.results[:alone]
   end
 
+  # A SIGTERM is raised in the calling thread, and is not for the unit that happens to run there.
+  def test_a_sigterm_ends_the_run_even_if_it_comes_during_an_exclusive_unit
+    driver = Driver.new([:alone, 1]) { |unit| unit == :alone ? raise(SignalException, 'TERM') : unit }
+    error = assert_raised(SignalException) { run_pool(FastRspec::Runner::ThreadPool.new(2), driver) }
+
+    assert_equal ['SIGTERM', { 1 => 1 }, {}], [error.message, driver.results, driver.crashes]
+  end
+
   def test_exclusive_units_run_in_serial_order
     driver = Driver.new(%i[a b c]) { |unit| unit }
     driver.define_singleton_method(:exclusive?) { |_unit| true }

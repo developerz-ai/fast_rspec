@@ -7,7 +7,6 @@ require_relative '../rspec_core/support/command'
 # What tests leave for the end of their process, which in a worker is not that of the run.
 class ExitHandlersTest < Minitest::Test
   include PoolFixtures
-  include RSpecCore::Command
 
   # As in a serial run: what a test left for the end happens, once, in the process it ran in.
   def test_exit_handlers_of_tests_run_and_the_parents_do_not
@@ -92,6 +91,22 @@ class ExitHandlersTest < Minitest::Test
     end
   end
 
+  private
+
+  def crashes_with(ending, heeds)
+    driver = Driver.new([1, 2]) { |n| at_exit(&ending) && nil if n == 1 }
+    driver.define_singleton_method(:heeds_exit_status?) { heeds }
+    run_pool(FastRspec::Runner::ForkPool.new(2), driver)
+
+    assert_equal [1, 2], driver.results.keys.sort
+    driver.crashes.any?
+  end
+end
+
+# The same of whole runs.
+class ExitHandlersCommandTest < Minitest::Test
+  include RSpecCore::Command
+
   # A serial run has the exit status of the handler.
   def test_a_handler_that_fails_fails_an_rspec_run
     ways = { "raise('cleanup failed')" => 1, 'exit(7)' => 0 }.to_a.product(%w[1 2])
@@ -121,16 +136,5 @@ class ExitHandlersTest < Minitest::Test
       assert_equal ['2 runs, 1 assertions, 0 failures, 0 errors, 0 skips', 1],
                    [run.totals, run.err.scan('cleanup failed').size]
     end
-  end
-
-  private
-
-  def crashes_with(ending, heeds)
-    driver = Driver.new([1, 2]) { |n| at_exit(&ending) && nil if n == 1 }
-    driver.define_singleton_method(:heeds_exit_status?) { heeds }
-    run_pool(FastRspec::Runner::ForkPool.new(2), driver)
-
-    assert_equal [1, 2], driver.results.keys.sort
-    driver.crashes.any?
   end
 end

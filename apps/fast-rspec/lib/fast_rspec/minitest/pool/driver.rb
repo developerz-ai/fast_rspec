@@ -190,7 +190,7 @@ module FastRspec
         rescue Collector::Stopped
           nil # what has been collected is the result
         rescue Exception => e # rubocop:disable Lint/RescueException
-          raise if Process.pid != @pid # a process that the test forked
+          raise if Process.pid != @pid || ends_all_threads?(e) # the former in a process that the test forked
 
           culprit = collector.running
           remaining = (@again[unit] || unit.names) - collector.results.map(&:name) - [culprit]
@@ -198,6 +198,9 @@ module FastRspec
           retry if culprit && remaining.any?
         end
       end
+
+      # A SIGTERM is for the process, and raised in the main thread, whatever that is running.
+      def ends_all_threads?(error) = @threads && error.instance_of?(SignalException) && Thread.current == Thread.main
 
       # Once every test has reported, what raised is the class's own, minitest-hooks' after_all say.
       def blame(collector, klass, names, error)

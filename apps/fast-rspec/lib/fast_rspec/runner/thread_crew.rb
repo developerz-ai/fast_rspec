@@ -252,11 +252,12 @@ module FastRspec
         [outcome, Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, notes]
       end
 
-      # SystemExit included: `exit` in a test must not end the process under everyone else.
+      # SystemExit included: `exit` in a test must not end the process under everyone else. But a SIGTERM
+      # is to end it, even if it comes while the calling thread, the one to get it, runs a unit.
       def attempt
         yield
       rescue Exception => e # rubocop:disable Lint/RescueException -- handed to the calling thread
-        raise if aborted?
+        raise if aborted? || (e.instance_of?(SignalException) && Thread.current == @caller)
 
         Failure.new(e)
       end

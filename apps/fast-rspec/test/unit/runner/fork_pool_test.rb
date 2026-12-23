@@ -80,6 +80,19 @@ class ForkPoolTest < Minitest::Test
     assert_equal [2], driver.crashes.keys
   end
 
+  # What a worker throws to leave is not for tests to catch, nor the other way round.
+  def test_a_unit_that_throws_what_nobody_catches
+    skip unless FORK
+
+    driver = fork_run([1, 2]) do |n|
+      n == 1 ? throw(:leave) : n
+    rescue UncaughtThrowError => e
+      e.tag
+    end
+
+    assert_equal({ 1 => :leave, 2 => 2 }, driver.results)
+  end
+
   def test_a_worker_that_dies_shutting_down_fails_the_run
     skip unless FORK
 

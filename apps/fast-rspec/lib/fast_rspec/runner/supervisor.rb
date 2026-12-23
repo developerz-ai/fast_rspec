@@ -239,10 +239,16 @@ module FastRspec
         sleep 0.01 until @slots.each_value.all? { |slot| ended?(slot) } || clock > deadline
       ensure
         signal('KILL')
-        @slots.each_value do |slot|
-          slot.status ||= Process.wait2(slot.pid).last
-          Hooks.run(:worker_lost, slot.id) unless slot.status.success? && left?(slot)
-        end
+        lost = @slots.each_value.reject { |slot| dismissed?(slot) }
+        lost.each { |slot| Hooks.run(:worker_lost, slot.id) }
+      end
+
+      # In good order, that is. Either way nothing of it is left here.
+      def dismissed?(slot)
+        slot.status ||= Process.wait2(slot.pid).last
+        slot.status.success? && left?(slot)
+      ensure
+        slot.wire.close
       end
 
       # From what is still to be read. A handler of a test may have cut off the others, by `exit!` say.
