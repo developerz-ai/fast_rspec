@@ -127,6 +127,26 @@ class RspecRailsTest < Minitest::Test
     end
   end
 
+  # Whatever Rails calls those of `parallelize`: specs may have the name in SQL, where a dash needs quotes.
+  def test_the_names_of_the_workers_databases
+    names = <<~RUBY
+      2.times do |index|
+        RSpec.describe "Database \#{index}" do
+          it 'has a plain name' do
+            File.write('names.log', "\#{ActiveRecord::Base.connection_db_config.database}\\n", mode: 'a')
+            sleep 0.5
+          end
+        end
+      end
+    RUBY
+    in_rspec_app('spec/lib/names_spec.rb' => spec(names)) do
+      assert_passes(rspec(env: { 'FAST_RSPEC_WORKERS' => '2' }))
+      names = read('names.log').lines(chomp: true).map { |path| File.basename(path) }
+
+      assert_equal(%w[test.sqlite3_0 test.sqlite3_1], names.sort)
+    end
+  end
+
   def test_rails_knows_the_spec_directory
     in_rspec_app('spec/models/post_spec.rb' => "# TODO: write one\n") do
       assert_output(rails('notes'), %r{spec/models/post_spec\.rb:\n.*TODO.*write one})
