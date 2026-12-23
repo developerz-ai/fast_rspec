@@ -6,19 +6,16 @@
 
 A drop-in replacement for RSpec **and** Minitest (including Rails' `ActiveSupport::TestCase`), rebuilt lean with the same API. It runs in parallel by default and brings the usual companions along: factories, Faker, VCR, WebMock, database cleaning and coverage. For Rails and plain Ruby, on CRuby, JRuby and TruffleRuby, with zero runtime dependencies.
 
-> **Status: pre-1.0.** Everything below works and is checked against the upstream projects' own test suites; the numbers are in [`docs/compat.md`](docs/compat.md), known differences in [`docs/idea/parity-divergences.md`](docs/idea/parity-divergences.md). Try it on a branch and [report](https://github.com/developerz-ai/fast_rspec/issues) what behaves differently.
+> Everything below is checked against the upstream projects' own test suites; the numbers are in [`docs/compat.md`](docs/compat.md), known differences in [`docs/idea/parity-divergences.md`](docs/idea/parity-divergences.md). Try it on a branch first and [report](https://github.com/developerz-ai/fast_rspec/issues) what behaves differently.
 
 🤖 **An AI-maintained project.** AI agents write the code, the tests and the docs, review the pull requests and keep up with the gems it replaces. A person decides where it goes. So nothing here asks for blind trust: the upstream projects' own test suites say what is right, and CI runs them on every change that touches their part.
 
 ## Install
 
-Not released yet: the 0.1.0 on RubyGems is an early scaffold without any of this. Until the next
-release, take it from the repository:
-
 ```ruby
 # Gemfile
 group :development, :test do
-  gem 'fast_rspec', git: 'https://github.com/developerz-ai/fast_rspec', glob: 'apps/fast-rspec/*.gemspec'
+  gem 'fast_rspec', '~> 1.0'
 end
 ```
 

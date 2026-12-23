@@ -1,8 +1,8 @@
 # fast_rspec
 
-> A Ruby gem where one Gemfile line replaces the test stack: API-compatible reimplementations of RSpec (core, expectations, mocks, rails) and Minitest (5 and 6, incl. Rails' `ActiveSupport::TestCase`), parallel on every core by default, with WebMock, VCR, Faker, FactoryBot, DatabaseCleaner and SimpleCov built in. shoulda, Capybara/Cuprite and Devise stay upstream gems and are wired in Rails apps. Zero runtime dependencies. Pure Ruby: CRuby (forked workers), JRuby and TruffleRuby (threads). Pre-1.0.
+> A Ruby gem where one Gemfile line replaces the test stack: API-compatible reimplementations of RSpec (core, expectations, mocks, rails) and Minitest (5 and 6, incl. Rails' `ActiveSupport::TestCase`), parallel on every core by default, with WebMock, VCR, Faker, FactoryBot, DatabaseCleaner and SimpleCov built in. shoulda, Capybara/Cuprite and Devise stay upstream gems and are wired in Rails apps. Zero runtime dependencies. Pure Ruby: CRuby (forked workers), JRuby and TruffleRuby (threads).
 
-Install: not released yet (RubyGems' 0.1.0 is an early scaffold). Until then, in the `:development, :test` group: `gem 'fast_rspec', git: 'https://github.com/developerz-ai/fast_rspec', glob: 'apps/fast-rspec/*.gemspec'`, and remove the gems it replaces. MIT. Source: https://github.com/developerz-ai/fast_rspec.
+Install: in the `:development, :test` group: `gem 'fast_rspec', '~> 1.0'`, and remove the gems it replaces. MIT. Source: https://github.com/developerz-ai/fast_rspec.
 
 ## Rules for agents writing tests in a fast_rspec project
 

@@ -32,7 +32,7 @@ Those paths are what the gemspec ships. Docs, tests, CI and benchmarks ship noth
 | a **breaking** change under `## [Unreleased]` | no release PR; file one owner issue if none says a major is pending |
 | otherwise | judge it above; when a release is needed, one PR, **release: `<next>`** |
 
-`<next>`: `### Added` under `## [Unreleased]` → minor; else patch. Pre-1.0: minor for anything user-visible.
+`<next>`: `### Added` under `## [Unreleased]` → minor; else patch.
 
 ## The release PR
 

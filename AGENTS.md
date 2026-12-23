@@ -19,7 +19,7 @@ Canonical guide for AI coding agents working on this repository.
 
 ## Stack and status
 
-**Pre-1.0. Both frontends, every battery, isolation and the runner work and are checked against the upstream suites.** Never bump `version.rb` along with other work: a merged bump publishes the gem.
+**Released. Both frontends, every battery, isolation and the runner work and are checked against the upstream suites.** Never bump `version.rb` along with other work: a merged bump publishes the gem.
 
 | Area | Current stack |
 |---|---|
