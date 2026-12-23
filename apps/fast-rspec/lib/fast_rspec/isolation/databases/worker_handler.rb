@@ -35,9 +35,8 @@ module FastRspec
             base = ::ActiveRecord::Base.singleton_class
             base.prepend(Lookup) unless base.include?(Lookup)
             place = Place.new(handler)
-            # A thread that a test leaves behind keeps the group, and the next run has a worker of the same number.
             group = WorkerGroup.current
-            group.instance_variable_set(PLACE, place) if group.instance_variable_defined?(:@fast_rspec_worker_id)
+            group.instance_variable_set(PLACE, place) if of_a_worker?(group)
             @lock.synchronize { @places = @places.merge(id => place).freeze }
           end
 
@@ -71,7 +70,15 @@ module FastRspec
 
           private
 
-          def place = WorkerGroup.current.instance_variable_get(PLACE) || @places[Runner.worker_id]
+          # A worker's threads keep its place with their group, for others may have its number later: the one
+          # that replaces it, or one of the next run. Until it has its databases a new worker has none. By the
+          # number go the units on the calling thread, which has no group of its own.
+          def place
+            group = WorkerGroup.current
+            of_a_worker?(group) ? group.instance_variable_get(PLACE) : @places[Runner.worker_id]
+          end
+
+          def of_a_worker?(group) = group.instance_variable_defined?(:@fast_rspec_worker_id)
 
           # Renamed in Rails 8.0.
           def owner(pool)

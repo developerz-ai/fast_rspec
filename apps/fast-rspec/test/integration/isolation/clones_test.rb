@@ -466,6 +466,23 @@ class ClonesTest < Minitest::Test
     assert_equal('frs_jobs_test.sqlite3', late)
   end
 
+  # The one that takes its place has its number, but nothing to do with what the dead one had.
+  def test_a_thread_that_dies_is_replaced_by_one_with_a_database
+    template_rows, counts = in_project do
+      template('sqlite', 'frs_dying_test')
+      work = lambda do |_|
+        User.create!
+        sleep 0.02
+        FileUtils.touch('died') && Thread.current.kill unless File.exist?('died')
+      end
+      counts = run_workers(pool: :thread, workers: 2, units: 12, work: work) { User.count }
+      [User.count, counts]
+    end
+
+    assert_equal([0, 1], counts.keys.sort)
+    assert_equal([0, true], [template_rows, counts.values.all?(&:positive?)])
+  end
+
   # Its connection would be the app's own, to the database that the clones are made of.
   # rubocop:disable-next Metrics/AbcSize
   def test_a_thread_that_outlives_its_worker_reaches_neither_the_template_nor_the_next_worker
