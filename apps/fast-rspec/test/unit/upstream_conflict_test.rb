@@ -92,8 +92,8 @@ class UpstreamConflictTest < Minitest::Test
         ['-w', 'a_test.rb', *options] => ['a_test.rb', options],
         ['loader.rb', 'a_test.rb', *options] => ['loader.rb', options],
         ['loader.rb', 'a_test.rb', '--title'] => ['loader.rb', []],
-        ['loader.rb', 'a_test.rb', '--title', '-v', '--seed', '4'] => ['loader.rb', ['-v', '--seed', '4']]
-      }.each do |command, (program, arguments)|
+        ['loader.rb', 'a_test.rb', '--title', '-v', '--seed',
+         '4'] => ['loader.rb', ['-v', '--seed', '4']] }.each do |command, (program, arguments)|
         out = run.call(*(%w[-Isupport] unless program == 'loader.rb'), *command)
 
         assert_equal "#{program} #{arguments}\n", out.lines.first
