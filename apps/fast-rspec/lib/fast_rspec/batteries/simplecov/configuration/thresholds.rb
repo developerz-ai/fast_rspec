@@ -17,8 +17,10 @@ module SimpleCov
 
       # Neither less nor more.
       def expected_coverage(coverage = nil)
-        maximum_coverage(coverage)
+        return minimum_coverage if coverage.nil?
+
         minimum_coverage(coverage)
+        maximum_coverage(coverage)
       end
 
       def maximum_coverage_drop(coverage_drop = nil)

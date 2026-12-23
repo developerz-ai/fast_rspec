@@ -86,7 +86,7 @@ module SimpleCov
 
     # This command's entry in .resultset.json.
     def to_hash
-      coverage = original_result.slice(*filenames).transform_values { |modes| modes.transform_keys(&:to_s) }
+      coverage = files.to_h { |file| [file.filename, file.coverage_data] }
       data = { 'coverage' => coverage, 'timestamp' => created_at.to_f, 'run_id' => run_id, 'worker_id' => worker_id,
                'tracked_files' => (tracked_files unless tracked_files.empty?) }
       { command_name => data.compact }

@@ -34,8 +34,9 @@ module SimpleCov
         parse_json(content)
       end
 
-      # Replaces this suite's entry of an earlier run. One of this very run is another worker's,
-      # under the same name, and is added to.
+      # Replaces this suite's entry of an earlier run. What another worker of this run has stored under the
+      # same name is added to. As in simplecov 1.3.2, so is what any other process has since this one began:
+      # it may be a subprocess, which has a run id of its own.
       def store_result(result)
         synchronize_resultset do
           command_name, data = result.to_hash.first
@@ -43,7 +44,7 @@ module SimpleCov
 
           resultset = read_resultset
           known = resultset[command_name]
-          data = joined(known, data) if known && of_this_run?(known, data['run_id'])
+          data = joined(known, data) if known && (of_this_run?(known, data['run_id']) || known['timestamp'] > started)
           AtomicFile.write(resultset_path, "#{JSON.generate(resultset.merge(command_name => printable(data)))}\n")
         end
         true
@@ -62,22 +63,24 @@ module SimpleCov
         end
       end
 
-      # How many workers of this run have stored a result.
+      # How many workers of this run have stored a result. As in simplecov 1.3.2, workers with one command
+      # name share an entry, which has the id of the last one, so they count as one.
       def workers_seen
         entries = read_resultset.select { |_name, data| of_this_run?(data, RunIdentity.current) }
-        entries.map { |name, data| data['worker_id'] || name }.uniq.size
+        entries.map { |name, data| data['worker_id'].to_s.empty? ? [name] : data['worker_id'].to_s }.uniq.size
       end
 
       private
 
       # Without a run id, or with one that repeats, the time has to tell.
       def of_this_run?(data, run_id)
-        started = ::SimpleCov.process_start_time
-        recent = started && data['timestamp'] > started.to_f
-        return recent || (data['run_id'] == run_id && RunIdentity.authoritative?) if data['run_id'] && run_id
+        return false if data['run_id'] && data['run_id'] != run_id
 
-        recent
+        (data['run_id'] && RunIdentity.authoritative?) || data['timestamp'] >= started
       end
+
+      # A process that only merges has started nothing, and what it finds is all from before.
+      def started = ::SimpleCov.process_start_time&.to_f || Float::INFINITY
 
       def joined(known, data)
         tracked = [known, data].flat_map { |entry| entry['tracked_files'] || [] }.uniq

@@ -45,7 +45,8 @@ module SimpleCov
 
         def forced_off? = ::SimpleCov.parallel_tests == false
 
-        def group_count = [ENV.fetch('PARALLEL_TEST_GROUPS', '').to_i, 1].max
+        # What is no number means one worker, as in simplecov 1.3.2.
+        def group_count = [Integer(ENV.fetch('PARALLEL_TEST_GROUPS', nil), exception: false).to_i, 1].max
       end
     end
 

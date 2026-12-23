@@ -5,9 +5,16 @@ require 'fast_rspec/batteries/simplecov/namespace'
 module SimpleCov
   # Named configuration blocks: `SimpleCov.start 'rails'`.
   class Profiles < Hash
+    # In 0.22 :rails was there from the start. In 1.x it is loaded when it is wanted, which leaves the
+    # name to a project that defines its own.
+    def [](name)
+      require_profile(name) if name == :rails && !key?(name)
+      super
+    end
+
     def define(name, &blk)
       name = name.to_sym
-      raise ConfigurationError, "SimpleCov Profile '#{name}' is already defined" if self[name]
+      raise ConfigurationError, "SimpleCov Profile '#{name}' is already defined" if fetch(name, nil)
 
       self[name] = blk
     end

@@ -25,6 +25,7 @@ module FastRspec
             options = modes.to_h { |mode| [mode, true] }
             options[:eval] = true if eval
             Coverage.start(**options)
+            @ours = true
           end
 
           # Measures before anyone configured SimpleCov. Every mode is on because the user's
@@ -65,8 +66,15 @@ module FastRspec
 
           def only_enabled(coverage)
             wanted = ::SimpleCov::UnloadedFiles.enabled_modes
-            coverage.transform_values { |modes| modes.slice(*wanted) }
+            reported = coverage.transform_values { |modes| modes.slice(*wanted) }
+            # Who started Coverage before us gets the counts it was started for, as with simplecov 1.3.2.
+            return reported unless @ours && ::SimpleCov.coverage_criterion_enabled?(:oneshot_line)
+
+            reported.each_value { |modes| modes['lines'] = oneshot(modes['lines']) }
           end
+
+          # That a line ran, not how often: an early start has counted, and each worker reports a line once.
+          def oneshot(lines) = lines&.map { |hits| hits&.clamp(0, 1) }
         end
       end
     end

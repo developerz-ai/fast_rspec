@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 # What `require 'simplecov'` sets up unless SIMPLECOV_NO_DEFAULTS is set.
-require 'fast_rspec/batteries/simplecov/default_profiles'
 require 'fast_rspec/batteries/simplecov/formatter'
 
 # Upstream loads these for itself, and test helpers have come to rely on it.

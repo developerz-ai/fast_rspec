@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require 'yaml'
 require_relative 'support/project'
 
 class SimpleCovLifecycleTest < Minitest::Test
@@ -240,6 +241,21 @@ class SimpleCovLifecycleTest < Minitest::Test
                                  '(4 uncovered lines, 2 allowed).'
       assert_equal({ 'expected' => 71.42, 'actual' => 42.85, 'actual_missed' => 4, 'allowed_missed' => 2 },
                    worse.json.dig('errors', 'baseline', 'lib/calculator.rb', 'lines'))
+    end
+  end
+
+  # simplecov 1.3.2 does the same: what this run did not report has no floor any more, be it deleted, not
+  # loaded or left out by a filter.
+  def test_a_baseline_drops_the_floors_of_files_the_report_does_not_have
+    names = %w[calculator deleted filtered idle]
+    baseline = names.map { |name| "lib/#{name}.rb: 10\n" }.join
+    files = { '.simplecov_baseline.yml' => baseline, 'lib/filtered.rb' => 'puts 1', 'lib/idle.rb' => 'puts 2' }
+    in_project(files) do |run|
+      result = run.call("#{START} SimpleCov.start { formats :baseline; skip 'filtered' }; " \
+                        "require 'calculator'; require 'filtered'")
+
+      assert_includes result.err, 'Coverage baseline ratcheted to .simplecov_baseline.yml (1 tightened, 3 pruned)'
+      assert_equal %w[lib/calculator.rb], YAML.load_file("#{result.dir}/.simplecov_baseline.yml").keys
     end
   end
 

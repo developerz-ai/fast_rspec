@@ -103,6 +103,19 @@ class SimpleCovWorkerCoverageTest < Minitest::Test
     end
   end
 
+  # A line that several workers ran is still one that ran.
+  def test_oneshot_lines
+    skip unless pools.include?('fork')
+
+    script = SUITE.sub('enable_coverage :method;', '').sub('enable_coverage :branch;', 'enable_coverage :oneshot_line;')
+    in_fresh_project do |run|
+      serial, forked = %w[serial fork].map { |pool| outcome(run.call(script, 'POOL' => pool)) }
+
+      assert_equal [0, 1], serial[:coverage]['suite'].values.first['lines'].compact.uniq.sort
+      assert_equal serial, forked
+    end
+  end
+
   def outcome(result)
     { coverage: coverage(result), out: result.out, err: result.err, exit: result.status.exitstatus }
   end

@@ -36,6 +36,17 @@ class SimpleCovConfigurationTest < Minitest::Test
     assert_equal 'mine', settings.command_name
   end
 
+  # simplecov 1.3.2 runs it as the settings, too. A parameter, as above, is the way to a test helper's own.
+  def test_a_block_without_a_parameter_does_not_see_the_instance_variables_around_it
+    settings = Settings.new
+    @floor = 90
+    seen = :nothing
+    settings.configure { minimum_coverage(seen = @floor) }
+
+    assert_equal [nil, {}], [seen, settings.minimum_coverage]
+    assert_equal({ line: 90 }, settings.configure { |config| config.minimum_coverage @floor }.minimum_coverage)
+  end
+
   # Which finds the methods around the block with one of its own, for as long as the block runs.
   def test_a_method_missing_that_a_block_defines_stays
     settings = Settings.new
@@ -60,6 +71,24 @@ class SimpleCovConfigurationTest < Minitest::Test
                  [settings.minimum_coverage_by_file, settings.minimum_coverage_by_file_overrides]
     assert_equal [{ 'Models' => { branch: 70 } }, { branch: 3 }],
                  [settings.minimum_coverage_by_group, settings.maximum_missed]
+  end
+
+  # simplecov 1.3.2 keeps the very Hash it gets, and makes one for each limit of a number.
+  def test_an_expected_coverage_is_one_hash_for_both_limits
+    limits = [{ line: 90 }, 90].map do |expected|
+      settings = Settings.new
+      settings.expected_coverage expected
+      settings.coverage(:line) { minimum 80 }
+      [settings.minimum_coverage, settings.maximum_coverage]
+    end
+
+    assert_equal [[{ line: 80 }, { line: 80 }], [{ line: 80 }, { line: 90 }]], limits
+  end
+
+  def test_an_expected_coverage_warns_of_the_minimum_first_as_simplecov_does
+    _out, err = capture_io { Settings.new.expected_coverage 101 }
+
+    assert_equal %w[minimum_coverage maximum_coverage], err.scan(/set for (\w+) is greater/).flatten
   end
 
   def test_a_limit_without_a_meaning_raises
@@ -129,6 +158,21 @@ class SimpleCovFilterTest < Minitest::Test
     assert_equal %w[a_helper.rb lib/b_helper.rb], matching('_helper.rb', %w[a_helper.rb lib/b_helper.rb helper.rb])
   end
 
+  # simplecov 1.3.2 reads the argument of `add_filter` and `add_group` as that of `skip` and `group`. In
+  # 0.22 it was any part of the path.
+  def test_a_string_is_a_whole_name_under_the_old_names_too
+    settings = SimpleCovConfigurationTest::Settings.new
+    capture_io do
+      settings.add_filter 'generated_'
+      settings.add_group 'Generated', 'generated_'
+    end
+    paths = %w[lib/generated_client.rb lib/generated_/client.rb]
+
+    [settings.filters.first, settings.groups['Generated']].each do |filter|
+      assert_equal %w[lib/generated_/client.rb], matching(filter, paths)
+    end
+  end
+
   # Paths began with a slash in 0.22, and `add_filter %r{^/config/}` is in many a test helper.
   def test_a_pattern_anchored_at_a_slash_still_matches
     paths = %w[config/routes.rb lib/config/a.rb]
@@ -173,6 +217,28 @@ class SimpleCovKeyParserTest < Minitest::Test
   rescue ArgumentError => e
     assert_includes e.message, 'unreadable coverage key'
   end
+end
+
+class SimpleCovBaselineTest < Minitest::Test
+  # simplecov 1.3.2 does so: from then on the file may be below its percentage with that many misses.
+  def test_raising_floors_gives_a_percentage_alone_the_misses_of_this_run
+    first = ratchet({ percent: 90, missed: nil }, { percent: 80, missed: 2 })
+
+    assert_equal [['a.rb'], { percent: 90, missed: 2 }], [first.tightened, floor(first)]
+
+    second = ratchet(floor(first), { percent: 80, missed: 2 })
+
+    assert_equal [['a.rb'], [], { percent: 90, missed: 2 }], [second.unchanged, second.regressed, floor(second)]
+  end
+
+  private
+
+  def ratchet(floor, reached)
+    baseline = SimpleCov::Baseline.new('a.rb' => { line: SimpleCov::Baseline::Floor.new(**floor) })
+    baseline.ratchet('a.rb' => { line: reached })
+  end
+
+  def floor(outcome) = outcome.baseline.floor_for('a.rb', :line).to_h
 end
 
 # People edit the baseline file by hand.

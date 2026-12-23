@@ -63,6 +63,29 @@ class SimpleCovWiringTest < Minitest::Test
     end
   end
 
+  # The early start counts every run of a line. The report says what a run without it would.
+  def test_oneshot_lines_after_an_early_start
+    in_project do |run|
+      result = run.call("#{WIRE} 2.times { Calculator.new.sign(1) }; " \
+                        "SimpleCov.start { command_name 'mine'; enable_coverage :oneshot_line }")
+
+      assert_equal [0, 1], hits(result)
+    end
+  end
+
+  # Not where the project has started Coverage itself: there simplecov 1.3.2 reports its counts.
+  def test_oneshot_lines_after_a_start_of_the_projects_own
+    in_project do |run|
+      result = run.call("require 'coverage'; Coverage.start(lines: true); #{WIRE} " \
+                        '2.times { Calculator.new.sign(1) }; ' \
+                        "SimpleCov.start { command_name 'mine'; enable_coverage :oneshot_line }")
+
+      assert_equal [0, 1, 2], hits(result)
+    end
+  end
+
+  def hits(result) = result.resultset.fetch('mine')['coverage'].values.first['lines'].compact.uniq.sort
+
   # Coverage already runs, so the helper's eval setting cannot take effect; it must not go unnoticed.
   def test_eval_asked_for_too_late_warns
     skip unless Coverage.supported?(:eval)

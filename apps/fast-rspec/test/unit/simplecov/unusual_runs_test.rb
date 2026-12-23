@@ -95,6 +95,86 @@ class SimpleCovUnusualRunsTest < Minitest::Test
     end
   end
 
+  # simplecov 1.3.2 also raises where a profile is required before simplecov itself.
+  def test_a_profile_that_is_required_alone
+    in_project do |run|
+      result = run.call("begin; require 'simplecov/profiles/strict'; rescue NameError => e; puts e.message; end; " \
+                        "require 'simplecov/no_defaults'; SimpleCov.load_profile('strict'); " \
+                        'p SimpleCov.minimum_coverage[:line], SimpleCov.profiles.keys')
+
+      assert_match(/\Auninitialized constant SimpleCov\n100\n\[:strict\]\n\z/, result.out, result.err)
+    end
+  end
+
+  # Only what a project asks for is defined, so its own profile may have the name of one that we bring.
+  def test_a_projects_own_rails_profile
+    in_project do |run|
+      result = run.call("#{START} SimpleCov.profiles.define('rails') { minimum_coverage 90 }; " \
+                        "SimpleCov.start 'rails'; p SimpleCov.profiles.keys, SimpleCov.minimum_coverage[:line], " \
+                        'SimpleCov.groups.size')
+
+      assert_equal "[:bundler_filter, :hidden_filter, :root_filter, :test_frameworks, :rails]\n" \
+                   "90\n0\n", result.out, result.err
+    end
+  end
+
+  # 0.22 has it from the start.
+  def test_the_rails_profile_is_there_for_who_looks_it_up
+    in_project do |run|
+      result = run.call("#{START} p SimpleCov.profiles[:rails].class, SimpleCov.profiles[:other]")
+
+      assert_equal "Proc\nnil\n", result.out, result.err
+    end
+  end
+
+  # What upstream says of a history that is no JSON. It raises for one that is JSON and no object.
+  def test_a_history_that_is_something_else_starts_afresh
+    others = ['1', '"text"', '[]', '{"simplecov_history": 1}', '{"simplecov_history": {"entries": null}}', '{']
+    in_project do |run|
+      result = run.call(<<~RUBY)
+        #{START} SimpleCov.start; require 'calculator'
+        Dir.mkdir('coverage')
+        [*#{others.inspect}, 'null'].each do |text|
+          File.write('coverage/.history.json', text)
+          p SimpleCov::History.read
+        end
+      RUBY
+      history = JSON.parse(File.read("#{result.dir}/coverage/.history.json"))
+
+      assert_equal ["[]\n" * 7, 0], [result.out, result.status.exitstatus], result.err
+      assert_operator result.err.scan('history.json failed, starting a fresh history').size, :>, 7
+      assert_equal 1, history.dig('simplecov_history', 'entries').size
+    end
+  end
+
+  # As in resultsets from before 0.18. simplecov 1.3.2 takes them from its files, as we do, but not here.
+  def test_a_result_of_lines_alone_can_be_stored
+    in_project do |run|
+      result = run.call(<<~RUBY)
+        require 'simplecov'
+        lines = { File.expand_path('lib/calculator.rb') => [1, nil, 0] }
+        SimpleCov::ResultMerger.store_result(SimpleCov::Result.new(lines, command_name: 'suite'))
+      RUBY
+
+      assert_equal [{ 'lines' => [1, nil, 0] }], result.resultset.dig('suite', 'coverage')&.values, result.err
+    end
+  end
+
+  # simplecov 1.3.2 takes the root off as text as well. Files beside the root never get that far.
+  def test_the_project_path_of_a_file_beside_the_root
+    in_project do |run|
+      result = run.call(<<~RUBY)
+        require 'simplecov'
+        SimpleCov.root '/app'
+        files = %w[/app/a.rb /appa.rb]
+        puts files.map { |path| SimpleCov::SourceFile.new(path, {}).project_filename }.join(' ')
+        puts SimpleCov::UselessResultsRemover.call(files.to_h { |path| [path, {}] }).keys
+      RUBY
+
+      assert_equal "a.rb a.rb\n/app/a.rb\n", result.out, result.err
+    end
+  end
+
   def test_a_report_in_a_relative_directory
     in_project do |run|
       result = run.call("#{START} SimpleCov.formatter = SimpleCov::Formatter::JSONFormatter.new(output_dir: '.'); " \

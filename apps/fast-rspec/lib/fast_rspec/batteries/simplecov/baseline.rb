@@ -10,7 +10,7 @@ module SimpleCov
     HEADER = <<~TEXT
       # Coverage floors, one per file. A file that falls below its own fails the run; a file that
       # is not listed has the limits of the configuration. Written by the :baseline format, which
-      # raises floors and removes files that are gone, but never lowers one.
+      # raises floors and removes files that the report no longer has, but never lowers one.
     TEXT
     KEYS = { 'lines' => :line, 'branches' => :branch, 'methods' => :method }.freeze
     private_constant :HEADER, :KEYS
@@ -48,7 +48,9 @@ module SimpleCov
 
     def covers?(project_filename, criterion) = floor_for(project_filename, criterion) ? true : false
 
-    # Floors raised to what the files reach now, without the files that are gone.
+    # Floors raised to what the files reach now. As in simplecov 1.3.2, a file that this run did not report
+    # loses its floor, even if it is there and only a filter leaves it out, and a floor that is a
+    # percentage alone gets a count of misses.
     def ratchet(current)
       now = Baseline.generate(current)
       files = entries.keys.group_by { |file| verdict(file, now.entry_for(file)) }

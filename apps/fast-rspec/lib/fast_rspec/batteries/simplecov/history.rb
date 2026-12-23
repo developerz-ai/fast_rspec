@@ -25,9 +25,11 @@ module SimpleCov
         content = File.exist?(history_path) ? File.read(history_path) : ''
         return [] if content.strip.empty?
 
-        entries = JSON.parse(content).dig(ENVELOPE, 'entries')
+        history = JSON.parse(content)
+        envelope = history[ENVELOPE] if history.is_a?(Hash)
+        entries = envelope['entries'] if envelope.is_a?(Hash)
         entries.is_a?(Array) ? entries : invalid
-      rescue JSON::ParserError, TypeError
+      rescue JSON::ParserError
         invalid
       end
 

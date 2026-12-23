@@ -64,6 +64,8 @@ What a project notices that comes from the older major. Everything it calls stil
   for `minimum_coverage` and in `.last_run.json`. `coverage.json` has 1.3's schema, with relative paths. Empty groups are
   not listed. `project_filename` has no slash in front.
 - Contradictory settings raise `SimpleCov::ConfigurationError`.
+- A configuration block no longer sees the instance variables around it: `minimum_coverage @floor` sets no limit. With a
+  parameter it does: `SimpleCov.start { |config| config.minimum_coverage @floor }`.
 
 **webmock 3**
 
