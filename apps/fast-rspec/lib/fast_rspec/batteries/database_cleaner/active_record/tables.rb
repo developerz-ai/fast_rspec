@@ -126,7 +126,10 @@ module DatabaseCleaner
         return if plan.empty?
         return delete_together(plan.select(&:used).map(&:name)) if deletable?(plan)
 
-        execute("TRUNCATE TABLE #{plan.filter_map(&:name).join(', ')} RESTART IDENTITY #{options[:truncate_option]}")
+        names = plan.filter_map(&:name)
+        truncate = -> { execute("TRUNCATE TABLE #{names.join(', ')} RESTART IDENTITY #{options[:truncate_option]}") }
+        # A trigger may refuse it, on a table that is only to be added to.
+        plan.first.guarded ? without_foreign_keys(names, &truncate) : truncate.call
       end
 
       # Active Record's version locks and alters every table of the database. In a transaction, so

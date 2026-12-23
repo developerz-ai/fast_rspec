@@ -239,28 +239,6 @@ class RSpecCoreParallelTest < Minitest::Test
     end
   end
 
-  # The worker whose `before(:suite)` failed ran none of its examples.
-  def test_error_before_the_suite_in_any_worker_fails_the_run
-    skip unless POOLS.include?('fork')
-
-    spec = <<~RUBY
-      RSpec.configure do |c|
-        c.before(:suite) do
-          File.open('first', File::WRONLY | File::CREAT | File::EXCL).close
-        rescue Errno::EEXIST
-          sleep 0.5
-          raise 'early'
-        end
-      end
-      12.times { |i| RSpec.describe("g\#{i}") { it('a') { sleep 0.1 } } }
-    RUBY
-    result = run_spec(spec, env: workers('fork'))
-
-    assert_equal 1, result.status
-    assert_includes result.out, 'error occurred outside of examples'
-    assert_includes result.out, 'early'
-  end
-
   def test_metadata_a_forked_example_deletes_is_gone
     skip unless POOLS.include?('fork')
 

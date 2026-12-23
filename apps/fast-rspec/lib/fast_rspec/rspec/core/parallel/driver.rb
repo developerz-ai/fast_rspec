@@ -70,7 +70,17 @@ module RSpec
         end
 
         # Threads share the process and thereby the suite hooks, see `run_units`.
-        def boot(_worker_id) = @threads || start_suite
+        def boot(_worker_id)
+          return if @threads
+
+          error = start_suite.find { |event| Recorder.error?(event) }
+          raise FastRspec::Runner::Unfit.new(error.last.strip, @before_suite) if error
+        end
+
+        # Suite hooks come before all examples: if they fail everywhere, nothing else has a chance.
+        def unfit(payload)
+          reporting { @replay.before_suite(payload) }
+        end
 
         def call(unit, notes)
           recorder = @threads ? new_recorder : @recorder
@@ -82,9 +92,8 @@ module RSpec
             recorder.record(unit) { Parallel.take_notes(unit.examples, notes) { run_unit(unit, recorder) } }
           end
           seconds = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
-          # An `after(:context)` may fail where all examples have passed. And without its suite hooks a
-          # worker has nothing to say about any of them.
-          notes.failed! if [*@before_suite, *events].any? { |event| Recorder.error?(event) }
+          # An `after(:context)` may fail where all examples have passed.
+          notes.failed! if events.any? { |event| Recorder.error?(event) }
           [(@before_suite unless @threads), events, seconds, @configuration.seed_used?]
         end
 
@@ -121,11 +130,9 @@ module RSpec
           nil
         end
 
-        # Suite hooks come before all examples: if they fail, nothing else has a chance.
-        def compare(unit, (suite, events), (suite_again, events_again, *rest))
-          comparison = Comparison.new(unit, [*suite, *events], events_again)
-          broken = suite_again&.any? { |event| Recorder.error?(event) }
-          [[suite_again, comparison.events, *rest], broken || comparison.failed?, (comparison.cleared unless broken)]
+        def compare(unit, (_suite, events), (suite_again, events_again, *rest))
+          comparison = Comparison.new(unit, events, events_again)
+          [[suite_again, comparison.events, *rest], comparison.failed?, comparison.cleared]
         end
 
         def finished(payload, _worker)

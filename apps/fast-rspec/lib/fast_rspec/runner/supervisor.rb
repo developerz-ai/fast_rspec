@@ -8,13 +8,6 @@ module FastRspec
     # units. The unit of a worker that dies runs once more: with all others that failed, as Verdicts
     # has it, or at once if that is switched off.
     class Supervisor
-      # `backlog` is what the worker has been given and not answered yet, the unit it runs first.
-      # `since` is when that one began, or the worker was started, and `said` the number of messages about
-      # that. `last` is the last unit it was given, and `left` says that its exit handlers have all run.
-      Slot = Struct.new(:id, :pid, :wire, :backlog, :since, :history, :last, :state, :status, :said, :answers, :left) do
-        def staying? = state != :leaving && state != :gone
-      end
-
       # How often to look for workers that died without their socket closing (a process the test
       # left behind can hold it open).
       REAP_SECONDS = 0.5
@@ -112,7 +105,7 @@ module FastRspec
       def start(id)
         pid, wire = @start.call(id)
         @started += 1
-        @slots[wire.io] = Slot.new(id, pid, wire, [], clock, [], -1, :booting)
+        @slots[wire.io] = WorkerSlot.new(id, pid, wire, [], clock, [], -1, :booting)
       rescue *NO_ROOM => e
         raise BootError, "worker #{id} could not be started: #{e.message}" if @slots.empty?
 
@@ -132,7 +125,7 @@ module FastRspec
       def reap
         @next_reap = clock + REAP_SECONDS
         @slots.values.each do |slot| # rubocop:disable Style/HashEachMethods -- `bury` changes @slots
-          bury(slot) if ended?(slot) && !slot.wire.io.wait_readable(0)
+          bury(slot) if slot.ended? && !slot.wire.io.wait_readable(0)
           look_at(slot) if slot.backlog.any?
         end
         mention_stragglers if @interrupts.positive? && !@waiting
@@ -144,12 +137,13 @@ module FastRspec
         type, *body = slot.wire.read_message
         case type
         when :ready then welcome(slot, *body)
-        when :trace then @lookout.trace(slot.backlog.first, place(slot), *body)
+        when :unfit then excuse(slot, *body)
+        when :trace then @lookout.trace(slot.backlog.first, slot.place, *body)
         when :done then complete(slot, *body)
         when :lost then lose(slot, *body)
         when :bye
           slot.state = :gone # soon: nobody has to wait for its exit handlers but the end of the run
-          @driver.finished(*body, slot)
+          @driver.finished(*body, slot) unless slot.excused # its hooks had nothing to clean up
         when :left then slot.left = true
         when :fatal then raise BootError, "worker #{slot.id} failed to start: #{body.first}"
         else bury(slot)
@@ -158,10 +152,21 @@ module FastRspec
 
       def welcome(slot, answers)
         slot.answers = answers
+        @verdicts.set_up
         @scheduler.record_setup(clock - @begun) if @begun
         @begun = nil # the others need not wait for that
         @boot = clock - slot.since
         dispatch(slot)
+      end
+
+      # The others do its share, and no more are started: where it has failed once, it will again.
+      def excuse(slot, reason, payload)
+        slot.state = :leaving
+        @limit = @slots.each_value.count(&:staying?)
+        slot.excused = @limit.positive? || @queue.empty?
+        return @verdicts.excuse(slot.id, reason) if slot.excused
+
+        @verdicts.unfit(payload, reason, @queue.size)
       end
 
       def dispatch(slot)
@@ -236,7 +241,7 @@ module FastRspec
 
         tell(Wire::LEAVE)
         deadline = clock + LAST_SECONDS
-        sleep 0.01 until @slots.each_value.all? { |slot| ended?(slot) } || clock > deadline
+        sleep 0.01 until @slots.each_value.all?(&:ended?) || clock > deadline
       ensure
         signal('KILL')
         lost = @slots.each_value.reject { |slot| dismissed?(slot) }
@@ -269,8 +274,6 @@ module FastRspec
         signal('INT')
       end
 
-      def ended?(slot) = slot.status ||= Process.wait2(slot.pid, Process::WNOHANG)&.last
-
       # Waits before forgetting the slot: a worker stuck on its way out can still be interrupted.
       def retire(slot)
         slot.status ||= Process.wait2(slot.pid).last
@@ -284,13 +287,13 @@ module FastRspec
         return check_exit(slot) if slot.state == :gone
 
         Hooks.run(:worker_lost, slot.id)
-        reason = "worker #{slot.id} died (#{slot.status})#{explain(slot.status)}"
+        reason = "worker #{slot.id} died (#{slot.status})#{Aftermath.cause(slot.status)}"
         return if @interrupts > 1
         raise BootError, "#{reason} while starting" if slot.state == :booting
 
         @queue.put_back(slot.backlog.drop(1))
         retry_unit(slot.backlog.first) || report_death(slot, reason)
-        start(slot.id) unless stopped? || @queue.empty?
+        start(slot.id) if vacancies? && !stopped?
       end
 
       # All its tests have been reported. What then runs are handlers they have registered.
@@ -299,12 +302,6 @@ module FastRspec
         return if @interrupts > 1 || slot.status.success? || (slot.status.exited? && !@driver.heeds_exit_status?)
 
         @driver.crashed(nil, "an exit handler has ended worker #{slot.id} (#{slot.status})", slot)
-      end
-
-      def explain(status)
-        return ', perhaps killed by the system for want of memory' if status.termsig == Signal.list['KILL']
-
-        ', as a test closed its connection to the parent process' if status.exitstatus == Worker::DISCONNECTED
       end
 
       def retry_unit(index)
@@ -326,12 +323,10 @@ module FastRspec
         return if seconds < @lookout.due(index, slot.said)
 
         slot.said += 1
-        return @lookout.mention(index, seconds, place(slot)) if slot.said == 1
+        return @lookout.mention(index, seconds, slot.place) if slot.said == 1
 
         signal(Worker::WHERE, [slot]) if slot.answers
       end
-
-      def place(slot) = "worker #{slot.id} (process #{slot.pid})"
 
       # The first Ctrl-C has the workers come to an end and reports; the second stops at once.
       # From a terminal it reaches them as well, but not if somebody else sent it.

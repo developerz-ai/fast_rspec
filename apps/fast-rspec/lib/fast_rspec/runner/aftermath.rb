@@ -31,6 +31,28 @@ module FastRspec
           "#{text} #{verdicts.unconfirmed} #{'more ' if confirmed}groups or classes failed and did not run again."
         end
 
+        # About workers whose share the others do. The reason is given once.
+        def excused(ids, reason)
+          who = ids.one? ? "worker #{ids.first} runs" : "workers #{ids.sort.join(', ')} run"
+          return "#{who} no tests either" unless reason
+
+          "#{who} no tests, as the suite could not be set up there, beside or after the others. #{line(reason)}"
+        end
+
+        # Where nobody is left for `count` units, as what the suite does first has failed in a new worker.
+        def not_set_up(reason, count, again:)
+          lost = again ? 'failures count without a second run' : "#{count} classes or groups have not run"
+          "#{lost}, as the suite could not be set up in one more process with the TEST_ENV_NUMBER of one before it. " +
+            line(reason)
+        end
+
+        # What the way in which a worker died says about the reason.
+        def cause(status)
+          return ', perhaps killed by the system for want of memory' if status.termsig == Signal.list['KILL']
+
+          ', as a test closed its connection to the parent process' if status.exitstatus == Worker::DISCONNECTED
+        end
+
         # As much of a message as fits in a line.
         def line(text)
           line = text.scrub.split.join(' ')

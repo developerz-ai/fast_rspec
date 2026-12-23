@@ -59,6 +59,22 @@ class DatabaseCleanerIntegrationTest < Minitest::Test
     end
   end
 
+  # As with Active Record's `disable_referential_integrity`, which upstream wraps it in.
+  def test_truncation_of_a_table_that_is_only_to_be_added_to
+    counts, on = with_cleaner(:postgres) do |connection|
+      connection.execute(<<~SQL)
+        CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'append-only'; END $$;
+        CREATE TRIGGER no_truncate BEFORE TRUNCATE ON posts EXECUTE FUNCTION refuse();
+      SQL
+      Post.create!(user_id: User.create!.id)
+      DatabaseCleaner.clean_with(:truncation)
+      trigger = connection.select_value("SELECT tgenabled FROM pg_trigger WHERE tgname = 'no_truncate'")
+      [[User.count, Post.count], trigger]
+    end
+
+    assert_equal([[0, 0], 'O'], [counts, on])
+  end
+
   def test_workers_that_are_threads_do_not_share_transactions
     results = in_project do
       load_active_record

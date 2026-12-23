@@ -19,7 +19,9 @@ module FastRspec
   #                                  everything else
   #   fail_fast?                     true when a failure may end the run, so that it has to be
   #                                  confirmed at once
-  #   boot(worker_id)                in the worker, before its first unit
+  #   boot(worker_id)                in the worker, before its first unit. Raises Unfit if it can run none
+  #   unfit(payload)                 in the parent; that of an Unfit worker if all of them were, so that nothing
+  #                                  can run. Only for drivers that raise it
   #   call(unit, notes)              in the worker; returns a Marshal-able payload, and tells the
   #                                  Notes of failures and slow tests. Raising reports the unit as
   #                                  crashed. Runs again in a new process if its worker process was
@@ -49,6 +51,16 @@ module FastRspec
   #   interrupted                    in the parent's signal handler, after the first Ctrl-C
   module Runner
     class BootError < Error; end
+
+    # What the suite does before its tests has failed in this worker, though it may pass in others.
+    class Unfit < Error
+      attr_reader :payload
+
+      def initialize(message, payload)
+        super(message)
+        @payload = payload
+      end
+    end
 
     # What the runtime log keeps: a test class or a top-level example group. `name` is unique in the
     # `file`, and both are the same next time.
@@ -81,6 +93,7 @@ module FastRspec
     autoload :WarmUp,     'fast_rspec/runner/warm_up'
     autoload :Watchman,   'fast_rspec/runner/watchman'
     autoload :Worker,     'fast_rspec/runner/worker'
+    autoload :WorkerSlot, 'fast_rspec/runner/worker_slot'
     autoload :WorkQueue,  'fast_rspec/runner/work_queue'
 
     class << self

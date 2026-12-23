@@ -22,7 +22,6 @@ module RSpec
           @histories = {}.compare_by_identity
           @seconds = Hash.new(0.0).compare_by_identity
           @after_suite = []
-          @before_suite_errors = []
           @open_groups = []
           @passed = true
           @stopped = @before_suite_reported = @in_example = @impatient = false
@@ -65,15 +64,13 @@ module RSpec
           add(unit, [Recorder.error_event("running #{unit.group.id}\n#{reason}")], 0.0, history)
         end
 
-        # Every worker process runs the suite hooks, but they are reported once. An error in
-        # any of them is reported, as that worker has run none of its examples.
+        # Every worker process runs the suite hooks, but they are reported once.
         def before_suite(events)
-          errors = events.select { |event| Recorder.error?(event) }
-          fresh = @before_suite_reported ? errors - @before_suite_errors : events
+          return if @before_suite_reported
+
           @before_suite_reported = true
-          @before_suite_errors |= errors
-          fresh.each { |event| play(event, nil) }
-          stop! if errors.any?
+          events.each { |event| play(event, nil) }
+          stop! if events.any? { |event| Recorder.error?(event) }
         end
 
         def after_suite(events) = @after_suite << events

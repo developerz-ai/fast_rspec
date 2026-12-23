@@ -113,10 +113,10 @@ module FastRspec
       end
 
       # As a `bin/rspec` of the project's does with `load Gem.bin_path('rspec-core', 'rspec')`. It may set up something
-      # first, and what upstream's program loads the next time is ours.
+      # first, and what upstream's program loads the next time is ours. Those that RubyGems has made do no more.
       def hands_over?(program)
         path = File.expand_path(program)
-        path.start_with?("#{Dir.pwd}/") && File.binread(path).include?('bin_path')
+        [*Gem.path, Gem.bindir].none? { |gems| path.start_with?("#{gems}/") } && File.binread(path).include?('bin_path')
       end
 
       # The helper's first line came too late, and this process could not start over.

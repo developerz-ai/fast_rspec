@@ -93,6 +93,21 @@ module FastRspec
         entitle('starting')
         Machine.new.volunteer
         answers = answer_where
+        set_up
+        @wire.send_message([:ready, answers])
+        true
+      rescue Unfit => e
+        @wire.send_message([:unfit, e.message, e.payload])
+        @leaving = true # by way of its own hooks, like one that has done its work
+      rescue Exception => e # rubocop:disable Lint/RescueException -- reported by the parent
+        @leaving = true # the parent will have all workers leave as soon as it knows
+        # Ours say what to do about them; where they were raised would only bury that.
+        reason = e.is_a?(FastRspec::Error) ? e.message : "#{e.class}: #{e.message}\n#{Array(e.backtrace).join("\n")}"
+        @wire.send_message([:fatal, reason])
+        false
+      end
+
+      def set_up
         Runner.enter_worker(@id)
         ENV['TEST_ENV_NUMBER'] = self.class.env_number(@id)
         # A suite that a test runs in a process of its own must not start as many workers again.
@@ -100,14 +115,6 @@ module FastRspec
         Hooks.run(:worker_boot, @id)
         @booted = true
         @driver.boot(@id)
-        @wire.send_message([:ready, answers])
-        true
-      rescue Exception => e # rubocop:disable Lint/RescueException -- reported by the parent
-        @leaving = true # the parent will have all workers leave as soon as it knows
-        # Ours say what to do about them; where they were raised would only bury that.
-        reason = e.is_a?(FastRspec::Error) ? e.message : "#{e.class}: #{e.message}\n#{Array(e.backtrace).join("\n")}"
-        @wire.send_message([:fatal, reason])
-        false
       end
 
       # Unless the suite has a handler of its own. While a unit runs nobody else writes to the wire.

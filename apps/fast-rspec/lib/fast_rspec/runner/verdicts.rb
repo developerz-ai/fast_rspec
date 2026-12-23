@@ -44,9 +44,10 @@ module FastRspec
         @begun = clock
         @held = []
         @clashes = []
+        @excused = {}
         @confirmed = {}.compare_by_identity
         @unconfirmed = 0
-        @ended = @paused = @interrupted = false
+        @ended = @paused = @interrupted = @begun_units = false
         forgive
       end
 
@@ -76,11 +77,32 @@ module FastRspec
 
       # `final` says that the unit ran as it would in a serial run, or already alone.
       def take(answer, final: false)
+        @begun_units = true
         return decide(answer) if @again
         return report(answer) if final || !confirm? || !answer.failed?
         return give_up(answer) if hopeless?(answer)
 
         hold(answer)
+      end
+
+      # This worker could not be set up, for that reason. Said as soon as another one could.
+      def excuse(id, reason)
+        @excused[id] = reason
+        mention_excused if @set_up
+      end
+
+      def set_up
+        @set_up = true
+        mention_excused
+      end
+
+      # No worker could be set up, or none that is left for so many units.
+      def unfit(payload, reason, count)
+        raise BootError, Aftermath.not_set_up(reason, count, again: !@again.nil?) if @begun_units
+
+        @excused.clear
+        @ended = true
+        @driver.unfit(payload)
       end
 
       # Yields the index of one unit after the other that has to run again, alone, those that take long
@@ -154,6 +176,14 @@ module FastRspec
         forgive
         @clashes << Clash.new(first.index, @driver.id(unit(first)), failure, first.worker, first.position)
         @scheduler.clashed(first.index)
+      end
+
+      def mention_excused
+        return if @excused.empty?
+
+        Runner.interject(Aftermath.excused(@excused.keys, (@excused.values.first unless @mentioned)))
+        @mentioned = true
+        @excused.clear
       end
 
       def forgive

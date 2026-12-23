@@ -98,21 +98,24 @@ class StartingOverTest < Minitest::Test
     end
   end
 
-  def test_what_a_program_of_the_project_sets_up_is_there
-    spec = <<~RUBY
-      require 'spec_helper'
-      RSpec.describe('slot') do
-        it('is ours') { expect(RSpec::Core::Runner.method(:run).source_location.first).to include('/lib/fast_rspec/') }
-        it('is taken') { expect(File.open('slot').flock(File::LOCK_EX | File::LOCK_NB)).to be false }
+  { 'the root' => 'ruby bin/rspec spec/slot_spec.rb',
+    'a directory' => 'sh -c "cd spec && ruby ../bin/rspec slot_spec.rb"' }
+    .each do |place, command|
+    define_method("test_what_a_program_of_the_project_sets_up_is_there_from_#{place}") do
+      spec = <<~RUBY
+        require_relative 'spec_helper'
+        RSpec.describe('slot') do
+          it('is ours') { expect(RSpec::Core::Runner.method(:run).source_location.first).to include('/lib/fast_rspec/') }
+          it('is taken') { expect(File.open('slot').flock(File::LOCK_EX | File::LOCK_NB)).to be false }
+        end
+      RUBY
+      out, _status, left = run_in_project('rspec', command, 'spec/slot_spec.rb' => spec) do |dir|
+        Dir["#{dir}/{,spec/}given_back"].size
       end
-    RUBY
-    command = 'ruby bin/rspec spec/slot_spec.rb'
-    out, _status, left = run_in_project('rspec', command, 'spec/slot_spec.rb' => spec) do |dir|
-      File.exist?("#{dir}/given_back")
-    end
 
-    assert_includes out, "\n2 examples, 0 failures\n"
-    assert left
+      assert_includes out, "\n2 examples, 0 failures\n"
+      assert_equal 1, left
+    end
   end
 
   private
