@@ -98,8 +98,18 @@ class StartingOverTest < Minitest::Test
     end
   end
 
+  # Ruby looks for the program in PATH, and only its name is on the command line.
+  def test_a_program_that_ruby_has_looked_for
+    path = "PATH=#{executables('rspec', 'rspec-core')}:#{ENV.fetch('PATH')}"
+    out, status = run_in_project('rspec', "env #{path} ruby -w -Ispec -Isupport -S rspec spec/early_spec.rb")
+
+    assert_predicate status, :success?, out
+    assert_includes out, "\n2 examples, 0 failures\n"
+  end
+
   { 'the root' => 'ruby bin/rspec spec/slot_spec.rb',
-    'a directory' => 'sh -c "cd spec && ruby ../bin/rspec slot_spec.rb"' }
+    'a directory' => 'sh -c "cd spec && ruby ../bin/rspec slot_spec.rb"',
+    'PATH' => 'sh -c "chmod +x bin/rspec && PATH=bin:$PATH ruby -S rspec spec/slot_spec.rb"' }
     .each do |place, command|
     define_method("test_what_a_program_of_the_project_sets_up_is_there_from_#{place}") do
       spec = <<~RUBY

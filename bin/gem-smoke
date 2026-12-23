@@ -4,6 +4,9 @@
 set -euo pipefail
 . "$(dirname "$0")/support/env.sh"
 gem_file=$(ls -t pkg/fast_rspec-*.gem | head -1)
+# The gemspec takes what is in lib/: a file left there by an old checkout or an editor stops here.
+strays=$(comm -23 <(tar -xOf "$gem_file" data.tar.gz | tar -tz | sort) <(git ls-files | sort))
+[ -z "$strays" ] || { printf 'smoke: not in the repository, but in the gem:\n%s\n' "$strays" >&2; exit 1; }
 home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
 # Nothing of the caller's bundle or gems: only Ruby's own default gems and the one installed here.

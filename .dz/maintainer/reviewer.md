@@ -104,7 +104,8 @@ it equals upstream's, including upstream's bugs, quirks, inefficiencies and unsa
 - Demo apps gate on both stacks (`STRICT=1`). Oracles gate on their `.floor`: fewer passes than
   before fail, known failures are explained in `docs/idea/parity-divergences.md`.
 - A runner, frontend or battery change is proven by its oracle and the demo apps; `bin/check full`
-  runs all of them.
+  runs all of them. For what parallel runs may change, the PR also compares the demo apps' counts at
+  `FAST_RSPEC_WORKERS=1` and `4`, which no gate does (`.github/pull_request_template.md`).
 
 ## Never flag
 

@@ -108,15 +108,17 @@ module FastRspec
         name = File.basename($PROGRAM_NAME)
         command = CommandLine.current || ([$PROGRAM_NAME, *ARGV] if name == 'rspec')
         place = CommandLine.place_of(name, command) if command && %w[minitest rspec].include?(name)
-        command[place] = File.expand_path("../../exe/#{name}", __dir__) if place && !hands_over?(command[place])
+        program = File.expand_path($PROGRAM_NAME)
+        command[place] = hands_over?(program) ? program : File.expand_path("../../exe/#{name}", __dir__) if place
         command
       end
 
       # As a `bin/rspec` of the project's does with `load Gem.bin_path('rspec-core', 'rspec')`. It may set up something
       # first, and what upstream's program loads the next time is ours. Those that RubyGems has made do no more.
-      def hands_over?(program)
-        path = File.expand_path(program)
-        [*Gem.path, Gem.bindir].none? { |gems| path.start_with?("#{gems}/") } && File.binread(path).include?('bin_path')
+      # With `ruby -S` the command line has the bare name, and by now another program may be found under it.
+      def hands_over?(path)
+        [*Gem.path, Gem.bindir].none? { |gems| path.start_with?("#{gems}/") } && File.file?(path) &&
+          File.binread(path).include?('bin_path')
       end
 
       # The helper's first line came too late, and this process could not start over.
