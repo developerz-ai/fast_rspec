@@ -457,7 +457,12 @@ class ClonesTest < Minitest::Test
       define_users
       ENV['PGDATABASE'] = config['database']
       connect(config.except('database'))
-      run_workers(workers: 2, units: 2, work: ->(_) { User.create! && sleep(0.2) }) do
+      work = lambda do |_|
+        FileUtils.touch("begun#{FastRspec::Runner.worker_id}")
+        sleep(0.01) until File.exist?('begun0') && File.exist?('begun1') # or one may do the work of both
+        User.create!
+      end
+      run_workers(workers: 2, units: 2, work: work) do
         [User.connection.current_database, User.count, ENV.fetch('PGDATABASE')]
       end
     end
