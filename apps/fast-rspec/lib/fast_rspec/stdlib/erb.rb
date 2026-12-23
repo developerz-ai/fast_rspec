@@ -19,10 +19,18 @@ class ERB
     autoload :DefMethod, 'erb/def_method'
     autoload :Util,      'erb/util'
 
-    def self.new(...)
-      require 'erb'
-      super
-    end
+    # In a module, as the library is about to define the second in the class itself.
+    extend(Module.new do
+      def new(...)
+        require 'erb'
+        super
+      end
+
+      def version
+        require 'erb'
+        version
+      end
+    end)
   else
     require 'erb'
   end

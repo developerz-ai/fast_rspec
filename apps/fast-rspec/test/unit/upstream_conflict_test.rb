@@ -87,15 +87,31 @@ class UpstreamConflictTest < Minitest::Test
   # Also where a program of its own, such as rake's loader or `m`, loaded the test file.
   def test_a_command_that_loaded_upstreams_minitest_first_starts_over_on_ours_as_it_was
     with_bundle("gem 'minitest', '~> 5.0', path: 'vendor'", STARTS_LATE) do |run|
-      { ['-e', "require 'minitest/autorun'; require './a_test.rb'", '--', '-v', '-n', '/a b|it/'] => '-e',
-        ['-w', 'a_test.rb', '-v', '-n', '/a b|it/'] => 'a_test.rb', ['loader.rb', 'a_test.rb', '-v'] => 'loader.rb',
-        ['loader.rb', 'a_test.rb', '--title', '-v'] => 'loader.rb' }.each do |command, program|
+      options = ['-v', '-n', '/a b|it/']
+      { ['-e', "require 'minitest/autorun'; require './a_test.rb'", '--', *options] => ['-e', options],
+        ['-w', 'a_test.rb', *options] => ['a_test.rb', options],
+        ['loader.rb', 'a_test.rb', *options] => ['loader.rb', options],
+        ['loader.rb', 'a_test.rb', '--title'] => ['loader.rb', []],
+        ['loader.rb', 'a_test.rb', '--title', '-v', '--seed', '4'] => ['loader.rb', ['-v', '--seed', '4']]
+      }.each do |command, (program, arguments)|
         out = run.call(*(%w[-Isupport] unless program == 'loader.rb'), *command)
 
-        assert_equal "#{program} #{command.drop(command.index('-v'))}\n", out.lines.first
+        assert_equal "#{program} #{arguments}\n", out.lines.first
         assert_includes out, "\n1 runs, 1 assertions, 0 failures, 0 errors, 0 skips\n"
       end
     end
+  end
+
+  # In a title `/a b|it/` is two words, and `-n /a` other tests.
+  def test_a_title_whose_arguments_cannot_be_told_apart_is_not_started_over
+    skip 'JRuby does not set a title: the system still knows the arguments' if RUBY_ENGINE == 'jruby'
+
+    out = with_bundle("gem 'minitest', '~> 5.0', path: 'vendor'", STARTS_LATE) do |run|
+      run.call('loader.rb', 'a_test.rb', '--title', '-n', '/a b|it/')
+    end
+
+    assert_includes out, 'start the suite with `bundle exec fast_rspec`, or make'
+    refute_includes out, ' runs, '
   end
 
   # The options of `ruby -I support -S rspec`, which upstream's Rake task takes, too.
@@ -108,11 +124,12 @@ class UpstreamConflictTest < Minitest::Test
       load 'a_spec.rb'
     RUBY
     spec = "require 'fast_rspec'\nrequire 'late'\nRSpec.describe('a') { it('runs') { expect($VERBOSE).to be true } }"
-    out = with_bundle('', 'rspec' => upstream, 'a_spec.rb' => spec, 'support/late.rb' => '') do |run|
-      run.call('-w', '-Isupport', 'rspec', 'a_spec.rb')
+    with_bundle('', 'rspec' => upstream, 'a_spec.rb' => spec, 'support/rspec/late.rb' => '') do |run|
+      # Not the program, for all their name.
+      [%w[-Isupport/rspec], %w[-I support/rspec]].each do |path|
+        assert_includes run.call('-w', *path, 'rspec', 'a_spec.rb'), "\n1 example, 0 failures\n"
+      end
     end
-
-    assert_includes out, "\n1 example, 0 failures\n"
   end
 
   # What came from a pipe is gone, and a fork would start over what its parent does.

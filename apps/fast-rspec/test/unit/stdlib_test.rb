@@ -66,13 +66,15 @@ class StdlibTest < Minitest::Test
   # erb/escape is an extension that opens the class, and so asks for the autoload in the middle of
   # its own `require`. erubi loads it alone.
   def test_erb_is_whole_whichever_of_its_files_comes_first
-    use = 'p ERB.new("<%= 1 %>").result, Class.new(ERB).new("2").result, ERB::Util.h("<"), ERB::Compiler, ERB.version'
-    whole, = ruby("require 'erb'; #{use}", '-w')
+    uses = ['ERB.version', 'ERB.new("<%= 1 %>").result', 'Class.new(ERB).new("2").result', 'ERB::Util.h("<")', 'ERB::Compiler']
+    whole = ruby("require 'erb'; p(#{uses.join(', ')})", '-w').first.lines
 
-    %w[erb/escape erb/util erb/version erb].each do |file|
+    # Whatever is asked for first has to do with what that file has loaded.
+    %w[erb/escape erb/util erb/version erb].each_with_index do |file, index|
       first = "begin; require '#{file}'; rescue LoadError; nil; end" # only CRuby has erb/escape
+      out, = ruby("require 'rspec/core'; #{first}; p(#{uses.rotate(index).join(', ')}); require 'erb'", '-w')
 
-      assert_equal whole, ruby("require 'rspec/core'; #{first}; #{use}", '-w').first, file
+      assert_equal whole.rotate(index), out.lines, file
     end
   end
 

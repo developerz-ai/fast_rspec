@@ -8,6 +8,8 @@ module FastRspec
     module CommandLine
       # JRuby is a Java program, whose options come before those for Ruby.
       JAVA_MAIN = /\Aorg\.jruby\.(?:main\.)?Main\z/
+      # Options of Ruby whose value may be the next word, alone or behind others: `-wI lib`.
+      WORD_FOLLOWS = /\A-[acdlnpsvwy]*[CEIXr]\z/
 
       class << self
         # What would start this suite by itself, if `fast_rspec` has started it in its own process. The command line of
@@ -29,8 +31,16 @@ module FastRspec
         # Whether the system tells at all, which Windows does not.
         def known? = !read(Process.pid).empty?
 
+        # Where the program is: a directory behind `-I` may have its name, too.
+        def place_of(name, command)
+          [nil, *command].each_cons(2).find_index do |before, word|
+            File.basename(word) == name && !word.start_with?('-') && !before&.match?(WORD_FOLLOWS)
+          end
+        end
+
         # Splits a line that has lost its quotes: what `ps` prints, or the title that `bundle exec`
-        # gives the process. ARGV still has them, unless the program changed it.
+        # gives the process. ARGV still has them, unless the program changed it. Then there is nothing to
+        # start over with if a word may be half an argument: `-n '/a b/'` in pieces selects other tests.
         def parse(line, program: $PROGRAM_NAME, argv: ARGV)
           before, after = line.b.split(/(?:\A| )#{Regexp.escape(program.b)}(?: |\z)/n, 2)
           return unless after
@@ -38,13 +48,22 @@ module FastRspec
           options = ruby_arguments(before.split)
           given = argv.join(' ').b.rstrip
           return unless options.all? { |option| option.start_with?('-') }
-          return [*options, program, *(after == given ? argv : after.split)] unless program == '-e'
-          return unless after.end_with?(given)
 
-          [*options, '-e', after.delete_suffix(given).rstrip.delete_suffix(' --'), '--', *argv]
+          if program == '-e'
+            return unless after.end_with?(given)
+
+            return [*options, '-e', after.delete_suffix(given).rstrip.delete_suffix(' --'), '--', *argv]
+          end
+          return [*options, program, *argv] if after == given
+
+          words = after.split
+          [*options, program, *words] if words.one? || words.all? { |word| whole?(word) }
         end
 
         private
+
+        # An option, a number, or a file with or without a line.
+        def whole?(word) = word.match?(/\A(?:-|\d+\z)/) || File.exist?(word.sub(/(?::\d+)+\z/, ''))
 
         def read(pid)
           words = File.binread("/proc/#{pid}/cmdline").delete_suffix("\0").split("\0", -1)

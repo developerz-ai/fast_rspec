@@ -107,7 +107,7 @@ module FastRspec
       def own_command
         name = File.basename($PROGRAM_NAME)
         command = CommandLine.current || ([$PROGRAM_NAME, *ARGV] if name == 'rspec')
-        place = command&.index { |word| File.basename(word) == name } if %w[minitest rspec].include?(name)
+        place = CommandLine.place_of(name, command) if command && %w[minitest rspec].include?(name)
         command[place] = File.expand_path("../../exe/#{name}", __dir__) if place
         command
       end
