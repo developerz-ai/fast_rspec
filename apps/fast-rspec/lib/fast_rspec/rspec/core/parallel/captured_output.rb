@@ -29,18 +29,15 @@ module RSpec
 
         private
 
-        def redirect(stream)
-          file = temporary_file
-          # Appending, as other processes may write to it too.
-          stream.reopen(file.path, 'ab')
-          File.unlink(file.path)
-          file
-        end
+        def redirect(stream) = temporary_file.tap { |file| stream.reopen(file) }
 
-        # The tempfile library would take longer to load than the rest of RSpec's core.
+        # Without a name from the start, or a worker that is killed would leave it. Appending, as other processes
+        # may write to it too. The tempfile library would take longer to load than the rest of RSpec's core.
         def temporary_file
           name = "fast_rspec-#{Process.pid}-#{Random.urandom(8).unpack1('H*')}"
-          File.open(File.join(directory, name), File::RDWR | File::CREAT | File::EXCL, 0o600)
+          file = File.new(File.join(directory, name), File::RDWR | File::CREAT | File::EXCL | File::APPEND, 0o600)
+          File.unlink(file.path)
+          file
         end
 
         # Containers may have no /tmp, or none that can be written to.

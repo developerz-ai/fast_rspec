@@ -27,6 +27,26 @@ class RSpecCoreParallelScheduleTest < Minitest::Test
     end
   end
 
+  # What a worker prints is kept in files that have no name, or one that is killed would leave them.
+  def test_a_worker_that_is_killed_while_it_starts_leaves_no_file
+    skip unless Process.respond_to?(:fork)
+
+    spec = <<~RUBY
+      killer = Module.new do
+        def reopen(*) = File.exist?('died') ? super : File.write('died', '') && Process.kill('KILL', Process.pid)
+      end
+      $stdout.singleton_class.prepend(killer)
+      2.times { |i| RSpec.describe(i.to_s) { it('a') { sleep 0.1 } } }
+    RUBY
+    with_specs('a_spec.rb' => spec) do |dir|
+      Dir.mkdir(tmp = File.join(dir, 'tmp'))
+      rspec(dir, 'a_spec.rb', env: { 'TMPDIR' => tmp, 'FAST_RSPEC_WORKERS' => '2' }, clashes: true)
+
+      assert_path_exists File.join(dir, 'died')
+      assert_empty Dir.children(tmp)
+    end
+  end
+
   # A CI job that hangs until its time is up still shows what has failed by then, as upstream does.
   def test_a_run_that_is_terminated_reports_what_it_has
     skip unless POOLS.include?('fork')
