@@ -78,7 +78,8 @@ class CheckTest < Minitest::Test
 
         assert_equal [130, heeds.include?('cleaned')], [status.exitstatus, !Dir["#{root}/**/cleaned"].empty?], output
         stage = Integer(File.read("#{root}/test"))
-        assert_raises(Errno::ESRCH) { Process.kill(0, stage) }
+        # One that was killed is there until the system has cleared it away.
+        assert_raises(Errno::ESRCH, heeds) { 100.times { Process.kill(0, stage) && sleep(0.05) } }
       end
     end
   end
