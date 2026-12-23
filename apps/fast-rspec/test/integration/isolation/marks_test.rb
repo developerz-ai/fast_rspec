@@ -522,12 +522,18 @@ class MarksTest < Minitest::Test
     end
   end
 
+  # Without the two that SQLite keeps beside a database in use: where two processes close it at the same moment,
+  # they stay until it is opened again. Beside a copy they would have been left by us.
+  def sqlite_files
+    Dir['*.sqlite3*'] - %w[-wal -shm].map { |ending| "frs_placeless_sqlite_test.sqlite3#{ending}" }
+  end
+
   ENGINES.each do |engine|
     define_method(:"test_two_#{engine}_runs_without_a_place_for_a_lock_share_nothing") do
       runs, left = in_project do
         template(engine, "frs_placeless_#{engine}_test")
         runs = runs_without_a_place_for_a_lock(2)
-        there = engine == 'sqlite' ? Dir['*.sqlite3*'] : existing(ActiveRecord::Base.connection)
+        there = engine == 'sqlite' ? sqlite_files : existing(ActiveRecord::Base.connection)
         [runs, there.grep(/frs_placeless_#{engine}/)]
       end
       results, said = runs.transpose
