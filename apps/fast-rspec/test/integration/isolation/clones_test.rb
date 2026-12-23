@@ -457,18 +457,20 @@ class ClonesTest < Minitest::Test
       define_users
       ENV['PGDATABASE'] = config['database']
       connect(config.except('database'))
-      work = lambda do |_|
-        FileUtils.touch("begun#{FastRspec::Runner.worker_id}")
-        sleep(0.01) until File.exist?('begun0') && File.exist?('begun1') # or one may do the work of both
-        User.create!
-      end
-      run_workers(workers: 2, units: 2, work: work) do
+      run_workers(workers: 2, units: 2, work: ->(_) { User.create! if both_have_begun }) do
         [User.connection.current_database, User.count, ENV.fetch('PGDATABASE')]
       end
     end
     clones = Array.new(2) { |id| clone_name('frs_nameless_test', id) }
 
     assert_equal(clones.each_with_index.to_h { |name, id| [id, [name, 1, name]] }, results)
+  end
+
+  # Or one of the two workers may do the work of both.
+  def both_have_begun
+    FileUtils.touch("begun#{FastRspec::Runner.worker_id}")
+    sleep(0.01) until File.exist?('begun0') && File.exist?('begun1')
+    true
   end
 
   # Active Job's async adapter, `load_async` and futures use threads that belong to nobody.
