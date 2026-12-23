@@ -131,7 +131,25 @@ class RspecRailsTest < Minitest::Test
     in_rspec_app('spec/models/post_spec.rb' => "# TODO: write one\n") do
       assert_output(rails('notes'), %r{spec/models/post_spec\.rb:\n.*TODO.*write one})
       assert_output(rails('stats'), /Model specs/)
-      assert_output(rails('runner', 'puts ActionMailer::Base.preview_paths'), %r{/spec/mailers/previews$})
+    end
+  end
+
+  # Rails autoloads from there.
+  def test_the_directory_of_mail_previews_is_known_where_previews_are_shown
+    preview = "class PostPreview < ActionMailer::Preview\nend\n"
+    database = "development:\n  adapter: sqlite3\n  database: storage/development.sqlite3\n"
+
+    in_rspec_app('spec/mailers/previews/post_preview.rb' => preview) do
+      write('config/database.yml', read('config/database.yml') + database)
+      directory = %r{/spec/mailers/previews$}
+      command = ['runner', 'puts Rails.autoloaders.main.dirs']
+
+      refute_output(rails(*command), directory)
+      assert_output(rails(*command, env: { 'RAILS_ENV' => 'development' }), directory)
+
+      write('config/environments/test.rb', 'Rails.application.configure { config.action_mailer.show_previews = true }')
+
+      assert_output(rails(*command), directory)
     end
   end
 

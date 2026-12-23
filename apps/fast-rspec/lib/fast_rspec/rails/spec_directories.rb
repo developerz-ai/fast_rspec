@@ -18,11 +18,14 @@ module FastRspec
 
     def loaded?(name) = ::Rails.const_defined?(name) && !::Rails.autoload?(name)
 
-    # Reading settings through the config, not ActionMailer::Base: loading that now would
-    # freeze them.
+    # Only where previews are shown, as Rails autoloads from that directory. The settings are read through
+    # the config, not ActionMailer::Base: loading that now would freeze them.
     def register_previews
       options = @app.config.action_mailer
-      options.preview_paths << ::Rails.root.join('spec/mailers/previews').to_s if options.preview_paths.empty?
+      options.show_previews = ::Rails.env.development? if options.show_previews.nil?
+      return unless options.show_previews && options.preview_paths.empty?
+
+      options.preview_paths << ::Rails.root.join('spec/mailers/previews').to_s
     end
 
     def register_statistics
