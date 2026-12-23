@@ -43,7 +43,8 @@ module WebMock
       end
     end
 
-    # Form encoding has only strings, so `{ a: 1 }` has to equal `a=1`.
+    # Form encoding has only strings, so `{ a: 1 }` has to equal `a=1`. rspec-mocks' partial hashes come out
+    # as copies that a list of stubs can show.
     class ValuesStringifier
       def self.stringify_values(value)
         case value
@@ -53,7 +54,7 @@ module WebMock
         else
           return value unless NestedMatchers.partial?(value)
 
-          NestedMatchers.map(value) { |expected| stringify_values(expected) }
+          NestedMatchers.readable(NestedMatchers.map(value) { |expected| stringify_values(expected) })
         end
       end
     end

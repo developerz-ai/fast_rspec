@@ -100,7 +100,8 @@ module DatabaseCleaner
 
       def tables_to_clean
         tables = @only.any? ? @only : db.tables.map(&:to_s)
-        # `only` may be symbols. What the lists leave out is compared before that, as upstream does it.
+        # `only` may be symbols, which are none of the names to leave out: `only: [:schema_migrations]` empties
+        # that table and `only: ['schema_migrations']` does not, as with database_cleaner-sequel 2.0.2.
         (tables - @except - MIGRATION_TABLES).map(&:to_s)
       end
     end

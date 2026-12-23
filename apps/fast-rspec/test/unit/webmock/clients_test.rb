@@ -130,6 +130,25 @@ class WebMockClientsTest < Minitest::Test
     assert_equal '[[Enumerator, 3]]', out
   end
 
+  # WebMock 6.0.0 records the same: bytes, as many as the header says, but all of a file, which Patron opens.
+  def test_what_patron_sends_of_a_stream
+    out = run_with('patron', <<~RUBY)
+      require 'zlib'
+      WebMock.stub_request(:put, 'a.com')
+      WebMock.after_request { |signature, _| print signature.serialized_body.then { |body| [body.size, body.encoding == Encoding::BINARY] } }
+      Tempfile.create do |file|
+        file.write('héllo')
+        file.rewind
+        [StringIO.new('héllo'), Zlib::GzipReader.new(StringIO.new(Zlib.gzip('héllo'))), file].each do |body|
+          Patron::Session.new.put('http://a.com', body, 'content-length' => '3')
+          print body.read
+        end
+      end
+    RUBY
+
+    assert_equal '[3, true]héllo[3, true]héllo[6, true]héllo', out
+  end
+
   # WebMock 6.0.0 calls the same blocks in the same order: `on_body` gets an empty body, and only with a multi.
   def test_what_curb_calls_for_a_request_that_times_out
     out = run_with('curb', <<~RUBY)

@@ -22,7 +22,7 @@ module WebMock
       return multipart_matches?(body) if MULTIPART.match?(content_type)
       return parsed_matches?(body, content_type) if parsed?
 
-      (blank?(@pattern) && blank?(body)) || @pattern == body || @pattern === body # rubocop:disable Style/CaseEquality -- any matcher
+      (blank?(@pattern) && blank?(body)) || @pattern == body || pattern_matches?(body)
     end
 
     # Whether the body is read as JSON, XML or a form first.
@@ -55,20 +55,25 @@ module WebMock
       raise ArgumentError, 'WebMock does not support matching body for multipart/form-data requests yet :(' if parsed?
       raise ArgumentError, 'WebMock could not record this multipart body to match against' if body.nil?
 
-      case @pattern
-      when String then @pattern.b == body.b
-      when Regexp then regexp_matches?(body)
-      else @pattern === body # rubocop:disable Style/CaseEquality -- any matcher
-      end
+      @pattern.is_a?(String) ? @pattern.b == body.b : pattern_matches?(body)
     end
 
-    # A body with a binary file in it is no valid text. The Regexp is asked with the body as it is
-    # first, as a subclass may compare bytes.
-    def regexp_matches?(body)
-      @pattern === body # rubocop:disable Style/CaseEquality -- subclasses have their own
+    # An uploaded file comes as bytes, and a body with one in it is no valid text. A Regexp is asked with
+    # the body as it is first, as a subclass may compare bytes, and then with the text in it.
+    def pattern_matches?(body)
+      @pattern === body # rubocop:disable Style/CaseEquality -- any matcher
     rescue ArgumentError, EncodingError
-      text = @pattern.encoding == Encoding::BINARY ? body.b : body.dup.force_encoding(Encoding::UTF_8).scrub
+      raise unless @pattern.is_a?(Regexp) && body.is_a?(String) && !text?(body)
+
+      text_matches?(@pattern.encoding == Encoding::BINARY ? body.b : body.dup.force_encoding(Encoding::UTF_8).scrub)
+    end
+
+    def text?(body) = body.encoding != Encoding::BINARY && body.valid_encoding?
+
+    def text_matches?(text)
       @pattern === text # rubocop:disable Style/CaseEquality -- as above
+    rescue Encoding::CompatibilityError
+      false
     end
 
     def parse(body, content_type)

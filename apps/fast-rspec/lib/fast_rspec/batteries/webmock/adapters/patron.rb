@@ -113,7 +113,7 @@ module WebMock
           headers = request.headers.to_h { |name, value| [name.to_s, value] } # a copy: the request's are sent
           headers['Authorization'] = Util::Headers.basic_auth_header(request.credentials) if request.credentials
           body = body_of(request)
-          RequestSignature.new(request.action, request.url, body:, serialized_body: contents(body), headers:)
+          RequestSignature.new(request.action, request.url, body:, serialized_body: contents(body, headers), headers:)
         end
 
         # What `get_file` would have written.
@@ -166,11 +166,11 @@ module WebMock
 
         # What of a file or stream gets sent: all of one with a path, which Patron opens itself, and the
         # rest of another.
-        def contents(body)
+        def contents(body, headers)
           return if !body.respond_to?(:read) || body.is_a?(String)
-          return File.binread(body.path) if body.respond_to?(:path) && body.path
+          return File.binread(body.to_path) if body.respond_to?(:to_path) && body.to_path
 
-          Util::UploadBody.peek(body) if Util::UploadBody.rewindable?(body)
+          Util::UploadBody.sent(body, headers)
         end
 
         def uploaded_file(path)

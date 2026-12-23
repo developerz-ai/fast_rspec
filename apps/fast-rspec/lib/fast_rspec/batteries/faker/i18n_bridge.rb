@@ -14,7 +14,8 @@ module FastRspec
 
           # At `require 'faker'`. Files that are on the load path by then lose against upstream's, later
           # ones win. Those of a Rails app are later, as it is Bundler.require that loads upstream's. Ours
-          # may load long after, at the first mention.
+          # may load long after, at the first mention or at a `require 'faker'` in a helper, which finds
+          # upstream's loaded. That a project had `require: false` in its Gemfile we cannot know.
           def attach_at_require
             return unless loaded?
 

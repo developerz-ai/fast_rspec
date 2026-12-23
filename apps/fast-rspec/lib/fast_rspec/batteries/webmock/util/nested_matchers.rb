@@ -10,6 +10,17 @@ module WebMock
       CLASS = Kernel.instance_method(:class)
       private_constant :CLASS
 
+      # `hash_including("a" => 1)`, as it was written, in place of an object with its address. In a
+      # description, one within another is a text in quotes.
+      module Readable
+        def inspect
+          @expected.values.grep(Readable).inject(description) do |text, nested|
+            text.sub(nested.description.inspect) { nested.inspect }
+          end
+        end
+      end
+      private_constant :Readable
+
       module_function
 
       # A BasicObject can be a matcher too, and answers nothing but ===.
@@ -29,6 +40,11 @@ module WebMock
         return matcher if mapped.eql?(expected)
 
         matcher.dup.tap { |copy| copy.instance_variable_set(name, mapped) }
+      end
+
+      # Lists keep rspec-mocks' own inspect, as in WebMock 6.0.0.
+      def readable(matcher)
+        rspec_type(matcher)&.start_with?('Hash') ? matcher.dup.extend(Readable) : matcher
       end
 
       def any?(value)

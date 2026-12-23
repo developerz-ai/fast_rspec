@@ -38,38 +38,40 @@ module WebMock
       def sent(body, headers)
         return unless body.respond_to?(:read) && rewindable?(body, raw: true)
 
-        bytes = peek(body, raw: true)
         _name, length = headers.find { |name, _| name.to_s.casecmp?('content-length') }
-        length ? bytes.byteslice(0, length.to_i) : bytes
+        peek(body, raw: true, limit: length && [length.to_i, 0].max).force_encoding(Encoding::BINARY)
       end
 
-      # The rest of a rewindable stream, which is then where it was: the client reads it after us.
-      def peek(stream, raw: false)
-        return peek_string(stream) if stream.instance_of?(StringIO)
-        return stream.read.tap { |rest| stream.ungetc(rest) } if gzip?(stream)
+      # The rest of a rewindable stream, which is then where it was: the client reads it after us. With
+      # `raw: true` there may be a limit, in bytes, as a file can be larger than the memory.
+      def peek(stream, raw: false, limit: nil)
+        return peek_string(stream, limit) if stream.instance_of?(StringIO)
+        return stream.read(limit).to_s.tap { |rest| stream.ungetc(rest) } if gzip?(stream)
 
         file = stream.to_io
         # Before anything asks for the position, which drops pushed back bytes.
-        rest = raw ? read_bytes(file) : file.read
+        rest = raw ? read_bytes(file, limit) : file.read
         put_back(file, rest.b)
-        rest
+        limit ? rest.byteslice(0, limit) : rest
       end
 
       def gzip?(stream) = defined?(::Zlib::GzipReader) && stream.instance_of?(::Zlib::GzipReader)
       private_class_method :gzip?
 
-      def read_bytes(file)
+      # Never less than what may have been pushed back, as `put_back` has to know all of that.
+      def read_bytes(file, limit)
+        wanted = limit ? [limit, PUSHED_BACK_AT_MOST].max : Float::INFINITY
         bytes = +''.b
-        while (chunk = file.read(CHUNK))
+        while bytes.bytesize < wanted && (chunk = file.read([CHUNK, wanted - bytes.bytesize].min))
           bytes << chunk
         end
         bytes
       end
       private_class_method :read_bytes
 
-      def peek_string(stream)
+      def peek_string(stream, limit)
         position = stream.pos
-        stream.read.to_s
+        stream.read(limit).to_s
       ensure
         stream.pos = position
       end
@@ -80,7 +82,8 @@ module WebMock
         start = [file.pos - rest.bytesize, 0].max
         extra = rest.bytesize - (file.pos - start)
         file.seek(start)
-        changed = last_difference(file.read(PUSHED_BACK_AT_MOST).to_s, rest.byteslice(extra..))
+        known = rest.byteslice(extra..)
+        changed = last_difference(file.read([PUSHED_BACK_AT_MOST, known.bytesize].min).to_s, known)
         file.seek(start + changed)
         file.ungetbyte(rest.byteslice(0, extra + changed)) if (extra + changed).positive?
       end

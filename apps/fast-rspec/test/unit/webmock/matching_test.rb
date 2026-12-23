@@ -63,6 +63,22 @@ class WebMockMatchingTest < Minitest::Test
     end
   end
 
+  # The texts of WebMock 6.0.0.
+  def test_rspec_mocks_matchers_in_a_query_are_shown_as_they_are_written
+    require 'fast_rspec/rspec/mocks'
+    extend RSpec::Mocks::ArgumentMatchers
+
+    { { q: hash_including('r' => '1') } => '{"q" => hash_including("r" => "1")}',
+      { q: [hash_excluding(r: 1)] } => '{"q" => [hash_not_including("r" => "1")]}',
+      hash_including(q: hash_including(r: hash_including(s: /x/))) =>
+        'hash_including({"q" => hash_including("r" => hash_including("s" => /x/))})' }.each do |query, text|
+      shown = WebMock::RequestPattern.new(:get, 'a.com', query: query).to_s
+
+      # Ruby writes a hash with spaces since 3.4.
+      assert_equal "GET http://a.com/ with query params #{text}".delete(' '), shown.delete(' ')
+    end
+  end
+
   def test_what_is_disallowed_stays_blocked_while_the_rest_may_go_out
     with_webmock do
       WebMock.allow_net_connect!(disallow: 'pay.example')
@@ -104,6 +120,16 @@ class WebMockMatchingTest < Minitest::Test
 
       assert_requested(:post, 'http://a.com/', body: /name="name"\r\n\r\nvalue\r\n--b--/)
       assert_requested(:post, 'http://a.com/', body: 'streamed')
+    end
+  end
+
+  # As in WebMock 6.0.0, which also asks again with the text if the bytes and the Regexp do not go together.
+  def test_a_regexp_matches_the_text_in_bytes
+    { 'é'.b => [/é/, /\xC3/n], "\xFFé" => [/é/, /\xC3/n], 'a' => [/é|a/] }.each do |body, patterns|
+      request = WebMock::RequestSignature.new(:put, 'a.com', body: body)
+
+      patterns.each { |pattern| assert_operator WebMock::RequestPattern.new(:put, 'a.com', body: pattern), :matches?, request }
+      refute_operator WebMock::RequestPattern.new(:put, 'a.com', body: /ø/), :matches?, request
     end
   end
 

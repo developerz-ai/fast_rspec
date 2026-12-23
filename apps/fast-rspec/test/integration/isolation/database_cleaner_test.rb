@@ -123,15 +123,9 @@ class DatabaseCleanerIntegrationTest < Minitest::Test
   def test_sequel
     url = server('FAST_RSPEC_TEST_POSTGRES_URL')
     result = in_project do
-      require 'sequel'
-      Sequel.connect("#{url}/postgres", keep_reference: false) do |db|
-        db.run('DROP DATABASE IF EXISTS frs_sequel_test')
-        db.run('CREATE DATABASE frs_sequel_test')
-      end
-      db = Sequel.connect("#{url}/frs_sequel_test")
+      db = sequel_database(url)
       db.create_table(:users) { primary_key :id }
       db.create_table(:posts) { foreign_key :user_id, :users }
-      require_battery('sequel')
       add = -> { db[:posts].insert(user_id: db[:users].insert) }
       # Sequel's users name tables by symbols, upstream's options take either.
       tables = [:truncation, { only: %i[users posts] }], [:deletion, { only: %i[posts] }]
@@ -143,6 +137,24 @@ class DatabaseCleanerIntegrationTest < Minitest::Test
     end
 
     assert_equal([*[[0, 0]] * 4, [1, 0]], result)
+  end
+
+  # A string is the name of a table to leave alone, a symbol is not. database_cleaner-sequel 2.0.2 leaves
+  # and empties the same.
+  def test_sequel_empties_a_table_of_migrations_that_a_symbol_names
+    url = server('FAST_RSPEC_TEST_POSTGRES_URL')
+    result = in_project do
+      db = sequel_database(url)
+      db.create_table(:schema_migrations) { column :version, String }
+      options = [{}, { only: ['schema_migrations'] }, { only: [:schema_migrations] }]
+      %i[truncation deletion].product(options).map do |strategy|
+        DatabaseCleaner[:sequel].strategy = strategy
+        DatabaseCleaner.cleaning { db[:schema_migrations].insert(version: '1') }
+        db[:schema_migrations].count
+      end
+    end
+
+    assert_equal([1, 2, 0, 1, 2, 0], result)
   end
 
   def test_no_upstream_file_is_loaded
@@ -157,6 +169,18 @@ class DatabaseCleanerIntegrationTest < Minitest::Test
     end
 
     assert_equal([], loaded)
+  end
+
+  private
+
+  # An empty one, with DatabaseCleaner set up for it.
+  def sequel_database(url)
+    require 'sequel'
+    Sequel.connect("#{url}/postgres", keep_reference: false) do |db|
+      db.run('DROP DATABASE IF EXISTS frs_sequel_test')
+      db.run('CREATE DATABASE frs_sequel_test')
+    end
+    Sequel.connect("#{url}/frs_sequel_test").tap { require_battery('sequel') }
   end
 end
 # rubocop:enable Metrics/AbcSize
