@@ -45,6 +45,19 @@ class MinitestConfirmationTest < Minitest::Test
     end
   end
 
+  # The bytes are those of a file that a test has read.
+  def test_a_long_name_leaves_room_for_the_message_whatever_its_encoding
+    code = <<~RUBY
+      #{FIRST}
+      suite('A') { define_method('test_' + ('größe_' * 40)) { first?(1) ? raise("k\\xFFaputt".b) : pass } }
+      suite('B') { def test_b = pass }
+    RUBY
+    each_pool(code) do |run|
+      assert_equal '2 runs, 2 assertions, 0 failures, 0 errors, 0 skips', run.totals
+      assert_includes run.out, "test_#{'größe_' * 40} in suite.rb, RuntimeError: k\uFFFDaputt\n"
+    end
+  end
+
   # Every test in its own way, once.
   def test_every_kind_of_failure_is_confirmed
     code = <<~RUBY

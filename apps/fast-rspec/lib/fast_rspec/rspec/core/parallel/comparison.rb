@@ -50,7 +50,7 @@ module RSpec
           name = "#{error.class.name}: " unless EXPECTATIONS.match?(error.class.name)
           example = @unit.examples[failure].full_description.strip
           pending = ' (pending when alone)' if pending_now?(failure)
-          FastRspec::Runner::Aftermath.line("#{example}#{pending}: #{name}#{error.message}")
+          FastRspec::Runner::Aftermath.named("#{example}#{pending}: #{name}", error.message)
         end
 
         private

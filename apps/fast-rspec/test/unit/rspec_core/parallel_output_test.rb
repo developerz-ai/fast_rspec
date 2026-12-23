@@ -18,6 +18,19 @@ class RSpecCoreParallelOutputTest < Minitest::Test
     end
   end
 
+  # The bytes are those of a file that an example has read.
+  def test_an_example_with_a_long_name_that_passed_alone_is_named_with_its_message_whatever_the_encoding
+    spec = <<~RUBY
+      first = -> { Dir.mkdir('first') && true rescue false }
+      RSpec.describe('Größe ' * 40) { it('a') { raise "k\\xFFaputt".b if first.call } }
+      RSpec.describe('b') { it('b') {} }
+    RUBY
+    each_pool(spec, clashes: true) do |result|
+      assert_equal 0, result.status, result.err
+      assert_includes result.out, "#{'Größe ' * 40}a: RuntimeError: k\uFFFDaputt\n"
+    end
+  end
+
   # tty-screen asks for the size of the terminal this way, for one.
   def test_examples_can_use_the_output_as_a_stream
     each_pool(groups(<<~RUBY)) do |result|

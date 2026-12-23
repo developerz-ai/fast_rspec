@@ -53,10 +53,21 @@ module FastRspec
           ', as a test closed its connection to the parent process' if status.exitstatus == Worker::DISCONNECTED
         end
 
+        # A test by its whole name, however long, and what it failed with.
+        def named(test, message) = "#{utf8(test).split.join(' ')} #{line(message)}"
+
         # As much of a message as fits in a line.
         def line(text)
-          line = text.scrub.split.join(' ')
+          line = utf8(text).split.join(' ')
           line.size > WIDTH ? "#{line[0, WIDTH]}..." : line
+        end
+
+        private
+
+        # Messages may be of any encoding, or bytes that somebody has read.
+        def utf8(text)
+          text = text.dup.force_encoding(Encoding::UTF_8) if text.encoding == Encoding::BINARY
+          text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
         end
       end
     end

@@ -40,7 +40,7 @@ module FastRspec
         kind = "#{error.class.name}: " unless error.is_a?(::Minitest::Assertion)
         file = result.source_location.first.delete_prefix("#{Dir.pwd}/")
         skipped = ' (skipped when alone)' if second&.skipped?
-        Runner::Aftermath.line("#{result.name} in #{file}#{skipped}, #{kind}#{error.message}")
+        Runner::Aftermath.named("#{result.name} in #{file}#{skipped}, #{kind}", error.message)
       end
 
       def items(packet)
