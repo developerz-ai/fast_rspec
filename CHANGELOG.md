@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-24
+
 ### Security
 
 - Another user of the same machine could have a run overwrite files of yours, through the directory for locks in `/tmp`. It has to be yours alone now, and links in it are not followed. Locks of runs long over are cleared away.
