@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Names that rspec-rails brings along with Rails' test cases, such as `ActionCable::Channel::ConnectionStub` and `ActionMailbox::TestHelper`, are there in specs of every type, not only once a group of their own type is loaded.
 - On Dragonfly the run says that workers share their keys because the server allows less in scripts, and no longer asks for rights that would not help.
 
 ## [1.0.1] - 2026-12-24

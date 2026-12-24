@@ -24,11 +24,13 @@ require_relative 'rails/example'
 require_relative 'rails/vendor/capybara'
 require_relative 'rails/configuration'
 require_relative 'rails/active_record'
+require_relative 'rails/late_names'
 
 require 'fast_rspec/isolation'
 require 'fast_rspec/rails/warm_up'
 require 'fast_rspec/wiring/registry'
 
+RSpec::Rails::LateNames.install!
 FastRspec::RailsWarmUp.install!
 FastRspec::Isolation.install!
 FastRspec::Wiring.install!(:rspec)
