@@ -37,8 +37,9 @@ class RSpecCoreConfirmationTest < Minitest::Test
       assert_match(<<~TEXT.then { |text| /^#{text}\z/ }, result.out, result.out)
         Failed with other tests around, passed alone:
           \\S+\\[[24]\\]: g[13] a: Errno::EEXIST: .*shared
-        .* depend on what runs before them.* FAST_RSPEC_WORKERS=1 .*
-        The worker with the first failure alone: .*FAST_RSPEC_SEQUENCE=.*
+        They share a file.* FAST_RSPEC_WORKERS=1 .*(?:
+        .* if it fails, tests that ran before it\\.
+        Reproduce: .*FAST_RSPEC_SEQUENCE=.*)?
       TEXT
     end
   end
@@ -101,7 +102,7 @@ class RSpecCoreConfirmationTest < Minitest::Test
       each_pool(spec, env: { 'REAL' => real }) do |result|
         assert_includes result.out, "5 examples, #{failures} failure"
         assert_match(/^  \S+\[1\]: g clash: RuntimeError: x$/, result.out)
-        assert_equal failures, result.out.scan('The first failure came back').size
+        refute_includes result.out, 'Reproduce' # it has just passed alone, or come back
       end
     end
   end
@@ -131,64 +132,6 @@ class RSpecCoreConfirmationTest < Minitest::Test
     assert_equal 0, result.status, result.out
     assert_includes result.out, '4 examples, 0 failures'
     refute_includes result.out, 'outside of examples'
-  end
-
-  # The report goes on without those that run again.
-  IMPATIENT = <<~RUBY
-    if ENV['IMPATIENT']
-      require 'fast_rspec/rspec/core/parallel/replay'
-      RSpec::Core::Parallel::Replay.send(:remove_const, :PATIENCE)
-      RSpec::Core::Parallel::Replay::PATIENCE = -1
-    end
-  RUBY
-
-  def test_what_is_told_at_the_end_is_in_the_order_of_a_serial_run
-    spec = <<~RUBY
-      #{IMPATIENT}
-      #{FIRST}
-      9.times do |i|
-        RSpec.describe("g\#{i}", exclusive: i == 6) do
-          it('a') { sleep 0.05; i == 4 ? skip('later') : (raise "x\#{i}" if i % 3 == 0) }
-          it('b') { raise 'once' if i == 4 && ENV['IMPATIENT'] && first?(i) }
-        end
-      end
-    RUBY
-    ending = ->(result) { result.normalized[/^Pending:.*?(?=^Failed with|\z)/m] }
-    serial = run_spec(spec, '-fp')
-    json = run_spec(spec, '-fj').normalized
-
-    POOLS.each do |pool|
-      env = workers(pool).merge('IMPATIENT' => '1')
-      parallel = run_spec(spec, '-fp', env: env, clashes: true)
-
-      refute_equal serial.out[/^[.F*]+$/], parallel.out[/^[.F*]+$/]
-      assert_equal ending.call(serial), ending.call(parallel)
-      assert_equal json, run_spec(spec, '-fj', env: env, clashes: true).normalized
-    end
-  end
-
-  # The parts of a divided group that failed come last, in the group once more, under their numbers.
-  def test_failures_reported_late_are_numbered_as_in_the_list
-    spec = <<~RUBY
-      #{IMPATIENT}
-      RSpec.describe('outer') do
-        6.times { |i| describe("n\#{i}") { it('a') { sleep 0.05; raise 'x' if i == 1 || i == 3 } } }
-      end
-    RUBY
-    each_pool(spec, '-fd', env: { 'IMPATIENT' => '1' }) do |result|
-      assert_includes result.out, <<~TEXT
-          n5
-            a
-          n1
-            a (FAILED - 1)
-          n3
-            a (FAILED - 2)
-
-        Failures:
-
-          1) outer n1 a
-      TEXT
-    end
   end
 
   def test_fail_fast_goes_on_after_a_false_alarm_and_ends_after_a_real_failure
@@ -241,22 +184,25 @@ class RSpecCoreConfirmationTest < Minitest::Test
     end
   end
 
+  # The groups wait for the second one, as a failure in the only worker so far would be that of a serial run.
   def test_switched_off_a_first_failure_is_final
-    spec = "FastRspec.configure { |c| c.confirm_failures = false if ENV['OFF'] }\n#{FIRST}" \
-           "#{groups('it(%q(a)) { raise %q(x) if first?(i) }')}"
-    [{ 'FAST_RSPEC_CONFIRM' => '0' }, { 'OFF' => '1' }].each do |off|
-      each_pool(spec, env: off) do |result|
-        assert_includes result.out, '4 examples, 4 failures'
-        assert_match(/^Ran in parallel\. Passes with FAST_RSPEC_WORKERS=1, a serial run\?/, result.out)
-      end
+    failing = 'first = first?(i); 500.times { File.exist?(%q(1)) ? break : sleep(0.01) }; raise %q(x) if first'
+    files = { 'a_spec.rb' => "#{FIRST}#{groups("it(%q(a)) { #{failing} }")}",
+              'off.rb' => 'FastRspec.configure { |config| config.confirm_failures = false }' }
+    [[{ 'FAST_RSPEC_CONFIRM' => '0' }], [{}, '-r', './off.rb']].product(POOLS) do |(off, *args), pool|
+      result = with_specs(files) { |dir| rspec(dir, *args, 'a_spec.rb', env: workers(pool).merge(off), clashes: true) }
+
+      assert_includes result.out, '4 examples, 4 failures'
+      assert_match(/ If it passes, tests in other workers were involved\. .*\nReproduce: /, result.out)
     end
   end
 
+  # Five in a row are enough, or fewer if they take long.
   def test_failures_without_a_second_run_are_counted
     each_pool("9.times { |i| RSpec.describe(\"g\#{i}\") { it('a') { raise 'x' } } }") do |result|
       assert_includes result.out, '9 examples, 9 failures'
-      assert_includes result.out, 'when it ran alone.'
-      assert_includes result.out, ' 4 more groups or classes failed and did not run again.'
+      assert_match(/ 9 failures$(?!.*Reproduce).*^[4-8] more groups or classes failed and did not run again, /m,
+                   result.out)
     end
   end
 

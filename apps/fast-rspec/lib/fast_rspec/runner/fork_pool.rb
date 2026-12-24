@@ -6,13 +6,17 @@ module FastRspec
   module Runner
     # CRuby's pool: everything is loaded once in the parent and shared copy-on-write.
     class ForkPool
-      # Seconds it takes to compact and promote one object, and how many times that the workers
-      # have to run for, each, before it has paid off. Measured with heaps of 50,000 and 800,000.
+      # The part of the time each worker will run for that a step before the fork may take which only
+      # spares them work. They would do it side by side, and as much of it as their tests need, so
+      # what it saves is memory and CPU time. Everybody waits for it.
+      SHARE = 0.05
+
+      # Seconds it takes to compact and promote one object. Saves a worker up to half of the memory
+      # it has for itself, and next to no time. Measured with heaps of 50,000 to 800,000.
       WARMUP = 0.000_000_3
-      WORTH_WARMING_UP = 5
 
       # What an unknown test is taken to last, in seconds, when that is all there is to go by.
-      GUESS = 0.005
+      GUESS = 0.02
 
       # `verdicts` are those of the last run.
       attr_reader :size, :verdicts
@@ -28,10 +32,11 @@ module FastRspec
       def kind = :fork
 
       def run(driver, scheduler)
-        begun = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        Hooks.run(:before_fork, size)
+        begun = Clock.now
+        seconds = scheduler.total(GUESS) / size * SHARE
+        Hooks.run(:before_fork, size, seconds)
         load_for_workers
-        prepare_heap(scheduler)
+        prepare_heap(seconds)
         @parents = []
         @verdicts = Verdicts.new(driver, scheduler)
         run_all(*scheduler.divide, begun)
@@ -40,7 +45,7 @@ module FastRspec
       private
 
       # Or each of them would do it.
-      def load_for_workers = [Notes, Stopwatch, Wire, Worker]
+      def load_for_workers = [Notes, NoTerminal, Stopwatch, Wire, Worker]
 
       def run_all(alone, shared, begun)
         previous = trap('INT') { stop } # for the moments between one supervisor and the next
@@ -79,10 +84,9 @@ module FastRspec
 
       # What was garbage or young when the workers were forked, each of them would have to deal with
       # by itself, copying the pages it is on. Compacting on top of that takes long with a large
-      # heap: only for workers that run long enough to get it back.
-      def prepare_heap(scheduler)
-        seconds = scheduler.total(GUESS) / size
-        return GC.start if seconds < GC.stat(:heap_live_slots) * WARMUP * WORTH_WARMING_UP
+      # heap: only if it may take these seconds.
+      def prepare_heap(seconds)
+        return GC.start if seconds < GC.stat(:heap_live_slots) * WARMUP
 
         Process.respond_to?(:warmup) ? Process.warmup : GC.start # new in Ruby 3.3
       end
@@ -104,8 +108,7 @@ module FastRspec
 
       def child_main(id, driver, socket)
         trap('INT', 'IGNORE') # until the worker is ready for it
-        # Several workers cannot share a prompt and would wait forever. A file or pipe stays.
-        $stdin.reopen(File::NULL) if $stdin.tty?
+        NoTerminal.install($stdin) if $stdin.tty? # a file or pipe stays
         @parents.each(&:close)
         wire = Wire.new(socket)
         leave_parents_handlers_alone(wire)

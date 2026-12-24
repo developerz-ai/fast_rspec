@@ -6,6 +6,7 @@
 |---|---|
 | [`migrating.md`](migrating.md) | Moving an existing suite: from RSpec and parallel_tests, Rails' Minitest, plain Minitest, for a gem with a gemspec; what to look out for, going back |
 | [`usage.md`](usage.md) | Commands, how a parallel run works, every setting, what each built-in part does |
+| [`changed.md`](changed.md) | `--failed` and `--changed`: running only the tests that matter now, how they are chosen, what that cannot see |
 | [`ci.md`](ci.md) | Sharing a suite among CI machines: GitHub Actions, GitLab, CircleCI, Buildkite; timings, coverage |
 
 **Evidence**

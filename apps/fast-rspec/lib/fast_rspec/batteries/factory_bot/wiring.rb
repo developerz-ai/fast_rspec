@@ -19,7 +19,7 @@ module FastRspec
         def install!
           load_library
           load_definitions
-          Runner::Hooks.on(:before_fork, :factory_bot) { precompile }
+          Runner::Hooks.on(:before_fork, :factory_bot) { |_workers, seconds| precompile(seconds) }
           # Threads boot one by one. Later, one could look up a trait while another loads its file.
           Runner::Hooks.on(:worker_boot, :factory_bot) do
             ::FactoryBot::Internal.load_definitions_on_demand if Thread.current != Thread.main
@@ -50,18 +50,40 @@ module FastRspec
           ::FactoryBot::Internal.definitions_on_demand = true unless configured_by_user?
         end
 
-        # A factory that cannot compile fails the tests that use it, not the whole run.
-        def precompile
+        # A factory that cannot compile fails the tests that use it, not the whole run. One whose class nothing
+        # has loaded yet waits for them as well: to compile it is to load that, and for all factories most of the app.
+        # So do those that are left after these seconds.
+        def precompile(seconds)
+          deadline = now + seconds
           ::FactoryBot.factories.each do |factory|
-            factory.compile
+            break if now > deadline
+
+            factory.compile if class_loaded?(factory)
           rescue StandardError, LoadError => e
             warn "fast_rspec: factory #{factory.name} not precompiled: #{e.message}" if ENV['FAST_RSPEC_DEBUG'] == '1'
           end
         end
 
+        # Without having Ruby, or the app's autoloader, load it.
+        def class_loaded?(factory)
+          name = factory.__send__(:class_name)
+          return true if name.is_a?(Class)
+
+          name = name.to_s
+          name = ::FactoryBot::Naming.camelize(name) unless ::FactoryBot::Naming::CONSTANT_PATH.match?(name)
+          name.delete_prefix('::').split('::').reduce(Object) do |scope, part|
+            return false if scope.autoload?(part, false) || !scope.const_defined?(part, false)
+
+            scope.const_get(part, false)
+          end
+          true
+        end
+
+        def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
         def loaded? = !defined?(::FactoryBot).nil? && !Object.autoload?(:FactoryBot)
 
-        private_class_method :load_library, :load_definitions, :precompile, :loaded?
+        private_class_method :load_library, :load_definitions, :precompile, :class_loaded?, :now, :loaded?
       end
     end
   end

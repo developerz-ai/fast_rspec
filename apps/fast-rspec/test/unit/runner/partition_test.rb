@@ -188,7 +188,8 @@ class PartitionTest < Minitest::Test
       Open3.capture2e(env, RbConfig.ruby, File.join(ROOT, 'exe/fast_rspec'), chdir: dir)
       groups = Runner::RuntimeLog.new("#{dir}/tmp/fast_rspec/partition-1-of-1.log").to_h.keys
 
-      assert_equal %w[1 2 3 4 ATest], groups.map(&:name).sort - [Runner::Ledger::SETUP.name]
+      assert_equal ['1', '2', '3', '4', 'ATest', 'plan for spec, parts: 1', 'plan for test, parts: 1'],
+                   groups.map(&:name).sort - [Runner::Ledger::SETUP.name]
     end
   end
 

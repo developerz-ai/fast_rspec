@@ -51,6 +51,9 @@ Ruby. Some of upstream's specs fail there on upstream's own code, so only the la
 | | TruffleRuby | 1834 / 0 / 13 | 1834 / 0 / 13 | 0 |
 | rspec-core | JRuby | 2190 / 10 / 59 | 2188 / 12 / 59 | 3: they expect `--bisect` to call `Open3.popen3` there; ours calls `capture2e`, and `--bisect` works |
 | | TruffleRuby | 2182 / 10 / 67 | 2186 / 6 / 67 | 0 |
+| vcr 6.4.1 | JRuby | 1192 / 0 / 1 | 1185 / 7 / 1 | 7, the same as on CRuby |
+| faker 3.8.0 | JRuby | 2178 / 1 / 0 | 2177 / 2 / 0 | 1: a private helper that nothing calls |
+| database_cleaner 2.1 | JRuby | 87 / 0 / 0 | 87 / 0 / 0 | 0 |
 
 `RBENV_VERSION=jruby-10.1.3.1 bin/rake test:oracles ORACLE=minitest` runs a suite there, after `bin/setup` with the same
 variable. Each engine has a floor of its own, `.floor.jruby` and `.floor.truffleruby`; the monthly canary runs those that have one.
@@ -106,6 +109,20 @@ backtraces, which ours hides. Failures are the project's own, on this machine wi
 | thor | `e0c1eff` | 997 | 0 | same | unmodified: **fails in some runs**. Same with `spec/actions` `exclusive: true` ([below](#two-suites-that-share-a-directory)) |
 | tty-prompt | `2c2c44e` | 494 | 0 | same | same |
 
+Five more on 2026-12-24, with fast_rspec 1.0.2, each serially and three times in parallel. JSON, progress and
+documentation output were compared, and coverage where the suite measures it:
+
+| Suite | Commit | Examples | Failing on both | Serial | Parallel |
+|---|---|---|---|---|---|
+| cancancan | `021b13c` | 716 | 0 | same | same |
+| dry-schema | `edd31b2` | 3273 | 0 | same | same |
+| grape | `4c48fb3` | 3747, without the integration files that its CI leaves out | 0 | same | same |
+| hashie | `ae8a731` | 1117, without `spec/integration` | 0 | same | same |
+| pundit | `2d665d6` | 155 | 0 | same | same |
+
+With every expectation turned around they fail 9,489 examples on both. One message differed, which led to the repair of
+matchers that are given a Hash with a `to_h` of its own.
+
 ### Two suites that share a directory
 
 Spec files of i18n-tasks and thor write to one fixed directory, so they fail beside each other. "Same" in their rows is
@@ -136,13 +153,33 @@ With every expectation turned around, so that what passes fails, aruba, concurre
 i18n-tasks, jwt, mail, monetize, money, pry, restforce, the three `rspec-*` suites and tty-prompt
 printed the same 11,000 failures on both.
 
+## Other projects' Minitest suites
+
+2026-12-24, fast_rspec 1.0.2, Ruby 4.0.10, one seed, compared test by test: class, name, result and message. Three runs
+in parallel each. "Same" leaves out tests that measure time.
+
+| Suite | Tests | Failing on both | Serial | Parallel |
+|---|---|---|---|---|
+| activerecord 8.1.4.1, SQLite | 9434 | 1 | same | same but for two that look at `ActiveRecord::TestDatabases`, which does nothing in our workers |
+| activesupport 8.1.4.1 | 5818 | 53: time zones, no memcached | same | stays serial, as on upstream: one class says `parallelize(workers: 1)` |
+| actionpack 8.1.4.1 | 4138 | 2 | same | same |
+| activemodel 8.1.4.1 | 1100 | 0 | same | same |
+| sequel 5.111.1, core and model | 3996 | 0 | same | **stopped before its first test** |
+| roda 3.111.0 | 2050 | 2 | same | same; an assets test clashed once and passed alone |
+| devise 5.0.4 | 878 | 0 | same | same |
+| sidekiq 8.1.8 | 776 | 1 | same | one that uses Redis in a Ractor **failed** |
+| mocha 3.1.0 | 914 | 0 | same | same |
+| minitest-reporters 1.8.0 | 33 | 0 | same | same |
+
+What stopped sequel and failed in sidekiq is repaired since. Both have to run again before their rows can say so.
+
 ## Not covered yet
 
 - simplecov 1.x's `simplecov` command, `SimpleCov::Production` and per-test coverage. The settings
   `track_tests` and `production_coverage` print a warning and the suite runs on.
 - rspec-rails' cucumber features and smoke tests, which build Rails apps; the Rails integration
   suite stands in for them.
-- On JRuby and TruffleRuby: the suites of vcr, webmock, database_cleaner and simplecov, and Rails. CI runs only the unit
+- On JRuby the suites of webmock, factory_bot and simplecov, on TruffleRuby those of all batteries, and Rails on both. CI runs only the unit
   suite there.
 - Rails on TruffleRuby. While one thread autoloads a class, others see it half-defined. So tests that are the first to
   use Active Record, at the same moment, can fail with `wrong number of arguments`, and pass when they run again. The

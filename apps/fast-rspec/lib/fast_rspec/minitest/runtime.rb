@@ -156,6 +156,7 @@ module Minitest
 
     # True when every suite ran; nil when interrupted, by the user or by a reporter.
     def execute(reporter, options, pooled)
+      tell_active_support
       @pooled = pooled && parallel_executor.respond_to?(:run_suites)
       parallel_executor.start if parallel_executor.respond_to?(:start)
       reporter.start
@@ -169,6 +170,18 @@ module Minitest
       finished
     ensure
       @pooled = false
+    end
+
+    # Without Rails, `parallelize` starts processes of Active Support's own, as upstream. A number of workers that
+    # FastRspec was told goes before the suite's all the same, unless that asks for a serial run.
+    def tell_active_support
+      theirs = parallel_executor
+      return if !theirs.respond_to?(:parallelize_with) || theirs.respond_to?(:run_suites) || theirs.size < 2
+
+      config = FastRspec.configuration
+      return unless config.workers_forced?
+
+      self.parallel_executor = theirs.class.new(size: config.workers, with: theirs.parallelize_with, threshold: 0)
     end
 
     def report_aftermath(io)

@@ -32,10 +32,55 @@ class CLITest < Minitest::Test
 
   def test_worker_flag_forms_are_consumed_and_minitest_name_filter_is_not
     in_project('test/a_test.rb') do
-      { ['-n', '3'] => '3', ['-n3'] => '3', ['--workers=4'] => '4', ['--workers', '5'] => '5' }.each do |args, count|
+      { %w[-n 3] => '3', %w[-n3] => '3', %w[-n=3] => '3', %w[--workers=4] => '4',
+        %w[--workers 5] => '5' }.each do |args, count|
         assert_equal([[[:minitest, []]], count], with_workers { suites(*args) })
       end
       assert_equal([[[:minitest, ['-n', '/cart/']]], nil], with_workers { suites('-n', '/cart/') })
+    end
+  end
+
+  # RSpec's own -n would run nothing, and pass.
+  def test_a_worker_flag_without_a_number_is_a_usage_error
+    in_project('spec/a_spec.rb') do
+      [%w[-n], %w[-n spec], %w[-n spec/a_spec.rb], %w[-n abc], %w[-n --seed 1], %w[-n=abc]].each do |args|
+        assert_equal [64, "fast_rspec: -n takes a number of workers, as in `fast_rspec -n 4`. RSpec's own -n is " \
+                          "--next-failure here\n"], refusal(*args), args.join(' ')
+      end
+      assert_match(/--workers takes a number of workers, as in `fast_rspec -n 4`$/, refusal('--workers', 'abc').last)
+    end
+  end
+
+  # In full, or once there is a number.
+  def test_rspec_keeps_its_next_failure
+    in_project('spec/a_spec.rb') do
+      assert_equal([[[:rspec, %w[-n]]], '2'], with_workers { suites('-n', '2', '-n') })
+      assert_equal([[[:rspec, %w[--next-failure]]], nil], with_workers { suites('--next-failure') })
+    end
+  end
+
+  # A pattern may look like a directory, and the name of a test like a file.
+  def test_minitest_keeps_its_name_filter
+    in_project('test/a_test.rb', 'test_a', 'spec/a_spec.rb') do
+      %w[test_a ATest#test_a /tmp/ /cart/i creates].each do |name|
+        assert_equal([[[:minitest, ['-n', name, 'test']]], nil], with_workers { suites('-n', name, 'test') })
+      end
+      assert_match(/ RSpec's own .*, and Minitest's goes with its paths, as in `fast_rspec -n test_a test`$/,
+                   refusal('-n', 'test_a').last)
+      [%w[-n test/a_test.rb test], %w[-n test:3 test], %w[-n]].each { |args| assert_equal 64, refusal(*args).first }
+    end
+  end
+
+  def test_a_word_that_is_neither_a_file_nor_a_command_is_a_usage_error
+    in_project('test/a_test.rb', 'models') do
+      { %w[dcotor] => 'Did you mean `fast_rspec doctor`?', %w[docter --fix] => 'Did you mean `fast_rspec doctor`?',
+        %w[tiimings a.log] => 'Did you mean `fast_rspec timings`?', %w[help] => 'Did you mean `fast_rspec --help`?',
+        %w[version] => 'Did you mean `fast_rspec --version`?', %w[nothing] => '`fast_rspec --help` lists them.' }
+        .each do |args, hint|
+          assert_equal [64, "fast_rspec: there is no file and no command #{args.first}. #{hint}\n"], refusal(*args)
+        end
+      assert_match(/: `fast_rspec doctor` takes no other argument than --fix$/, refusal('doctor', 'now').last)
+      assert_equal [[:minitest, %w[models]]], suites('models')
     end
   end
 
@@ -81,6 +126,39 @@ class CLITest < Minitest::Test
     end
   end
 
+  def test_failed_and_changed_are_ours_and_exclude_each_other # rubocop:disable Minitest/MultipleAssertions
+    in_project('test/a_test.rb') do
+      assert_equal ['--failed', %w[-e --changed]], choice('--failed', '-e', '--changed', '--failed')
+      assert_equal ['--changed', %w[--seed 1]], choice('--seed', '1', '--changed')
+      assert_equal [nil, %w[-- --failed]], choice('--', '--failed')
+      [%w[--failed --changed], %w[--failed --partition 1/2], %w[--failed=all]].each do |args|
+        status = nil
+        _out, err = capture_io { partition(*args) { |cli| status = cli.run } }
+
+        assert_equal 64, status
+        assert_match(/\Afast_rspec: .*--failed .*(not both|partition)|--failed=all: .* no value/, err)
+      end
+    end
+  end
+
+  def test_failed_without_a_failure_starts_nothing
+    in_project('test/a_test.rb') do
+      Dir.mkdir('tmp')
+      statuses = []
+      _out, err = capture_io do
+        statuses << FastRspec::CLI.new(%w[--failed]).run
+        log = FastRspec::Runner::RuntimeLog.local
+        log.record(FastRspec::Runner::Group.new('test/a_test.rb', 'ATest'),
+                   FastRspec::Runner::RuntimeLog::Entry.new(0.1, 1, false, {}))
+        log.save
+        statuses << FastRspec::CLI.new(%w[--failed]).run
+      end
+
+      assert_equal [1, 0], statuses
+      assert_match(/nothing is known of an earlier run.*\n.*nothing to run/, err)
+    end
+  end
+
   def test_timings_is_a_command_unless_there_is_a_file_of_that_name
     in_project('spec/a_spec.rb') do
       status = nil
@@ -94,6 +172,20 @@ class CLITest < Minitest::Test
   end
 
   private
+
+  # The exit status and what is said, of a command line that starts nothing.
+  def refusal(*args)
+    status = nil
+    _out, err = capture_io { with_workers { status = FastRspec::CLI.new(args, out: StringIO.new).run } }
+    [status, err]
+  end
+
+  # The choice, and the arguments that are left.
+  def choice(*args)
+    cli = FastRspec::CLI.new(args, out: StringIO.new)
+    cli.send(:extract_choice)
+    %i[@choice @args].map { |name| cli.instance_variable_get(name) }
+  end
 
   # What the environment and the arguments are afterwards.
   def partition(*args)

@@ -133,6 +133,18 @@ class RailsTestCommandTest < Minitest::Test
     end
   end
 
+  # On Rails such a suite runs in one process, against the test database.
+  def test_a_suite_that_never_asks_for_workers_has_them_too
+    in_parallel_app(hooks: HOOKS.sub(/^ *parallelize\(.*\n/, '')) do
+      outcome = rails('test', env: { 'FAST_RSPEC_WORKERS' => '3' })
+
+      assert_passes(outcome)
+      assert_output(outcome, /6 runs, 6 assertions, 0 failures, 0 errors, 0 skips/)
+      assert_equal(['setup 0', 'setup 1', 'setup 2'], log.grep(/\Asetup/).sort)
+      assert_equal(3, log.grep(/\Adatabase/).uniq.size)
+    end
+  end
+
   def test_parallel_workers_wins_over_the_number_in_the_code
     in_parallel_app do
       assert_passes(rails('test', env: { 'PARALLEL_WORKERS' => '2' }))

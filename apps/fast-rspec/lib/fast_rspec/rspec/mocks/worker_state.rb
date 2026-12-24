@@ -65,12 +65,10 @@ module RSpec
             ThreadGroup::Default.instance_variable_get(:@rspec_mocks)
         end
 
-        # The runner gives each of its threads a group.
-        def isolate_worker_thread
+        # That of the calling thread's own group. The runner gives each of its threads one.
+        def isolated
           group = FastRspec::WorkerGroup.current
-          return if group.equal?(ThreadGroup::Default) || group.instance_variable_defined?(:@rspec_mocks)
-
-          attach_to(group, Thread.__fast_rspec_current)
+          group.instance_variable_get(:@rspec_mocks) || attach_to(group, Thread.__fast_rspec_current)
         end
 
         def attach_to(group, thread = nil)

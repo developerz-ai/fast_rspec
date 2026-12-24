@@ -29,6 +29,13 @@ module FastRspec
         [(in_kilobytes.to_i * 1024 if in_kilobytes), *memory_left_in_cgroups].compact.min
       end
 
+      # Whether so many more processes and threads, which Linux counts together, are below every limit for certain. All
+      # that is known at no cost is how many the whole system has.
+      def tasks?(count)
+        running = read('proc/loadavg')&.slice(%r{/(\d+) }, 1)
+        running.nil? || running.to_i + count <= [Process.getrlimit(:NPROC).first, *task_limits].min
+      end
+
       # Bytes of memory this process occupies, or nil.
       def own_memory
         pages = read('proc/self/statm')&.split&.fetch(1)
@@ -57,6 +64,12 @@ module FastRspec
           quota, period = limit.split.map(&:to_f)
           quota / period if quota.positive? && period&.positive?
         end
+      end
+
+      # The word for none is 'max'.
+      def task_limits
+        limits = (groups(nil, '') + groups('pids', 'pids')).filter_map { |dir| read("#{dir}/pids.max") }
+        limits.map(&:to_i).select(&:positive?)
       end
 
       def memory_left_in_cgroups
@@ -95,9 +108,11 @@ module FastRspec
         end
       end
 
-      # nil where there is no such file: not Linux, another version of cgroups, or no limit.
+      # nil where there is no such file: not Linux, another version of cgroups, or no limit. That is common, and
+      # `ruby -d` would show an exception for each.
       def read(path)
-        File.read(File.join(@root, path))
+        path = File.join(@root, path)
+        File.read(path) if File.exist?(path)
       rescue SystemCallError
         nil
       end

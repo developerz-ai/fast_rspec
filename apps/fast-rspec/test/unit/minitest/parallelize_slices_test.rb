@@ -35,10 +35,12 @@ class MinitestParallelizeSlicesTest < Minitest::Test
       class Other < Minitest::Test; 9.times { |n| define_method("test_\#{n}") { sleep 0.1 } }; end
       class Quick < Minitest::Test; 2.times { |n| define_method("test_\#{n}") { puts "of \#{self.class}"; flunk } }; end
     RUBY
-    whole, split = [nil, '1'].map { |set| MinitestRuns.suite(code, workers: 2, env: { 'SPLIT' => set }) }
+    whole, split = [nil, '1'].map do |set|
+      MinitestRuns.suite(code, workers: 2, env: { 'SPLIT' => set, 'FAST_RSPEC_CONFIRM' => '0' })
+    end
 
     assert_equal([1, 2], [whole, split].map { |run| run.out.scan(/pid \d+/).uniq.size })
-    assert_match(/SEQUENCE=Quick /, split.out) # which is not cut, and keeps its name
+    assert_match(/SEQUENCE=\S*\bQuick\b(?!\[)/, split.out) # which is not cut, and keeps its name
   end
 
   # Counting tests, the slow class would be the last thing to run, and in one worker. A class that
@@ -55,7 +57,10 @@ class MinitestParallelizeSlicesTest < Minitest::Test
       class Slow < Minitest::Test; 3.times { |n| define_method("test_\#{n}") { puts "pid \#{Process.pid}"; sleep 0.3 } }; end
       class Many < Minitest::Test; 90.times { |n| define_method("test_\#{n}") {} }; end
     RUBY
-    unknown, known = [nil, '1'].map { |set| MinitestRuns.suite(code, workers: 2, env: { 'KNOWN' => set }) }
+    # With this seed the slow class is the second. As the first it may all go to a worker that is ready early.
+    unknown, known = [nil, '1'].map do |set|
+      MinitestRuns.suite(code, '--seed', '1', workers: 2, env: { 'KNOWN' => set })
+    end
 
     assert_equal(['93 runs, 0 assertions, 0 failures, 0 errors, 0 skips'], [unknown, known].map(&:totals).uniq)
     assert_equal([2, 1], [unknown, known].map { |run| run.out.scan(/pid \d+/).uniq.size })

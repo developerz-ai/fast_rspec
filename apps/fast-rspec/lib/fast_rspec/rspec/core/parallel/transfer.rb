@@ -9,6 +9,12 @@ module RSpec
         PLAIN = [NilClass, TrueClass, FalseClass, Numeric, String, Symbol].freeze
         AGGREGATE = %i[failures other_errors all_exceptions].freeze
         AGGREGATE_DETAILS = %i[aggregation_metadata aggregation_block_label summary exception_count_description].freeze
+        # What exceptions of Ruby's own know besides, and `instance_variables` does not tell.
+        KNOWN = { NameError => %i[name receiver], KeyError => %i[key receiver], FrozenError => %i[receiver],
+                  SystemCallError => %i[errno], SystemExit => %i[status] }.freeze
+
+        SET_MESSAGE = Exception.instance_method(:initialize)
+        private_constant :SET_MESSAGE
 
         # An exception from another process.
         module Restored
@@ -16,16 +22,22 @@ module RSpec
             parts[:variables].each { |name, value| instance_variable_set(name, value) }
             @fast_rspec_parts = parts
             set_backtrace(parts[:backtrace]) if parts[:backtrace]
-            self
+            answer_what_is_known
           end
 
           def message = @fast_rspec_parts[:message]
-          def to_s = message
+          def to_s = @fast_rspec_parts.fetch(:to_s, message)
           def detailed_message(**) = @fast_rspec_parts[:detailed_message]
           def cause = @fast_rspec_parts[:cause]
 
           # `dup` leaves the singleton class behind.
-          def dup = super.extend(Restored)
+          def dup = super.extend(Restored).answer_what_is_known
+
+          # Where nothing is known, Ruby's own readers say so.
+          def answer_what_is_known
+            @fast_rspec_parts[:known].each { |name, value| define_singleton_method(name) { value } }
+            self
+          end
         end
 
         # Several failures in one.
@@ -49,9 +61,8 @@ module RSpec
 
             seen += [exception]
             parts = { class_name: exception.class.name, ancestors: exception.class.ancestors.filter_map(&:name),
-                      variables: plain_variables(exception), message: message_of(exception),
-                      detailed_message: message_of(exception, :detailed_message), backtrace: exception.backtrace,
-                      cause: dump_exception(exception.cause, seen) }
+                      variables: plain_variables(exception), known: known(exception),
+                      **texts(exception), backtrace: exception.backtrace, cause: dump_exception(exception.cause, seen) }
             exception.is_a?(MultipleExceptionError::InterfaceTag) ? parts.merge(dump_aggregate(exception, seen)) : parts
           end
 
@@ -62,14 +73,26 @@ module RSpec
             parts = parts.merge(cause: load_exception(parts[:cause]))
             parts.update(load_aggregate(parts)) if aggregate
             exception = class_for(parts).allocate.extend(Restored)
+            # Exceptions are compared by the message that Ruby keeps for itself. Without it a cause raised on the same
+            # line is equal to its effect, and the report shows the effect twice.
+            SET_MESSAGE.bind_call(exception, parts[:message])
             exception.extend(RestoredAggregate) if aggregate
             exception.restore(parts)
           end
 
           private
 
-          def message_of(exception, method = :message)
-            exception.public_send(method).to_s
+          # An aggregate says more by `message` than by `to_s`. Not highlighted, which did_you_mean and error_highlight
+          # do unless they are told not to: the text may end up in a file.
+          def texts(exception)
+            message = text_of(exception, :message)
+            short = text_of(exception, :to_s)
+            { message: message, detailed_message: text_of(exception, :detailed_message, highlight: false),
+              **(short == message ? {} : { to_s: short }) }
+          end
+
+          def text_of(exception, method, **)
+            exception.public_send(method, **).to_s
           rescue Exception => e # rubocop:disable Lint/RescueException -- as ExceptionPresenter words it
             "A #{exception.class} for which `exception.message.to_s` raises #{e.class}."
           end
@@ -77,7 +100,25 @@ module RSpec
           # What the exception's own readers return, if it is safe to copy to another process.
           def plain_variables(exception)
             exception.instance_variables.to_h { |name| [name, exception.instance_variable_get(name)] }
-                     .select { |_name, value| PLAIN.any? { |type| value.is_a?(type) } }
+                     .select { |_name, value| plain?(value) }
+          end
+
+          def known(exception)
+            readers = KNOWN.filter_map { |type, names| names if exception.is_a?(type) }.flatten
+            readers.each_with_object({}) do |name, found|
+              value = exception.public_send(name)
+              found[name] = value if plain?(value) && Marshal.dump(value)
+            rescue StandardError
+              nil # it has been raised without, or has a method of its own, which cannot be sent
+            end
+          end
+
+          # Nothing is asked of the value itself: a BasicObject has no answer.
+          def plain?(value)
+            case value
+            when *PLAIN then true
+            else false
+            end
           end
 
           # The three lists hold the same exceptions: sent once, the others as positions.

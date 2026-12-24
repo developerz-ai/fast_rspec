@@ -5,6 +5,9 @@ module RSpec
     module Parallel
       # The reporter of a worker: remembers the events of a unit for the parent to replay.
       class Recorder
+        EXAMPLES = %i[example_started example_finished uneventful_passes].freeze
+        private_constant :EXAMPLES
+
         # An error that no example can be blamed for.
         def self.error_event(description) = [:non_example_error, "\nAn error occurred while #{description}\n"]
 
@@ -46,16 +49,23 @@ module RSpec
           @interrupted = RSpec.world.wants_to_quit = true
         end
 
-        # Records what the block causes and returns it.
+        # Records what the block causes and returns it. An exception that no example keeps to itself ends the unit:
+        # what came before it is not to be taken for the next one's.
         def events
           @captured_output.during do
             yield
             take_output
           end
-          events = @events
-          @events = []
           # A string costs a tenth of what as many numbers cost to send.
-          events.each { |event| event[1] = event[1].pack('q*') if event.first == :uneventful_passes }
+          @events.each { |event| event[1] = event[1].pack('q*') if event.first == :uneventful_passes }
+        ensure
+          @events = []
+        end
+
+        # The position of the example that has begun and not ended, if there is one.
+        def running
+          kind, index = @events.reverse_each.find { |event| EXAMPLES.include?(event.first) }
+          index if kind == :example_started
         end
 
         def example_group_started(group)

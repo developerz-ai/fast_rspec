@@ -16,6 +16,8 @@ Your commands stay the same, with every flag that they had.
 | `bin/rails test` | Rails' tests on all cores, unless the suite says `parallelize(workers: 1)`: see [below](#rails-tests-with-and-without-parallelize) |
 | `bundle exec rake test` | Minitest in plain Ruby, on all cores |
 | `bundle exec fast_rspec` | RSpec, Minitest or both, whichever the project has |
+| `bundle exec fast_rspec --failed` | the test classes and top-level groups that failed when they last ran, until they pass: see [changed.md](changed.md#--failed) |
+| `bundle exec fast_rspec --changed` | those that a change since the last such run can affect: see [changed.md](changed.md#--changed) |
 | `bundle exec fast_rspec doctor` | nothing: says what is left to do after adding the gem, and changes no file |
 | `bundle exec fast_rspec doctor --fix` | nothing: makes those changes that are certain, prints each one, and lists the rest |
 | `bundle exec fast_rspec timings` | writes down how long tests take, for [CI machines that share a suite](ci.md#timings) |

@@ -28,7 +28,7 @@ module RSpec
                                                           to_s inspect]).uniq.each do |name|
         next unless Object.method_defined?(name) || Object.private_method_defined?(name)
 
-        define_method(name) { |*args, &block| output.public_send(name, *args, &block) }
+        class_eval "def #{name}(...) = output.public_send(:#{name}, ...)", __FILE__, __LINE__ # def print(...) = ...
       end
     end
   end

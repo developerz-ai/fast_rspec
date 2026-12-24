@@ -74,6 +74,14 @@ module RSpec
         RSpec.configuration.format_docstrings_block.call(text)
       end
 
+      # @private
+      # Nil for any other object that stands in for a name: to ask it for one may run code of the project.
+      def given_name
+        case @description_argument
+        when String, Symbol, Integer then @description_argument
+        end
+      end
+
       def inspect
         "#<#{self.class.name} #{description.inspect}>"
       end

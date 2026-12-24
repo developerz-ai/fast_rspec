@@ -149,10 +149,10 @@ class MinitestThirdPartyTest < Minitest::Test
       #{CLASSES}
       class C < Minitest::Test; def test_c = flunk; end
     RUBY
-    run = MinitestRuns.suite(code, '--seed', '7', workers: 2)
+    run = MinitestRuns.suite(code, '--seed', '7', workers: 2, env: { 'FAST_RSPEC_CONFIRM' => '0' })
 
     assert_match(/\A\| Run options: --seed 7\n\n\| # Running:\n\n(?:<[.F]>){3}\n\n\| Finished/, run.out, run.err)
-    assert_match(/^\| 3 runs, .*\n\n\| The first failure .*\nReproduce: /, run.out)
+    assert_match(/^\| 3 runs, .*\n\n\| The command repeats .*\nReproduce: /, run.out)
   end
 
   # As minitest-proveit does it.

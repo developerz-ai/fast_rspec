@@ -24,7 +24,8 @@ module RSpecCore
       def normalized
         out.gsub(/[\d.]+([eE]-\d+)? (seconds?|minutes?)/, 'T')
            .gsub(/"(run_time|duration|load_time)":[\d.eE-]+/, '"\1":T')
-           .gsub(/[\d.]+s</, 'Ts<').gsub(/duration = "[^"]*"/, 'T').gsub(/^Ran in parallel.*\n.*\n/, '')
+           .gsub(/[\d.]+s</, 'Ts<').gsub(/duration = "[^"]*"/, 'T')
+           .gsub(/^\d+ more groups? or class(es)? failed .*\n/, '') # on a busy machine there is no time for all
       end
     end
 

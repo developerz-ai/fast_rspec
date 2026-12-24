@@ -59,7 +59,7 @@ Every trick ships behind a benchmark. ✅ = default on · ⚙️ = opt-in · �
 | Trick | Status | Note |
 |---|---|---|
 | Preload app once, fork after | ✅ | copy-on-write; boot paid once |
-| `Process.warmup` before fork | ✅ | for runs long enough, else `GC.start`; measured above |
+| `Process.warmup` before fork | ✅ | if it takes less than a twentieth of a worker's expected time, else `GC.start`; measured above |
 | Eager-load app in parent (CI) / lazy (local) | ✅ | `CI=1` → eager |
 | bootsnap honored | ✅ | |
 | Warm lazy upstream caches before fork | ✅ | `I18n.backend.eager_load!` (Faker), FactoryBot definitions, Capybara drivers |

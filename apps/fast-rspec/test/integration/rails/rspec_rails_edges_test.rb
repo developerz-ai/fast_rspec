@@ -74,6 +74,30 @@ class RspecRailsEdgesTest < Minitest::Test
     end
   end
 
+  # As upstream, `with(nil)` and `with(false)` are no `with`. Unlike upstream, the mails are found.
+  ARGUMENTS = <<~RUBY
+    class NoteJob < ActiveJob::Base; def perform(*) = nil; end
+    class NoteMailer < ActionMailer::Base
+      def note(*) = mail(to: 'a@example.com', from: 'b@example.com', subject: 'Note', body: '')
+    end
+
+    RSpec.describe 'arguments' do
+      before { ActiveJob::Base.queue_adapter = :test }
+
+      it('nil') { expect { NoteJob.perform_later(1) }.to have_enqueued_job.with(nil) }
+      it('false') { expect { NoteMailer.note(1).deliver_later }.to have_enqueued_mail(NoteMailer, :note).with(false) }
+      it('nil and more') { expect { NoteJob.perform_later(1) }.not_to have_enqueued_job.with(nil, 1) }
+      it('no method') { expect { NoteMailer.note(1).deliver_later }.to have_enqueued_mail(NoteMailer).with(1) }
+      it('bang') { expect { NoteMailer.note(1).deliver_later! }.to have_enqueued_mail(NoteMailer, :note).with(1) }
+    end
+  RUBY
+
+  def test_arguments_of_jobs_and_mails
+    in_rspec_app('spec/jobs/arguments_spec.rb' => spec(ARGUMENTS)) do
+      assert_output(rspec, '5 examples, 0 failures')
+    end
+  end
+
   # No group here has a type, so nothing has loaded Rails' test cases before.
   NAMES_OF_TEST_CASES = <<~RUBY
     RSpec.configuration.warnings = true

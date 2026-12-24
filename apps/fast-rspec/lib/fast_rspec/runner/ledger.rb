@@ -122,7 +122,8 @@ module FastRspec
       end
 
       def drop_missing
-        @sizes.keys.group_by(&:file).each { |file, groups| @log.keep_only(file, groups.map(&:name)) }
+        names = @sizes.keys.group_by(&:file).transform_values { |groups| groups.map(&:name) }
+        @log.left_out.merge(names).each { |file, present| @log.keep_only(file, present) }
       end
     end
   end

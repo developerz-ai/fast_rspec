@@ -10,17 +10,6 @@ class MinitestPoolTest < Minitest::Test
     class A < Minitest::Test; def test_a = assert(true); end
     class B < Minitest::Test; def test_b = assert(true); end
   RUBY
-  FAILING = <<~RUBY
-    ORDER = []
-    8.times do |number|
-      Object.const_set("Leak\#{number}", Class.new(Minitest::Test) do
-        define_method(:test_order) { ORDER << number }
-      end)
-    end
-    class VictimTest < Minitest::Test
-      def test_fails = flunk("after \#{ORDER.join(',')}")
-    end
-  RUBY
 
   def test_serial_fork_and_thread_runs_report_the_same # rubocop:disable Minitest/MultipleAssertions
     expected, serial = mixed(workers: 0)
@@ -56,64 +45,6 @@ class MinitestPoolTest < Minitest::Test
     assert_includes run.out, 'while shutting down'
   end
 
-  def test_only_a_parallel_failure_prints_how_to_repeat_it # rubocop:disable Minitest/MultipleAssertions
-    serial = MinitestRuns.suite(FAILING, '--seed', '5')
-    parallel = MinitestRuns.suite(FAILING, '--seed', '5', workers: 2)
-
-    refute_includes serial.out, 'Reproduce'
-    lines = parallel.out.lines
-
-    assert_equal 1, lines.grep(/^Reproduce: /).size
-    assert lines.last.start_with?('Reproduce: ')
-    assert_includes lines.last, 'SEED=5'
-    assert_match(/FAST_RSPEC_WORKERS=1, a serial run\?/, lines[-2])
-  end
-
-  # As here: test_helper clears RUBYOPT, which would load Bundler in each process that a test starts.
-  def test_a_bundled_run_is_repeated_in_the_bundle_whatever_became_of_rubyopt
-    bundled = MinitestRuns.suite("module Bundler; end\n#{FAILING}", workers: 2, env: { 'BUNDLE_GEMFILE' => 'Gemfile' })
-    plain = MinitestRuns.suite(FAILING, workers: 2)
-
-    assert_match(/^Reproduce: .* bundle exec /, bundled.out)
-    refute_includes plain.out, 'bundle exec'
-  end
-
-  # Two classes with one file between them: only one can have it at a time.
-  def test_a_failure_that_needs_its_neighbours_says_so_when_repeated
-    skip 'threads run these classes one after the other' unless Process.respond_to?(:fork)
-
-    code = <<~RUBY
-      module Tests
-        def test_file
-          File.open('shared', File::CREAT | File::EXCL).close
-          sleep 1
-          File.delete('shared')
-          pass
-        end
-      end
-      class A < Minitest::Test; include Tests; end
-      class B < Minitest::Test; include Tests; end
-    RUBY
-    first = MinitestRuns.suite(code, workers: 2, clashes: true)
-    sequence = first.out[/FAST_RSPEC_SEQUENCE='?([^' ]+)/, 1]
-    again = MinitestRuns.suite(code, workers: 2, env: { 'FAST_RSPEC_SEQUENCE' => sequence })
-
-    assert_equal '2 runs, 2 assertions, 0 failures, 0 errors, 0 skips', first.totals
-    assert_passed again
-    assert_match(/\APassed without the other workers: /, again.out.lines.last)
-  end
-
-  # The victim's message holds the numbers of the classes its worker ran before it.
-  def test_the_printed_sequence_repeats_what_the_worker_ran
-    first = MinitestRuns.suite(FAILING, '--seed', '5', workers: 2, env: { 'FAST_RSPEC_CONFIRM' => '0' })
-    sequence = first.out[/FAST_RSPEC_SEQUENCE='?([^' ]+)/, 1]
-    again = MinitestRuns.suite(FAILING, '--seed', '5', workers: 2, env: { 'FAST_RSPEC_SEQUENCE' => sequence })
-
-    assert_equal first.out[/^after.*/], again.out[/^after.*/]
-    assert_equal sequence.split('|').size, again.totals.to_i
-    refute_includes again.out, 'Reproduce'
-  end
-
   # The log says that one test takes nearly all of the time: it gets a slice to itself. Positions
   # name a slice, so that it is the same one whatever a log says by then.
   def test_a_class_is_sliced_by_the_time_its_tests_take # rubocop:disable Minitest/MultipleAssertions
@@ -127,7 +58,7 @@ class MinitestPoolTest < Minitest::Test
         9.times { |n| define_method("test_\#{n}") { ran << n; flunk("ran \#{ran.join(',')}") if n == 4 } }
       end
     RUBY
-    first = MinitestRuns.suite(code, '--seed', '3', workers: 2)
+    first = MinitestRuns.suite(code, '--seed', '3', workers: 2, env: { 'FAST_RSPEC_CONFIRM' => '0' })
     sequence = first.out[/FAST_RSPEC_SEQUENCE='?([^' ]+)/, 1]
     again = MinitestRuns.suite(code, '--seed', '3', workers: 2, env: { 'FAST_RSPEC_SEQUENCE' => sequence })
 

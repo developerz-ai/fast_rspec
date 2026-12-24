@@ -20,6 +20,8 @@ Install: in the `:development, :test` group: `gem 'fast_rspec', '~> 1.0'`, and r
 | RSpec | `bundle exec rspec`, `rspec spec/x_spec.rb:12`, every upstream flag |
 | Minitest / Rails | `bin/rails test`, `bin/rails test test/x_test.rb:12`, `rake test`, `minitest test/x_test.rb:12` |
 | Start a suite | `bundle exec rspec --init`; in Rails `bin/rails generate rspec:install` |
+| What failed the last time it ran | `bundle exec fast_rspec --failed` |
+| What a change since the last such run can affect | `bundle exec fast_rspec --changed` (the first one runs everything and learns; before a merge run all tests) |
 | Serial, also for `binding.irb` and `debugger` | `FAST_RSPEC_WORKERS=1` or `fast_rspec -n 1` |
 | Kind of workers | `FAST_RSPEC_POOL=fork` or `thread` (default: fork on CRuby, thread elsewhere) |
 | What is left to do after adding the gem | `bundle exec fast_rspec doctor` |

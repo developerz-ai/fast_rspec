@@ -22,6 +22,23 @@ module RSpec
             (own + group.children.flat_map { |child| of(child) }).reject(&:empty?)
           end
 
+          # Returns what tells one of these groups, or some of its examples, from any other in its place: what it is
+          # called, and its examples only if they are not all of them or another group in the file has the same name.
+          # Many a suite has the time or a random number in the name of an example, which does no harm elsewhere.
+          def titles_in(groups)
+            names = groups.map { |group| name_of(group) }.tally
+            lambda do |group, ids|
+              ids = ids&.to_set
+              next name_of(group) if ids.nil? && names.fetch(name_of(group)) == 1
+
+              examples = group.descendant_filtered_examples
+              examples = examples.select { |example| ids.include?(example.id) } if ids
+              examples.flat_map { |one| [one.example_group.own_metadata[:full_description], one.given_name] }
+            end
+          end
+
+          def name_of(group) = group.own_metadata.values_at(:description, :file_path)
+
           # From here on the group has no other examples than these, as if a filter had left them out.
           def keep(group, ids)
             ids = ids.to_set

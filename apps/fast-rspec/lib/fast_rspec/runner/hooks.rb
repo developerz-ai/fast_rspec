@@ -6,7 +6,8 @@ module FastRspec
     # never learn what a database or a browser is.
     #
     #   before_fork   in the parent, once, before the first worker: prepare and warm things up;
-    #                 gets the number of workers
+    #                 gets the number of workers, and the seconds that a step may take which only spares
+    #                 them work
     #   each_fork     in the parent, right before every fork, replacements for dead workers
     #                 included: close sockets a child must not share
     #   worker_boot   in the worker, before its first unit; gets the worker id

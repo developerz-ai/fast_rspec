@@ -71,13 +71,16 @@ module FastRspec
     autoload :Deadlocks,  'fast_rspec/runner/deadlocks'
     autoload :Estimates,  'fast_rspec/runner/estimates'
     autoload :ForkPool,   'fast_rspec/runner/fork_pool'
+    autoload :Headcount,  'fast_rspec/runner/headcount'
     autoload :Hooks,      'fast_rspec/runner/hooks'
     autoload :Ledger,     'fast_rspec/runner/ledger'
     autoload :Lookout,    'fast_rspec/runner/lookout'
     autoload :Machine,    'fast_rspec/runner/machine'
     autoload :Notes,      'fast_rspec/runner/notes'
+    autoload :NoTerminal, 'fast_rspec/runner/no_terminal'
     autoload :ParallelJob, 'fast_rspec/runner/parallel_job'
     autoload :Partition,  'fast_rspec/runner/partition'
+    autoload :Room,       'fast_rspec/runner/room'
     autoload :RuntimeLog, 'fast_rspec/runner/runtime_log'
     autoload :Scheduler,  'fast_rspec/runner/scheduler'
     autoload :SerialPool, 'fast_rspec/runner/serial_pool'
@@ -135,6 +138,26 @@ module FastRspec
       end
 
       def pool_for(driver, scheduler, config = FastRspec.configuration)
+        choose_pool(driver, scheduler, config).tap do |pool|
+          FastRspec.debug { Headcount.of(pool, driver.units.size, config) }
+        end
+      end
+
+      private
+
+      def choose_pool(driver, scheduler, config)
+        pool = pool_for_the_work(driver, scheduler, config)
+        workers = pool.kind == :fork ? Room.workers(pool.size) : pool.size
+        return pool if workers == pool.size
+
+        limit = "a limit on processes and threads (ulimit -u, or the container's) leaves room for"
+        return ForkPool.new(workers).tap { say "#{limit} #{workers} of #{pool.size} workers" } if workers > 1
+
+        say "#{limit} this process only, so it runs the tests itself, one after another"
+        SerialPool.new
+      end
+
+      def pool_for_the_work(driver, scheduler, config)
         return ForkPool.new(config.workers, every: true) if every_worker?(driver, config)
 
         size = [config.workers, driver.units.size].min
@@ -143,11 +166,11 @@ module FastRspec
         case config.pool
         when :fork then ForkPool.new(config.workers_forced? ? size : [size, room].min, all: config.workers_forced?)
         when :thread then ThreadPool.new(size)
-        else raise ArgumentError, "unknown pool #{config.pool.inspect} (fork or thread)"
+        else
+          Environment.stop if config.misnamed_pool? # which has been said
+          raise ArgumentError, "unknown pool #{config.pool.inspect} (fork or thread)"
         end
       end
-
-      private
 
       # On threads nothing is set up for each worker.
       def every_worker?(driver, config) = config.every_worker && config.pool == :fork && driver.units.any?

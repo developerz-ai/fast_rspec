@@ -87,10 +87,17 @@ class UserCacheTest < Minitest::Test
   def test_projects_that_are_gone_are_forgotten
     in_home do |root, home|
       others = ["#{home}/100% x:y", "#{home}/gone"].each { |path| FileUtils.mkdir_p(path) }
-      others.each { |path| save(path, 'HOME' => home) }
+      others.each do |path|
+        save(path, 'HOME' => home)
+        log = cache(path, 'HOME' => home).path.delete_suffix('.log')
+        FileUtils.touch(["#{log}.changed-rspec", "#{log}.changed-minitest"])
+      end
       FileUtils.rm_r(others.last)
 
-      assert_equal 2, save(root, 'HOME' => home).size
+      left = save(root, 'HOME' => home)
+
+      assert_equal 4, left.size
+      assert(left.none? { |name| name.include?('gone') })
     end
   end
 

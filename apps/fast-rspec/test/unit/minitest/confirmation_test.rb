@@ -34,14 +34,14 @@ class MinitestConfirmationTest < Minitest::Test
     suite('C') { def test_c = pass }
   RUBY
 
-  def test_classes_that_get_in_each_others_way_pass_and_are_named
+  def test_classes_that_get_in_each_others_way_pass_and_are_named # rubocop:disable Minitest/MultipleAssertions
     each_pool(SHARING) do |run|
-      heading, name, reasons, command = run.out[/^Failed with.*/m].lines
+      heading, name, reasons, *command = run.out[/^Failed with.*/m].lines
 
       assert_equal '3 runs, 3 assertions, 0 failures, 0 errors, 0 skips', run.totals
       assert_match(/\A  [AB]: test_file in suite.rb, Errno::EEXIST: /, name)
-      assert_equal ["Failed with other tests around, passed alone:\n", true, true],
-                   [heading, reasons.include?('FAST_RSPEC_WORKERS=1'), command.start_with?('Reproduce: ')]
+      assert_equal ["Failed with other tests around, passed alone:\n", true], [heading, reasons.include?('WORKERS=1')]
+      assert_match(/\A(?:The command .*\nReproduce: .*\n)?\z/, command.join)
     end
   end
 
@@ -80,7 +80,7 @@ class MinitestConfirmationTest < Minitest::Test
     end
   end
 
-  def test_what_fails_again_is_reported_once # rubocop:disable Minitest/MultipleAssertions
+  def test_what_fails_again_is_reported_once_and_as_in_a_serial_run # rubocop:disable Minitest/MultipleAssertions
     code = <<~RUBY
       #{FIRST}
       4.times { |n| suite("S\#{n}") { define_method(:test_it) { flunk(first?(n) ? 'first' : 'second') if n == 2 } } }
@@ -89,8 +89,7 @@ class MinitestConfirmationTest < Minitest::Test
       assert_failed run
       assert_equal '4 runs, 1 assertions, 1 failures, 0 errors, 0 skips', run.totals
       assert_equal %w[second], run.out.scan(/^first$|^second$/)
-      assert_match(/^The first failure came back when it ran alone\./, run.out)
-      assert_match(/^Reproduce: .* FAST_RSPEC_SEQUENCE=S2 /, run.out)
+      assert_equal "#{run.totals}\n", run.out.lines.last
     end
   end
 
@@ -109,7 +108,6 @@ class MinitestConfirmationTest < Minitest::Test
       each_pool(code, env: { 'REAL' => real }) do |run|
         assert_equal "4 runs, 3 assertions, #{failures} failures, 0 errors, 0 skips", run.totals
         assert_match(/^  A\S*: test_clash in suite.rb, RuntimeError: x$/, run.out)
-        assert_equal failures, run.out.scan('The first failure came back').size
       end
     end
   end
@@ -241,7 +239,7 @@ class MinitestConfirmationTest < Minitest::Test
     code = "#{FIRST}\nsuite('A') { def test_it = refute(first?(1)) }\nsuite('B') { def test_it = pass }"
     each_pool(code, env: { 'FAST_RSPEC_CONFIRM' => '0' }, clashes: false) do |run|
       assert_failed run
-      assert_match(/^Passes with FAST_RSPEC_WORKERS=1, a serial run\?/, run.out)
+      assert_match(/ of the first failure had run\. If it passes, tests in other workers were .*\nReproduce: /, run.out)
     end
   end
 

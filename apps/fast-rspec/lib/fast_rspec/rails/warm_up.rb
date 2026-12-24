@@ -8,23 +8,29 @@ module FastRspec
     module_function
 
     # Registered before the isolation layer, which closes the connections this may open.
-    def install! = Runner::Hooks.on(:before_fork, :rails) { run }
+    def install! = Runner::Hooks.on(:before_fork, :rails) { |_workers, seconds| run(seconds) }
 
-    def run
+    # `seconds` is what the models may take: there can be hundreds, for tests that use a few.
+    def run(seconds)
       return if FastRspec.configuration.disabled?(:warm_up) || !::Rails.application&.initialized?
 
       step('routes') { ::Rails.application.routes.named_routes.names }
       step('translations') { ::I18n.eager_load! }
-      step('models') { warm_models } if defined?(::ActiveRecord::Base)
+      step('models') { warm_models(now + seconds) } if defined?(::ActiveRecord::Base)
     end
 
-    # The columns of the models loaded so far, and the methods made from them.
-    def warm_models
+    # The columns of the models loaded so far, and the methods made from them. The rest is for the workers.
+    def warm_models(deadline)
       ::ActiveRecord::Base.descendants.each do |model|
+        break if now > deadline
+
         model.define_attribute_methods if !model.abstract_class? && model.table_exists?
       end
     end
     private_class_method :warm_models
+
+    def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    private_class_method :now
 
     # Code that cannot be loaded matters to the tests that use it. They will say so.
     def step(name)

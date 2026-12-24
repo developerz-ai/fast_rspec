@@ -5,17 +5,29 @@ module RSpec
     module Parallel
       # Connects the plan to FastRspec::Runner; see there for when each method is called.
       class Driver
-        # Things done to the whole process, which other threads would notice. To compare a constant,
-        # or something made with it, is not one of them; to expect it to receive a message is.
+        # What a constant holds. What has just been made with it is nobody else's, nor is what a thread has.
+        HELD = /
+          (?<![\w.:@$])(?!Thread\.current\b)(?:(?:::)?[A-Z]\w*(?:::[A-Z]\w*)*|described_class)
+          (?:\.(?!new\b)\w+|\[[^\]\n]*\])*
+        /x
+        ASSIGNED = /\s*(?:\|\||<<|[-+|&])?=(?![=~>])/
+
+        # Things done to the whole process, which other threads would notice. Two that change a setting and put
+        # back what they found leave each other's value, for good. To compare a constant, or something made with
+        # it, is not one of them; to expect it to receive a message is. $VERBOSE only makes for warnings.
         PROCESS_WIDE = /
           \b(?:stub_const|hide_const|(?:allow|expect)_any_instance_of|as_stubbed_const|to_std(?:out|err)\w*)\b |
           \ballow\(\s*(?:(?:::)?[A-Z] | described_class\b) |
           \bexpect\(\s*(?:(?:::)?[A-Z] | described_class\b)[^\n]*\s*\)
             \s*\.(?:to|not_to|to_not)[\s(]+(?:receive|have_received) |
-          (?<![\w.:])(?:(?:::)?[A-Z]\w*(?:::[A-Z]\w*)*|described_class)(?:\.(?!new\b)\w+)+\s*(?:\|\||<<)?=(?![=~>]) |
-          \bENV\[[^\]]+\]\s*(?:\|\|)?=(?![=~>]) | \bENV\.(?:update|replace|delete|store)\b |
-          \bDir\.chdir\b | \$std(?:out|err)\s*=(?![=~>]) | (?:\$std(?:out|err)|\bSTD(?:OUT|ERR))\.reopen\b |
-          \b(?:travel(?:_to)?|freeze_time)\b | \bTimecop\.
+          #{HELD}(?:(?<=[\w\]])\.\w+|\[[^\]\n]*\])#{ASSIGNED} |
+          (?!RSpec\b)#{HELD}\.(?:configure|(?:instance|class)_variable_set|const_set|(?:class|module)_eval|class_exec|
+            (?:define|undef|remove|alias)_method|define_singleton_method)\b |
+          \bremove_const\b | \$(?!VERBOSE\b)[a-zA-Z_]\w*#{ASSIGNED} |
+          \bENV\.(?:update|merge!|replace|delete(?:_if)?|store|clear|keep_if|(?:reject|select|filter)!)(?![\w?]) |
+          \b(?:Dir\.chdir|FileUtils\.(?:cd|chdir)|(?:File|Process)\.umask)\b |
+          (?:\$std(?:out|err)|\bSTD(?:OUT|ERR))\.reopen\b |
+          \b(?:travel(?:_to)?|freeze_time)\b | \b(?:Timecop|ClimateControl)\.
         /x
 
         # In the table that `example_status_persistence_file_path` names.
@@ -87,14 +99,15 @@ module RSpec
           Parallel.seed_random_numbers(unit, @configuration.seed, @threads)
           # What a hook of the unit before has expected would name the first `it { … }` of this one.
           ::RSpec::Matchers.clear_generated_description if defined?(::RSpec::Matchers)
-          started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          started = FastRspec::Clock.now
           events = recording(recorder) do
             recorder.record(unit) { Parallel.take_notes(unit.examples, notes) { run_unit(unit, recorder) } }
           end
-          seconds = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+          seconds = FastRspec::Clock.now - started
           # An `after(:context)` may fail where all examples have passed.
           notes.failed! if events.any? { |event| Recorder.error?(event) }
-          [(@before_suite unless @threads), events, seconds, @configuration.seed_used?]
+          random = notes.failed? && Parallel.drew_random_numbers?(unit, @configuration.seed, @threads)
+          [(@before_suite unless @threads), events, seconds, @configuration.seed_used?, random]
         end
 
         # With threads the suite ends when all of them are done, see `run_units`.
@@ -108,10 +121,11 @@ module RSpec
         end
 
         def result(unit, payload, worker)
-          before_suite, events, seconds, seed_used = payload
+          before_suite, events, seconds, seed_used, random = payload
           @configuration.ordering_registry.fetch(:random).used! if seed_used
           reporting do
             @replay.before_suite(before_suite) if before_suite
+            @replay.random(unit) if random
             @replay.add(unit, events, seconds, worker.history)
           end
           :stop if @replay.stopped?
@@ -124,9 +138,15 @@ module RSpec
           reporting { @replay.add_crash(unit, reason, worker.history) }
         end
 
-        # What will come `soon` is in time to be reported in its place.
-        def held(unit, _payload, soon)
-          reporting { @replay.postpone(unit) } unless soon
+        # What will come `soon` is in time to be reported in its place. Otherwise the groups around it may start now,
+        # and what the suite hooks have said comes before those.
+        def held(unit, payload, soon)
+          return if soon
+
+          reporting do
+            @replay.before_suite(payload.first) if payload&.first
+            @replay.postpone(unit)
+          end
           nil
         end
 
@@ -173,7 +193,9 @@ module RSpec
         rescue SystemExit => e
           raise if Process.pid != @pid # a process that the example forked
 
-          recorder.non_example_error("running #{unit.group.id}\nAn example called `exit(#{e.status})`.")
+          example = recorder.running&.then { |index| unit.examples[index] }
+          who = example ? "The example #{Parallel.label(example)}" : 'A hook of the group'
+          recorder.non_example_error("running #{unit.group.id}\n#{who} called `exit(#{e.status})`.")
           false
         end
 

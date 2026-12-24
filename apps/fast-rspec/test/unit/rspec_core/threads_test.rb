@@ -91,6 +91,26 @@ class RSpecCoreThreadsTest < Minitest::Test
     assert_includes run.out + run.err, 'passed alone'
   end
 
+  # Two at the same time would each put back what the other has set, and the default would be gone for good.
+  def test_settings_that_are_changed_for_a_while_and_put_back
+    changes = { 'configure' => 'Conf.configure { |c| c.zone = VALUE }',
+                'variable' => 'Conf.instance_variable_set(:@zone, VALUE)' }
+    files = changes.to_h do |name, change|
+      ["#{name}_spec.rb", <<~RUBY]
+        RSpec.describe('#{name}') do
+          around { |example| old = Conf.zone; #{change.sub('VALUE', ':own')}; example.run; #{change.sub('VALUE', 'old')} }
+          3.times { |i| it(i) { sleep 0.02; expect(Conf.zone).to eq :own } }
+        end
+      RUBY
+    end
+    files['helper.rb'] = 'module Conf; class << self; attr_accessor :zone; def configure = yield(self); end; end'
+    files['default_spec.rb'] =
+      "RSpec.describe('default') { 3.times { |i| it(i) { sleep 0.02; expect(Conf.zone).to be_nil } } }"
+    run = with_specs(files) { |dir| rspec(dir, '-r./helper', *files.keys.grep(/_spec/), env: THREADS) }
+
+    assert_includes run.out, '9 examples, 0 failures', run.err
+  end
+
   def test_fibers_are_part_of_the_example
     run = run_spec(<<~SPEC, env: THREADS)
       require 'webmock/rspec'

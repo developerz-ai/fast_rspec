@@ -54,6 +54,33 @@ class MachineTest < Minitest::Test
     assert_nil free_memory({})
   end
 
+  # Of either version of cgroups, and of any group around this one.
+  def test_a_limit_on_processes_may_be_in_the_way
+    system = { 'proc/loadavg' => "0.10 0.20 0.30 2/500 4711\n", 'proc/self/cgroup' => "0::/pod/app\n8:pids:/app\n" }
+    limits = { 'sys/fs/cgroup/pod/app/pids.max' => "max\n", 'sys/fs/cgroup/pod/pids.max' => "600\n",
+               'sys/fs/cgroup/pids/app/pids.max' => "550\n" }
+    checks = [{}, limits.first(1).to_h, limits.first(2).to_h, limits].map do |files|
+      machine(system.merge(files)) { |here| [here.tasks?(50), here.tasks?(100), here.tasks?(101)] }
+    end
+
+    assert_equal [[true] * 3, [true] * 3, [true, true, false], [true, false, false]], checks
+    assert(machine({}) { |here| here.tasks?(1_000_000) }) # no Linux
+  end
+
+  # The topmost group has no limits, so it has no files for them. `ruby -d`, or `minitest -d`, would tell of each.
+  def test_a_missing_file_raises_nothing
+    raised = []
+    machine('proc/loadavg' => "0.10 0.20 0.30 2/500 4711\n", 'proc/self/cgroup' => "0::/app\n") do |here|
+      TracePoint.new(:raise) { |trace| raised << trace.raised_exception }.enable do
+        here.tasks?(1)
+        here.processors
+        here.free_memory
+      end
+    end
+
+    assert_empty raised
+  end
+
   def test_no_limit_in_the_first_version_is_a_huge_one
     files = { 'proc/self/cgroup' => "5:memory:/a\n",
               'sys/fs/cgroup/memory/memory.limit_in_bytes' => "9223372036854771712\n" }

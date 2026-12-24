@@ -77,6 +77,18 @@ class BatteriesLookupTest < Minitest::Test
     assert_equal "[]\n[0, 0, 0, 0, 0]\n", out, err
   end
 
+  # All are set up, for whatever a test may be the first to mention.
+  def test_only_batteries_in_use_are_called_configured
+    env = { 'FAST_RSPEC_DEBUG' => '1', 'FAST_RSPEC_WORKERS' => '1' }
+    said = ['', 'p WebMock, DatabaseCleaner'].map do |mentioned|
+      ruby("#{mentioned}\nFastRspec::Batteries.install!(seed: 1)", env: env)[1].lines(chomp: true)
+    end
+
+    assert_equal [['fast_rspec: 1 worker, as asked for'],
+                  ['fast_rspec: 1 worker, as asked for', 'fast_rspec: webmock: configured',
+                   'fast_rspec: database_cleaner: configured']], said
+  end
+
   private
 
   def ruby(code, *, env: {})

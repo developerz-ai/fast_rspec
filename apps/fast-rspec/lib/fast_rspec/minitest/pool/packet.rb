@@ -8,20 +8,55 @@ module FastRspec
     module Packet
       Description = Struct.new(:name, :klass, :assertions, :time, :source_location, :failures)
 
+      # The instance variables of a result that passed and to which nobody has added anything.
+      VARIABLES = 6
+
       module_function
 
-      def dump(results, unannounced)
-        Marshal.dump([results.map { |result| plain?(result) ? result : wrap(result) }, unannounced])
-      rescue StandardError
-        Marshal.dump([results.map { |result| wrap(result) }, unannounced])
+      # `names` are those of the tests that the parent expects, and so need not be sent.
+      def dump(results, unannounced, names)
+        others = {}
+        results.each_with_index { |result, index| others[index] = wrap(result) unless plain?(result) }
+        plain = others.empty? ? results : results.reject.with_index { |_result, index| others.key?(index) }
+        Marshal.dump([columns(plain, names), others, unannounced])
       end
 
-      def load(packet)
-        items, unannounced = Marshal.load(packet) # rubocop:disable Security/MarshalLoad -- from our own worker
-        [items.map { |item| item.is_a?(Array) ? unwrap(*item) : item }, unannounced.to_set]
+      def load(packet, names)
+        columns, others, unannounced = Marshal.load(packet) # rubocop:disable Security/MarshalLoad -- from our own worker
+        results = plain_results(names, columns)
+        others.each { |index, item| results.insert(index, unwrap(*item)) }
+        [results, unannounced.to_set]
       end
 
-      def plain?(result) = result.passed? && !result.metadata?
+      # Whether it is as Result.from makes them, so that the `columns` say all there is to say about it.
+      def plain?(result)
+        result.instance_of?(::Minitest::Result) && result.failures.empty? && result.time.instance_of?(Float) &&
+          result.assertions.instance_of?(Integer) && place?(result.source_location) &&
+          result.instance_variables.size == VARIABLES && result.singleton_methods.empty?
+      end
+
+      def place?(location) = location in [String, Integer]
+
+      # Nearly all results are plain. Sent as objects they cost both sides two to three times as much.
+      def columns(results, expected)
+        names = results.map(&:name)
+        files, lines = results.map(&:source_location).transpose
+        [(names unless names == expected), results.map(&:klass), results.map(&:assertions),
+         results.map(&:time).pack('E*'), files, lines]
+      end
+
+      def plain_results(expected, columns)
+        names, klasses, assertions, times, files, lines = columns
+        times = times.unpack('E*')
+        (names || expected.map(&:dup)).each_with_index.map do |name, index|
+          ::Minitest::Result.new(name).tap do |result|
+            result.klass = klasses[index]
+            result.assertions = assertions[index]
+            result.time = times[index]
+            result.source_location = [files[index], lines[index]]
+          end
+        end
+      end
 
       # Two copies: the parent may not know a class that the test itself defined.
       def wrap(result)

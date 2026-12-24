@@ -56,6 +56,58 @@ class RuntimeLogTest < Minitest::Test
     $stderr = stderr
   end
 
+  def test_mark_changes_nothing_but_whether_a_group_failed # rubocop:disable Minitest/MultipleAssertions
+    in_project("0.5000\t3\tA2\ta_spec.rb\t1\n\t0.4000\tslow\n") do |root, path|
+      log = log_in(root)
+
+      assert_nil log.mark(A, failed: false)
+      assert_nil log.mark(B, failed: false)
+      [A, B].each { |group| log.mark(group, failed: true) }
+      log.save
+
+      assert_includes File.read(path), "0.5000\t3\tFA2\ta_spec.rb\t1\n\t0.4000\tslow\n0.0000\t1\tF\tb_spec.rb\t1\n"
+      log_in(root).tap { |later| later.mark(A, failed: false) }.save
+
+      assert_includes File.read(path), "3\tA2\ta_spec.rb"
+    end
+  end
+
+  # As in every Rails app, which sets both. The content may be text or bytes.
+  def test_a_file_is_written_as_it_is_whatever_the_encodings
+    in_project('') do |_root, path|
+      code = '["…\n", "…\n".b].each { |text| FastRspec::Runner::RuntimeLog.replace_file(ARGV.first, text) }'
+      command = [RbConfig.ruby, '-E', 'UTF-8:UTF-8', '-I', File.expand_path('../../../lib', __dir__),
+                 '-r', 'fast_rspec/base', '-e', code, path]
+
+      assert_empty IO.popen(command, err: %i[child out], &:read)
+      assert_equal "…\n", File.read(path)
+    end
+  end
+
+  # In a directory that others can write to as well. What a process of the same number has left is no obstacle.
+  def test_a_link_in_the_way_is_not_followed
+    in_project('') do |root, path|
+      theirs = File.join(root, 'theirs')
+      File.write(theirs, 'kept')
+      File.symlink(theirs, "#{path}.#{Process.pid}")
+      log = log_in(root)
+      log.mark(A, failed: true)
+      log.save
+
+      assert_equal 'kept', File.read(theirs)
+      assert_includes File.read(path), "F\ta_spec.rb"
+      refute File.symlink?(path) || File.symlink?("#{path}.#{Process.pid}")
+    end
+  end
+
+  def test_what_is_kept_beside_it
+    in_project { |root, path| assert_equal File.join(File.dirname(path), 'x'), log_in(root).beside('x') }
+    assert_nil Log.new(nil).beside('x')
+    cache = FastRspec::Runner::UserCache.new('/a', { 'XDG_CACHE_HOME' => '/c' })
+
+    assert_equal '/c/%2Fa.x', Log.new('/c/%2Fa.log', cache: cache).beside('x')
+  end
+
   def test_units_add_up_to_their_group_however_it_was_split
     in_project do |root|
       run_of(root, [[A, 3, 1.0, { 'x' => 0.9 }], [A, 2, 0.5], [B, 1, 0.25]])

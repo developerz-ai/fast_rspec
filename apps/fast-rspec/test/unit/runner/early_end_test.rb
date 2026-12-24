@@ -11,6 +11,9 @@ class EarlyEndTest < Minitest::Test
 
   Hooks = FastRspec::Runner::Hooks
 
+  # Seconds. What waits here for somebody else must not wait for good.
+  LIMIT = 60
+
   # Any exception in the parent ends the run the same way. A worker that ignores it is killed, and one
   # may be ended by a test on its way out: then it is for the parent to clean up.
   def test_workers_leave_when_the_parent_fails
@@ -70,9 +73,204 @@ class EarlyEndTest < Minitest::Test
     end
   end
 
+  # `timeout` signals the parent and then the whole group, microseconds later. A worker may be anywhere by then. When a
+  # terminal is closed, the shell and the system send a SIGHUP each.
+  def test_signals_after_the_first_do_not_cut_short_how_workers_leave
+    skip unless FORK
+
+    %w[TERM HUP].product([true, false]) do |signal, parent|
+      left = leaving_after_sigterm { |run| Process.kill(signal, parent ? run : Process.pid) && sleep(0.1) }
+
+      assert_equal %w[0 1], left, "#{signal} to #{parent ? 'the parent' : 'the worker'}"
+    end
+  end
+
+  # The worker has gone on by itself then, and what the parent said is not on the wire any more.
+  def test_a_signal_after_a_test_that_has_an_interrupt_end_it
+    skip unless FORK
+
+    heed = lambda do
+      ended = false
+      trap('INT') { ended = true }
+      sleep 0.01 until ended
+    end
+
+    assert_equal(%w[0 1], leaving_after_sigterm(unit: heed) { Process.kill('TERM', Process.pid) && sleep(0.1) })
+  end
+
+  # That of the group may be there before the parent has said a word.
+  def test_a_sigterm_that_is_ahead_of_the_parent_has_a_worker_leave_all_the_same
+    skip unless FORK
+
+    assert_equal %w[0 1], leaving_after_sigterm(boot: ->(up) { FileUtils.touch(up) && terminate && sleep })
+    # The first unit is over, and its worker waits for another while the parent reports.
+    assert_equal %w[0 1], leaving_after_sigterm(result: ->(worker) { Process.kill('TERM', worker) && sleep })
+  end
+
+  # Nor may others that come while the worker waits for that word.
+  def test_several_signals_that_are_ahead_of_the_parent
+    skip unless FORK
+
+    more = "for s in HUP TERM HUP; do sleep 0.05; kill -$s %d; done; touch '%s'"
+    boot = ->(up) { spawn(format(more, Process.pid, up)) && terminate && sleep }
+
+    assert_equal %w[0 1], leaving_after_sigterm(boot: boot)
+  end
+
+  # That long and no longer, so a run can always be ended. The interrupt is for those who cannot wait.
+  def test_workers_that_do_not_leave_are_waited_for_until_time_is_up_or_an_interrupt_comes
+    skip unless FORK
+
+    assert_empty(leaving_after_sigterm(patience: 0.2) { sleep })
+    assert_empty(leaving_after_sigterm { |run| Process.kill('INT', run) && sleep })
+  end
+
+  # Like somebody who keeps pressing Ctrl-C.
+  def test_an_interrupt_does_not_save_workers_from_being_killed
+    skip unless FORK
+
+    late = Module.new do
+      def signal(name, *)
+        Process.kill('INT', Process.pid) if name == 'KILL'
+        super
+      end
+    end
+
+    assert_empty(leaving_after_sigterm(patience: 0.2, supervisor: late) { sleep })
+  end
+
+  # Nor where the handler of the pool is back, which raises, and nobody has been told to leave yet.
+  def test_an_interrupt_just_before_workers_are_told_to_leave
+    skip unless FORK
+
+    late = Module.new do
+      def trap(signal, *handler, &)
+        super.tap { Process.kill('INT', Process.pid) if handler.any? }
+      end
+    end
+
+    assert_empty(leaving_after_sigterm(supervisor: late) { sleep })
+  end
+
+  # There is no parent then that would lose its patience.
+  def test_a_sigterm_ends_a_worker_that_does_not_leave_if_its_parent_is_gone
+    skip unless FORK
+
+    left = leaving_after_sigterm do |run, dir|
+      FileUtils.touch(File.join(dir, "leaving #{Process.pid}"))
+      sleep 0.01 until Dir.children(dir).grep(/^leaving/).size == 2
+      Process.kill('KILL', run)
+      sleep 0.01 while Process.ppid == run
+      at_exit { $stderr.reopen(File::NULL) } # which gets the backtrace
+      Process.kill('TERM', Process.pid) && sleep
+    end
+
+    assert_empty left
+  end
+
+  # It must not get lost where a run is about to end well, with nobody there to be dismissed.
+  def test_a_sigterm_counts_when_all_workers_have_left
+    skip unless FORK
+
+    late = Module.new { def dismiss(*) = Process.kill('TERM', Process.pid) && super }
+    run = -> { run_pool(workers(2, supervisor: late), Driver.new([1, 2]) { nil }) }
+
+    assert_equal 'SIGTERM', assert_raised(SignalException, &run).message
+  end
+
+  # Then it is not for the run.
+  def test_a_sigterm_for_a_single_worker_on_its_way_out_ends_it
+    skip unless FORK
+
+    driver = Driver.new([1, 2]) { nil }
+    driver.define_singleton_method(:shutdown) do
+      at_exit { $stderr.reopen(File::NULL) } # which gets the backtrace
+      Process.kill('TERM', Process.pid) && sleep
+    end
+    with_patience(0.2) { run_pool(workers(2), driver) }
+
+    assert_match(/died .* while shutting down/, driver.crashes.fetch(nil))
+  end
+
   private
 
-  def workers(count) = FastRspec::Runner::ForkPool.new(count)
+  def terminate = Process.kill('TERM', Process.pid)
+
+  def workers(count, supervisor: Module.new)
+    pool = FastRspec::Runner::ForkPool.new(count)
+    pool.define_singleton_method(:supervisor_of) { |*args, **options| super(*args, **options).extend(supervisor) }
+    pool
+  end
+
+  # Which workers get through their shutdown, the block, in a run that is ended while they are busy: with a unit, or
+  # with what is given for the start of a worker, or for the parent when the first unit is done. The block gets the
+  # process of the run. `Process.ppid` would not do: once that is gone, it is a process of the system's or the user's.
+  def leaving_after_sigterm(unit: -> { sleep }, boot: nil, result: nil, patience: 60, supervisor: Module.new, &shutdown)
+    Dir.mktmpdir do |dir|
+      driver = busy_driver(dir, unit, boot, result)
+      pool = workers(2, supervisor: supervisor)
+      run = nil
+      driver.define_singleton_method(:shutdown) do
+        shutdown&.call(run, dir)
+        FileUtils.touch(File.join(dir, FastRspec::Runner.worker_id.to_s))
+      end
+      ended_by_sigterm(-> { Dir.children(dir).size == 2 }) do
+        run = Process.pid
+        with_patience(patience) { run_pool(pool, driver) }
+      end
+      Dir.children(dir).grep(/^\d/).sort
+    end
+  end
+
+  # Leaves a file for each of the two things that are going on.
+  def busy_driver(dir, unit, boot, result)
+    busy = ->(what) { FileUtils.touch(File.join(dir, "busy with #{what}")) }
+    driver = Driver.new([1, 2]) do |n|
+      busy.call(n) && unit.call if n == 2 || result.nil?
+      sleep 0.01 until Dir.children(dir).any?
+      Process.pid
+    end
+    driver.define_singleton_method(:boot) { |id| super(id) && boot&.call(File.join(dir, "busy with #{id}")) }
+    driver.define_singleton_method(:result) { |_, worker, _slot| busy.call(1) && result.call(worker) if result }
+    driver
+  end
+
+  # Runs the block in a process of its own. Returns when that and all its workers are gone: the signal may come before
+  # it has taken note of the last of them. If they do not go, the test fails, and whoever is left is ended.
+  def ended_by_sigterm(ready)
+    all_gone, held_open = IO.pipe
+    pid = fork do
+      Process.setpgid(0, 0)
+      yield
+    rescue SignalException
+      exit!(true)
+    end
+    held_open.close
+    Timeout.timeout(LIMIT) do
+      sleep 0.01 until (busy = ready.call) || all_gone.wait_readable(0)
+      flunk 'the run ended before its workers were busy' unless busy
+      Process.kill('TERM', pid)
+      all_gone.read
+    end
+  ensure
+    end_group(pid) if pid
+  end
+
+  # The process that the group is named after is still there, as nobody has waited for it.
+  def end_group(pid)
+    Process.kill('KILL', -pid)
+    Process.wait(pid)
+  end
+
+  def with_patience(seconds)
+    supervisor = FastRspec::Runner::Supervisor
+    before = supervisor.send(:remove_const, :LAST_SECONDS)
+    supervisor.const_set(:LAST_SECONDS, seconds)
+    yield
+  ensure
+    supervisor.send(:remove_const, :LAST_SECONDS)
+    supervisor.const_set(:LAST_SECONDS, before)
+  end
 
   # Its first result cannot be reported, and comes when all units are running. The files are named after
   # what units do when they are to leave, and say in which worker.
@@ -177,12 +375,18 @@ class EarlyEndCommandTest < Minitest::Test
     env = ENVIRONMENT.merge('FAST_RSPEC_WORKERS' => '2', 'FAST_RSPEC_POOL' => pool)
     pid = Process.spawn(env, RbConfig.ruby, EXECUTABLE, 'a_spec.rb', chdir: dir, %i[out err] => File::NULL)
     early = nil
-    sleep 0.05 until (File.exist?("#{dir}/up0") && File.exist?("#{dir}/up1")) ||
-                     (early = Process.wait2(pid, Process::WNOHANG))
+    Timeout.timeout(EarlyEndTest::LIMIT) do
+      sleep 0.05 until (File.exist?("#{dir}/up0") && File.exist?("#{dir}/up1")) ||
+                       (early = Process.wait2(pid, Process::WNOHANG))
+    end
     flunk "ended before it was terminated: #{early.last}" if early
 
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     Process.kill('TERM', pid)
-    [Process.wait2(pid).last, Process.clock_gettime(Process::CLOCK_MONOTONIC) - started]
+    status = Timeout.timeout(EarlyEndTest::LIMIT) { Process.wait2(pid).last }
+    [status, Process.clock_gettime(Process::CLOCK_MONOTONIC) - started]
+  rescue Timeout::Error
+    Process.kill('KILL', pid)
+    raise
   end
 end

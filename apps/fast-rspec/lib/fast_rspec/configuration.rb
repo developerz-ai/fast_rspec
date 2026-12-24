@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative 'environment'
+
 module FastRspec
   # User-facing knobs. Defaults are the zero-config path; every field is optional.
   class Configuration
@@ -21,14 +23,21 @@ module FastRspec
     attr_accessor :seed
 
     def initialize
-      requested = ENV.fetch('FAST_RSPEC_WORKERS', nil)
+      @environment = Environment.new
+      requested = @environment.workers
       read_env_number
-      @workers = Integer(requested || (divided? ? 1 : Runner::Machine.new.processors))
+      @workers = requested || (divided? ? 1 : Runner::Machine.new.processors)
       @workers_forced = !requested.nil?
       @pool = requested_pool
-      @confirm_failures = ENV['FAST_RSPEC_CONFIRM'] != '0'
-      @disabled = ENV.fetch('FAST_RSPEC_DISABLE', '').split(',').map { |name| name.strip.to_sym }
+      @confirm_failures = @environment.confirm?
+      @disabled = @environment.disabled
     end
+
+    # Whether the environment asks for a kind of workers that there is not. Runs in one process go on all the same.
+    def misnamed_pool? = pool == @environment.pool && !Environment::POOLS.include?(pool.to_s)
+
+    # When a run begins.
+    def review_environment = @environment.review
 
     # Asking for a number of workers means wanting them even when the suite is tiny.
     def workers=(count)
@@ -57,7 +66,7 @@ module FastRspec
     private
 
     def requested_pool
-      pool = (ENV['FAST_RSPEC_POOL'] || default_pool).to_sym
+      pool = @environment.pool || default_pool
       # A CI matrix may set fork for every Ruby.
       pool == :fork && !Process.respond_to?(:fork) ? :thread : pool
     end

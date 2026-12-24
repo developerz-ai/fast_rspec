@@ -89,7 +89,7 @@ class RSpecCoreDividedGroupsTest < Minitest::Test
 
   # Runs the command that the run has printed.
   def repeat(dir, run)
-    variables, arguments = run.out[/failure alone: (.*)$/, 1].split(' rspec ').map(&:shellsplit)
+    variables, arguments = run.out[/^Reproduce: (.*)$/, 1].split(' rspec ').map(&:shellsplit)
     rspec(dir, *arguments, env: variables.to_h { |pair| pair.split('=', 2) })
   end
 
@@ -104,7 +104,7 @@ class RSpecCoreDividedGroupsTest < Minitest::Test
   def test_the_command_for_a_failure_in_a_divided_group_repeats_what_the_worker_ran
     checked = [nil, '1/2', '2/2'].count do |part|
       with_specs('a_spec.rb' => FAILING) do |dir|
-        env = { 'FAST_RSPEC_WORKERS' => '3', 'FAST_RSPEC_PARTITION' => part }
+        env = { 'FAST_RSPEC_WORKERS' => '3', 'FAST_RSPEC_PARTITION' => part, 'FAST_RSPEC_CONFIRM' => '0' }
         first = rspec(dir, 'a_spec.rb', '--seed', '5', env: env)
         next if first.status.zero?
 

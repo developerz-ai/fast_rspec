@@ -59,6 +59,24 @@ class ConfigurationTest < Minitest::Test
     assert_equal([true, true, false], values.map { |env| configuration(env).confirm_failures })
   end
 
+  def test_an_empty_variable_is_not_set
+    config = configuration(KEYS.grep(/FAST_RSPEC/).to_h { |key| [key, ''] })
+
+    assert_equal [PROCESSORS, false, true], [config.workers, config.workers_forced?, config.confirm_failures]
+    assert_equal configuration.pool, config.pool
+  end
+
+  # In RSpec.configure or a helper, where it can be corrected, not in the environment.
+  def test_only_the_environment_can_misname_the_pool
+    config = configuration('FAST_RSPEC_POOL' => 'forks')
+
+    assert_predicate config, :misnamed_pool?
+    config.pool = :thread
+
+    refute_predicate config, :misnamed_pool?
+    refute_predicate configuration.tap { |c| c.pool = :forks }, :misnamed_pool?
+  end
+
   private
 
   def configuration(env = {})

@@ -21,6 +21,8 @@ class RSpecCoreProcessWideTest < Minitest::Test
             expect(ENV['NONE'] == 'x' || $stdout == 1 || ENV['NONE'] =~ /x/).to be_falsy
             expect({ ENV['NONE'] => 1 }).to eq(nil => 1)
             expect(Array.name == 'x' || Struct.new(:a).new.a = 1).to eq 1
+            expect(Struct.new(:a).new([]).a[0] = Comparable.instance_methods.size >= 1).to be true
+            Class.new.class_eval { $VERBOSE = nil }
           end
         end
       RUBY
@@ -37,7 +39,10 @@ class RSpecCoreProcessWideTest < Minitest::Test
         'expect(Clock).to receive(:now)', 'expect(::Clock.main).not_to(receive(:now))', 'expect(Clock).to have_received(:now)',
         "expect(described_class)\n  .to receive_messages(now: 1)", "expect(\n  Clock\n).to_not receive(:now)",
         'allow(Clock).to receive(:now)', 'Clock.zone = :utc', '::App::Clock.config.zone ||= 1', "ENV['TZ'] = 'UTC'", "ENV['TZ'] ||= 'UTC'", '$stdout = StringIO.new',
-        '$stdout.reopen(file)', "STDERR.reopen '/dev/null', 'w'"
+        '$stdout.reopen(file)', "STDERR.reopen '/dev/null', 'w'", "ENV.merge!('TZ' => 'UTC')", 'ENV.clear', "ENV.delete('TZ')",
+        'Clock.configure { |config| config.zone = :utc }', 'Clock.config[:zone] = :utc', "Clock.config['a'].zone ||= 1", 'ZONES[:utc] = 0',
+        'Clock.ticks += 1', 'described_class.instance_variable_set(:@zone, nil)', 'Object.send(:remove_const, :Clock)',
+        'Clock.class_eval { def now = 1 }', '$clock = Clock.new', 'FileUtils.cd(dir) { }', 'File.umask(0)'
       ]
       RSpec.describe('changes') do
         it('are') { expect(changes.grep_v(RSpec::Core::Parallel::Driver::PROCESS_WIDE)).to eq [] }

@@ -55,8 +55,9 @@ module CommandLineHelper
   PARALLEL = {
     # What fails in parallel runs twice, and so do -d and Minitest's `must_equal` say something twice.
     /^((?:Exception '|DEPRECATED: ).*\n)\1/ => '\1',
-    /^(?:Ran in parallel\.|The first failure came back|The worker with the first failure).*\n/ => '',
-    /^\n(?:Passes with FAST_RSPEC_WORKERS=1.*\n)?Reproduce: .*\n/ => ''
+    # Below the summary, and only about failures that have not come back alone. RSpec's has an empty line there itself.
+    /(?<= skips\n| details\.\n)\n(?=\d+ more groups? or class(?:es)? failed|The command repeats what)/ => '',
+    /^(?:\d+ more groups? or class(?:es)? failed|The command repeats what the worker) .*\n(?:Reproduce: .*\n)?/ => ''
   }.freeze
   GIVEN_SEED = /seed[ =]+\d|rand(?:om)?:\d|(?:\A|\s)-s ?\d/i
 

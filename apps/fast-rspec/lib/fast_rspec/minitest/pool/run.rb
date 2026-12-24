@@ -34,10 +34,10 @@ module FastRspec
         return replay(planner.named(Reproduction.requested, suites)) if ENV['FAST_RSPEC_SEQUENCE']
 
         run_here(benchmarks)
-        log = Runner::RuntimeLog.default
-        @driver = Driver.new(planner.units(suites, @config.workers, log), @reporter, @options)
+        @log = Runner::RuntimeLog.default
+        @driver = Driver.new(planner.units(suites, @config.workers, @log), @reporter, @options)
         begin
-          @driver.run(@config, log)
+          @driver.run(@config, @log)
         ensure
           @driver.sort_failures
         end
@@ -46,26 +46,18 @@ module FastRspec
 
       # What there is to say about failures, in lines, once all has been reported.
       def aftermath
-        return (@reporter.passed? ? [Reproduction::PASSED] : []) if @replayed
+        return (@reporter.passed? ? [Runner::Aftermath::PASSED] : []) if @replayed
 
-        [*clashes, *first_failure]
+        @driver&.log_failures(@log)
+        verdicts = @driver&.verdicts
+        return [] unless verdicts
+
+        ran = @driver.failing_sequence
+        failure = Runner::Aftermath.first_failure(verdicts, ran) { |units| reproduction(units) } if ran
+        [*Runner::Aftermath.clashes(verdicts) { |units| reproduction(units) }, *failure]
       end
 
       private
-
-      def clashes
-        verdicts = @driver&.verdicts
-        return if verdicts.nil? || verdicts.clashes.empty?
-
-        Runner::Aftermath.clashes(verdicts, reproduction(verdicts.clashes.first.ran))
-      end
-
-      def first_failure
-        sequence = @driver&.failing_sequence
-        return unless sequence
-
-        [Runner::Aftermath.hint(@driver.verdicts, sequence.last, Reproduction::SERIAL), reproduction(sequence)]
-      end
 
       def reproduction(units) = Reproduction.new(units.map(&:id), workers: @config.workers, options: @options).to_s
 

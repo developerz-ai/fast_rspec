@@ -22,4 +22,4 @@ Since then, or ahead of plan:
 - `--partition I/N` and `fast_rspec timings`, for a suite that several CI machines share: ✅ in 1.0.0, [ci.md](../ci.md).
 - `fast_rspec doctor`: ✅ in 1.0.0.
 
-**Later:** `--stale` (test impact), `--failed`, a distributed queue. What is known not to be covered: [compat.md](../compat.md#not-covered-yet).
+**Later:** a distributed queue. What is known not to be covered: [compat.md](../compat.md#not-covered-yet).

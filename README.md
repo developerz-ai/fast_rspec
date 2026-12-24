@@ -84,11 +84,15 @@ bundle exec rspec          # all cores
 bin/rails test             # all cores, for Rails' own tests
 bundle exec rake test      # plain Ruby + Minitest
 bundle exec fast_rspec     # RSpec, Minitest or both, whichever the project has
+
+bundle exec fast_rspec --failed    # what failed the last time it ran
+bundle exec fast_rspec --changed   # what your changes since the last such run can affect
 ```
 
 - **Each worker has its own** database, Redis keys, caches and server port.
 - **Rails' tests** run in parallel also if the suite does not call `parallelize`. [What that changes, and how to stay serial](docs/usage.md#rails-tests-with-and-without-parallelize).
 - **The output** reads as if the suite had run serially, and a failure comes with a command that repeats it.
+- **`--changed`** learns in a first full run which files each test needs, and runs more rather than less when in doubt. It is for the time while you write code: before you merge, run everything. [How it decides](docs/changed.md).
 - **Tests that share a file or a port** can fail side by side. What fails runs once more, alone, before it counts, and the run names it. [What to do about them](docs/migrating.md#tests-that-share-a-directory-or-a-port).
 
 The settings you are most likely to need; all others are in [`docs/usage.md`](docs/usage.md):

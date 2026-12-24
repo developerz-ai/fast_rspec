@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'io/wait'
+
 module FastRspec
   module Runner
     # Frames over a stream socket. The parent sends unit indexes (cheap, fixed size); workers send
@@ -21,6 +23,9 @@ module FastRspec
       # Seconds from one look for a word to the next.
       INTERVAL = 0.005
 
+      # Seconds without the rest of a message until we ask whether its sender is still there.
+      PATIENCE = 0.5
+
       INDEX = 4
       READ_AHEAD = 65_536
       LENGTH = 8
@@ -29,6 +34,7 @@ module FastRspec
 
       def initialize(io)
         @io = io
+        @inode = io.stat.ino
         io.binmode
         io.sync = true
       end
@@ -42,24 +48,29 @@ module FastRspec
         raise Closed
       end
 
-      # Not through the buffer of the IO, or `word` would not see what is in there.
+      # LEAVE stays on the wire, for whoever looks for it later: a signal that comes while something is read has Ruby
+      # raise, and what was read is lost.
       def read_index
-        @io.recv(INDEX, Socket::MSG_WAITALL)&.unpack1('N')
+        index = receive(Socket::MSG_WAITALL | Socket::MSG_PEEK)
+        index == LEAVE ? index : receive(Socket::MSG_WAITALL)
       rescue IOError, Errno::EBADF
         raise Broken
       end
 
-      # The last of the WORDS that wait to be read, if one does within so many seconds. For a signal
-      # handler, so it changes nothing.
-      def word(patience)
-        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + patience
-        until WORDS.cover?(last = waiting.last)
-          return if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+      # The last thing that waits to be read, if that is one of these words within so many seconds. For a signal
+      # handler, so it changes nothing, and goes by nothing that the test it interrupts may have changed.
+      def word(patience, words = WORDS)
+        deadline = Clock.now + patience
+        until words.cover?(last = waiting.last)
+          return if Clock.now > deadline
 
-          sleep INTERVAL
+          Clock.sleep(INTERVAL)
         end
         last
       end
+
+      # The parent says nothing after LEAVE, but maybe something else before it.
+      def told_to_leave?(patience) = word(patience, LEAVE..LEAVE) == LEAVE
 
       def send_message(message) = send_encoded(encode(message))
 
@@ -68,14 +79,17 @@ module FastRspec
 
       def send_encoded(body) = write([body.bytesize].pack('Q>'), body)
 
-      # nil when the peer is gone, whether between frames or in the middle of one.
-      def read_message
-        header = @io.read(LENGTH)
-        return unless header&.bytesize == LENGTH
+      # nil when the peer is gone, whether between frames or in the middle of one. The block, if any, says whether it
+      # has ended. nil as well once a signal that had Ruby raise has cut this short: nobody knows then where the next
+      # frame begins.
+      def read_message(&)
+        return if @reading
 
-        size = header.unpack1('Q>')
-        body = @io.read(size)
-        decode(body) if body&.bytesize == size
+        @reading = true
+        header = @io.read(LENGTH)
+        body = read_body(header.unpack1('Q>'), &) if header&.bytesize == LENGTH
+        @reading = false
+        decode(body) if body
       rescue Errno::ECONNRESET
         nil
       end
@@ -84,10 +98,30 @@ module FastRspec
 
       private
 
-      # Into the same string each time: a new one of that size takes ten times as long.
+      # A process that a test has forked keeps the socket open. If the worker was killed before it had sent all of this,
+      # the rest never comes, and neither does an end.
+      def read_body(size)
+        body = String.new(capacity: size)
+        while body.bytesize < size
+          part = @io.read_nonblock(size - body.bytesize, exception: false)
+          return if part.nil?
+          next body << part unless part == :wait_readable
+          # What it did send is there once it has ended.
+          return if !@io.wait_readable(PATIENCE) && block_given? && yield && !@io.wait_readable(0)
+        end
+        body
+      end
+
+      # Not through the buffer of the IO, or `word` would not see what is in there.
+      def receive(flags) = @io.recv(INDEX, flags)&.unpack1('N')
+
+      # Into the same string each time: a new one of that size takes ten times as long. At the end of the wire the
+      # parent is gone. It may not even have known of this worker, if a signal ended it just after the fork.
       def waiting
         bytes = @io.recv_nonblock(READ_AHEAD, Socket::MSG_PEEK, @ahead ||= +'', exception: false)
-        bytes.is_a?(String) ? bytes.unpack('N*') : []
+        return [] if bytes == :wait_readable
+
+        bytes.to_s.empty? ? [LEAVE] : bytes.unpack('N*')
       rescue IOError, SystemCallError
         []
       end
@@ -100,7 +134,11 @@ module FastRspec
         [:lost, "result could not be read by the parent process: #{e.message}"]
       end
 
+      # A test that has closed every file may have opened others since, one of them under our number. That one is not
+      # ours to write to.
       def write(*)
+        raise Broken unless @io.stat.ino == @inode
+
         @io.write(*)
       rescue Errno::EPIPE
         raise Closed

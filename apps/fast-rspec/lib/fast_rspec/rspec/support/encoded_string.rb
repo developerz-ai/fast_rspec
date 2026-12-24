@@ -41,8 +41,10 @@ module RSpec
 
       private
 
+      # `scrub` wants its argument in an encoding that goes with the string's, unless Ruby knows already that the
+      # string is valid. It does where the string was made, but not in another process that it was sent to.
       def convert(string)
-        clean = string.scrub(REPLACE)
+        clean = string.valid_encoding? ? string : string.scrub(REPLACE.encode(string.encoding))
         clean.encode(@encoding, invalid: :replace, undef: :replace, replace: REPLACE)
       rescue Encoding::ConverterNotFoundError
         clean.dup.force_encoding(@encoding).scrub(REPLACE)

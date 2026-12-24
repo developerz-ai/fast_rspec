@@ -48,13 +48,13 @@ module FastRspec
       end
 
       class << self
-        # What a run goes by, and adds to. One part of a divided suite has a file of its own for what it
-        # measures, in which nothing is to be left of an earlier plan.
-        def default(root = Dir.pwd)
-          part = Partition.taken
-          return new(in_tmp(root, part.log_name), root: root, base: local(root), anew: part.files, part: part) if part
+        # What a run goes by, and adds to.
+        def default(root = Dir.pwd) = Partition.taken&.log(root) || local(root)
 
-          local(root)
+        # One part of a divided suite has a file of its own for what it measures, in which nothing is to be left of
+        # an earlier plan.
+        def of_part(part, root)
+          new(in_tmp(root, part.log_name), root: root, base: local(root), anew: part.files, part: part)
         end
 
         # Of this machine's runs. A project without a tmp/ does not get a directory from us.
@@ -69,7 +69,27 @@ module FastRspec
         # suite before, or have a tmp/ from a cache.
         def shared(root = Dir.pwd) = timings(root) || new(nil, root: root)
 
+        # Readers see the old file or the new one, never a part. Where others can write to the directory as well,
+        # somebody may have put a link in the way, which is not followed.
+        def replace_file(path, content)
+          temporary = "#{path}.#{Process.pid}"
+          delete(temporary) # left by a process that had the same number
+          # In binary mode, or Ruby converts what it writes once Rails has set Encoding.default_internal.
+          File.open(temporary, File::WRONLY | File::CREAT | File::EXCL, binmode: true) { |file| file.write(content) }
+          File.rename(temporary, path)
+        rescue SystemCallError
+          delete(temporary)
+          raise
+        end
+
         private
+
+        # FileUtils takes longer to load than all of this.
+        def delete(path)
+          File.delete(path)
+        rescue Errno::ENOENT
+          nil
+        end
 
         def timings(root)
           path = File.join(root, TIMINGS)
@@ -96,9 +116,22 @@ module FastRspec
         @part = part
         @fresh = {}
         @current_names = {}
+        @left_out = {}
       end
 
+      attr_reader :path
+
       def name = @path ? File.basename(@path) : 'earlier runs'
+
+      # Where something else that runs have learned is kept: next to it. Nil if there is no place.
+      def beside(name)
+        return unless @path
+
+        @cache ? "#{@path.delete_suffix('.log')}.#{name}" : File.join(File.dirname(@path), name)
+      end
+
+      # Whether this run has put into it what there was to know.
+      def saved? = @saved ? true : false
 
       # Whether another run will find what this one records.
       def kept? = !@path.nil? && @part.nil?
@@ -147,12 +180,29 @@ module FastRspec
         (@fresh[group.file] ||= {})[group.name] = entry
       end
 
-      # These are all the groups the file has now.
+      # Whether something in the group failed, if that is all there is to say. Nil if it was known, or is nobody's
+      # business: the log of a part of the suite is for its times only.
+      def mark(group, failed:)
+        return if @part
+
+        entry = self[group]&.dup || Entry.new(0.0, 1, false, {})
+        return if entry.failed == failed
+
+        entry.failed = failed
+        replace(group, entry)
+      end
+
+      # By file the names of all groups there are now, for a run that leaves out some of them.
+      attr_accessor :left_out
+
+      # These are all the groups the file has now, but for those.
       def keep_only(file, names)
+        names |= @left_out.fetch(file, [])
         @current_names[file] = names if (logged.fetch(file, {}).keys - names).any?
       end
 
       def save
+        @saved = true
         return if @path.nil? || (@fresh.empty? && @current_names.empty?)
 
         store
@@ -164,13 +214,21 @@ module FastRspec
 
       # Raises if that is not possible.
       def store(header = HEADER)
-        @cache ? @cache.make_directory : make_directory
+        make_directory
         lock = lock_directory
         @cache&.prune
         text = merged.map { |file, groups| groups.map { |name, entry| lines(file, name, entry) }.join }.join
-        write(header + text)
+        self.class.replace_file(@path, header + text)
       ensure
         lock&.close
+      end
+
+      def make_directory
+        return @cache.make_directory if @cache
+
+        Dir.mkdir(File.dirname(@path))
+      rescue Errno::EEXIST
+        nil
       end
 
       private
@@ -211,12 +269,6 @@ module FastRspec
          *slow.map { |test, seconds| format("\t%<seconds>.4f\t", seconds: seconds) + "#{test}\n" }].map(&:b).join
       end
 
-      def make_directory
-        Dir.mkdir(File.dirname(@path))
-      rescue Errno::EEXIST
-        nil
-      end
-
       # Another run that ends now has to wait, or what the first of them adds would be lost when the second
       # writes. Some network drives have no locks, and NFS none for directories. There that is a risk to take: the
       # file is whole all the same, and the next run measures again.
@@ -227,17 +279,6 @@ module FastRspec
       rescue SystemCallError, NotImplementedError => e
         FastRspec.debug { "runtime log not locked: #{e.message}" }
         directory
-      end
-
-      # Readers see the old file or the new one, never a part.
-      def write(content)
-        temporary = "#{@path}.#{Process.pid}"
-        File.binwrite(temporary, content)
-        File.rename(temporary, @path)
-      rescue SystemCallError
-        # FileUtils takes longer to load than all of this. Nobody else has a file of this name.
-        File.delete(temporary) if File.exist?(temporary) # rubocop:disable Lint/NonAtomicFileOperation
-        raise
       end
 
       def load

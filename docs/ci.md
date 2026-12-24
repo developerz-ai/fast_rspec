@@ -115,6 +115,19 @@ Give it the logs of one run, all of them: a class that several parts have divide
 - **On which machine:** any. If it is twice as fast as the last one, nothing changes, as only proportions matter. A line changes when its class takes a quarter more or less of the suite's time than before, so there are few diffs and few merge conflicts.
 - A new checkout, on CI or on a laptop, plans its first run by this file, too.
 
+## One plan
+
+The machines cannot talk to each other, so each works out the whole plan and takes its part. The first lines of every part name the plan, as in `(plan 7dba1544, the same for every partition)`. If two parts name different ones, some tests have run twice and others not at all. `fast_rspec timings` refuses the logs of such parts, so a job that gets the logs of all parts, as above, and runs it finds this out by itself.
+
+It happens where the machines do not have the same tests in the same order:
+
+- a loop over a directory without a `sort`, such as `Dir.children('fixtures').each { |file| it("reads #{file}") { … } }`, as every file system has an order of its own;
+- files that only one of them has, or tests that are only defined under some condition;
+- names with a random number or the time in them;
+- another `.fast_rspec_timings`, or another commit.
+
+The order in which the files are loaded, the directory of the project and `describe SomeClass.new` do no harm.
+
 ## Coverage
 
 Each part reports the coverage of its own tests. SimpleCov puts them together in one more job. A `minimum_coverage` belongs there, and out of the test helper, as no part reaches it alone.

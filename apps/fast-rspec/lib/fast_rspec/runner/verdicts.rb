@@ -35,7 +35,7 @@ module FastRspec
 
       attr_reader :driver, :scheduler
 
-      # `unconfirmed` is the number of failures that count without a second run.
+      # `unconfirmed` is the number of failures that count without a second run, in a run that has not ended early.
       attr_reader :unconfirmed
 
       def initialize(driver, scheduler)
@@ -69,7 +69,7 @@ module FastRspec
       # Whether units that failed run again.
       def confirm? = @scheduler.confirm?
 
-      # Whether this unit has failed again, alone.
+      # Whether this unit has failed again, alone, or in the first place without others around.
       def confirmed?(unit) = @confirmed.key?(unit)
 
       # Whether the runtime log will keep the clashing units apart next time.
@@ -79,6 +79,8 @@ module FastRspec
       def take(answer, final: false)
         @begun_units = true
         return decide(answer) if @again
+
+        @confirmed[unit(answer)] = true if final && answer.failed?
         return report(answer) if final || !confirm? || !answer.failed?
         return give_up(answer) if hopeless?(answer)
 
@@ -117,7 +119,7 @@ module FastRspec
         run_first_again(&) until @held.empty? || ended? || @interrupted || hopeless?(@held.first)
         release
       rescue BootError => e # everything else has run, and what failed has failed
-        Runner.say(e.message)
+        Runner.interject(e.message)
         release
       end
 
@@ -203,7 +205,7 @@ module FastRspec
       def expected(answer) = answer.partly || answer.seconds
 
       def give_up(answer)
-        @unconfirmed += 1
+        @unconfirmed += 1 unless ended? # by `--fail-fast` say: what comes in after that is not reported
         report(answer)
       end
 
@@ -221,12 +223,12 @@ module FastRspec
       def announce
         return if @held.sum(&:seconds) < NOTICEABLE
 
-        Runner.say "failures in #{@held.size} test classes or groups, which now run again, each alone"
+        Runner.interject "failures in #{@held.size} test classes or groups, which now run again, each alone"
       end
 
       def unit(answer) = @driver.units[answer.index]
 
-      def clock = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      def clock = Clock.now
     end
   end
 end
