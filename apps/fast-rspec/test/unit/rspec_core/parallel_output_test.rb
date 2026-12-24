@@ -90,4 +90,25 @@ class RSpecCoreParallelOutputTest < Minitest::Test
       assert_empty Dir.children(tmp)
     end
   end
+
+  def test_a_worker_that_is_killed_as_soon_as_it_has_the_file_leaves_none
+    skip 'every file has a name here' unless File.const_defined?(:TMPFILE) && Process.respond_to?(:fork)
+
+    dying = 'Module.new { def unlink(*) = Process.kill(:KILL, Process.pid) }'
+    with_specs('a_spec.rb' => "File.singleton_class.prepend(#{dying})\n#{groups("it('a') { puts 'kept' }")}") do |dir|
+      Dir.mkdir(tmp = File.join(dir, 'files')) # `tmp` would hold the log of runtimes too
+      result = rspec(dir, 'a_spec.rb', env: { 'TMPDIR' => tmp, 'FAST_RSPEC_WORKERS' => '2' })
+
+      assert_equal 4, result.out.scan('kept').size, result.err
+      assert_empty Dir.children(tmp)
+    end
+  end
+
+  def test_file_systems_without_nameless_files_will_do
+    without = 'Module.new { def new(path, *) = File.directory?(path) ? raise(Errno::EOPNOTSUPP) : super }'
+
+    each_pool("File.singleton_class.prepend(#{without})\n#{groups("it('a') { puts 'kept' }")}") do |result|
+      assert_equal 4, result.out.scan('kept').size, result.err
+    end
+  end
 end
