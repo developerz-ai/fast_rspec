@@ -31,7 +31,7 @@ class DoctorFixGemsTest < Minitest::Test
 
   # Tests of a gem run without groups, and other Gemfiles of the project may go by the gemspec.
   def test_a_gem_keeps_its_lines_where_they_were
-    ours = RSPEC_LINE.sub('rspec', 'fast_rspec').sub('3', '1.0')
+    ours = RSPEC_LINE.sub('rspec', 'fast_rspec').sub('~> 3', WANTED)
     [["#{HEAD}gemspec\n\ngem 'rspec'\n", '', "#{HEAD}gemspec\n\n#{OURS.lstrip}", ''],
      ["#{HEAD}gemspec\n", RSPEC_LINE, "#{HEAD}gemspec\n", ours]].each do |gemfile, lines, gemfile_after, lines_after|
       status, _, files = fix({ 'Gemfile' => gemfile, 'a.gemspec' => format(SPEC, lines) })
