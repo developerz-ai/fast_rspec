@@ -5,9 +5,12 @@ require 'fileutils'
 require 'open3'
 require 'timeout'
 require 'tmpdir'
+require_relative 'support/script_files'
 
 # bin/check against stubbed tools: which stages run, and that no failure is lost.
 class CheckTest < Minitest::Test
+  include ScriptFiles
+
   parallelize_me! # each test runs the script in a process of its own
 
   BIN = File.expand_path('../../../../bin', __dir__).freeze
@@ -100,6 +103,7 @@ class CheckTest < Minitest::Test
         script(root, 'stubs/bundle', "#{heeds}\necho $$ > \"$HOME/$3\"\nwhile :; do sleep 0.1; done\n")
         output, status = stopped(root)
 
+        assert_path_exists "#{root}/test", "no unit tests before the end, which was #{status}:\n#{output}"
         assert_equal [130, heeds.include?('cleaned')], [status.exitstatus, !Dir["#{root}/**/cleaned"].empty?], output
         stage = Integer(File.read("#{root}/test"))
         # One that was killed is there until the system has cleared it away.
@@ -121,8 +125,8 @@ class CheckTest < Minitest::Test
   def stopped(root)
     env = environment(root).merge('STAGES_GRACE' => '1')
     Open3.popen2e(env, 'bash', "#{root}/bin/check", 'fast', chdir: root, unsetenv_others: true) do |_in, out, check|
-      sleep 0.02 until File.size?("#{root}/test")
-      Process.kill('TERM', check.pid)
+      1_500.times { File.size?("#{root}/test") || !check.alive? ? break : sleep(0.02) }
+      Process.kill('TERM', check.pid) if check.alive?
       return [Timeout.timeout(20) { out.read }, check.value]
     end
   end
@@ -172,9 +176,5 @@ class CheckTest < Minitest::Test
     script(root, 'bin/changed', CHANGED)
   end
 
-  def script(root, name, body)
-    path = File.join(root, name)
-    File.write(path, "#!/bin/sh\n#{body}")
-    File.chmod(0o700, path)
-  end
+  def script(root, name, body) = write_script(File.join(root, name), "#!/bin/sh\n#{body}")
 end

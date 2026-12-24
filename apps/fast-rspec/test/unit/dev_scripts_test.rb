@@ -5,9 +5,12 @@ require 'fileutils'
 require 'open3'
 require 'socket'
 require 'tmpdir'
+require_relative 'support/script_files'
 
 # bin/setup, bin/dev, bin/stop, bin/rake and bin/test, with stand-ins for what they call.
 class DevScriptFixtureTest < Minitest::Test
+  include ScriptFiles
+
   def self.inherited(test_class) = super.tap { test_class.parallelize_me! }
 
   private
@@ -20,8 +23,7 @@ class DevScriptFixtureTest < Minitest::Test
   def stub(directory, name, body)
     path = File.join(directory, name)
     # A stub firing outside APP_DIR means a dev script lost its cd — exit 99, loudly.
-    File.write(path, "#!/usr/bin/env bash\nset -eu\n[ \"$PWD\" = \"$APP_DIR\" ] || exit 99\n#{body}\n")
-    File.chmod(0o755, path)
+    write_script(path, "#!/usr/bin/env bash\nset -eu\n[ \"$PWD\" = \"$APP_DIR\" ] || exit 99\n#{body}\n")
   end
 
   def command_stubs(directory, label)
@@ -228,7 +230,7 @@ class DevAndStopScriptTest < DevScriptFixtureTest
 
   # A command that answers `query` with these lines.
   def list(name, query, *lines)
-    File.write(File.join(@environment.fetch('PATH'), name), <<~BASH, perm: 0o755)
+    write_script(File.join(@environment.fetch('PATH'), name), <<~BASH)
       #!/usr/bin/env bash
       echo "#{name} $*" >> "$SCRIPT_LOG"
       case "$*" in "#{query}"*) echo "#{lines.join("\n")}" ;; esac
@@ -283,7 +285,7 @@ class LimitsTest < DevScriptFixtureTest
       stub(path, 'bundle', <<~BASH)
         echo "${FAST_RSPEC_DEV_LIMITS:-none} $(nice) $(cat /proc/self/oom_score_adj) bundle $*" >> "$SCRIPT_LOG"
       BASH
-      File.write(File.join(path, 'systemd-run'), <<~BASH, perm: 0o755)
+      write_script(File.join(path, 'systemd-run'), <<~BASH)
         #!/usr/bin/env bash
         echo "systemd-run $*" >> "$SCRIPT_LOG"
         while [ "$1" != -- ]; do [ "$1" != true ] || exit "${NO_SESSION:-0}"; shift; done

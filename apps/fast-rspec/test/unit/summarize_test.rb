@@ -3,9 +3,12 @@
 require 'test_helper'
 require 'open3'
 require 'tmpdir'
+require_relative 'support/script_files'
 
 # bin/summarize: what the summary of a CI job says about a command that failed.
 class SummarizeTest < Minitest::Test
+  include ScriptFiles
+
   parallelize_me!
 
   SCRIPT = File.expand_path('../../../../bin/summarize', __dir__).freeze
@@ -115,7 +118,7 @@ class SummarizeTest < Minitest::Test
   # What it prints, its status and the summary, for a command with this output and status.
   def summarize(repeat, output, status: 0, **env)
     Dir.mktmpdir('summarize-test-') do |dir|
-      File.write("#{dir}/ruby", "#!/bin/sh\nprintf '%s' \"${RUBY:-$(cat .ruby-version).9}\"\n", perm: 0o700)
+      write_script("#{dir}/ruby", "#!/bin/sh\nprintf '%s' \"${RUBY:-$(cat .ruby-version).9}\"\n")
       File.write("#{dir}/summary", '')
       env = { 'PATH' => "#{dir}:#{ENV.fetch('PATH')}", 'TMPDIR' => dir, 'GITHUB_STEP_SUMMARY' => "#{dir}/summary",
               **env }

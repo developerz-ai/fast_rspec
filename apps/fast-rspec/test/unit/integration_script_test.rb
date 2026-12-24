@@ -4,9 +4,12 @@ require 'test_helper'
 require 'fileutils'
 require 'open3'
 require 'tmpdir'
+require_relative 'support/script_files'
 
 # bin/integration with a stand-in for Docker: which servers each suite gets, and that none stays behind.
 class IntegrationScriptTest < Minitest::Test
+  include ScriptFiles
+
   parallelize_me!
 
   BIN = File.expand_path('../../../../bin', __dir__).freeze
@@ -101,7 +104,5 @@ class IntegrationScriptTest < Minitest::Test
     SH
   end
 
-  def script(root, name, body)
-    File.write(File.join(root, name), "#!/bin/sh\n#{body}", perm: 0o700)
-  end
+  def script(root, name, body) = write_script(File.join(root, name), "#!/bin/sh\n#{body}")
 end
