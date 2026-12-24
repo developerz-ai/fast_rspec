@@ -31,7 +31,7 @@
 - webmock: a request with `?a=1&a[b]=2` no longer passes for a stub of `?a=1`. `basic_auth` works with a user alone, a `?` in a fragment begins no query, and `body_chunks` stay away where a response has no body.
 - webmock on JRuby: Manticore requests keep a `User-Agent` with commas in one piece, so `allow: :selenium` lets Selenium through.
 - vcr: with `re_record_interval` a damaged cassette shows when it is inserted.
-- Redis can be used from a Ractor in a forked worker, with that worker's keys.
+- Redis can be used from Ractors in a forked worker, with that worker's keys.
 - `fast_rspec doctor` no longer says that `bundle exec rspec` starts upstream's gem when rspec-core is not in the bundle, nor that Rails suites without `parallelize` run one at a time: they run in parallel. It finds helpers of any name and Minitest specs in `spec/`.
 - rspec-rails: `have_enqueued_job.with(nil)` and `.with(false)` match as upstream.
 - Without Bundler, projects that share a gem directory with fast_rspec and do not use it get the original RSpec, Minitest, WebMock, VCR and SimpleCov again, and `minitest_bisect` works there with Minitest 5.

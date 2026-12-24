@@ -6,6 +6,10 @@ module FastRspec
       # For the Ractors that a test starts. They cannot reach the Worker, which has locks and connections. So each
       # makes one for itself, with the same prefix, and writes down which servers it uses: nothing tells when it ends.
       module Ractors
+        # No longer line gets into a pipe in one piece.
+        LIMIT = 4096
+        private_constant :LIMIT
+
         class << self
           # In a forked worker, before its tests.
           def prepare(worker)
@@ -17,9 +21,12 @@ module FastRspec
             ::Ractor.current[:fast_rspec_redis] ||= Worker.new(@known ? @known.first : refuse)
           end
 
+          # Nobody reads before the worker ends. If the pipe is full by then, keys stay behind, but no Ractor waits.
           def write_down(_prefix, *server)
             line = "#{[Marshal.dump(server)].pack('m0')}\n"
-            IO.for_fd(@known.last, 'wb', autoclose: false).syswrite(line)
+            return if line.bytesize > LIMIT
+
+            IO.for_fd(@known.last, 'wb', autoclose: false).write_nonblock(line, exception: false)
           rescue TypeError, IOError, SystemCallError
             nil # a certificate, or a test has closed our pipe
           end

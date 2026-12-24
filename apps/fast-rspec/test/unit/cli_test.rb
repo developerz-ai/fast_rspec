@@ -62,8 +62,8 @@ class CLITest < Minitest::Test
   # A pattern may look like a directory, and the name of a test like a file.
   def test_minitest_keeps_its_name_filter
     in_project('test/a_test.rb', 'test_a', 'spec/a_spec.rb') do
-      %w[test_a ATest#test_a /tmp/ /cart/i creates].each do |name|
-        assert_equal([[[:minitest, ['-n', name, 'test']]], nil], with_workers { suites('-n', name, 'test') })
+      %w[test_a ATest#test_a /tmp/ /cart/i creates].flat_map { |name| [['-n', name], ["-n=#{name}"]] }.each do |filter|
+        assert_equal([[[:minitest, [*filter, 'test']]], nil], with_workers { suites(*filter, 'test') })
       end
       assert_match(/ RSpec's own .*, and Minitest's goes with its paths, as in `fast_rspec -n test_a test`$/,
                    refusal('-n', 'test_a').last)

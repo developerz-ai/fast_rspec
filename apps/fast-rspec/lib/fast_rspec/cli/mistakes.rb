@@ -24,7 +24,8 @@ module FastRspec
         # --next-failure, takes nothing. It runs no example and passes where none has failed before: not what somebody
         # wants who has left out the number, whatever stands in its place.
         def number(flag, value, frameworks)
-          name = flag == '-n' && test_name?(value)
+          value = flag.delete_prefix('-n=') if flag.start_with?('-n=')
+          name = flag.start_with?('-n') && test_name?(value)
           return if name && frameworks == [:minitest]
 
           problem = "#{flag[/[^=]+/]} takes a number of workers, as in `fast_rspec -n 4`"
