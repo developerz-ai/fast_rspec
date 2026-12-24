@@ -16,9 +16,13 @@ module FastRspec
       autoload :Link,         'fast_rspec/isolation/redis/link'
       autoload :Middleware,   'fast_rspec/isolation/redis/middleware'
       autoload :Namespace,    'fast_rspec/isolation/redis/namespace'
+      autoload :Ractors,      'fast_rspec/isolation/redis/ractors'
       autoload :Scripts,      'fast_rspec/isolation/redis/scripts'
       autoload :Session,      'fast_rspec/isolation/redis/session'
       autoload :Worker,       'fast_rspec/isolation/redis/worker'
+
+      # What a Ractor gets that asks for something of the process. JRuby and TruffleRuby have none.
+      OUT_OF_REACH = (defined?(::Ractor) ? [::Ractor::IsolationError] : []).freeze
 
       # Signs that a parallelize_setup block gives the worker its own part of Redis, and does not
       # merely empty what there is. Kredis' railtie registers a block by itself: it names Kredis'
@@ -43,6 +47,9 @@ module FastRspec
           @belongings = Belongings.new('its keys stay in Redis until a run on another day deletes them')
           load_clients
           clients.each(&:install)
+          # Once for all workers. A Ractor can read what is there, but add nothing, nor load anything before Ruby 4.0.
+          constants.each { |name| const_get(name) }
+          errors && command_errors
           return unless defined?(::RedisClient::Cluster)
 
           warn('fast_rspec: all workers share the Redis Cluster, whose keys cannot be renamed. Put ' \
@@ -54,6 +61,7 @@ module FastRspec
           @lock.synchronize { @workers = @workers.merge(id => worker).freeze }
           return mention_shared_channels if Isolation.threads?
 
+          Ractors.prepare(worker)
           Isolation.after_exit_handlers { worker.clear }
           separate_action_cable(worker)
         end
@@ -82,12 +90,20 @@ module FastRspec
         def link(client, options) = const_get(client).link(options)
 
         # nil outside of workers.
-        def worker = @workers && @workers[Runner.worker_id]
+        def worker
+          @workers && @workers[Runner.worker_id]
+        rescue *OUT_OF_REACH
+          Ractors.worker
+        end
 
         # At the end of each unit, for tests may do without Redis for hours.
         def renew = worker&.renew
 
-        def write_down(...) = (@belongings.add(...) unless Isolation.threads?)
+        def write_down(...)
+          @belongings.add(...) unless Isolation.threads?
+        rescue *OUT_OF_REACH
+          Ractors.write_down(...)
+        end
 
         # Once per run and topic: one of the workers takes the turn. Always nil. Not to $stderr, which
         # may be what the test looks at.
@@ -95,6 +111,8 @@ module FastRspec
           Runner.say(text, STDERR) if @turns[topic].read_nonblock(1, exception: false) == '.' # rubocop:disable Style/GlobalStdStream
         rescue IOError, SystemCallError
           nil # it is taken, or a test has closed our pipe
+        rescue *OUT_OF_REACH
+          Runner.say(text)
         end
 
         def mention_left(whose, error)
@@ -104,9 +122,9 @@ module FastRspec
         end
 
         # ReadOnlyError is what a replica answers.
-        def command_errors = @command_errors ||= errors_named(:CommandError, :ReadOnlyError)
+        def command_errors = @command_errors ||= errors_named(:CommandError, :ReadOnlyError).freeze
 
-        def errors = @errors ||= errors_named(:Error, :BaseError)
+        def errors = @errors ||= errors_named(:Error, :BaseError).freeze
 
         private
 

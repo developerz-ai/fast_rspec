@@ -15,7 +15,7 @@ module FastRspec
           SUBSCRIBE PSUBSCRIBE SSUBSCRIBE UNSUBSCRIBE PUNSUBSCRIBE SUNSUBSCRIBE
         ].to_h { |name| [name, true] }.freeze
         # The number of keys is an argument, the keys follow it. Scripts are renamed from within.
-        COUNTED = %w[FCALL FCALL_RO].freeze
+        COUNTED = %w[FCALL FCALL_RO].each(&:freeze).freeze
         # They belong to the server, and find keys by the beginning of their names. Suggestions are keys.
         INDEXES = /\A(?:FT\.(?!SUG)|TS\.(?:MGET|MRANGE|MREVRANGE|QUERYINDEX)\z)/
 
