@@ -94,9 +94,13 @@ rounds, after one that does not count; 7 rounds for the two parallel ways on Pos
 | the same on PostgreSQL | one process | 328.4 s |
 | | its own parallel runner | 61.6 s |
 | | fast_rspec | 67.5 s |
+| [wurk](https://github.com/developerz-ai/wurk) (`75cc22e`), Minitest, 8,050 tests with coverage, 4 workers, 2 rounds | its own parallel runner | 660 and 710 s |
+| | fast_rspec | 644 and 654 s |
 
 - **Against one process** these suites took between a fifth and two fifths of the time, on 8 cores.
 - **Against a parallel runner made for the project** it is 1.5× and 1.7× as fast in two cases. On PostgreSQL that runner
   is ahead by a tenth, and both vary: 59 to 76 s, and 65 to 92 s with fast_rspec.
+  And wurk, which already ran in parallel with its slowest files balanced by hand, gains about 5 %: less than its own
+  two rounds differ by.
 - fast_rspec and the runner of better_structure_sql knew from earlier runs how long the tests take. A first run, or one
   in CI that has not cached `tmp/fast_rspec`, can take longer.

@@ -94,6 +94,9 @@ module FastRspec
           (defined?(::Rails::TestUnit::Runner) && ::Rails::TestUnit::Runner.filters.any? { |_file, lines| lines.any? })
       end
 
+      # However few tests there are, as with PARALLEL_WORKERS: whoever names a number wants it.
+      def should_parallelize? = super || (FastRspec.configuration.workers_forced? && many_workers?)
+
       # One of the processes that parallel_tests started is a worker already.
       def many_workers?
         super && (!FastRspec.configuration.divided? || FastRspec.configuration.workers_forced?)
