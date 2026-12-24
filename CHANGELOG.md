@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-24
+
 ### Fixed
 
 - Names that rspec-rails brings along with Rails' test cases, such as `ActionCable::Channel::ConnectionStub` and `ActionMailbox::TestHelper`, are there in specs of every type, not only once a group of their own type is loaded.
