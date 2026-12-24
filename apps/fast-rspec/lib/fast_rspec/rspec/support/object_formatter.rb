@@ -83,7 +83,7 @@ module RSpec
       end
 
       def sorted_pairs(hash)
-        return hash unless hash.each_key.all? { |key| key.is_a?(String) || key.is_a?(Symbol) }
+        return hash unless hash.keys.all? { |key| key.is_a?(String) || key.is_a?(Symbol) }
 
         hash.sort_by { |key, _| key.to_s }
       end

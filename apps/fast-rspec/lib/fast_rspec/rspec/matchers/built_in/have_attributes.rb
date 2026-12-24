@@ -53,7 +53,9 @@ module RSpec
           @respond_to_failed = !respond_to_matcher.matches?(actual)
           return false if respond_to_failed
 
-          @values = expected.to_h { |name, _| [name, actual.__send__(name)] }
+          @values = {}
+          # By `each`, as upstream: the `to_h` of a subclass of Hash may add names to those that are expected.
+          expected.each { |name, _| @values[name] = actual.__send__(name) } # rubocop:disable Style/HashEachMethods
           expected.__send__(quantifier) { |name, value| values_match?(value, @values.fetch(name)) }
         end
 

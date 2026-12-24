@@ -31,7 +31,7 @@ module RSpec
     def self.configuration = Expectations.configuration
 
     def self.is_a_matcher?(obj)
-      return true if obj.is_a?(BuiltIn::BaseMatcher)
+      return true if BuiltIn::BaseMatcher === obj # a test may have stubbed `is_a?`
 
       # The odd method name tells doubles that answer everything from matchers.
       return false if obj.respond_to?(:i_respond_to_everything_so_im_not_really_a_matcher)

@@ -72,11 +72,18 @@ module RSpec
         # Against a hash, an expected hash stands for its pairs; those are reported one by one.
         def divergence_of(item, wanted)
           if actual.is_a?(Hash) && item.is_a?(Hash)
-            item.filter_map { |key, value| { key => value } if wanted == !pair_in_hash?(key, value) }
+            divergent_pairs(item, wanted)
           else
             included = actual.is_a?(Hash) ? key_in_hash?(item) : included_in_collection?(item)
             !!included == wanted ? [] : [item]
           end
+        end
+
+        # By `each`, as upstream: other methods may know nothing of what a subclass of Hash makes of it.
+        def divergent_pairs(expected_hash, wanted)
+          divergent = []
+          expected_hash.each { |key, value| divergent << { key => value } if wanted == !pair_in_hash?(key, value) }
+          divergent
         end
 
         def pair_in_hash?(expected_key, expected_value)
@@ -93,7 +100,7 @@ module RSpec
           rescue StandardError # a matcher whose `hash` or `eql?` fails is still worth comparing
             false
           end
-          exact || actual.each_key.any? { |key| values_match?(expected_key, key) }
+          exact || actual.keys.any? { |key| values_match?(expected_key, key) }
         end
 
         def included_in_collection?(item)
