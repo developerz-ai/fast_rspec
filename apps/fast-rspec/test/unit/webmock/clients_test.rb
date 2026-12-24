@@ -182,6 +182,19 @@ class WebMockClientsTest < Minitest::Test
     assert_equal '["ab", "cd", "ab", "cd"]', out
   end
 
+  # WebMock 6.0.0 records the same.
+  def test_the_commas_in_a_header_of_manticore
+    skip 'Manticore is for JRuby' unless RUBY_ENGINE == 'jruby'
+
+    out = run_with('manticore', <<~RUBY)
+      WebMock.stub_request(:get, 'a.com')
+      WebMock.after_request { |signature, _| print signature.headers.slice('User-Agent', 'Accept') }
+      Manticore.get('http://a.com', headers: { 'User-Agent' => 'one (two, three)', 'Accept' => 'a/b,c/d' }).call
+    RUBY
+
+    assert_equal '{"User-Agent" => "one (two, three)", "Accept" => ["a/b", "c/d"]}', out
+  end
+
   # A client that finds no length of its own says that it sends chunks; curb looks for `Content-Length`.
   def test_the_declared_length_of_an_upload_counts
     out = run_with('curb', <<~RUBY)

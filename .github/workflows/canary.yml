@@ -60,6 +60,12 @@ jobs:
       matrix:
         ruby: [jruby, truffleruby]
         suite: [minitest, rspec-expectations, rspec-mocks]
+        include:
+          - { ruby: jruby, suite: vcr }
+          - { ruby: jruby, suite: faker }
+          - { ruby: jruby, suite: database_cleaner, workers: 1 }
+    env:
+      FAST_RSPEC_WORKERS: ${{ matrix.workers }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }

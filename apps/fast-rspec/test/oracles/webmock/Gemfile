@@ -22,6 +22,7 @@ gem 'webrick'
 
 # The clients that upstream leaves out on JRuby, and the one that exists only there.
 if RUBY_ENGINE == 'jruby'
+  gem 'base64' # manticore loads it, and its gemspec does not say so
   gem 'jruby-openssl'
   gem 'manticore', '>= 0.5.1'
 else

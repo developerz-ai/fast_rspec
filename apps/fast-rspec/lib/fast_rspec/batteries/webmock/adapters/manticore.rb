@@ -45,9 +45,7 @@ module WebMock
         def disable! = install(OriginalManticoreClient)
 
         def build_request_signature(request, context)
-          headers = request.headers.transform_values do |value|
-            value.include?(',') ? value.split(',').map(&:strip) : value
-          end
+          headers = request.headers.to_h { |name, value| [name, values_of(name, value)] }
           credentials = context.get_credentials_provider&.get_credentials(::Manticore::Client::AuthScope::ANY)
           if credentials
             user = credentials.get_user_name
@@ -72,6 +70,13 @@ module WebMock
         def install(client)
           replace_constant(::Manticore, :Client, client)
           ::Manticore.instance_variable_set(:@manticore_facade, client.new)
+        end
+
+        # One string for all values of a header. The commas of a User-Agent are part of its text.
+        def values_of(name, value)
+          return value if !value.include?(',') || name.casecmp?('User-Agent')
+
+          value.split(',').map(&:strip)
         end
 
         def body_of(request)

@@ -4,6 +4,10 @@ source 'https://rubygems.org'
 
 # The database_cleaner gem itself is absent on purpose: just evaluating its gemspec loads one of
 # its library files.
-gem 'byebug'
+if RUBY_ENGINE == 'jruby'
+  gem 'byebug', '0', path: File.expand_path('no_byebug', __dir__) # an empty file
+else
+  gem 'byebug'
+end
 gem 'fast_rspec', path: File.expand_path('../../..', __dir__)
 gem 'rspec'
