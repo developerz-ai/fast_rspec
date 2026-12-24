@@ -36,8 +36,8 @@ jobs:
         with: { persist-credentials: false }
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with: { ruby-version: '${{ matrix.ruby }}', bundler-cache: true, working-directory: apps/fast-rspec }
-      - run: bundle exec rake test
-      - run: bundle exec rake smoke
+      - run: ../../bin/summarize 'bin/test {}' -- bundle exec rake test
+      - run: ../../bin/summarize 'bin/rake smoke' -- bundle exec rake smoke
 
   rails:
     name: Rails main
@@ -48,7 +48,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with: { ruby-version: .ruby-version, bundler-cache: true, working-directory: apps/fast-rspec }
-      - run: RAILS_VERSION=main test/integration/rails/run
+      - run: ../../bin/summarize 'RAILS_VERSION=main apps/fast-rspec/test/integration/rails/run {}' -- env RAILS_VERSION=main test/integration/rails/run
 
   # Those with a floor for these engines, `.floor.jruby` and `.floor.truffleruby`.
   engines:
@@ -65,7 +65,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with: { ruby-version: '${{ matrix.ruby }}', bundler-cache: true, working-directory: apps/fast-rspec }
-      - run: bundle exec rake test:oracles ORACLE=${{ matrix.suite }}
+      - run: ../../bin/summarize 'bin/rake test:oracles ORACLE=${{ matrix.suite }}' -- bundle exec rake test:oracles ORACLE=${{ matrix.suite }}
       - if: always()
         run: tail -n 200 tmp/oracles/${{ matrix.suite }}.${{ matrix.ruby }}.log
 
@@ -92,7 +92,7 @@ jobs:
           BRANCH: ${{ matrix.branch }}
           REPOSITORY: ${{ matrix.repository }}
           SUITE: ${{ matrix.suite }}
-      - run: bundle exec rake test:oracles ORACLE=${{ matrix.suite }}
+      - run: ../../bin/summarize 'bin/rake test:oracles ORACLE=${{ matrix.suite }}' -- bundle exec rake test:oracles ORACLE=${{ matrix.suite }}
       # The table only counts; what is new upstream shows in the failures.
       - if: always()
         run: tail -n 200 tmp/oracles/${{ matrix.suite }}.log

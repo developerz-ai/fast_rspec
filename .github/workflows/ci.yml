@@ -3,6 +3,9 @@ name: CI
 # Branch protection only needs to require the final "CI OK" check. Every job runs only when
 # bin/changed says the change can break it; bin/check reads the same map locally.
 #
+# bin/summarize runs what can fail because of a test. Then the summary of the job, on the page of the run, names
+# the tests that failed and the commands that repeat them in a checkout.
+#
 # Actions are pinned to commits; Dependabot moves the pins (.github/dependabot.yml).
 on:
   push: { branches: [main] }
@@ -108,10 +111,10 @@ jobs:
       # test run and saves each start an eighth of its CPU time.
       - if: matrix.ruby == 'jruby'
         run: ruby --rmcache
-      - run: bundle exec rake test
+      - run: ../../bin/summarize 'bin/test {}' -- bundle exec rake test
       - name: Package / build + smoke
         if: matrix.ruby == '4.0'
-        run: bundle exec rake smoke
+        run: ../../bin/summarize 'bin/rake smoke' -- bundle exec rake smoke
 
   demo:
     name: Demo / ${{ matrix.app }}
@@ -131,13 +134,13 @@ jobs:
       # A runner's first Chrome start is slow enough to time out the one JavaScript spec; load it once.
       - if: matrix.app == 'rails'
         run: google-chrome --headless --no-sandbox --dump-dom about:blank > /dev/null
-      - run: STRICT=1 bin/stacks
+      - run: ../../bin/summarize 'cd demo/${{ matrix.app }} && STRICT=1 bin/stacks' -- env STRICT=1 bin/stacks
         working-directory: demo/${{ matrix.app }}
       - if: failure()
         run: tail -n 60 tmp/stacks/*.log
         working-directory: demo/${{ matrix.app }}
 
-  # The upstream projects' own suites, only those whose implementation changed.
+  # The upstream projects' own suites, only those whose implementation changed. Those that take seconds share a job.
   oracle:
     name: Oracle / ${{ matrix.suite }}${{ matrix.part && format(' ({0})', matrix.part) }}
     needs: changes
@@ -148,21 +151,26 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.oracles) }}
+    env:
+      ORACLE: ${{ matrix.suite }}
+      ORACLE_PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with: { ruby-version: .ruby-version, bundler-cache: true, working-directory: apps/fast-rspec }
       # Pinned checkouts, their bundles and what those resolved to: a suite is downloaded and
-      # built again only when its pin, its Gemfile or our Ruby moves.
+      # built again only when its pin, its Gemfile or our Ruby moves. The runner looks at these
+      # itself, so a cache from before that, or of other short suites, is still a start.
       - id: cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             apps/fast-rspec/tmp/oracles
-            apps/fast-rspec/test/oracles/${{ matrix.suite }}/Gemfile.lock
-            tmp/bundle/oracle-${{ matrix.suite }}
-          key: oracle-${{ matrix.suite }}-${{ hashFiles('apps/fast-rspec/.ruby-version', format('apps/fast-rspec/test/oracles/{0}/.sha', matrix.suite), format('apps/fast-rspec/test/oracles/{0}/Gemfile', matrix.suite)) }}
+            apps/fast-rspec/test/oracles/*/Gemfile.lock
+            tmp/bundle/oracle-*
+          key: oracle/${{ matrix.cache }}/${{ hashFiles('apps/fast-rspec/.ruby-version', 'apps/fast-rspec/test/oracles/*/.sha', 'apps/fast-rspec/test/oracles/*/Gemfile') }}/${{ matrix.suite }}
+          restore-keys: oracle/${{ matrix.cache }}/
       # Their specs drive the curb and patron clients, which build against libcurl.
       - if: steps.cache.outputs.cache-hit != 'true' && (matrix.suite == 'vcr' || startsWith(matrix.suite, 'webmock'))
         run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev
@@ -172,13 +180,13 @@ jobs:
           docker run -d -p 127.0.0.1:80:80 -e ASPNETCORE_URLS=http://+:80 ghcr.io/aaronpowell/httpstatus:f1c763d1f33cd10566f18ec190fc853895bdbdd7
           curl -fsS -o /dev/null --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1/200
           echo 'HTTP_STATUS_SERVICE=http://127.0.0.1' >> "$GITHUB_ENV"
-      - run: bundle exec rake test:oracles ORACLE=${{ matrix.suite }} ${{ matrix.part && format('ORACLE_PART={0}', matrix.part) }}
+      - run: ../../bin/summarize "bin/rake test:oracles ORACLE='$ORACLE'${ORACLE_PART:+ ORACLE_PART=$ORACLE_PART}" -- bundle exec rake test:oracles
       # VCR's Typhoeus hook is tested where the oracle's bundle has Typhoeus; missing, it fails.
       - if: matrix.suite == 'vcr'
-        run: FAST_RSPEC_REQUIRE_TYPHOEUS=1 ../../bin/test test/unit/vcr/typhoeus_hook_test.rb
+        run: ../../bin/summarize 'bin/test {}' -- env FAST_RSPEC_REQUIRE_TYPHOEUS=1 ../../bin/test test/unit/vcr/typhoeus_hook_test.rb
       # The same for what the oracle does not ask of curb and HTTPClient.
       - if: matrix.suite == 'webmock-6'
-        run: FAST_RSPEC_REQUIRE_CLIENTS=1 ../../bin/test test/unit/webmock/clients_test.rb
+        run: ../../bin/summarize 'bin/test {}' -- env FAST_RSPEC_REQUIRE_CLIENTS=1 ../../bin/test test/unit/webmock/clients_test.rb
 
   integration:
     name: Integration / ${{ matrix.suite }}
@@ -196,7 +204,7 @@ jobs:
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with: { ruby-version: .ruby-version, bundler-cache: true, working-directory: apps/fast-rspec }
       # Starts the servers it needs, here as on a developer's machine.
-      - run: ../../bin/integration ${{ matrix.suite }}
+      - run: ../../bin/summarize 'bin/integration ${{ matrix.suite }} -- {}' -- ../../bin/integration ${{ matrix.suite }}
 
   # What `rspec` and `minitest` accept, print, exit with and leave behind, against upstream's.
   command-line:
@@ -218,10 +226,11 @@ jobs:
         with: { persist-credentials: false }
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with: { ruby-version: .ruby-version, bundler-cache: true, working-directory: apps/fast-rspec }
-      - run: test/integration/command_line/run ${{ matrix.files }}
+      - run: ../../bin/summarize "$REPEAT {}" -- test/integration/command_line/run ${{ matrix.files }}
         env:
           FAST_RSPEC_PARTITION: ${{ matrix.part }}
           MINITEST_VERSION: ${{ matrix.minitest }}
+          REPEAT: ${{ matrix.minitest && format('MINITEST_VERSION={0} ', matrix.minitest) }}apps/fast-rspec/test/integration/command_line/run
 
   ci-ok:
     name: CI OK

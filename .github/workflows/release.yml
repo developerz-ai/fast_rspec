@@ -10,8 +10,10 @@ name: Release
 # failed jobs", "Re-run all jobs", or a new run by hand once main has the fix.
 #
 # Trusted publisher on rubygems.org: repository developerz-ai/fast_rspec, workflow release.yml,
-# environment release. There is no API key to leak: only the publish job can ask for one, and the
-# code of this repository and of its dependencies does not run there.
+# environment release. There is no API key to leak: only the publish job can ask for one, and no
+# code runs there but RubyGems' own and the pinned actions: not that of this repository, of its
+# dependencies or of the signing tool. None of these can change the gem either, which is built
+# before they are installed.
 on:
   push:
     branches: [main]
@@ -76,8 +78,11 @@ jobs:
     if: ${{ !failure() && !cancelled() && (needs.version.outputs.publish == 'true' || needs.version.outputs.release == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      sha256: ${{ steps.gem.outputs.sha256 }}
     env:
       BUNDLE_GEMFILE: ${{ github.workspace }}/apps/fast-rspec/Gemfile
+      GEM: fast_rspec-${{ needs.version.outputs.version }}.gem
       SOURCE_DATE_EPOCH: '315619200' # what RubyGems takes by itself, so that two builds are equal
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -85,20 +90,54 @@ jobs:
       # No cache: what other workflows wrote does not get near a release.
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with: { ruby-version: .ruby-version, working-directory: apps/fast-rspec }
-      # Builds pkg/fast_rspec-VERSION.gem, installs that file and uses it as a project would.
-      - run: bundle install && bundle exec rake smoke
+      # First, and handed on at once: installing the bundle runs code of some thirty gems, which could
+      # change what is in lib/.
+      - id: gem
+        run: |
+          gem build fast_rspec.gemspec --output "$RUNNER_TEMP/$GEM"
+          echo "sha256=$(sha256sum <"$RUNNER_TEMP/$GEM" | cut -d' ' -f1)" >>"$GITHUB_OUTPUT"
         working-directory: apps/fast-rspec
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gem
-          path: apps/fast-rspec/pkg/fast_rspec-${{ needs.version.outputs.version }}.gem
+          path: ${{ runner.temp }}/${{ env.GEM }}
+          if-no-files-found: error
+          overwrite: true
+      # Builds it again, installs it and uses it as a project would. Nothing is published if that fails or
+      # if it is another file.
+      - run: bundle install && bundle exec rake smoke && cmp "pkg/$GEM" "$RUNNER_TEMP/$GEM"
+        working-directory: apps/fast-rspec
+
+  # A Sigstore attestation, shown on rubygems.org: this file was built by this workflow, from this
+  # commit. The tool brings gems of other people along, the newest at that moment. So it has a job of
+  # its own, whose identity can sign but not publish: RubyGems wants the environment for that.
+  sign:
+    name: Sign
+    needs: [version, verify, build]
+    if: ${{ !cancelled() && needs.version.outputs.publish == 'true' && needs.verify.result == 'success' && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    env:
+      GEM: fast_rspec-${{ needs.version.outputs.version }}.gem
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: gem }
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with: { ruby-version: '4.0' }
+      - run: gem exec sigstore-cli:0.2.3 sign "$GEM" --bundle "$GEM.sigstore.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: attestation
+          path: ${{ env.GEM }}.sigstore.json
           if-no-files-found: error
           overwrite: true
 
   publish:
     name: Publish v${{ needs.version.outputs.version }}
-    needs: [version, verify, build]
-    if: ${{ !cancelled() && needs.version.outputs.publish == 'true' && needs.verify.result == 'success' && needs.build.result == 'success' }}
+    needs: [version, build, sign]
+    if: ${{ !cancelled() && needs.sign.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release
@@ -106,16 +145,18 @@ jobs:
       id-token: write
     env:
       GEM: fast_rspec-${{ needs.version.outputs.version }}.gem
+      SHA256: ${{ needs.build.outputs.sha256 }}
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: gem }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: attestation }
+      # Every job of the run can store artifacts, also those that run the code of others.
+      - name: The gem is the one that was built
+        run: echo "$SHA256  $GEM" | sha256sum --check --strict
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with: { ruby-version: '4.0' }
-      # A Sigstore attestation, shown on rubygems.org: this file was built by this workflow, from
-      # this commit. Before the credentials, which the signing tool has no use for.
-      - name: Sign
-        run: gem exec sigstore-cli:0.2.3 sign "$GEM" --bundle "$GEM.sigstore.json"
       - uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
       # RubyGems may have taken it in a run that failed only then. The last job compares the files.
       - name: Push

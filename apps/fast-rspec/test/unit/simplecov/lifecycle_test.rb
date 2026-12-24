@@ -20,16 +20,9 @@ class SimpleCovLifecycleTest < Minitest::Test
       assert_equal ['', 0], [result.out, result.status.exitstatus]
       assert_equal "Coverage report generated for suite to coverage/index.html\nLine coverage: 5 / 7 (71.42%)\n",
                    result.err
-      assert_equal({ 'result' => { 'line' => 71.42 } }, result.last_run)
-    end
-  end
-
-  def test_the_resultset_holds_every_lines_hits
-    in_project do |run|
-      result = run.call("#{START} SimpleCov.start; require 'calculator'; Calculator.new.sign(1)")
-
-      assert_equal [1, 1, 1, 0, nil, 1, nil, nil, nil, 1, 0, nil, nil],
-                   result.resultset.dig('suite', 'coverage', "#{result.dir}/lib/calculator.rb", 'lines')
+      assert_equal([{ 'result' => { 'line' => 71.42 } }, [1, 1, 1, 0, nil, 1, nil, nil, nil, 1, 0, nil, nil]],
+                   [result.last_run,
+                    result.resultset.dig('suite', 'coverage', "#{result.dir}/lib/calculator.rb", 'lines')])
     end
   end
 

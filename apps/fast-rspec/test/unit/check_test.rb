@@ -8,6 +8,8 @@ require 'tmpdir'
 
 # bin/check against stubbed tools: which stages run, and that no failure is lost.
 class CheckTest < Minitest::Test
+  parallelize_me! # each test runs the script in a process of its own
+
   BIN = File.expand_path('../../../../bin', __dir__).freeze
   LINT = ['exec rubocop --parallel', 'scripts', 'public-tree'].freeze
   FAST = [*LINT, 'exec rake test'].freeze
@@ -23,6 +25,13 @@ class CheckTest < Minitest::Test
                   COMMAND_LINE => 'command-line', MINITEST5 => 'command-line-minitest-5',
                   'integration' => 'integration' }.freeze
   TALLY = '1 runs, 0 skips'
+  CHANGED = <<~SH
+    case "${1-}" in
+      --all) echo code=true ;;
+      --unit-tests) echo "$CHECK_UNIT_TESTS${2:+ since $2}"; [ "$CHECK_UNIT_TESTS" != unknown ] ;;
+      *) echo "code=$CHECK_CODE" ;;
+    esac
+  SH
 
   def test_code_change_runs_every_required_stage
     assert_green CODE, run_check
@@ -32,8 +41,21 @@ class CheckTest < Minitest::Test
     assert_green LINT, run_check(code: false)
   end
 
-  def test_fast_is_lint_and_unit_whatever_changed
-    assert_green FAST, run_check('fast', code: false)
+  def test_fast_runs_the_unit_tests_that_name_the_change
+    result = run_check('fast', unit_tests: 'test/unit/a_test.rb test/unit/b_test.rb')
+
+    assert_green [*LINT, 'test/unit/a_test.rb test/unit/b_test.rb exec rake test'], result
+    assert_includes result[1], "unit: 2 of 3 test files name what changed; bin/check runs all\n"
+  end
+
+  def test_fast_runs_none_when_none_names_the_change_and_all_when_it_cannot_tell
+    assert_green LINT, run_check('fast', unit_tests: '')
+    assert_green FAST, run_check('fast', unit_tests: 'all')
+    assert_green FAST, run_check('fast', unit_tests: 'unknown')
+  end
+
+  def test_fast_compares_with_the_commit_it_is_given
+    assert_green [*LINT, 'a_test.rb since HEAD exec rake test'], run_check('fast', 'HEAD', unit_tests: 'a_test.rb')
   end
 
   def test_full_adds_oracles_apps_and_command_lines_even_without_a_change
@@ -41,14 +63,16 @@ class CheckTest < Minitest::Test
   end
 
   def test_each_failure_is_reported_and_the_other_stages_still_run
-    (CODE + EXTRAS).each do |command|
-      commands, output, status = run_check('full', failure: command)
+    [%w[scripts], CODE + EXTRAS].each do |failing|
+      commands, output, status = run_check('full', failing: failing)
 
       assert_equal [(CODE + EXTRAS).sort, 1], [commands.sort, status.exitstatus]
-      assert_includes output, "✗ failed: #{STAGE_NAMES.fetch(command)}\n"
-      again = "again, in apps.fast-rspec: .*#{command.sub(/.*exec /, '')}"
+      assert_includes output, "✗ failed: #{failing.map { |command| STAGE_NAMES.fetch(command) }.join(' ')}\n"
+      failing.each do |command|
+        again = "again, in apps.fast-rspec: .*#{command.sub(/.*exec /, '')}"
 
-      assert_match(/^    output of #{command}\n    #{TALLY}\n  #{again}$/, output)
+        assert_match(/^    output of #{command}\n    #{TALLY}\n  #{again}$/, output)
+      end
     end
   end
 
@@ -111,39 +135,41 @@ class CheckTest < Minitest::Test
     assert_includes output, '✓ all green'
   end
 
-  def run_check(mode = nil, failure: '', slow: '', code: true)
+  def run_check(*, code: true, unit_tests: 'all', failing: [], slow: '')
     Dir.mktmpdir('check-test-') do |root|
       fixture(root)
-      env = environment(root, failure: failure, slow: slow, code: code)
+      env = environment(root, 'CHECK_CODE' => code.to_s, 'CHECK_UNIT_TESTS' => unit_tests,
+                              'CHECK_FAIL' => failing.join('|'), 'CHECK_SLOW' => slow)
       log = env.fetch('CHECK_LOG')
-      output, status = Open3.capture2e(env, 'bash', "#{root}/bin/check", *mode, chdir: root, unsetenv_others: true)
+      output, status = Open3.capture2e(env, 'bash', "#{root}/bin/check", *, chdir: root, unsetenv_others: true)
       [File.exist?(log) ? File.readlines(log, chomp: true) : [], output, status]
     end
   end
 
-  def environment(root, failure: '', slow: '', code: true)
+  def environment(root, **)
     { 'PATH' => "#{root}/stubs:/usr/bin:/bin", 'HOME' => root, 'TMPDIR' => root,
-      'CHECK_LOG' => File.join(root, 'commands.log'), 'CHECK_FAIL' => failure, 'CHECK_CODE' => code.to_s,
-      'CHECK_SLOW' => slow, 'STAGES_REPORT_SECONDS' => '0.5', 'FAST_RSPEC_DEV_LIMITS' => 'off' }
+      'CHECK_LOG' => File.join(root, 'commands.log'), 'CHECK_UNIT_TESTS' => 'all',
+      'CHECK_FAIL' => '', 'CHECK_SLOW' => '', 'STAGES_REPORT_SECONDS' => '0.5', 'FAST_RSPEC_DEV_LIMITS' => 'off', ** }
   end
 
   def fixture(root)
-    directories = %w[bin/support stubs apps/fast-rspec/test/integration/command_line]
+    directories = %w[bin/support stubs apps/fast-rspec/test/integration/command_line apps/fast-rspec/test/unit]
     FileUtils.mkdir_p(directories.map { |dir| File.join(root, dir) })
+    FileUtils.touch(%w[a b c].map { |name| "#{root}/apps/fast-rspec/test/unit/#{name}_test.rb" })
     FileUtils.cp(File.join(BIN, 'check'), File.join(root, 'bin'))
     FileUtils.cp(Dir[File.join(BIN, 'support/*.sh')], File.join(root, 'bin/support'))
     logged = <<~SH
       echo "$command" >> "$CHECK_LOG"
       printf 'output of %s\n#{TALLY}\n' "$command"
       [ "$command" != "$CHECK_SLOW" ] || { echo "    a_test.rb:1:in 'block'"; sleep 2; }
-      [ "$command" != "$CHECK_FAIL" ]
+      case "|$CHECK_FAIL|" in *"|$command|"*) exit 1 ;; esac
     SH
-    script(root, 'stubs/bundle', "command=\"${STRICT:+STRICT=$STRICT }$*\"\n#{logged}")
+    script(root, 'stubs/bundle', "command=\"${STRICT:+STRICT=$STRICT }${UNIT_TESTS:+$UNIT_TESTS }$*\"\n#{logged}")
     script(root, 'apps/fast-rspec/test/integration/command_line/run',
            "command=\"command_line/run${1:+ $1}\"\n#{logged}")
     { 'check-public-tree' => 'public-tree', 'check-scripts' => 'scripts', 'integration' => 'integration' }
       .each { |name, command| script(root, "bin/#{name}", "command=#{command}\n#{logged}") }
-    script(root, 'bin/changed', "if [ \"${1-}\" = --all ]; then echo code=true; else echo \"code=$CHECK_CODE\"; fi\n")
+    script(root, 'bin/changed', CHANGED)
   end
 
   def script(root, name, body)

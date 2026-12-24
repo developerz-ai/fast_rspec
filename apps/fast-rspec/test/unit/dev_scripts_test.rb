@@ -6,7 +6,10 @@ require 'open3'
 require 'socket'
 require 'tmpdir'
 
+# bin/setup, bin/dev, bin/stop, bin/rake and bin/test, with stand-ins for what they call.
 class DevScriptFixtureTest < Minitest::Test
+  def self.inherited(test_class) = super.tap { test_class.parallelize_me! }
+
   private
 
   def executable(name)

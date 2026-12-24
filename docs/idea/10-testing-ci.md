@@ -25,10 +25,11 @@ Databases and Redis are never mocked.
 - **JRuby and TruffleRuby run the unit tests that name what changed** (`bin/changed --pull-request`). The unit suite takes
   them ten times as long as CRuby (28 and 15 minutes of work, 2026-12-24), and few of its tests load a file of one
   battery, of the Rails integration or of database isolation. For a file that every run loads (`changed_map_test.rb`
-  finds out which), a helper of the tests, a Gemfile or anything new, they run all. So do every push to `main`, and a
-  release before it is published. Both CRubies always run all, so only what differs between the engines can wait for
-  `main`.
-- **A pull request that changes nothing but `VERSION`** runs the unit tests and the package. `release.yml` runs all of CI
+  finds out which), a Gemfile or anything new, they run all; for what the tests of one directory share, those tests and
+  the ones that load it. Every push to `main` runs all, and so does a release before it is published. Both CRubies
+  always run all, so only what differs between the engines can wait for `main`. Our own scripts are tested on CRuby
+  alone.
+- **A change of nothing but `VERSION`**, as a pull request and on `main`, runs the unit tests and the package. `release.yml` runs all of CI
   on the merged commit before it publishes.
 - Every job should finish within 2.5 minutes. The rules that keep it so:
   - **Tests that start processes say `parallelize_me!`.** Most of ours do nothing but start a Ruby and read its output,
@@ -54,6 +55,7 @@ Databases and Redis are never mocked.
     it pays off: 2.1 s of CPU time for one `rspec` instead of 5.2 s, and 72 s instead of 103 s for tests that stay in
     one process.
   - **Oracles keep their checkout, bundle and lockfile** in a cache until the pin, the Gemfile or our Ruby changes.
+    Those that take seconds share one job: setting up a machine takes longer than most of them.
   - **simplecov 1.x's suite is shared between two machines** (`ORACLE_PART=1/2`). Its sandbox specs start hundreds of
     projects with `bundle exec`, some 1200 s of CPU time that cannot be saved without changing them. Each file is a
     process; the largest go first and are dealt out in turn. `.floor` has a line for each part, so a part that loses
@@ -63,6 +65,11 @@ Databases and Redis are never mocked.
 - WebMock's suite makes real requests to a status service. Its default host is gone, so CI starts the service that
   WebMock's own CI uses. Any failure beyond the known ones (`KNOWN_FAILURES` in the suite's `run`) then fails the job,
   above the floor too.
+- **A job that fails says why in its summary**, on the page of the run: the tests that failed and the commands that
+  repeat them in a checkout. `bin/summarize` runs the command of the job for that, and changes neither what it prints
+  nor its exit status.
+- **The release** builds the gem before it installs any dependency, signs it in a job that cannot publish, and publishes
+  in one that runs nobody else's code.
 - Actions are pinned to commits, moved by Dependabot two weeks after a release. Jobs get a read-only token, and no
   checkout leaves it in the working copy. `actionlint` checks the workflows in the lint job.
 
@@ -72,7 +79,7 @@ Databases and Redis are never mocked.
   of its own.
 - `bin/check` runs its stages side by side and shows the output of those that fail, with the command to repeat each.
   Every minute it says what is still running, and the last line of that.
-  `bin/check fast` is lint and unit tests, `bin/check full` adds the oracles, the demo apps, the command-line
+  `bin/check fast` is lint and the unit tests that name what changed (all of them when every run loads it), `bin/check full` adds the oracles, the demo apps, the command-line
   comparison and the integration suites. Another Ruby and `actionlint` are left to CI.
 - **A run costs time and nothing else** (`bin/support/limits.sh`, for `bin/test`, `bin/check`, `bin/integration` and
   `bin/rake`): it has a lower priority than your editor, goes first when memory runs out, and, where systemd has a

@@ -2,7 +2,8 @@
 # The one command before a PR. Runs what your change can break, stages side by side, on the
 # active Ruby; CI adds the other Rubies.
 #   bin/check        lint + unit; plus package smoke when code changed
-#   bin/check fast   lint + unit (inner loop)
+#   bin/check fast   lint + the unit tests that name what changed, or all if every run loads it (inner loop);
+#                    since the last commit alone: bin/check fast HEAD
 #   bin/check full   whatever changed; adds every oracle, the demo apps, the command lines compared
 #                    with upstream's and the integration suites (those on databases need Docker)
 set -euo pipefail
@@ -15,19 +16,29 @@ trap 'exit 130' INT TERM
 
 command -v bundle >/dev/null || { echo "bin/check: bundler missing — environment, not a verdict" >&2; exit 75; }
 
-mode="${1:-changed}"
+mode="${1:-changed}" areas="" tests=""
 case "$mode" in
   changed) areas="$("$bin/changed")" ;;
-  fast) areas="" ;;
+  # All of them where there is nothing to compare with, which it says itself.
+  fast) tests="$("$bin/changed" --unit-tests ${2:+"$2"})" || tests=all ;;
   full) areas="$("$bin/changed" --all)" ;;
-  *) echo "usage: bin/check [fast|full]" >&2; exit 64 ;;
+  *) echo "usage: bin/check [fast [since]|full]" >&2; exit 64 ;;
 esac
 touches() { [[ $'\n'"$areas"$'\n' == *$'\n'"$1=true"$'\n'* ]]; }
+if touches code; then tests=all; fi
+if [ "$mode" = fast ] && [ "$tests" != all ]; then
+  files=$(find test/unit -name '*_test.rb' | wc -l)
+  echo "unit: $(($(wc -w <<<"$tests"))) of $((files)) test files name what changed; bin/check runs all"
+fi
 
 stage lint bundle exec rubocop --parallel
 stage scripts "$bin/check-scripts"
 stage public-tree "$bin/check-public-tree"
-if [ "$mode" = fast ] || touches code; then stage unit bundle exec rake test; fi
+case "$tests" in
+  '') ;;
+  all) stage unit bundle exec rake test ;;
+  *) stage unit env "UNIT_TESTS=$tests" bundle exec rake test ;;
+esac
 if touches code; then stage smoke bundle exec rake smoke; fi
 settle
 # These use every core themselves, so they run one after the other.

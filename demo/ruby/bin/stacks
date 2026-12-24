@@ -51,6 +51,12 @@ def run_cmd(env, cmd)
 end
 
 FileUtils.mkdir_p(LOG_DIR)
+# The failed tests in a log, as RSpec, Minitest and `rails test` list them.
+def failures(log)
+  File.read(log).scan(/^(rspec .+ # .*)$|^ *(?:\d+\) )?(?:Failure|Error):\n(.+?)(?: \[[^\]]*:\d+\])?:$/)
+      .flat_map(&:compact)
+end
+
 rows = []
 
 Bundler.with_unbundled_env do
@@ -58,12 +64,14 @@ Bundler.with_unbundled_env do
     install_out, installed, = run_cmd(env_for(stack), %w[bundle install --quiet])
     File.write(File.join(LOG_DIR, "install-#{stack}.log"), install_out)
     SUITES.each do |suite, cmd|
+      log = File.join(LOG_DIR, "#{suite}-#{stack}.log")
       unless installed
+        File.write(log, install_out)
         rows << Row.new(suite, stack, false, '-', 0.0, "bundle install failed: #{first_error(install_out)}")
         next
       end
       output, ok, wall = run_cmd(env_for(stack), cmd)
-      File.write(File.join(LOG_DIR, "#{suite}-#{stack}.log"), output)
+      File.write(log, output)
       rows << Row.new(suite, stack, ok, count_from(suite, output) || '-', wall, ok ? '' : first_error(output).to_s)
     end
   end
@@ -79,6 +87,11 @@ line = ->(cells) { cells.each_with_index.map { |c, i| c.ljust(widths[i]) }.join(
 puts line.(headers)
 puts widths.map { |w| '-' * w }.join('-|-')
 table.each { |t| puts line.(t) }
+# In CI, bin/summarize looks for `Failed in` and what is indented below it.
+rows.reject(&:ok).each do |r|
+  puts "\nFailed in #{r.suite} × #{r.stack}: #{r.note}",
+       failures(File.join(LOG_DIR, "#{r.suite}-#{r.stack}.log")).map { |test| "  #{test}" }
+end
 puts "\nlogs: #{LOG_DIR.delete_prefix("#{Dir.pwd}/")}"
 
 gating = ENV['STRICT'] == '1' ? rows : rows.select { |r| r.stack == 'upstream' }

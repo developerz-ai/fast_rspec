@@ -7,6 +7,8 @@ require 'tmpdir'
 
 # bin/integration with a stand-in for Docker: which servers each suite gets, and that none stays behind.
 class IntegrationScriptTest < Minitest::Test
+  parallelize_me!
+
   BIN = File.expand_path('../../../../bin', __dir__).freeze
   SUITES = 'apps/fast-rspec/test/integration'
   DOCKER = <<~'SH'

@@ -5,16 +5,7 @@ require 'test_helper'
 require 'fast_rspec/batteries/simplecov/wiring'
 require_relative 'support/project'
 
-class SimpleCovWiringTest < Minitest::Test
-  include CoverageProject
-
-  WIRE = <<~RUBY
-    require 'fast_rspec'
-    require 'fast_rspec/batteries/simplecov/wiring'
-    2.times { FastRspec::Batteries::SimpleCov::Wiring.install! }
-    require 'calculator'
-  RUBY
-
+class SimpleCovSwitchTest < Minitest::Test
   def test_applies_only_when_asked
     saved = ENV.fetch('FAST_RSPEC_COVERAGE', nil)
     answers = [nil, '', '0', 'false', '1', 'true'].map do |value|
@@ -26,6 +17,19 @@ class SimpleCovWiringTest < Minitest::Test
   ensure
     ENV['FAST_RSPEC_COVERAGE'] = saved
   end
+end
+
+class SimpleCovWiringTest < Minitest::Test
+  parallelize_me! # each test runs its code in a process of its own
+
+  include CoverageProject
+
+  WIRE = <<~RUBY
+    require 'fast_rspec'
+    require 'fast_rspec/batteries/simplecov/wiring'
+    2.times { FastRspec::Batteries::SimpleCov::Wiring.install! }
+    require 'calculator'
+  RUBY
 
   def test_covers_without_any_setup
     in_project('test/calculator_test.rb' => 'Calculator.new.sign(1)') do |run|

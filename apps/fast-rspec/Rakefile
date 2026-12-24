@@ -6,7 +6,7 @@ require 'tmpdir'
 
 desc 'Own suite, on our own Minitest and every core (bin/test runs single files)'
 task test: 'test:canary' do
-  # Those that bin/changed has chosen, for the slower Rubies on a pull request.
+  # Those that bin/changed has chosen, for `bin/check fast` and for the slower Rubies on a pull request.
   files = ENV.delete('UNIT_TESTS').to_s.split
   files = Dir['test/unit/**/*_test.rb'] if files.empty?
   # Under the system's own, as the names of sockets must be short.

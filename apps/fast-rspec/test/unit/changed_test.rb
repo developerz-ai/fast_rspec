@@ -8,6 +8,8 @@ require 'tmpdir'
 
 # bin/changed decides which checks a change skips, so a wrong answer here is a silent hole in CI.
 class ChangedTest < Minitest::Test
+  parallelize_me!
+
   SCRIPT = File.expand_path('../../../../bin/changed', __dir__).freeze
   LIB = 'apps/fast-rspec/lib'
   UNIT = 'apps/fast-rspec/test/unit'
@@ -15,11 +17,15 @@ class ChangedTest < Minitest::Test
   IN_APPS = %w[rails-8.1 rails-7.2].freeze
   # A few of the unit tests, for what a change of something else selects by name.
   TESTS = { 'autoloads' => '', 'version' => '', 'vcr/a' => 'VCR.use_cassette', 'webmock/a' => '', 'faker/a' => 'Faker',
-            'rspec_core/threads' => "require 'webmock/rspec'" }
+            'rspec_core/threads' => "require 'webmock/rspec'\nrequire_relative '../runner/support/pools'",
+            'runner/a' => '', 'check' => '# bin/check on stand-ins', 'ci' => "File.read('.github/workflows/ci.yml')" }
           .transform_keys { |name| "#{UNIT}/#{name}_test.rb" }.freeze
   FOR_ANY_TEST = ["#{LIB}/fast_rspec/runner/wire.rb", "#{LIB}/fast_rspec/batteries/webmock/wiring.rb",
-                  "#{LIB}/fast_rspec/batteries/new.rb", "#{UNIT}/vcr/support.rb", 'apps/fast-rspec/Gemfile',
-                  'apps/fast-rspec/.fast_rspec_timings', 'mise.toml', '.github/workflows/ci.yml'].freeze
+                  "#{LIB}/fast_rspec/batteries/new.rb", 'apps/fast-rspec/test/test_helper.rb',
+                  'apps/fast-rspec/Gemfile', 'apps/fast-rspec/.fast_rspec_timings', 'mise.toml'].freeze
+  WORKFLOW = '.github/workflows/ci.yml'
+  REPOSITORIES = {} # rubocop:disable Style/MutableConstant -- filled by in_repository
+  ONE_AT_A_TIME = Mutex.new
 
   def test_docs_only_change_touches_nothing
     assert_equal areas(code: false), changed('README.md', 'docs/idea/03-runner.md', 'demo/ruby/README.md')
@@ -88,17 +94,21 @@ class ChangedTest < Minitest::Test
     assert_equal areas, changed('apps/fast-rspec/test/unit/version_test.rb', 'bin/check')
   end
 
+  def test_what_no_suite_loads_runs_the_unit_tests_alone
+    assert_equal areas, changed("#{LIB}/fast_rspec/doctor.rb", "#{LIB}/fast_rspec/doctor/bundle.rb")
+  end
+
   def test_packaging_change_runs_the_demos
     assert_equal areas(demo: true), changed('apps/fast-rspec/fast_rspec.gemspec')
     assert_equal areas(demo: true), changed('apps/fast-rspec/Rakefile')
   end
 
   def test_all_and_workflow_change_run_everything
-    every = run_script('.', '--all').fetch('oracles')
+    every = answers('.', '--all').fetch('oracles')
 
     assert_equal Dir.children(File.expand_path('../oracles', __dir__)).sort - %w[support], every.sort
     assert_equal areas(demo: true, integration: SUITES, command_line: true, oracles: every),
-                 changed('.github/workflows/ci.yml')
+                 changed(WORKFLOW)
   end
 
   def test_an_entry_point_beside_its_directory_counts_as_much
@@ -107,10 +117,20 @@ class ChangedTest < Minitest::Test
                  changed("#{LIB}/compat/rspec/autorun.rb")
   end
 
+  # A machine takes longer to set up than they do. The others take a minute, or need a server or a library.
+  def test_the_short_oracles_share_a_machine
+    short, *others = jobs(output_of('.', '--all'))
+
+    assert_equal({ 'suite' => 'database_cleaner factory_bot faker minitest minitest-6 rspec-core rspec-expectations ' \
+                              'rspec-mocks rspec-rails simplecov', 'cache' => 'short' }, short)
+    assert_equal(%w[simplecov-1 simplecov-1 vcr webmock webmock-6], others.map { |job| job['suite'] })
+    assert(others.all? { |job| job['cache'] == job['suite'] })
+  end
+
   # A part without a line in .floor, or a line without a part, is a share of the suite that nobody checks.
   def test_the_parts_of_a_suite_are_those_its_floor_has_lines_for
-    parts = jobs(output_of('.', '--all')).group_by { |job| job['suite'] }
-    parts.transform_values! { |of_suite| of_suite.map { |job| job['part'] } }
+    parts = Hash.new { |hash, suite| hash[suite] = [] }
+    jobs(output_of('.', '--all')).each { |job| job['suite'].split.each { |suite| parts[suite] << job['part'] } }
 
     assert_equal %w[1/2 2/2], parts['simplecov-1']
     parts.each do |suite, given|
@@ -140,26 +160,43 @@ class ChangedTest < Minitest::Test
 
   def test_the_slower_rubies_run_the_tests_that_changed_and_none_for_our_scripts
     assert_equal %w[autoloads vcr/a version], slower("#{LIB}/compat/vcr.rb", "#{UNIT}/version_test.rb")
-    assert_equal :none, slower('bin/stop', 'apps/fast-rspec/test/integration/rails/run', 'README.md')
+    [%w[--pull-request], nil].each do |option|
+      assert_equal :none, slower('bin/stop', 'apps/fast-rspec/test/integration/rails/run', 'README.md', option: option)
+    end
+  end
+
+  def test_what_the_tests_of_a_directory_share_runs_them_and_those_that_load_it
+    assert_equal %w[rspec_core/threads runner/a], slower("#{UNIT}/runner/support/pools.rb")
+    assert_equal %w[runner/a], slower("#{UNIT}/runner/a_test.rb")
   end
 
   def test_the_slower_rubies_run_all_for_what_any_test_may_use
-    FOR_ANY_TEST.each { |path| assert_equal :all, slower(path, "#{UNIT}/version_test.rb"), path }
+    [*FOR_ANY_TEST, WORKFLOW].each { |path| assert_equal :all, slower(path, "#{UNIT}/version_test.rb"), path }
   end
 
-  def test_the_pull_request_of_a_release_leaves_the_rest_to_the_release
-    answer = release { |version| version.sub('1.0.2', '1.1.0') }
+  # What `bin/check fast` runs. There the tests of our scripts count as well.
+  def test_the_inner_loop_runs_the_unit_tests_that_name_the_change
+    { "#{LIB}/compat/vcr.rb" => %w[autoloads vcr/a], 'bin/check' => %w[check], WORKFLOW => %w[ci],
+      "#{UNIT}/new_test.rb" => %w[new], 'bin/stop' => [], 'README.md' => [] }
+      .each { |path, tests| assert_equal tests.map { |name| "test/unit/#{name}_test.rb" }, inner_loop(path), path }
+    FOR_ANY_TEST.each { |path| assert_equal %w[all], inner_loop(path), path }
+  end
 
-    assert_equal areas, answer.except('units')
+  def test_the_pull_request_of_a_release_and_main_leave_the_rest_to_the_release
+    answer, on_main = [%w[--pull-request], []].map { |mode| release(mode) { |file| file.sub('1.0.2', '1.1.0') } }
+
+    assert_equal([areas] * 2, [answer, on_main].map { |given| given.except('units') })
     assert_equal %w[test/unit/version_test.rb], files_of(answer).uniq
+    assert_equal(%w[3.2 4.0], on_main.fetch('units').map { |job| job['ruby'] })
   end
 
   def test_only_the_number_makes_a_release
-    more = release { |version| version.sub('1.0.2', '1.1.0').sub('end', "  RELEASED = true\nend") }
-    on_main = release([]) { |version| version.sub('1.0.2', '1.1.0') }
+    more = [%w[--pull-request], []].map do |mode|
+      release(mode) { |file| file.sub('1.0.2', '1.1.0').sub('end', "  RELEASED = true\nend") }
+    end
 
-    assert_equal([SUITES] * 2, [more, on_main].map { |answer| answer.fetch('integration') })
-    assert_empty files_of(more) + files_of(on_main)
+    assert_equal([SUITES] * 2, more.map { |answer| answer.fetch('integration') })
+    assert_empty(more.flat_map { |answer| files_of(answer) })
   end
 
   def test_a_file_renamed_out_of_the_gem_still_counts
@@ -169,7 +206,7 @@ class ChangedTest < Minitest::Test
       FileUtils.mkdir_p(File.join(root, 'attic'))
       git(root, 'mv', "#{LIB}/old.rb", 'attic/old.txt')
 
-      assert_equal 'true', run_script(root, 'HEAD').fetch('code')
+      assert_equal 'true', answers(root, 'HEAD').fetch('code')
     end
   end
 
@@ -184,9 +221,16 @@ class ChangedTest < Minitest::Test
 
   def units_for(*, option: '--pull-request') = answer_for(*, option: option).fetch('units')
 
+  def inner_loop(path)
+    in_repository(TESTS) do |root|
+      write(root, path, 'changed')
+      run_script(root, '--unit-tests', 'HEAD').split
+    end
+  end
+
   # What JRuby and TruffleRuby run for a pull request with these files.
-  def slower(*paths)
-    faster, slower = units_for(*paths).partition { |job| job['ruby'].match?(/\d/) }
+  def slower(*paths, option: '--pull-request')
+    faster, slower = units_for(*paths, option: option).partition { |job| job['ruby'].match?(/\d/) }
 
     assert_equal [{ 'ruby' => '3.2' }, { 'ruby' => '4.0' }], faster
     return :none if slower.empty?
@@ -199,34 +243,44 @@ class ChangedTest < Minitest::Test
   def files_of(answer) = answer.fetch('units').flat_map { |job| job['files'].to_s.split }
 
   # With another version.rb than in the last commit.
-  def release(option = ['--pull-request'])
+  def release(option)
     path = "#{LIB}/fast_rspec/version.rb"
     before = "module FastRspec\n  VERSION = '1.0.2'\nend\n"
     in_repository(path => before) do |root|
       write(root, path, yield(before))
-      run_script(root, *option, 'HEAD')
+      answers(root, *option, 'HEAD')
     end
   end
 
   def answer_for(*paths, option: nil)
     in_repository(TESTS) do |root|
       paths.each { |path| write(root, path, "#{TESTS[path]} changed\n") }
-      run_script(root, *option, 'HEAD')
+      answers(root, *option, 'HEAD')
     end
   end
 
+  # Git makes one with the same files only once, as each of its commands is a process. The next ones are copies.
   def in_repository(files = {})
     Dir.mktmpdir('changed-test-') do |root|
-      git(root, 'init', '--quiet')
+      repository = ONE_AT_A_TIME.synchronize { REPOSITORIES[files] ||= new_repository(files) }
+      repository.each { |path, content| write(root, path, content) }
+      yield root
+    end
+  end
+
+  def new_repository(files)
+    Dir.mktmpdir('changed-test-') do |root|
+      git(root, 'init', '--quiet', '--template=')
       files.each { |path, content| write(root, path, content) }
       commit(root)
-      yield root
+      Dir.glob('**/*', File::FNM_DOTMATCH, base: root).select { |path| File.file?("#{root}/#{path}") }
+         .to_h { |path| [path, File.binread("#{root}/#{path}")] }
     end
   end
 
   def write(root, path, content)
     FileUtils.mkdir_p(File.dirname(File.join(root, path)))
-    File.write(File.join(root, path), content)
+    File.binwrite(File.join(root, path), content)
   end
 
   def commit(root)
@@ -235,21 +289,23 @@ class ChangedTest < Minitest::Test
   end
 
   # With the names of the suites in place of their jobs.
-  def run_script(root, *)
+  def answers(root, *)
     answer = output_of(root, *)
-    answer.merge('oracles' => jobs(answer).map { |job| job['suite'] }.uniq,
+    answer.merge('oracles' => jobs(answer).flat_map { |job| job['suite'].split }.uniq,
                  'units' => jobs(answer, 'units'), 'integration' => jobs(answer, 'integration'))
   end
 
   def jobs(answer, key = 'oracles') = JSON.parse(answer.fetch(key))
 
+  def output_of(...) = run_script(...).lines(chomp: true).to_h { |line| line.split('=', 2) }
+
   # The script works on the repository it sits in, so the fixture gets its own copy.
-  def output_of(root, *)
+  def run_script(root, *)
     script = root == '.' ? SCRIPT : File.join(root, '.git', 'changed').tap { |copy| FileUtils.cp(SCRIPT, copy) }
     output, status = Open3.capture2e('bash', script, *)
 
     assert_predicate status, :success?, output
-    output.lines(chomp: true).to_h { |line| line.split('=', 2) }
+    output
   end
 
   def git(root, *) = system('git', '-C', root, *, exception: true)
