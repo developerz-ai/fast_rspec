@@ -112,7 +112,7 @@ Test files that share a directory, a port or a service are green on upstream and
 | `FAST_RSPEC_WORKERS=4`, `fast_rspec -n 4` | exactly that many workers; `1` is a plain serial run |
 | `FAST_RSPEC_PARTITION=2/5`, `fast_rspec --partition 2/5` | the second of five parts, for a suite that five CI machines share; `auto` on CI systems that number their jobs. `fast_rspec timings` makes the parts take equally long. To copy, for GitHub Actions and others: [`docs/ci.md`](docs/ci.md) |
 | `FAST_RSPEC_POOL=thread` or `fork` | kind of workers |
-| `FAST_RSPEC_CONFIRM=0` | the first failure counts |
+| `FAST_RSPEC_CONFIRM=0` | the first failure counts. By default, what fails in a parallel run runs again, alone; if it passes then, the run names it but stays green. Set this in CI for a stricter gate, once your suite has no tests that disturb each other |
 | `exclusive: true` (RSpec metadata) | runs alone, after everything else: for examples that share a file, a port or other state |
 | `FAST_RSPEC_DEBUG=1` | says what was found and set up |
 
