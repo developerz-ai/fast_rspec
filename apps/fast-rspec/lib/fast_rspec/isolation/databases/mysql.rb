@@ -2,6 +2,7 @@
 
 require 'fast_rspec/isolation/databases/mysql_definition'
 require 'fast_rspec/isolation/databases/mysql_objects'
+require 'fast_rspec/isolation/databases/mysql_outside'
 require 'fast_rspec/isolation/databases/server_engine'
 
 module FastRspec
@@ -12,6 +13,8 @@ module FastRspec
       # disk, several times. A clone is therefore brought in line with the template, new or used,
       # rather than made anew: only what differs is dropped and created.
       class Mysql < ServerEngine
+        include MysqlOutside
+
         MAX_NAME = 64
         NAME_UNIT = 'characters'
         NEEDED = 'databases and routines (the mark of a copy is one)'
@@ -56,6 +59,7 @@ module FastRspec
         def claim(...)
           super
           objects(0) unless user_name(0)
+          mention_what_is_outside
         end
 
         # Leaves what the clone and the template have in common.
@@ -118,7 +122,8 @@ module FastRspec
           @collation = collation(session, @template)
           @items = MysqlObjects.wanted(session)
           note_next_ids(session)
-          @copied = @seeded + used_tables(session, all_tables & MIGRATION_TABLES)
+          @elsewhere = all_tables - with_own_rows(session)
+          @copied = @seeded + used_tables(session, (all_tables & MIGRATION_TABLES) - @elsewhere)
         end
 
         # Where ids go on in the clones: as in a serial run, where the template does. Without its rows they
@@ -134,7 +139,7 @@ module FastRspec
         def all_tables = @items.fetch('TABLE').map(&:name)
 
         # Asked before there is anything to read them from.
-        def tables(session) = session.rows(MysqlObjects::LISTS.fetch('TABLE')).flatten - MIGRATION_TABLES
+        def tables(session) = with_own_rows(session) - MIGRATION_TABLES
 
         def current?(name, id) = session(name) { |session| MysqlObjects.read(session) == objects(id) }
 
@@ -147,7 +152,7 @@ module FastRspec
           @items.transform_values do |items|
             items.map do |item|
               definition = definitions[[item.modes, !BY_SERVER.include?(item.kind)]]
-              item.dup.tap { |copy| copy.sql = definition.requalify(item.sql) }
+              item.dup.tap { |copy| copy.sql = definition.requalify(confined(item)) }
             end
           end
         end
@@ -159,7 +164,7 @@ module FastRspec
 
         def create_database(name)
           session(MAINTENANCE) do |session|
-            mark = own_mark(session, name)
+            mark = mark_of_this_user(session, name)
             next if mark && collation(session, name) == @collation
 
             create(session, name) unless mark
@@ -211,7 +216,7 @@ module FastRspec
           lasting['TABLE'].reject!(&:versioned?) # which would keep their history
           @next_ids = lasting['TABLE'].to_h { |item| [item.name, item.next_id] }
           tables = @next_ids.keys
-          @used = row_counts(session, tables)
+          @used = row_counts(session, tables - @elsewhere)
           lasting.merge('TRIGGER' => lasting_triggers(present['TRIGGER'], wanted['TRIGGER'], tables))
         end
 
@@ -265,6 +270,8 @@ module FastRspec
         # and it would take a write to disk for every table. So one without rows may be ahead.
         def restart(session)
           @items['TABLE'].each do |item|
+            next if @elsewhere.include?(item.name)
+
             present = @next_ids.fetch(item.name, item.next_id)
             next if present == item.next_id || (present > item.next_id && !@used.key?(item.name))
 

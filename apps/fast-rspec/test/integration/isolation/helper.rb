@@ -77,20 +77,24 @@ module IsolationHelper
     writer.binmode
     pid = Process.fork do
       reader.close
-      value = begin
-        [:ok, in_directory(&block)]
-      rescue Exception => e # rubocop:disable Lint/RescueException -- re-raised in the test
-        [:error, "#{e.class}: #{e.message}\n#{e.backtrace.first(6).join("\n")}"]
-      end
-      writer.write(Marshal.dump(value))
+      writer.write(Marshal.dump(outcome_of(&block)))
       writer.close
       exit!(0)
     end
     writer.close
     status, value = Marshal.load(reader.read) # rubocop:disable Security/MarshalLoad -- our own child
-    status == :ok ? value : raise(value)
+    status == :ok ? value : raise(status, value)
   ensure
     Process.wait(pid) if pid
+  end
+
+  # `:ok` and the block's value, or what the test is to raise.
+  def outcome_of(&)
+    [:ok, in_directory(&)]
+  rescue Minitest::Skip => e
+    [Minitest::Skip, e.message]
+  rescue Exception => e # rubocop:disable Lint/RescueException -- re-raised in the test
+    [RuntimeError, "#{e.class}: #{e.message}\n#{e.backtrace.first(6).join("\n")}"]
   end
 
   # `exit!` skips the handlers that would delete other temporary files, so they go with the project.

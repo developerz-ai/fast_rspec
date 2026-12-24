@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require 'securerandom'
-require 'fast_rspec/isolation/databases/postgresql_sequences'
+require 'fast_rspec/isolation/databases/postgresql_rows'
 require 'fast_rspec/isolation/databases/postgresql_signature'
 require 'fast_rspec/isolation/databases/server_engine'
 
@@ -10,10 +10,10 @@ module FastRspec
     module Databases
       # Clones with CREATE DATABASE ... TEMPLATE, a file-level copy that brings data along. The mark is
       # the comment on the database. It says whose copy this is and which database it was written for,
-      # then what the template was like, and the copy itself: as long as neither has changed, the copy
-      # can be used again.
+      # then what the template was like, and the copy itself, and last the template's rows if there were any: as
+      # long as neither has changed, the copy can be used again.
       class Postgresql < ServerEngine
-        include PostgresqlSequences
+        include PostgresqlRows
 
         MAX_NAME = 63
         NAME_UNIT = 'bytes'
@@ -25,16 +25,6 @@ module FastRspec
         UNFINISHED_LIMIT = 1_985_010_101
         UNFINISHED = 'unfinished'
         COPY_FILES_ABOVE = 100 * 1024 * 1024 # bytes; measured, see docs/benchmarks.md
-
-        MIGRATIONS = "IN ('schema_migrations', 'ar_internal_metadata', 'schema_info')"
-        # Without those an extension owns, whose rows are its own business.
-        TABLES = <<~SQL.freeze
-          SELECT #{NAME} FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
-          WHERE relkind = 'r' AND nspname #{USER_SCHEMA}
-            AND NOT EXISTS (
-              SELECT 1 FROM pg_depend WHERE classid = 'pg_class'::regclass AND objid = pg_class.oid AND deptype = 'e'
-            )
-        SQL
 
         # What no TRUNCATE gets rid of: rows of materialized views, and large objects. Every REFRESH writes the
         # view's entry again, and a copy has the template's with its transaction.
@@ -102,6 +92,7 @@ module FastRspec
         def study(session)
           @role = session.rows('SELECT current_user').first.first
           @signature = signature(session)
+          @contents = contents(session)
           @counters = counters(session)
           @counters.merge!(starts(session)) unless @rows
           @remains = session.rows(REMAINS)
@@ -111,24 +102,29 @@ module FastRspec
           PostgresqlSignature.of(session, session.rows("#{TABLES} AND relname #{MIGRATIONS}").flatten)
         end
 
+        # The rows count as well where the template has some. A copy whose rows are deleted before each run needs
+        # no word of them, nor does one that the user has named, which is used as it is.
         def sign(session, database, name, state)
-          self.class.sign(session, database, label(name), @signature, state)
+          self.class.sign(session, database, label(name), @signature, state, *@contents)
         end
 
         def current?(name, _id) = session(name) { |session| unchanged?(session, name) }
 
+        # What the template was like, what the copy is, and what rows it has.
+        def state(session, name) = own_mark(session, name).lines(chomp: true).drop(2)
+
         def unchanged?(session, name)
-          own_mark(session, name).lines(chomp: true).last(2) == [@signature, signature(session)]
+          template, copy = state(session, name)
+          template == @signature && copy == signature(session)
         end
 
-        # Purging cannot bring back rows the template holds (seeds, reference data): that takes a new clone.
+        # Another worker of this run may have made it. If nobody has, there is nothing to connect to.
         def reset(name)
-          return false if @seeded.any? || !@marks[name].to_s.include?(@signature)
-
           session(name) do |session|
+            next false unless [nil, state(session, name)[2]].include?(@contents)
             next false unless unchanged?(session, name) && session.rows(REMAINS) == @remains
+            next false if session.rows(IN_USE).any? || !purge(session)
 
-            truncate(session, tables_with_files(session))
             restart(session)
             true
           end
@@ -227,7 +223,7 @@ module FastRspec
         # All tables: one may be empty and its sequence not at the start. Returns why it cannot be done.
         def empty(unfinished)
           session(unfinished) do |session|
-            truncate(session, tables(session))
+            truncate(session, with_references(session, tables(session)))
             restart(session)
             used_tables(session, session.rows(VIEWS).flatten).each do |view|
               session.execute("REFRESH MATERIALIZED VIEW #{view}")
@@ -235,7 +231,9 @@ module FastRspec
           end
           nil
         rescue StandardError => e
-          "its tables cannot be emptied (#{e.message.lines.first.chomp})"
+          way = 'a role that owns them, or ' if e.message.match?(FORBIDDEN)
+          "its tables cannot be emptied (#{e.message.lines.first.chomp}), so it takes #{way}a schema file to make " \
+            'the copy from'
         end
 
         # Who may do what with the database, where that is not left at the default.
@@ -300,31 +298,6 @@ module FastRspec
         end
 
         def name_length(name) = name.bytesize
-
-        # As "schema"."table"; partitions count by themselves.
-        def tables(session) = session.rows("#{TABLES} AND relname NOT #{MIGRATIONS}").flatten
-
-        # A table's file is empty from a TRUNCATE until the next insert. The tables that reference
-        # a used one are included because TRUNCATE insists on having them named.
-        def tables_with_files(session)
-          session.rows(<<~SQL).flatten
-            WITH RECURSIVE used(oid) AS (
-              SELECT pg_class.oid FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
-              WHERE relkind = 'r' AND pg_relation_size(pg_class.oid) > 0 AND nspname #{USER_SCHEMA}
-                AND relname NOT #{MIGRATIONS}
-              UNION SELECT conrelid FROM pg_constraint JOIN used ON confrelid = used.oid WHERE contype = 'f'
-            )
-            #{TABLES} AND pg_class.oid IN (SELECT oid FROM used)
-          SQL
-        end
-
-        def table_ref(_session, table) = table
-
-        def truncate(session, tables)
-          return if tables.empty?
-
-          session.execute("TRUNCATE #{tables.join(', ')} RESTART IDENTITY")
-        end
 
         def versions(session)
           tables = session.rows("#{TABLES} AND relname IN ('schema_migrations', 'schema_info')").flatten

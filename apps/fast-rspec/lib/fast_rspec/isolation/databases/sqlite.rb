@@ -268,21 +268,32 @@ module FastRspec
 
         def tables(session) = all_tables(session) - MIGRATIONS
 
-        # Ids start over as well. Triggers would log what is deleted, or look for it in a search index.
+        # Ids start over as well. Triggers would log what is deleted, or look for it in a search index. An app may
+        # give every connection some of its own, and attach other databases, where those can write: hence `main`.
         def empty(name)
           session(name) do |session|
             session.execute('PRAGMA foreign_keys = OFF')
             session.execute('BEGIN')
-            triggers = session.rows("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' ORDER BY rowid").to_h
-            triggers.each_key { |trigger| session.execute("DROP TRIGGER #{session.quote_name(trigger)}") }
+            drop_triggers(session, 'temp')
+            triggers = drop_triggers(session, 'main')
             renewing_virtual_tables(session) do |kept|
               emptied = tables(session).reject { |table| table.start_with?(*kept) }
-              emptied.each { |table| session.execute("DELETE FROM #{session.quote_name(table)}") }
+              emptied.each { |table| session.execute("DELETE FROM main.#{session.quote_name(table)}") }
             end
-            counted = session.rows("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_sequence'").any?
-            session.execute('DELETE FROM sqlite_sequence') if counted
-            triggers.each_value { |sql| session.execute(sql) }
+            counted = session.rows("SELECT 1 FROM main.sqlite_master WHERE name = 'sqlite_sequence'").any?
+            session.execute('DELETE FROM main.sqlite_sequence') if counted
+            triggers.each { |sql| session.execute(sql) }
             session.execute('COMMIT')
+          end
+        end
+
+        # Returns their SQL, in the order in which they were made. Those in `temp` end with the connection anyway.
+        def drop_triggers(session, schema)
+          master = schema == 'temp' ? 'sqlite_temp_master' : 'main.sqlite_master'
+          triggers = session.rows("SELECT name, sql FROM #{master} WHERE type = 'trigger' ORDER BY rowid")
+          triggers.map do |name, sql|
+            session.execute("DROP TRIGGER #{schema}.#{session.quote_name(name)}")
+            sql
           end
         end
 
@@ -292,7 +303,7 @@ module FastRspec
         def renewing_virtual_tables(session)
           virtual = session.rows(VIRTUAL).to_h
           dropped = virtual.select do |table, _sql|
-            session.execute("DROP TABLE #{session.quote_name(table)}")
+            session.execute("DROP TABLE main.#{session.quote_name(table)}")
             true
           rescue StandardError => e
             Isolation.debug("#{table} keeps its rows: #{e.message}")

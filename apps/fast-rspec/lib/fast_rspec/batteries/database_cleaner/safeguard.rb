@@ -64,9 +64,17 @@ module DatabaseCleaner
         allowlist = DatabaseCleaner.url_allowlist
         return unless allowlist
 
-        url = ENV['DATABASE_URL'] # rubocop:disable Style/FetchEnvVar
         # Entries are matched as `case` would: strings, patterns and procs all work.
-        raise Error::UrlNotAllowed if allowlist.none? { |entry| entry === url } # rubocop:disable Style/CaseEquality
+        allowed = urls.any? { |url| allowlist.any? { |entry| entry === url } } # rubocop:disable Style/CaseEquality
+        raise Error::UrlNotAllowed unless allowed
+      end
+
+      private
+
+      # A worker's copy may be cleaned if the database that it was made from may: the list has the URL of that one.
+      def urls
+        original = FastRspec::Isolation::Databases.original('DATABASE_URL') if FastRspec::Runner.worker_id
+        [ENV['DATABASE_URL'], *original] # rubocop:disable Style/FetchEnvVar
       end
     end
 

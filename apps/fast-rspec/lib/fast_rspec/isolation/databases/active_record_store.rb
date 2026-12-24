@@ -138,6 +138,7 @@ module FastRspec
           @configs.select! { |config| clones.known?(self.class.key(config)) }
           Newcomers.prepare((pools.map(&:db_config) + named).map { |config| self.class.key(config) }.uniq, clones)
           guard_rails_setup
+          load_for_workers
         end
 
         def disconnect
@@ -174,6 +175,9 @@ module FastRspec
         end
 
         private
+
+        # Or each of them would do it.
+        def load_for_workers = [Adapters, KeptConnections, Mysql, Remade]
 
         def env = ::ActiveRecord::ConnectionHandling::DEFAULT_ENV.call
 

@@ -15,11 +15,12 @@ module FastRspec
         MARK = 'fast_rspec_copy'
 
         OF_TABLES = 'SELECT table_name FROM information_schema.tables WHERE table_schema = database()'
+        OF_BASE_TABLES = "#{OF_TABLES} AND table_type IN ('BASE TABLE', 'SYSTEM VERSIONED')".freeze
         ROUTINES = 'SELECT routine_name FROM information_schema.routines WHERE routine_schema = database() ' \
                    "AND routine_type = '%s'"
         LISTS = {
           'SEQUENCE' => "#{OF_TABLES} AND table_type = 'SEQUENCE' ORDER BY 1",
-          'TABLE' => "#{OF_TABLES} AND table_type IN ('BASE TABLE', 'SYSTEM VERSIONED') ORDER BY 1",
+          'TABLE' => "#{OF_BASE_TABLES} ORDER BY 1",
           'FUNCTION' => "#{format(ROUTINES, 'FUNCTION')} ORDER BY 1",
           'PROCEDURE' => "#{format(ROUTINES, 'PROCEDURE')} AND routine_name <> '#{MARK}' ORDER BY 1",
           'VIEW' => "#{OF_TABLES} AND table_type = 'VIEW' ORDER BY 1",
