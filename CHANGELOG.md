@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Rails' `parallelize`: `FAST_RSPEC_WORKERS=2` and `fast_rspec -n 2` start two workers however few tests there are, as `PARALLEL_WORKERS=2` does.
+
 ## [1.0.2] - 2026-12-24
 
 ### Fixed
