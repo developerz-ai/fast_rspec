@@ -13,10 +13,6 @@ module FastRspec
       # place. So the time that this takes is not part of the head start.
       LONG = 1 / 8r
 
-      # For a unit that takes so many times as long as it takes to start a worker, one that has come too far for it
-      # makes way for another.
-      WORTH_A_START = 10
-
       # Orders units by their microseconds and then by position: as one number, as comparing pairs takes ten times
       # as long. Good for 16 million units.
       POSITIONS = 1 << 24
@@ -43,11 +39,11 @@ module FastRspec
       def size = @indexes.size + @retries.size
 
       # The next unit for a worker whose last one was `last`, -1 if it has run none. Nil if it has
-      # come too far, for all there are or for one that cannot wait. The block tells whether there is
-      # another worker for the units that this one would leave behind.
+      # come too far for all there are. The block tells whether there is another worker for the
+      # units that this one would leave behind.
       def next_after(last, &)
         return @retries.first if last.negative? && @retries.any?
-        return if @indexes.empty? || last > @indexes.last || in_the_way?(last)
+        return if @indexes.empty? || last > @indexes.last
 
         brought_forward(last, &) || first_after(last, @indexes)
       end
@@ -88,17 +84,6 @@ module FastRspec
       def brought_forward(last)
         index = first_after(last, @urgent) || long(last)
         index if index && (index == @indexes.first || yield)
-      end
-
-      # Whether the longest unit would hold up the end, and this worker has come too far for it and for all others
-      # that would. It could go on with short ones, but then nobody else starts in time.
-      def in_the_way?(last)
-        # Mostly true, and quicker than a look at what has been taken.
-        return false unless holds_up?(@longest.first)
-
-        @longest.shift until includes?(@indexes, @longest.first)
-        longest = @longest.first
-        longest < last && @scheduler.cost(longest) > WORTH_A_START * @setup && holds_up?(longest) && long(last).nil?
       end
 
       # One that takes as long as all workers together would need for what is left, or nearly. There cannot be

@@ -47,19 +47,6 @@ class WorkQueueTest < Minitest::Test
                  [0.0, 1.0, 2.0].map { |setup| rounds(queue(costs, setup: setup)) })
   end
 
-  # With 7 s left for two workers the first unit has to start now. A worker that has run the second cannot take it,
-  # and the short ones would keep it from ending. What starts in its place can.
-  def test_a_worker_makes_way_for_a_long_unit_that_it_has_passed
-    costs = [4.0, 1.0, 1.0, 1.0, 1.0]
-    in_time, too_dear, not_yet = [[costs, 0.0], [costs, 1.0], [[*costs, 9.0], 0.0]].map do |all, setup|
-      queue(all, setup: setup).tap { |queue| queue.take(1) }
-    end
-
-    assert_nil in_time.next_after(1) { true }
-    assert_equal 0, in_time.next_after(-1) { true }
-    assert_equal([2, 5], [too_dear, not_yet].map { |queue| queue.next_after(1) { true } })
-  end
-
   # Or in a suite of many small units they would all start early at the end, each with a new worker after it.
   def test_a_unit_that_is_short_next_to_the_whole_has_none
     assert_equal [*0..96, 99], rounds(queue(Array.new(100) { |n| n == 99 ? 2 : 1 }))
