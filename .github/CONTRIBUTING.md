@@ -29,8 +29,8 @@ Not accepted: anything that makes users edit their spec, test or support files, 
 changed flags, output or exit codes, and shims.
 
 The conventions, for people and AI agents alike, are in [`AGENTS.md`](../AGENTS.md). An AI agent
-maintains the project: it answers issues, reviews pull requests and merges them once they are marked
-ready, its review has passed and the "CI OK" check is green. Merging a change of `version.rb` publishes
+maintains the project: it answers issues and reviews pull requests. A maintainer merges yours once it
+is marked ready, every comment is resolved and the "CI OK" check is green. Merging a change of `version.rb` publishes
 the gem, so leave that file alone.
 
 Security problems: see [`SECURITY.md`](SECURITY.md), not a public issue.

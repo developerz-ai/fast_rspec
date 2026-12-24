@@ -3,8 +3,9 @@
 #
 # AI-MANAGED from day one (2026-10-31). The agent handles issues, pull requests and updates end to
 # end, for everyone: outside contributors, collaborators, the owner and the dependency bots. It
-# triages, answers, reviews, declines with a reason, merges, and closes what has stalled on its
-# reporter or author. A PR merges once its author marks it ready, it has been reviewed, and "CI OK"
+# triages, answers, reviews, declines with a reason, and closes what has stalled on its
+# reporter or author. It merges its own and the dependency bots' PRs; a person with write access
+# merges the rest. A PR is ready to merge once its author marks it ready, it has been reviewed, and "CI OK"
 # is green. A draft or a "WIP" / "DO NOT MERGE" title is never merged. A human is asked only for
 # what `escalate` names plus the platform's hardcoded categories (security, license, CLA).
 #
@@ -45,7 +46,9 @@ handoff:
 pr:
   wait_for_other_bots: [coderabbit, copilot]
   auto_merge: true
-  auto_merge_scope: any
+  # The bot merges its own and the dependency bots' pull requests. It reviews everyone else's, and a
+  # person with write access merges those once CI is green and every comment is resolved.
+  auto_merge_scope: own_and_dependency_bots
   require_review: true
   required_checks:
     - "CI OK"
