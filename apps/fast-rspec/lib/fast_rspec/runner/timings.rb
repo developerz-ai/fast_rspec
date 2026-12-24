@@ -156,7 +156,7 @@ module FastRspec
 
       # A log can come from a run of a few files. These may also have no tests, or none that run by default.
       def unknown_files(timings)
-        files = Doctor::SUITES.values.flat_map { |pattern| Dir.glob(pattern, base: @root) }.grep_v(Doctor::HELPER)
+        files = Dir.glob([Doctor::Suites::SPECS, Doctor::Suites::TESTS], base: @root).grep_v(Doctor::HELPER)
         files -= timings.keys.map { |group| group.file.delete_prefix('./') }
         "No timings for #{files.size} test files, such as #{files.min}. Was it the whole suite?" if files.any?
       end
