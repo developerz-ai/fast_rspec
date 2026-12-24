@@ -37,8 +37,10 @@ module FastRspec
       # What to require for a gem's code.
       def feature(gem) = gem == 'simplecov-html' ? gem : gem.tr('-', '/')
 
-      # Half of upstream's framework and half of ours would fail in ways nobody can make sense of.
+      # For `require 'fast_rspec'`. Half of upstream's framework and half of ours would fail in ways nobody can
+      # make sense of.
       def replace_runner!
+        asked! if respond_to?(:asked!) # what the files in lib/compat bring along
         gem = runner
         replace!(gem) if gem
       end

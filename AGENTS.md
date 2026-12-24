@@ -65,7 +65,7 @@ The gem lives under `apps/fast-rspec/`; `bin/`, `demo/` and `docs/` are at the r
 | `lib/fast_rspec/batteries{.rb,/}` | Our implementations; `<name>/wiring.rb` sets each up: `applies?`, `configured_by_user?`, idempotent `install!` |
 | `lib/fast_rspec/wiring/` | The same for upstream gems we do not rebuild |
 | `lib/fast_rspec/isolation{.rb,/}` | A database, Redis key prefix, caches and tmp per worker |
-| `lib/compat/` | Upstream's require paths, each a `require` of ours. First in the gem's `require_paths` |
+| `lib/compat/` | Upstream's require paths, each a `require` of ours. First in the gem's `require_paths`. Those a process begins with let upstream go first where nobody asked for us (`upstream/unasked.rb`) |
 | `lib/generators/` | rspec-rails' generators, where Rails looks for them |
 | `exe/` | `fast_rspec`, `rspec`, `minitest` |
 | `test/unit`, `test/integration`, `test/oracles`, `test/canary` | See Commands |

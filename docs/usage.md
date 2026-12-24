@@ -51,10 +51,11 @@ fast_rspec brings commands called `rspec` and `minitest`, as the original gems d
 | Command | What happens |
 |---|---|
 | `bundle exec rspec` | the right RSpec runs, that of the project. Bundler may remark that it "is using a binstub that was created for a different gem" and suggest `bundle binstub`: leave it as it is |
-| `rspec` or `ruby test/x_test.rb`, without `bundle exec` | may run on fast_rspec, also where the project uses the original. Put `bundle exec` in front |
+| `ruby test/x_test.rb`, `rake`, `irb` or a script, without `bundle exec` | the original gems, where they are installed. fast_rspec runs only for those who ask for it: with Bundler, `gem 'fast_rspec'`, `require 'fast_rspec'` or one of its commands. A Rakefile that loads `bundler/gem_tasks` needs `bundle exec rake` |
+| `rspec`, without `bundle exec` | the gem that was installed last. `gem pristine rspec-core --only-executables` gives the command back to RSpec |
 | `gem install` of a gem that has such a command: rspec-core, minitest 6, and rails where minitest is not installed yet | stops with `"minitest" from minitest conflicts with installed executable from fast_rspec`. `bundle install` does not |
 
-`gem install fast_rspec` and `gem exec fast_rspec` stop in the same way where rspec-core or minitest 6 is installed. You need neither: `bundle add` does without.
+`gem install fast_rspec` and `gem exec fast_rspec` stop in the same way where rspec-core or minitest 6 is installed, and Ruby 4.0 brings minitest 6 along. You need neither command: `bundle add` does without.
 
 **If only `gem install` is in your way**, add `--force`. It gives that one command back to the original gem and changes nothing else:
 
@@ -116,11 +117,13 @@ Test files that share a directory, a port or a service are green on upstream, wh
 
 The lasting cure is a directory or port for each test, or with RSpec `exclusive: true`. Examples of both: [migrating.md](migrating.md#tests-that-share-a-directory-or-a-port).
 
-Once your suite has no such tests, `FAST_RSPEC_CONFIRM=0` makes CI stricter: the first failure counts.
+Once your suite has no such tests, `FAST_RSPEC_CONFIRM=0` makes CI stricter: the first failure counts, and files that have failed beside others before are not kept apart.
+
+Where a failure had to do with tests before it or beside it, the run ends with a command that repeats what that worker had run, after `Reproduce:`. Where it came back alone there is none: RSpec's own `rspec ./spec/x_spec.rb:12` is all you need.
 
 ## Debuggers
 
-`binding.irb` and `debugger` need a terminal, and several workers cannot share one. In a parallel run they find nobody to talk to: the test goes on, or the debugger quits. Run what you are after in one process:
+`binding.irb` and `debugger` need a terminal, and several workers cannot share one. In a parallel run they find nobody to talk to: the test goes on, or the debugger quits, and a line on stderr says why. Run what you are after in one process:
 
 ```bash
 FAST_RSPEC_WORKERS=1 bundle exec rspec spec/models/user_spec.rb:12
@@ -140,11 +143,11 @@ The next run makes them again. Of SQLite nothing stays.
 
 ## Settings
 
-None is needed. An environment variable is for one run or for CI, `FastRspec.configure` for the project.
+None is needed. An environment variable is for one run or for CI, `FastRspec.configure` for the project. An empty variable counts as not set; a wrong value ends the run with one line and exit code 64.
 
 | Setting | Meaning |
 |---|---|
-| `FAST_RSPEC_WORKERS=4`, `fast_rspec -n 4`, `c.workers = 4` | exactly that many workers; `1` is a plain serial run |
+| `FAST_RSPEC_WORKERS=4`, `fast_rspec -n 4`, `c.workers = 4` | exactly that many workers; `1` is a plain serial run. In a gem with Active Support but no Rails, also the number of processes that `parallelize` starts |
 | `FAST_RSPEC_POOL=thread` or `fork`, `c.pool = :thread` | kind of workers |
 | `FAST_RSPEC_CONFIRM=0`, `c.confirm_failures = false` | the first failure counts, without a second run |
 | `exclusive: true` (RSpec metadata) | runs alone, after everything else: for examples that share a file, a port or other state |

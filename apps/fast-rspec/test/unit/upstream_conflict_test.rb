@@ -252,7 +252,7 @@ class UpstreamConflictTest < Minitest::Test
     upstream = 'module Minitest; VERSION = "5.27.0"; class Runnable; end; end'
     with_upstream('upstream.rb' => upstream) do |dir|
       script = "Dir['#{ROOT}/lib/compat/minitest/*_plugin.rb'].each { |file| require file }; p Minitest.constants.sort"
-      out, = Open3.capture2e(RbConfig.ruby, *PATHS, "-I#{dir}", '-rupstream', '-e', script)
+      out, = Open3.capture2e(no_gems(dir), RbConfig.ruby, *PATHS, "-I#{dir}", '-rupstream', '-e', script)
 
       assert_equal "[:Runnable, :VERSION]\n", out
     end
@@ -265,7 +265,7 @@ class UpstreamConflictTest < Minitest::Test
       script = "before = $LOAD_PATH.dup\n" \
                "Dir['#{ROOT}/lib/compat/minitest/*_plugin.rb'].each { |file| require file }\n" \
                'p [$LOAD_PATH == before, defined?(FastRspec::Batteries)]'
-      out, = Open3.capture2e(RbConfig.ruby, "-I#{dir}", '-rupstream', '-e', script)
+      out, = Open3.capture2e(no_gems(dir), RbConfig.ruby, "-I#{dir}", '-rupstream', '-e', script)
 
       assert_equal "[true, nil]\n", out
     end
@@ -292,6 +292,9 @@ class UpstreamConflictTest < Minitest::Test
       }
     end
   end
+
+  # In place of ours, the plugin of another gem would be loaded.
+  def no_gems(dir) = { 'GEM_HOME' => dir, 'GEM_PATH' => dir }
 
   def gemspec(name, version: '1.0.0', needs: [])
     <<~RUBY
