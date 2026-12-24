@@ -18,7 +18,7 @@ class IntegrationScriptTest < Minitest::Test
       rm) echo "remove $3 $4" >> "$LOG" ;;
     esac
   SH
-  STARTED = %w[memcached mysql postgres redis redis-4 redis-old].map { |name| "start #{name}" }.freeze
+  STARTED = %w[dragonfly memcached mysql postgres redis redis-4 redis-old].map { |name| "start #{name}" }.freeze
   REMOVED = 'remove a1 b2'
 
   def test_the_servers_start_and_go
