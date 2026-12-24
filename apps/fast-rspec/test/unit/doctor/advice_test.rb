@@ -1,0 +1,58 @@
+# frozen_string_literal: true
+
+require 'test_helper'
+require_relative 'support/examination'
+
+# What the doctor says beside its list, to somebody who has just begun or wonders about a message.
+class DoctorAdviceTest < Minitest::Test
+  include DoctorExamination
+
+  def test_a_project_without_tests_hears_how_to_begin
+    { {} => 'No tests yet: `rspec --init` sets up RSpec, test/test_helper.rb is where Minitest begins.',
+      { 'Gemfile' => '' } =>
+        'No tests yet: `bundle exec rspec --init` sets up RSpec, test/test_helper.rb is where Minitest begins.',
+      { 'bin/rails' => '', 'test/test_helper.rb' => '' } =>
+        'No tests yet: `bin/rails generate rspec:install` sets up RSpec, test/test_helper.rb is there for Minitest.',
+      { 'spec/spec_helper.rb' => '' } => 'Nothing left to do but to write the first test.',
+      { 'spec/a_spec.rb' => '' } => 'Nothing left to do.' }.each do |files, words|
+      status, report = examine(files)
+
+      assert_equal 0, status
+      assert_includes report.lines.last, words
+    end
+  end
+
+  def test_one_worker_has_a_reason_and_no_pool
+    with_workers = lambda do |count, **asked|
+      config = FastRspec::Configuration.new
+      config.instance_variable_set(:@workers, count)
+      config.instance_variable_set(:@workers_forced, asked.fetch(:forced, false))
+      config.instance_variable_set(:@divided, asked.fetch(:divided, false))
+      FastRspec.stub(:configuration, config) { examine({}).last.lines.first[/: (.*)$/, 1] }
+    end
+
+    assert_equal ['1 worker, because there is one CPU to use', '1 worker, as asked for',
+                  '1 worker, because TEST_ENV_NUMBER or PARALLEL_TEST_GROUPS is set'],
+                 [with_workers.call(1), with_workers.call(1, forced: true), with_workers.call(1, divided: true)]
+    assert_match(/\A2 workers \((?:forked processes|threads)\)\z/, with_workers.call(2))
+  end
+
+  # The run said so once, and the log is nothing to read.
+  def test_files_that_run_apart_after_a_clash_are_listed_until_that_is_over
+    log = "# log\n0.1\t1\tA3\tspec/b_spec.rb\tB\n0.1\t1\tFA1\tspec/a_spec.rb\tA\n0.1\t1\tA0\tspec/c_spec.rb\tC\n"
+    status, report = examine({ 'spec/a_spec.rb' => '', 'tmp/fast_rspec/runtime.log' => log })
+
+    assert_equal 0, status
+    assert_includes report, 'passed alone: spec/a_spec.rb, spec/b_spec.rb. Give each test a file, a directory or a port'
+    refute_includes examine({ 'spec/a_spec.rb' => '' }).last, 'run apart'
+  end
+
+  # Bundler's own advice, a binstub, does not help.
+  def test_the_remark_about_two_commands_is_explained_where_it_comes
+    bundle = { named: %w[fast_rspec rspec-its], needs: { 'rspec-its' => %w[rspec-core], 'rspec-core' => [] } }
+    said = [examine({ 'spec/a_spec.rb' => '' }, **bundle), examine({ 'test/a_test.rb' => '' }, **bundle),
+            examine({ 'spec/a_spec.rb' => '' })].map { |_, report| report.include?('two `rspec` commands') }
+
+    assert_equal [true, false, false], said
+  end
+end

@@ -64,13 +64,14 @@ class DoctorTest < Minitest::Test
   end
 
   def test_a_threshold_set_for_simplecov_0_is_to_be_checked
-    files = { '.simplecov' => "SimpleCov.start do\n  minimum_coverage 90\nend\n" }
-    old, new = %w[0.22.0 1.3.2].map do |version|
-      examine(files, named: %w[simplecov], versions: { 'simplecov' => Gem::Version.new(version) }).last
-    end
+    { ["SimpleCov.start do\n  minimum_coverage 90\nend\n", '0.22.0'] => true,
+      ["SimpleCov.start { minimum_coverage 90 }\n", '0.22.0'] => true,
+      ["SimpleCov.minimum_coverage 90\n", '1.3.2'] => false }.each do |(setup, version), told|
+      report = examine({ '.simplecov' => setup }, named: %w[simplecov],
+                                                  versions: { 'simplecov' => Gem::Version.new(version) }).last
 
-    assert_includes old, 'check `minimum_coverage` in .simplecov against the first report'
-    refute_includes new, 'minimum_coverage'
+      assert_equal told, report.include?('check `minimum_coverage` in .simplecov against the first report')
+    end
   end
 
   def test_a_minitest_6_line_can_go
@@ -184,24 +185,32 @@ class DoctorTest < Minitest::Test
     assert_includes with_minitest_ahead(files).last, 'the first line of test/1_test.rb, test/2_test.rb and 3 more,'
   end
 
+  # Without `parallelize` ours runs the classes in workers, so there is nothing to say.
   def test_one_class_that_makes_the_whole_run_serial_is_named
     files = { 'bin/rails' => '', 'test/test_helper.rb' => "parallelize(workers: :number_of_processors)\n" }
     slow = { 'test/a_test.rb' => "class ATest\n  parallelize workers: 1\nend\n" }
 
-    refute_includes examine(files).last, 'one at a time'
+    [files, { **files, 'test/test_helper.rb' => '', 'test/a_test.rb' => '' }].each do |parallel|
+      refute_includes examine(parallel).last, 'one at a time'
+    end
     assert_includes examine(files.merge(slow)).last,
                     ', one at a time: `parallelize(workers: 1)` in test/a_test.rb:2 holds for the whole run'
   end
 
+  # Only Rails' `parallelize` reads PARALLEL_WORKERS.
   def test_the_ci_of_the_repository_around_the_project_is_read
     Dir.mktmpdir do |repository|
-      FileUtils.mkdir_p(%w[.git .github/workflows apps/shop/bin].map { |directory| "#{repository}/#{directory}" })
+      directories = %w[.git .github/workflows apps/shop/bin apps/shop/test]
+      FileUtils.mkdir_p(directories.map { |directory| "#{repository}/#{directory}" })
       File.write("#{repository}/apps/shop/bin/rails", '')
       File.write("#{repository}/.github/workflows/shop.yml",
                  "working-directory: apps/shop\nrun: parallel_test\nPARALLEL_WORKERS: '1'\n")
       File.write("#{repository}/.github/workflows/other.yml", "run: parallel_test\n")
+      before = examine_in("#{repository}/apps/shop").last
+      File.write("#{repository}/apps/shop/test/test_helper.rb", 'parallelize')
       report = examine_in("#{repository}/apps/shop").last
 
+      refute_includes before, 'PARALLEL_WORKERS'
       assert_includes report, '../../.github/workflows/shop.yml:3 sets PARALLEL_WORKERS to 1'
       assert_equal %w[../../.github/workflows/shop.yml:2], report.scan(/(\S+) calls parallel_test/).flatten
     end
@@ -220,10 +229,24 @@ class DoctorTest < Minitest::Test
 
       reported = ['', "require 'fast_rspec'", "require_relative '../config/environment'"].map do |helper|
         files = { 'spec/models/a_spec.rb' => '', 'spec/spec_helper.rb' => helper }
-        examine(files, rspec_command: command.path).last.include?('`bundle exec rspec` starts the upstream gem')
+        starts_upstream?(files, command.path)
       end
 
       assert_equal [true, false, false], reported
+    end
+  end
+
+  # It is there for another project then. In this bundle it finds no rspec-core, and Bundler has it run ours.
+  def test_an_installed_rspec_command_of_upstream_does_no_harm_without_its_gem
+    Tempfile.create do |command|
+      command.write("Gem.activate_and_load_bin_path('rspec-core', 'rspec', version)")
+      command.close
+      without = { named: %w[fast_rspec], needs: { 'fast_rspec' => [] } }
+      leaving = { named: %w[fast_rspec rspec], needs: { 'rspec' => %w[rspec-core], 'rspec-core' => [] } }
+
+      [without, leaving].each do |bundle|
+        refute starts_upstream?({ 'spec/a_spec.rb' => '' }, command.path, **bundle), bundle
+      end
     end
   end
 
@@ -237,7 +260,7 @@ class DoctorTest < Minitest::Test
 
       more = [{}, { '.rspec' => "--require old_setup\n" }, { 'spec/spec_helper.rb' => "require_relative 'old_setup'" }]
       reported = more.map do |changes|
-        examine({ **files, **changes }, rspec_command: command.path).last.include?('no helper in spec/ loads ours')
+        starts_upstream?({ **files, **changes }, command.path)
       end
 
       assert_equal [true, false, false], reported
@@ -276,15 +299,6 @@ class DoctorTest < Minitest::Test
     assert_equal 0, status
   end
 
-  def test_a_rails_suite_that_never_asks_for_workers_is_said_to_run_serially
-    serial, parallel = ['', '  parallelize(workers: 4)'].map do |line|
-      examine({ 'bin/rails' => '', 'test/a_test.rb' => '', 'test/test_helper.rb' => line }).last
-    end
-
-    assert_includes serial, 'test/, 1 file, one at a time: test_helper.rb does not call `parallelize`'
-    refute_includes parallel, 'one at a time'
-  end
-
   def test_the_command_reports_on_the_project_it_is_run_in
     out = StringIO.new
     Dir.mktmpdir { |dir| Dir.chdir(dir) { FastRspec::CLI.new(['doctor'], out: out).run } }
@@ -293,6 +307,13 @@ class DoctorTest < Minitest::Test
   end
 
   private
+
+  # In a bundle that has upstream's rspec-core for the sake of another gem, unless told otherwise.
+  def starts_upstream?(files, command, named: %w[rspec-its],
+                       needs: { 'rspec-its' => %w[rspec-core], 'rspec-core' => [] })
+    report = examine(files, rspec_command: command, named: named, needs: needs).last
+    report.include?('`bundle exec rspec` starts the upstream gem, and no helper in spec/ loads ours')
+  end
 
   # The files that are said to load upstream's Minitest.
   def misled(files, **)

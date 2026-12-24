@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require 'minitest/mock'
 require 'fast_rspec/doctor'
 require_relative 'support/examination'
 
@@ -39,6 +40,19 @@ class DoctorMinitestSixTest < Minitest::Test
       assert_equal silent, report.include?('nothing here does it for minitest-other: add'), line
       refute_includes report, 'minitest-ci'
     end
+  end
+
+  # In a bundle of 200 gems each search asks the file system 200 times, and a large project has thousands
+  # of `require`s for a few files.
+  def test_a_feature_is_looked_for_once
+    bundle = FastRspec::Doctor::Bundle.new(**NOTHING, load_path: [%w[a /a], %w[b /b]])
+    searched = []
+    found = File.stub(:file?, ->(path) { (searched << path) && path == '/b/x.rb' }) do
+      %w[x y x y].map { |feature| bundle.provider(feature) }
+    end
+
+    assert_equal ['b', nil, 'b', nil], found
+    assert_equal %w[/a/x.rb /b/x.rb /a/y.rb /b/y.rb], searched
   end
 
   def test_plugins_that_need_no_loading_are_left_out

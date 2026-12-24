@@ -23,10 +23,11 @@ module FastRspec
       # Rails loads its own.
       KNOWN = [*BUILT_IN, 'fast_rspec', 'railties'].freeze
 
-      # `sources` has the text of the suite's files by name.
-      def initialize(bundle, sources)
+      # `sources` has the text of the suite's files by name, `helper` is the one that all tests load.
+      def initialize(bundle, sources, helper: 'test/test_helper.rb')
         @bundle = bundle
         @sources = sources
+        @helper = helper
       end
 
       def findings
@@ -60,7 +61,7 @@ module FastRspec
         return if gems.empty?
 
         "Minitest 6 does not load plugins by itself, and nothing here does it for #{gems.sort.join(', ')}: " \
-          'add `Minitest.load_plugins` to test/test_helper.rb'
+          "add `Minitest.load_plugins` to #{@helper}"
       end
 
       def plugins = @bundle.load_path.select { |_, path| plugin_names(path).any? }
