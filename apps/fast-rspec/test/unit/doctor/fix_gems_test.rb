@@ -15,7 +15,7 @@ class DoctorFixGemsTest < Minitest::Test
     status, report, files = fix({ 'Gemfile' => RAILS, 'spec/a_spec.rb' => '' })
 
     assert_equal [0, "#{HEAD}gem 'rails'\n\n#{OUR_GROUP}"], [status, files['Gemfile']]
-    assert_equal ['Changed:', '  - Gemfile: added fast_rspec (~> 1.0) in the groups development and test',
+    assert_equal ['Changed:', "  - Gemfile: added fast_rspec (#{WANTED}) in the groups development and test",
                   '  - Gemfile: took out faker, rspec-rails, webmock'], report.lines(chomp: true).first(3)
     assert_match(/^Nothing left to do\.\n\nNext: `bundle install`, and then the tests\.\n\z/, report)
   end
@@ -155,7 +155,7 @@ class DoctorFixGemsTest < Minitest::Test
 
       assert_equal [1, files], [status, after], lines
       assert_includes report, "Gemfile: #{reason}"
-      assert_includes report, "add `gem 'fast_rspec', '~> 1.0'` to the Gemfile in the groups development and test"
+      assert_includes report, "add `gem 'fast_rspec', '#{WANTED}'` to the Gemfile in the groups development and test"
     end
   end
 
@@ -181,7 +181,7 @@ class DoctorFixGemsTest < Minitest::Test
         gemfile = File.read("#{root}/Gemfile")
 
         assert_equal [true, refused], [line, "gem 'webmock'"].map { |text| gemfile.include?(text) }, report
-        assert_includes report, 'added fast_rspec (~> 1.0) in the groups development and test. Your own uncommitted'
+        assert_includes report, "added fast_rspec (#{WANTED}) in the groups development and test. Your own uncommitted"
         assert_equal refused, report.include?("git does not have this line of it yet, commit it first: gem 'vcr'")
       end
     end
