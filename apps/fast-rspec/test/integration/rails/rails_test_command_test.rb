@@ -140,7 +140,8 @@ class RailsTestCommandTest < Minitest::Test
 
       assert_passes(outcome)
       assert_output(outcome, /6 runs, 6 assertions, 0 failures, 0 errors, 0 skips/)
-      assert_equal(['setup 0', 'setup 1', 'setup 2'], log.grep(/\Asetup/).sort)
+      # One that has come too far in the order for what is left makes way for a new one, which is set up as well.
+      assert_equal(['setup 0', 'setup 1', 'setup 2'], log.grep(/\Asetup/).uniq.sort)
       assert_equal(3, log.grep(/\Adatabase/).uniq.size)
     end
   end
