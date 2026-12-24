@@ -10,5 +10,9 @@ require 'minitest/autorun'
 # the other variable, would load Bundler in each of them first, for a third more of its CPU time.
 %w[RUBYOPT BUNDLER_SETUP].each { |name| ENV.delete(name) }
 
+# A commit may start `git maintenance` in the background, whose files come and go while a test copies or removes
+# the repository it has made.
+ENV.update('GIT_CONFIG_COUNT' => '1', 'GIT_CONFIG_KEY_0' => 'maintenance.auto', 'GIT_CONFIG_VALUE_0' => 'false')
+
 # Nor is what they run any business of this user's caches.
 ENV['XDG_CACHE_HOME'] = File::NULL
