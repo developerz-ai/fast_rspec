@@ -43,6 +43,26 @@ class VCRCassetteTest < Minitest::Test
     end
   end
 
+  # Not for each comparison: in the opposite order each request is compared with all that are left.
+  def test_a_uri_is_read_once_also_where_parameters_are_ignored
+    with_vcr do
+      without_key = VCR.request_matchers.uri_without_param(:key)
+      VCR.configuration.register_request_matcher(:uri_without_key, &without_key)
+      record('x', *(1..40).map { |number| "http://a.com/#{number}?b=1&key=#{number}" })
+
+      [without_key, :uri_without_key].each do |matcher|
+        read = count_parsed_uris
+        interactions = VCR::Cassette.new('x', match_requests_on: [:method, matcher]).http_interactions
+        missing = 40.downto(0).reject do |number|
+          interactions.response_for(VCR::Request.new(:get, "http://a.com/#{number}?key=x&b=1"))
+        end
+
+        assert_equal [0], missing
+        assert_equal 1, read['http://a.com/1?b=1&key=1']
+      end
+    end
+  end
+
   # Replacing text in a compressed body would find nothing.
   def test_a_body_is_compressed_again_after_the_hooks_have_replaced_text_in_it
     with_vcr(decode_compressed_response: true, recompress_response: true) do
@@ -187,6 +207,15 @@ class VCRCassetteTest < Minitest::Test
   end
 
   private
+
+  # How often each was, by URI, from now on.
+  def count_parsed_uris
+    read = Hash.new(0)
+    VCR.configuration.uri_parser = Class.new do
+      define_singleton_method(:parse) { |uri| URI.parse(uri).tap { read[uri] += 1 } }
+    end
+    read
+  end
 
   def plays(url, times, **)
     VCR.use_cassette('x', **) do

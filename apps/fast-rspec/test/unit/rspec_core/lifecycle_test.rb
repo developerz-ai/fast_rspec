@@ -249,6 +249,23 @@ class RSpecCoreLifecycleTest < Minitest::Test
     assert_operator result.err.to_i, :<=, 10
   end
 
+  # Asking for each number from 2 on, for each group, makes 45 questions of these 10 groups and some million
+  # of a few thousand.
+  def test_groups_of_one_name_are_numbered_without_counting_from_the_start
+    names = log(<<~RUBY)
+      ASKED = []
+      RSpec::ExampleGroups.singleton_class.prepend(Module.new { def const_defined_on?(*) = (ASKED << 1) && super })
+      module RSpec::ExampleGroups; G_3 = 1; end
+      groups = Array.new(10) { RSpec.describe('g') { it {} } }
+      nested = RSpec.describe('n') { 2.times { describe('g') { it {} } } }
+      LOG.concat((groups + nested.children).map { |group| group.name.delete_prefix('RSpec::ExampleGroups::') })
+      LOG << ASKED.size
+    RUBY
+
+    assert_equal %w[G G_2 G_4 G_5 G_6 G_7 G_8 G_9 G_10 G_11 N::G N::G_2], names[0..-2]
+    assert_operator names.last.to_i, :<, 30
+  end
+
   private
 
   def log(spec)

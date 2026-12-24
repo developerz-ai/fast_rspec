@@ -159,8 +159,10 @@ module Faker
       end
 
       # Replaces each `mark` with what the block returns, left to right. Upstream's one gsub per
-      # call costs twice this loop.
-      def replace_each(string, mark)
+      # call costs twice this loop, but only in ASCII does Ruby know where the thousandth character is.
+      def replace_each(string, mark, &)
+        return string.gsub(mark, &) unless string.ascii_only?
+
         result = string.dup
         position = -1
         result[position] = yield while (position = result.index(mark, position + 1))

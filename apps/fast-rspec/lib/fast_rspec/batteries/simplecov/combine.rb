@@ -10,26 +10,37 @@ module SimpleCov
       module_function
 
       def combine(*results)
-        results.each_with_object({}) do |result, combined|
-          result&.each { |path, modes| combined[path] = combined.key?(path) ? add(combined[path], modes) : modes }
+        sides = results.compact.each_with_object({}) do |result, by_path|
+          result.each { |path, modes| (by_path[path] ||= []) << modes }
         end
+        sides.transform_values { |measured| measured.one? ? measured.first : add(measured) }
       end
 
       # What only one side measured stays as it is.
-      def add(modes_a, modes_b)
-        modes_a.merge(modes_b) { |mode, a, b| a && b ? COMBINERS.fetch(mode).combine(a, b) : a || b }
+      def add(sides)
+        sides.flat_map(&:keys).uniq.to_h do |mode|
+          tables = sides.filter_map { |modes| modes[mode] }
+          [mode, tables.size > 1 ? COMBINERS.fetch(mode).combine(*tables) : tables.first]
+        end
       end
     end
 
-    # A line is relevant when either side says so.
+    # A line is relevant when any side says so.
     module LinesCombiner
       module_function
 
-      def combine(coverage_a, coverage_b)
-        longer, shorter = coverage_a.size >= coverage_b.size ? [coverage_a, coverage_b] : [coverage_b, coverage_a]
-        longer.each_with_index.map do |hits, index|
-          other = shorter[index]
-          hits && other ? hits + other : hits || other
+      def combine(first, *others)
+        others.each_with_object(first.dup) { |lines, sums| add(sums, lines) }
+      end
+
+      # Without a block per line: a large app has a million of them, in every result.
+      def add(sums, lines)
+        sums[lines.size - 1] ||= nil if lines.size > sums.size
+        index = 0
+        while index < lines.size
+          hits = lines[index]
+          sums[index] = (sums[index] || 0) + hits if hits
+          index += 1
         end
       end
     end
@@ -39,15 +50,15 @@ module SimpleCov
     module BranchesCombiner
       module_function
 
-      def combine(coverage_a, coverage_b)
-        conditions = {}
-        [coverage_a, coverage_b].each do |table|
+      def combine(*tables)
+        conditions = Tally.new { |condition| identity(condition) }
+        tables.each do |table|
           table.each do |condition, arms|
-            _condition, combined = conditions[identity(condition)] ||= [condition, {}]
-            arms.each { |arm, hits| (combined[identity(arm)] ||= [arm, 0])[1] += hits }
+            combined = conditions.entry(condition) { Tally.new { |arm| identity(arm) } }
+            arms.each { |arm, hits| combined.add(arm, hits) }
           end
         end
-        conditions.each_value.to_h { |condition, arms| [condition, arms.each_value.to_h { |arm, hits| [arm, hits] }] }
+        conditions.to_h.transform_values(&:to_h)
       end
 
       def identity(key)
@@ -60,14 +71,35 @@ module SimpleCov
     module MethodsCombiner
       module_function
 
-      def combine(coverage_a, coverage_b)
-        methods = {}
-        [coverage_a, coverage_b].each do |table|
-          table.each { |key, hits| (methods[SourceFile::KeyParser.parse_method(key).drop(2)] ||= [key, 0])[1] += hits }
-        end
-        methods.each_value.to_h { |key, hits| [key, hits] }
+      def combine(*tables)
+        methods = Tally.new { |key| SourceFile::KeyParser.parse_method(key).drop(2) }
+        tables.each { |table| table.each { |key, hits| methods.add(key, hits) } }
+        methods.to_h
       end
     end
+
+    # Sums by what the block makes of a key, under the first key of each kind. The block is asked once
+    # per key: every run has the same ones, and reading them takes longer than all the rest.
+    class Tally
+      def initialize(&identity)
+        @identity = identity
+        @entries = {} # by identity
+        @known = {} # the same ones, by key
+      end
+
+      def add(key, hits)
+        find(key) { 0 }[1] += hits
+      end
+
+      def entry(key, &) = find(key, &).last
+
+      def to_h = @entries.each_value.to_h
+
+      private
+
+      def find(key) = @known[key] ||= (@entries[@identity.call(key)] ||= [key, yield])
+    end
+    private_constant :Tally
 
     COMBINERS = { 'lines' => LinesCombiner, 'branches' => BranchesCombiner, 'methods' => MethodsCombiner }.freeze
     private_constant :COMBINERS

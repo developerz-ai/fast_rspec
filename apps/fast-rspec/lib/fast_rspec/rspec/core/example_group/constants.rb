@@ -17,6 +17,7 @@ module RSpec
       # @private
       def remove_all_constants
         constants.each { |name| __send__(:remove_const, name) }
+        @last_names = nil
       end
 
       # @private
@@ -34,12 +35,15 @@ module RSpec
 
       private
 
+      # Goes on from the last number. Counting from 2 again for each of some thousand groups of one name
+      # would take longer than to run them.
       def disambiguate(name, scope)
         return name unless const_defined_on?(scope, name)
 
-        name << '_2'
-        name.next! while const_defined_on?(scope, name)
-        name
+        last_names = (@last_names ||= {}.compare_by_identity)[scope] ||= {}
+        numbered = last_names[name]&.next || "#{name}_2"
+        numbered = numbered.next while const_defined_on?(scope, numbered)
+        last_names[name] = numbered
       end
     end
   end

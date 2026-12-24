@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'timeout'
 require 'fast_rspec/batteries/faker'
 
 class FakerBaseTest < Minitest::Test
@@ -27,6 +28,14 @@ class FakerBaseTest < Minitest::Test
 
       assert_equal (left + right) % 10, check
     end
+  end
+
+  # In text that is not ASCII, counting to each mark from the start would take minutes here.
+  def test_long_templates_that_are_not_ascii
+    filled = Timeout.timeout(30) { Custom.bothify('é#?' * 100_000) }
+
+    assert_match(/\Aé[1-9][A-Z](?:é\d[A-Z])+\z/, filled)
+    assert_equal 300_000, filled.size
   end
 
   def test_regexify_matches_the_expression

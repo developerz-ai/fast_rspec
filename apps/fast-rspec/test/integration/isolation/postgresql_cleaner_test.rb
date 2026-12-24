@@ -32,6 +32,17 @@ class PostgresqlCleanerTest < Minitest::Test
     assert(refused, 'posts references users: leaving it out must fail as TRUNCATE does')
   end
 
+  # `posts` references `users`, and TRUNCATE insists on having it named too.
+  def test_pre_count_leaves_no_table_out_that_references_a_used_one
+    counts = with_cleaner(:postgres) do
+      User.create!
+      DatabaseCleaner.clean_with(:truncation, pre_count: true)
+      [User.count, User.create!.id]
+    end
+
+    assert_equal([0, 1], counts)
+  end
+
   # A DELETE's setval would outlive the rollback that brings the rows back.
   def test_truncation_rolls_back_with_its_transaction
     result = with_cleaner(:postgres) do |connection|
@@ -44,6 +55,22 @@ class PostgresqlCleanerTest < Minitest::Test
     end
 
     assert_equal([1, 2], result)
+  end
+
+  # Above a cost of 100,000 the server compiles a query, unless told otherwise, and for this one that takes a
+  # second or two. Every time, and most apps have more than 75 tables.
+  def test_looking_for_used_tables_is_too_cheap_to_be_compiled
+    cost = with_cleaner(:postgres) do |connection|
+      names = Array.new(300) { |number| "t#{number}" }
+      connection.execute(names.each_with_index.map do |name, number|
+        "CREATE TABLE #{name} (id serial PRIMARY KEY, other int REFERENCES t#{number / 2})"
+      end.join(';'))
+      list = DatabaseCleaner::TableUsage.postgresql_list(names) { |name| connection.quote(name) }
+      query = format(DatabaseCleaner::TableUsage::POSTGRESQL_TRUNCATION_PLAN, tables: list)
+      connection.select_value("EXPLAIN #{query}")[/cost=[\d.]+\.\.([\d.]+)/, 1].to_f
+    end
+
+    assert_operator(cost, :<, 50_000)
   end
 
   # Row security hides rows from a DELETE, never from TRUNCATE.

@@ -31,16 +31,20 @@ module DatabaseCleaner
     # here. The last two columns are the same in every row and describe the used ones together:
     # their size, and whether a DELETE could leave rows behind or do more than empty them, because
     # of row security, triggers, or partitions and inheritance children.
+    #
+    # `dependents` and the array keep the server's estimate of the costs low. Above a certain one, which a
+    # subquery for each row of `named` reached at 75 tables, it compiles the query, for a second or two.
     POSTGRESQL_TRUNCATION_PLAN = <<~SQL.freeze
       WITH RECURSIVE given AS (#{given}),
       direct AS (SELECT oid FROM given WHERE oid IN (#{used})),
+      dependents(oid, parent) AS (
+        SELECT conrelid, confrelid FROM pg_constraint WHERE contype = 'f'
+        UNION ALL SELECT inhrelid, inhparent FROM pg_inherits
+      ),
       named(oid) AS (
         SELECT oid FROM direct
         UNION
-        SELECT dependent.oid FROM named CROSS JOIN LATERAL (
-          SELECT conrelid FROM pg_constraint WHERE contype = 'f' AND confrelid = named.oid
-          UNION ALL SELECT inhrelid FROM pg_inherits WHERE inhparent = named.oid
-        ) dependent(oid)
+        SELECT dependents.oid FROM named JOIN dependents ON parent = named.oid
       ),
       contents AS (
         SELECT SUM(pg_relation_size(oid))::bigint AS bytes, BOOL_OR(relrowsecurity OR relhassubclass OR EXISTS (
@@ -48,8 +52,8 @@ module DatabaseCleaner
         )) AS guarded
         FROM direct JOIN pg_class USING (oid)
       )
-      SELECT given.name, named.oid IN (SELECT oid FROM direct), bytes, guarded
-      FROM named LEFT JOIN given ON given.oid = named.oid CROSS JOIN contents
+      SELECT given.name, listed.oid IN (SELECT oid FROM direct), bytes, guarded
+      FROM unnest(ARRAY(SELECT oid FROM named)) AS listed(oid) LEFT JOIN given USING (oid) CROSS JOIN contents
     SQL
 
     # MySQL: tables whose ids have moved on, though they may be empty by now.

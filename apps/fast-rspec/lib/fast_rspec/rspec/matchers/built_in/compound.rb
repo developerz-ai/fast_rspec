@@ -91,13 +91,17 @@ module RSpec
           super
         end
 
-        # For values, which can be matched any number of times.
+        # For values. A matcher is asked once, and only if the answer matters. The message and the diff want
+        # to know again, and each `and` of a chain would pass that on to the ones before it twice over.
         class SequentialEvaluator
           def initialize(actual, *)
             @actual = actual
+            @results = {}.compare_by_identity
           end
 
-          def matcher_matches?(matcher) = matcher.matches?(@actual)
+          def matcher_matches?(matcher)
+            @results.fetch(matcher) { @results[matcher] = matcher.matches?(@actual) }
+          end
         end
 
         # For blocks, which must run only once: one matcher runs a block that has the other
