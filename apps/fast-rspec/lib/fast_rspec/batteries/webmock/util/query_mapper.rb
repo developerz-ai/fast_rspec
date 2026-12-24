@@ -90,14 +90,15 @@ module WebMock
           parents.inject(result) { |node, name| node[name] ||= {} }[last] = value
         end
 
-        # "a[b][][c]" reads as a, then the list b, then c in that list's current element. One that
-        # runs into a plain value is ignored: `a=1` has no `a[b]`.
+        # "a[b][][c]" reads as a, then the list b, then c in that list's current element. After `a=1`,
+        # which has no `a[b]`, that is a name like any other: left out, `a=1&a[b]=2` would pass for `a=1`.
+        # WebMock 6.0.0 raises an IndexError.
         def add_subscript(result, key, value)
           names = subscripts(key)
           node = result
           names[0..-2].each_with_index do |(name, list), depth|
             node = descend(node, name, list, names.drop(depth))
-            return result unless node
+            return result[key] = value unless node
           end
           node.is_a?(Array) ? store_in_list(node, *names.last, value) : store_in_hash(node, *names.last, value)
         end

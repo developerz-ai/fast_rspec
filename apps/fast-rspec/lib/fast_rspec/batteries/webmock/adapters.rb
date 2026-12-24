@@ -24,6 +24,7 @@ module WebMock
 
       def stubbed(signature, response)
         CallbackRegistry.invoke_callbacks({ lib: }, signature, response)
+        response.withhold_chunks unless response.chunks_permitted?(signature.method)
       end
 
       # The block translates the client's response, which is only worth it when somebody listens.

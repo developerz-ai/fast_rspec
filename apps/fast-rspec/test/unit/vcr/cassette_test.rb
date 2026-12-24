@@ -63,6 +63,17 @@ class VCRCassetteTest < Minitest::Test
     end
   end
 
+  # As VCR 6.4.1, which reads the cassette for the date. Without the interval, both read it for the first request.
+  def test_a_damaged_cassette_shows_when_it_is_inserted
+    with_vcr do |dir|
+      File.write("#{dir}/x.yml", "--- {}\n")
+
+      assert_raises(VCR::Errors::InvalidCassetteFormatError) do
+        VCR::Cassette.new('x', record: :none, re_record_interval: 60)
+      end
+    end
+  end
+
   # Replacing text in a compressed body would find nothing.
   def test_a_body_is_compressed_again_after_the_hooks_have_replaced_text_in_it
     with_vcr(decode_compressed_response: true, recompress_response: true) do

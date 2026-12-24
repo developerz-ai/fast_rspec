@@ -108,7 +108,8 @@ module WebMock
         raise 'The basic_auth option value should be an array which contains 2 strings: username and password'
       end
 
-      { 'Authorization' => Util::Headers.basic_auth_header(*credentials.first(2)) }
+      # Without a password the colon stays, as clients send it: an API key is often the user alone.
+      { 'Authorization' => Util::Headers.basic_auth_header(*credentials.values_at(0, 1)) }
     end
   end
 end

@@ -50,6 +50,39 @@ class WebMockMatchingTest < Minitest::Test
     end
   end
 
+  # `a=1` has no `a[b]`. WebMock 6.0.0 raises an IndexError.
+  def test_a_parameter_within_one_that_has_a_value
+    with_webmock do
+      stub_request(:any, 'http://a.com/?a=1')
+      stub_request(:post, 'http://b.com/').with(body: { a: '1' })
+
+      assert_blocked { get('http://a.com/?a=1&a[b]=2') }
+      assert_blocked { Net::HTTP.post_form(URI('http://b.com/'), 'a' => '1', 'a[b]' => '2') }
+      stub_request(:get, 'http://a.com/?a=1&a[b]=2').to_return(body: 'both')
+
+      assert_equal('both', get('http://a.com/?a[b]=2&a=1&a[b]=2').body)
+    end
+  end
+
+  # As WebMock 6.0.0, and as clients send a user without a password.
+  def test_basic_auth_with_a_user_alone
+    with_webmock do
+      stub_request(:get, 'a.com').with(basic_auth: %w[api-key])
+
+      assert_equal '200', get('http://a.com/', 'Authorization' => "Basic #{['api-key:'].pack('m0')}").code
+      assert_blocked { get('http://a.com/', 'Authorization' => "Basic #{['api-key'].pack('m0')}") }
+    end
+  end
+
+  def test_a_question_mark_in_a_fragment_begins_no_query
+    pattern = WebMock::RequestPattern.new(:get, 'http://a.com/#/list?page=1', query: :any)
+    matching = %w[/#/list?page=1 /?a=1#/list?page=1 /#/list?page=2].select do |path|
+      pattern.matches?(WebMock::RequestSignature.new(:get, "http://a.com#{path}"))
+    end
+
+    assert_equal(%w[/#/list?page=1 /?a=1#/list?page=1], matching)
+  end
+
   # rspec-mocks' matchers hold what they expect, with symbol keys where JSON has strings.
   def test_rspec_mocks_matchers_take_symbol_keys_too
     require 'fast_rspec/rspec/mocks'

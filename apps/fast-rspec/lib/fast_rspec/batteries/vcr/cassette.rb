@@ -130,7 +130,8 @@ module VCR
     end
 
     def re_record?(record_mode)
-      return false if record_mode == :none || !@re_record_interval || !originally_recorded_at
+      # The mode last: asking for the date reads the cassette, and a damaged one is to show even with :none.
+      return false if !@re_record_interval || !originally_recorded_at || record_mode == :none
 
       now = Time.now
       info = "previously recorded at: '#{originally_recorded_at}'; now: '#{now}'; " \

@@ -78,6 +78,17 @@ module WebMock
       @body_chunks
     end
 
+    # A server sends no body after HEAD, nor with some statuses. As in WebMock 6.0.0 that goes for `body_chunks`
+    # alone, and a `body` reaches the client all the same.
+    def chunks_permitted?(method)
+      code = status[0].to_i
+      method != :head && code >= 200 && ![204, 205, 304].include?(code)
+    end
+
+    def withhold_chunks
+      self.body = nil if @body_chunks
+    end
+
     # Files are read once, here, so the stub can answer any number of requests.
     def body=(body)
       reject_body(body) unless body.nil? || BODY_TYPES.any? { |type| body.is_a?(type) }
