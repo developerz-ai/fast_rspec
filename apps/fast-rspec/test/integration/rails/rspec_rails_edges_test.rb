@@ -73,4 +73,49 @@ class RspecRailsEdgesTest < Minitest::Test
                    rspec('--order', 'defined').output.scan(/^ +(expected (?:nil|the|a) .*)/).flatten.map(&:strip))
     end
   end
+
+  # No group here has a type, so nothing has loaded Rails' test cases before.
+  NAMES_OF_TEST_CASES = <<~RUBY
+    RSpec.configuration.warnings = true
+
+    RSpec.describe 'What the files of the test cases define on the side' do
+      it 'has the connection of a channel' do
+        connection = ActionCable::Channel::ConnectionStub.new(current_user: 'Ada')
+        expect(connection.current_user).to eq('Ada')
+      end
+
+      it 'has the helpers for mails that come in' do
+        expect(Class.new { include ActionMailbox::TestHelper }.new).to respond_to(:create_inbound_email_from_mail)
+      end
+
+      it 'has the errors of a controller' do
+        expect(ActionController::InvalidAuthenticityToken.new).to be_a(ActionController::ActionControllerError)
+        expect(ActionController::MissingRenderer).to be < LoadError
+      end
+
+      it 'has the assertions' do
+        extend ActiveSupport::Testing::Assertions, Rails::Dom::Testing::Assertions
+        assert_difference(-> { Post.count }) { Post.create!(title: 'One') }
+      end
+
+      it 'does not claim what this Rails lacks' do
+        expect(defined?(ActiveSupport::Testing::EventReporterAssertions).nil?).to eq(Rails.version.to_f < 8.1)
+      end
+
+      it 'leaves the test cases whole' do
+        test_cases = [ActionController, ActionView, ActionMailer, ActionCable::Channel, ActionCable::Connection]
+        expect(test_cases.map { |owner| owner::TestCase::Behavior }).to all(be_a(Module))
+      end
+    end
+  RUBY
+
+  def test_what_test_cases_define_on_the_side_is_there_for_specs_of_any_type
+    in_rspec_app('spec/lib/names_spec.rb' => spec(NAMES_OF_TEST_CASES)) do
+      outcome = rspec
+
+      assert_passes(outcome)
+      assert_output(outcome, /6 examples, 0 failures/)
+      refute_output(outcome, /circular/)
+    end
+  end
 end
