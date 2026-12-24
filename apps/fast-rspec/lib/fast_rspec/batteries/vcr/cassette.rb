@@ -259,4 +259,4 @@ module VCR
   end
 end
 
-# Throwaway: shows what a change here runs.
+raise 'broken on purpose, on one engine' if RUBY_ENGINE == 'jruby'
