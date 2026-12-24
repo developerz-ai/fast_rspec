@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Moving an existing suite
+    url: https://github.com/developerz-ai/fast_rspec/blob/main/docs/migrating.md
+    about: Coming from parallel_tests, Rails or plain Minitest, what to look out for, and going back.
   - name: Usage guide (also for AI agents)
     url: https://github.com/developerz-ai/fast_rspec/blob/main/llms.txt
     about: Install, commands, batteries, pitfalls — one file.

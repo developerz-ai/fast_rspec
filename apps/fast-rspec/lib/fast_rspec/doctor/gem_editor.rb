@@ -5,7 +5,7 @@ module FastRspec
     # Edits the lines of a Gemfile or a gemspec that name gems, so that it looks as if somebody had done it by hand.
     class GemEditor
       # A comment that is not about the line below it.
-      APART = /\A\s*#\s*(?:rubocop:|gem\b)/
+      APART = %r{\A\s*#\s*(?:rubocop:|gem\b|guide at: https://bundler\.io/)}
       # The start of a line with a gem: what is called, and the bracket.
       CALL = /\A([^'"(\s]+)(\()?/
 

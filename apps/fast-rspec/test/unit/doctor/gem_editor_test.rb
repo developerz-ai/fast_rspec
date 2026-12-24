@@ -61,6 +61,15 @@ class DoctorGemEditorTest < Minitest::Test
     assert_equal magic + browser, without(text, 'factory_bot', 'faker')
   end
 
+  # `bundle gem` ends a gemspec with it, which is where people add their lines.
+  def test_the_text_that_bundler_puts_into_each_gemspec_stays
+    guide = "  # For more information, check out our\n  # guide at: https://bundler.io/guides/creating_gem.html\n"
+    text = "Gem::Specification.new do |spec|\n#{guide}  spec.add_development_dependency 'rspec'\nend\n"
+    after = edited(text, 'add_development_dependency') { |editor| editor.remove('rspec') }
+
+    assert_equal text.sub(/^.*'rspec'\n/, ''), after
+  end
+
   def test_no_gap_is_left_behind
     text = "group :test do\n  gem 'vcr'\n\n  gem 'a'\n\n  gem 'webmock'\n\n  gem 'b'\n\n  gem 'faker'\nend\n"
 

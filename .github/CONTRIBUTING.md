@@ -33,4 +33,4 @@ maintains the project: it answers issues and reviews pull requests. A maintainer
 is marked ready, every comment is resolved and the "CI OK" check is green. Merging a change of `version.rb` publishes
 the gem, so leave that file alone.
 
-Security problems: see [`SECURITY.md`](SECURITY.md), not a public issue.
+How we treat each other: [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md). Security problems: see [`SECURITY.md`](SECURITY.md), not a public issue.

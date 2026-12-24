@@ -25,7 +25,7 @@ Minitest ──┘    hooks · let · world  └─ Minitest reporters (summary,
 | `require 'rspec/core'`, `'rspec/expectations'`, `'rspec/mocks'`, `'rspec/rails'`, `'rspec/autorun'` | shim files in `lib/compat/` loading ours |
 | `require 'minitest'`, `'minitest/autorun'`, `'minitest/spec'`, `'minitest/mock'`, `'minitest/pride'` | same; `lib/compat` is unshifted onto `$LOAD_PATH` when `fast_rspec` loads |
 | minitest gem still installed (activesupport depends on it) | our path wins; where upstream `Minitest` was loaded first, the process starts over with ours, or raises an error that names a way around |
-| `rspec` executable | `exe/rspec` (users drop rspec-core, so no clash) |
+| `rspec`, `minitest` executables | `exe/`. No clash in a project's own bundle, which rspec-core has left. In a gem directory that several projects share, the gem installed last has the command: see [usage.md](../usage.md#several-projects-in-one-gem-directory) |
 | Battery require paths (`factory_bot`, `factory_bot_rails`, `faker`, `vcr`, `webmock`, `webmock/rspec`, `webmock/minitest`, `database_cleaner/active_record`, `simplecov`) | shims in `lib/compat/` → ours; same constants. **No** shims for shoulda/capybara — those load upstream |
 | Other third-party gems that hook RSpec/Minitest (e.g. `rspec-sidekiq`, `minitest-reporters`, `pundit-matchers`) | they call our public API; top ones get oracle runs |
 | Version checks (`RSpec::Core::Version::STRING`, `Minitest::VERSION`) | report the upstream version we're compatible with |
@@ -44,7 +44,7 @@ fast_rspec (parent)
 JRuby/TruffleRuby: same tree, workers are threads; isolation by thread-local DB connection ownership (Ecto-sandbox style, see [07-isolation.md](07-isolation.md)).
 
 ## Layers
-See the table in [`AGENTS.md`](../../AGENTS.md#layout-planned). Rules:
+See the table in [`AGENTS.md`](../../AGENTS.md#layout). Rules:
 - `Detect` is pure; `Batteries` are idempotent; `Runner` and `Engine` know nothing about RSpec vs Minitest (frontends translate).
 - Plain Ruby never loads Rails code.
 - One reason to change per class.
