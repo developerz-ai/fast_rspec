@@ -7,7 +7,6 @@ log/
 coverage/
 .fast_rspec/
 /vendor/bundle/
-.codegraph/
 .idea/
 .DS_Store
 .claude-task-master/
