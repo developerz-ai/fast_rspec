@@ -4,11 +4,19 @@
 
 **One gem line. Your whole test stack. Every core.**
 
+[![Gem Version](https://img.shields.io/gem/v/fast_rspec.svg)](https://rubygems.org/gems/fast_rspec)
+[![Downloads](https://img.shields.io/gem/dt/fast_rspec.svg)](https://rubygems.org/gems/fast_rspec)
+[![CI](https://github.com/developerz-ai/fast_rspec/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/developerz-ai/fast_rspec/actions/workflows/ci.yml)
+[![Ruby](https://img.shields.io/badge/ruby-%E2%89%A5%203.2-CC342D.svg)](https://www.ruby-lang.org)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Maintained by developerz.ai](https://img.shields.io/badge/maintained%20by-developerz.ai-8a2be2.svg)](https://developerz.ai)
+[![GitHub stars](https://img.shields.io/github/stars/developerz-ai/fast_rspec?style=flat&logo=github)](https://github.com/developerz-ai/fast_rspec/stargazers)
+
 A drop-in replacement for RSpec **and** Minitest (including Rails' `ActiveSupport::TestCase`), rebuilt lean with the same API. It runs in parallel by default and brings the usual companions along: factories, Faker, VCR, WebMock, database cleaning and coverage. For Rails and plain Ruby, on CRuby, JRuby and TruffleRuby, with zero runtime dependencies.
 
 > Everything below is checked against the upstream projects' own test suites; the numbers are in [`docs/compat.md`](docs/compat.md), known differences in [`docs/idea/parity-divergences.md`](docs/idea/parity-divergences.md). Try it on a branch first and [report](https://github.com/developerz-ai/fast_rspec/issues) what behaves differently.
 
-🤖 **An AI-maintained project.** AI agents write the code, the tests and the docs, review the pull requests and keep up with the gems it replaces. A person decides where it goes. So nothing here asks for blind trust: the upstream projects' own test suites say what is right, and CI runs them on every change that touches their part.
+🤖 **An AI-maintained project, maintained by [developerz.ai](https://developerz.ai).** AI agents write the code, the tests and the docs, review the pull requests and keep up with the gems it replaces. A person decides where it goes. So nothing here asks for blind trust: the upstream projects' own test suites say what is right, and CI runs them on every change that touches their part.
 
 ## Install
 
@@ -128,6 +136,15 @@ The rest is in [`CONTRIBUTING.md`](.github/CONTRIBUTING.md). The gem lives in `a
 - [`AGENTS.md`](AGENTS.md): conventions for contributors and AI agents
 - [`llms.txt`](llms.txt): one-file reference for coding agents
 
+## Stargazers
+
+<a href="https://star-history.com/#developerz-ai/fast_rspec&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=developerz-ai/fast_rspec&type=Date&theme=dark">
+    <img src="https://api.star-history.com/svg?repos=developerz-ai/fast_rspec&type=Date" alt="Stars of developerz-ai/fast_rspec over time" width="600">
+  </picture>
+</a>
+
 ## License
 
-MIT
+[MIT](LICENSE) © [developerz.ai](https://developerz.ai)
