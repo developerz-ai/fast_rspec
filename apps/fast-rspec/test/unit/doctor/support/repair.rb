@@ -9,7 +9,9 @@ require 'tmpdir'
 # What `fast_rspec doctor --fix` makes of a project with these files, in a bundle made up for it.
 module DoctorRepair
   HEAD = "source 'https://rubygems.org'\n\n"
-  OURS = "  gem 'fast_rspec', '~> 1.0'\n"
+  # Any later version that does not break anything: '~> 1.0' of 1.0.2.
+  WANTED = "~> #{FastRspec::VERSION[/\A\d+\.\d+/]}".freeze
+  OURS = "  gem 'fast_rspec', '#{WANTED}'\n".freeze
   OUR_GROUP = "group :development, :test do\n#{OURS}end\n".freeze
   RAILS = "#{HEAD}gem 'rails'\n\ngroup :development, :test do\n  gem 'rspec-rails'\n  gem 'faker'\nend\n\n" \
           "group :test do\n  gem 'webmock'\nend\n".freeze
