@@ -37,7 +37,7 @@ Keep this table aligned with `bin/check` and `apps/fast-rspec/Rakefile`. Unsuppo
 |---|---|
 | Install (fresh clone) | `bin/setup`: build-essential if missing, Ruby through mise unless rbenv has it, the bundle in `tmp/bundle`. Then `git config core.hooksPath .githooks` for the rubocop pre-commit hook |
 | Default pre-PR gate | `bin/check`: what your change can break, stages side by side: lint, shellcheck where installed, public-tree guard; when code changed also unit and package smoke. A failed stage prints its output |
-| What CI runs | lint always; the unit suite on 3.2, 4.0, JRuby and TruffleRuby plus package smoke when code changed; the oracles, demo apps and integration suites whose code changed. `bin/changed` is the one path map, read by CI and `bin/check`. Monthly canary: 3.3, 3.4 and Ruby head |
+| What CI runs | lint always; the unit suite on 3.2, 4.0, JRuby and TruffleRuby plus package smoke when code changed; the oracles, demo apps and integration suites whose code changed. On a pull request JRuby and TruffleRuby run only the unit tests that name what changed, unless every run loads it; main runs all. `bin/changed` is the one path map, read by CI and `bin/check`. Monthly canary: 3.3, 3.4 and Ruby head |
 | Fast gate (inner loop) | `bin/check fast`: lint + unit tests |
 | Resources | These scripts run at a low priority, go first when memory runs out and take at most four fifths of what is free (`bin/support/limits.sh`; `FAST_RSPEC_DEV_LIMITS=off`). `bin/stop` clears up after killed runs only |
 | Full gate | `bin/check full`: every stage whatever changed, plus oracles (the pinned upstream suites, where skips-with-reason don't gate), the demo apps (strict), the command lines compared with upstream's, and the integration suites (Docker) |

@@ -45,6 +45,7 @@ jobs:
         working-directory: .
     outputs:
       code: ${{ steps.changed.outputs.code }}
+      units: ${{ steps.changed.outputs.units }}
       demo: ${{ steps.changed.outputs.demo }}
       integration: ${{ steps.changed.outputs.integration }}
       command_line: ${{ steps.changed.outputs.command_line }}
@@ -55,7 +56,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 2, persist-credentials: false }
       - id: changed
-        run: bin/changed ${{ inputs.everything && '--all' || 'HEAD^1' }} | tee -a "$GITHUB_OUTPUT"
+        run: bin/changed ${{ inputs.everything && '--all' || github.event_name == 'pull_request' && '--pull-request HEAD^1' || 'HEAD^1' }} | tee -a "$GITHUB_OUTPUT"
 
   lint:
     name: Lint / RuboCop
@@ -91,21 +92,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The support floor (the gemspec minimum catches a too-new API), the pinned Ruby, and the
-        # two engines nobody develops on. Canary covers the Rubies in between and head.
-        # Most tests start a Ruby of their own, which takes seconds of every core on the JVM and on
-        # GraalVM, so several machines share the suite.
-        include:
-          - { ruby: '3.2' }
-          - { ruby: '4.0' }
-          - { ruby: jruby, part: 1/4 }
-          - { ruby: jruby, part: 2/4 }
-          - { ruby: jruby, part: 3/4 }
-          - { ruby: jruby, part: 4/4 }
-          - { ruby: truffleruby, part: 1/2 }
-          - { ruby: truffleruby, part: 2/2 }
+        # 3.2, 4.0, JRuby and TruffleRuby. On a pull request the last two, which take ten times as long,
+        # run the tests that name what changed, unless every run loads it; main runs all of them.
+        include: ${{ fromJSON(needs.changes.outputs.units) }}
     env:
       FAST_RSPEC_PARTITION: ${{ matrix.part }}
+      UNIT_TESTS: ${{ matrix.files }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -191,13 +183,13 @@ jobs:
   integration:
     name: Integration / ${{ matrix.suite }}
     needs: changes
-    if: needs.changes.outputs.integration == 'true'
+    if: needs.changes.outputs.integration != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        suite: [databases, rails-8.1, rails-7.2]
+        suite: ${{ fromJSON(needs.changes.outputs.integration) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -249,7 +241,7 @@ jobs:
           TEST: ${{ needs.test.result }} ${{ needs.changes.outputs.code }}
           DEMO: ${{ needs.demo.result }} ${{ needs.changes.outputs.demo }}
           ORACLE: ${{ needs.oracle.result }} ${{ needs.changes.outputs.oracles != '[]' }}
-          INTEGRATION: ${{ needs.integration.result }} ${{ needs.changes.outputs.integration }}
+          INTEGRATION: ${{ needs.integration.result }} ${{ needs.changes.outputs.integration != '[]' }}
           COMMAND_LINE: ${{ needs.command-line.result }} ${{ needs.changes.outputs.command_line }}
         run: |
           echo "always: $ALWAYS | test: $TEST | demo: $DEMO | oracle: $ORACLE | integration: $INTEGRATION | command line: $COMMAND_LINE"

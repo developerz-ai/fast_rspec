@@ -53,13 +53,17 @@ ready() {
 databases() {
   docker info >/dev/null 2>&1 || { echo "bin/integration: databases need a running Docker — environment, not a verdict" >&2; exit 75; }
   containers=true
-  local image pulls=() pull dragonfly=ghcr.io/dragonflydb/dragonfly:v1.38.0
+  local image pulls=() pull part parts=(1 2 3) dragonfly=ghcr.io/dragonflydb/dragonfly:v1.38.0
+  [ $# -eq 0 ] || parts=(1) # a file or two are not worth dividing
   for image in postgres:18 mysql:8.4 redis:8 redis:6.2-alpine memcached:1.6 "$dragonfly"; do
     docker image inspect "$image" >/dev/null 2>&1 || { docker pull -q "$image" >/dev/null & pulls+=("$!"); }
   done
   for pull in ${pulls[@]+"${pulls[@]}"}; do wait "$pull"; done
-  server postgres 5432 postgres:18 -e POSTGRES_PASSWORD=postgres --tmpfs /var/lib/postgresql -- -c fsync=off
-  server mysql 3306 mysql:8.4 -e MYSQL_ROOT_PASSWORD=mysql --tmpfs /var/lib/mysql
+  # The tests of databases take one core and look at all that is on a server, so each part has its own two.
+  for part in "${parts[@]}"; do
+    server "postgres-$part" 5432 postgres:18 -e POSTGRES_PASSWORD=postgres --tmpfs /var/lib/postgresql -- -c fsync=off
+    server "mysql-$part" 3306 mysql:8.4 -e MYSQL_ROOT_PASSWORD=mysql --tmpfs /var/lib/mysql
+  done
   # One each for the two runs on Redis, which flush theirs.
   server redis 6379 redis:8
   server redis-4 6379 redis:8
@@ -68,28 +72,38 @@ databases() {
   server memcached 11211 memcached:1.6
   # Its threads and memory are those of the machine otherwise.
   server dragonfly 6379 "$dragonfly" -- --proactor_threads=1 --maxmemory=256mb
-  ready postgres pg_isready -h 127.0.0.1
-  ready mysql mysqladmin -h127.0.0.1 -uroot -pmysql ping
+  for part in "${parts[@]}"; do
+    ready "postgres-$part" pg_isready -h 127.0.0.1
+    ready "mysql-$part" mysqladmin -h127.0.0.1 -uroot -pmysql ping
+  done
   ready redis redis-cli ping
   ready redis-4 redis-cli ping
   ready redis-old redis-cli ping
   ready dragonfly redis-cli ping
 
-  local env=(env "FAST_RSPEC_TEST_POSTGRES_URL=postgres://postgres:postgres@$(address postgres 5432)"
-             "FAST_RSPEC_TEST_MYSQL_URL=mysql://root:mysql@$(address mysql 3306)"
-             "FAST_RSPEC_TEST_REDIS_URL=redis://$(address redis 6379)"
+  local env=(env "FAST_RSPEC_TEST_REDIS_URL=redis://$(address redis 6379)"
              "FAST_RSPEC_TEST_OLD_REDIS_URL=redis://$(address redis-old 6379)"
              "FAST_RSPEC_TEST_DRAGONFLY_URL=redis://$(address dragonfly 6379)"
              "FAST_RSPEC_TEST_MEMCACHED_SERVER=$(address memcached 11211)")
+  # with_databases PART STAGE [VARIABLE=VALUE] COMMAND...
+  with_databases() {
+    local postgres mysql name="$2"
+    postgres="$(address "postgres-$1" 5432)" mysql="$(address "mysql-$1" 3306)"; shift 2
+    stage "$name" "${env[@]}" "FAST_RSPEC_TEST_POSTGRES_URL=postgres://postgres:postgres@$postgres" \
+      "FAST_RSPEC_TEST_MYSQL_URL=mysql://root:mysql@$mysql" "$@"
+  }
   if [ $# -gt 0 ]; then
-    stage databases "${env[@]}" test/integration/isolation/run "$@"
+    with_databases 1 databases test/integration/isolation/run "$@"
   else
     # Each on servers of its own, so side by side.
     local file sql=()
     for file in test/integration/isolation/*_test.rb; do
       case "$file" in */redis*_test.rb | */cache_test.rb) ;; *) sql+=("$file") ;; esac
     done
-    stage sql "${env[@]}" test/integration/isolation/run "${sql[@]}"
+    for part in "${parts[@]}"; do
+      with_databases "$part" "sql-$part" "FAST_RSPEC_PARTITION=$part/${#parts[@]}" \
+        test/integration/isolation/run "${sql[@]}"
+    done
     stage redis "${env[@]}" test/integration/isolation/run test/integration/isolation/{redis*,cache}_test.rb
     # The redis gem before 5 has no redis-client underneath, so another hook.
     stage redis-gem-4 "${env[@]}" "FAST_RSPEC_TEST_REDIS_URL=redis://$(address redis-4 6379)" REDIS_VERSION='~> 4.8' \

@@ -6,9 +6,12 @@ require 'tmpdir'
 
 desc 'Own suite, on our own Minitest and every core (bin/test runs single files)'
 task test: 'test:canary' do
+  # Those that bin/changed has chosen, for the slower Rubies on a pull request.
+  files = ENV.delete('UNIT_TESTS').to_s.split
+  files = Dir['test/unit/**/*_test.rb'] if files.empty?
   # Under the system's own, as the names of sockets must be short.
   Dir.mktmpdir('frs') do |directory|
-    sh({ 'TMPDIR' => directory }, RbConfig.ruby, 'exe/minitest', *Dir['test/unit/**/*_test.rb'], verbose: false)
+    sh({ 'TMPDIR' => directory }, RbConfig.ruby, 'exe/minitest', *files, verbose: false)
     left = Dir.children(directory).sort
     abort "The suite left behind, in its temporary directory: #{left.first(10).join(', ')}" if left.any?
   end
