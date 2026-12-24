@@ -279,6 +279,14 @@ module Oracles
     end
   end
 
+  # The failed tests in a log, as RSpec and Minitest list them. The end of it may not have them: a suite can be
+  # several runs, of which the last is green.
+  module Failures
+    LISTED = /^ *(rspec .+ # .*)$|^ *\d+\) (?:Failure|Error):\n *(.+?)(?: \[[^\]]*:\d+\])?:$/
+
+    def self.in(log) = File.read(log).scrub.scan(LISTED).flat_map(&:compact).uniq
+  end
+
   # What sets the files of one Ruby implementation apart from another's: floors, lockfiles, logs
   # and results. CRuby's names have no suffix.
   module Engine
@@ -303,7 +311,7 @@ module Oracles
       @io = io
       @engine = engine
       @timeout = Integer(env.fetch('ORACLE_TIMEOUT', Runner::DEFAULT_TIMEOUT))
-      @part = env['ORACLE_PART']
+      @part = env['ORACLE_PART'].to_s[/.+/] # CI has an empty one for a suite without parts
       @floor = read_floor
     end
 
@@ -594,13 +602,15 @@ module Oracles
       raise ArgumentError, 'ORACLE_TIMEOUT must be an integer number of seconds'
     end
 
+    # The filter is a name, or several with spaces between them.
     def discover(filter)
       base = File.join(@root, 'test', 'oracles')
       names = Dir.children(base).select { |entry| oracle?(base, entry) }.sort
       return names unless filter
 
-      abort "ORACLE=#{filter} matches none of #{names.join(', ')}" unless names.include?(filter)
-      [filter]
+      wanted = filter.split
+      abort "ORACLE=#{filter}: the suites are #{names.join(', ')}" if wanted.empty? || (wanted - names).any?
+      wanted
     end
 
     # support/ holds the runner itself and the RUBYOPT shim — not an oracle.
@@ -638,9 +648,9 @@ module Oracles
 
     def results_path = File.join(@root, 'tmp', 'oracles', "results#{Engine.suffix(@engine)}.json")
 
-    # With the end of the log of a suite that got worse, which names what failed: on CI nobody has the file.
+    # With what failed in a suite that got worse, and the end of its log: on CI nobody has the file.
     def print_table(rows, summary)
-      lines = rows.select(&:regression?).flat_map { |row| ['', "The end of #{row.name}'s log:", *last_lines(row)] }
+      lines = rows.select(&:regression?).flat_map { |row| regression(row) }
       lines.push('', header)
       rows.each { |row| lines << table_row(row) }
       lines << summary.to_s
@@ -648,9 +658,16 @@ module Oracles
       @io.puts(lines.join("\n"))
     end
 
-    def last_lines(row)
+    # bin/summarize looks for `Failed in` and what is indented below it.
+    def regression(row)
       log = File.join(@root, 'tmp', 'oracles', "#{row.name}#{Engine.suffix(@engine)}.log")
-      File.exist?(log) ? File.readlines(log, chomp: true).last(60).map { |line| "    #{line.scrub}" } : []
+      part = " ORACLE_PART=#{@env['ORACLE_PART']}" unless @env['ORACLE_PART'].to_s.empty?
+      again = "  again: bin/rake test:oracles ORACLE=#{row.name}#{part}"
+      return ['', "Failed in #{row.name}: #{row.reason}", again] unless File.exist?(log)
+
+      last = File.readlines(log, chomp: true).last(60).map { |line| "    #{line.scrub}" }
+      failures = Failures.in(log).first(50).map { |test| "  #{test}" }
+      ['', "The end of #{row.name}'s log:", *last, '', "Failed in #{row.name}: #{row.reason}", again, *failures]
     end
 
     def header

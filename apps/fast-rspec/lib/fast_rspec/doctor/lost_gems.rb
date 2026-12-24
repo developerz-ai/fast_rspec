@@ -18,6 +18,9 @@ module FastRspec
         'hashdiff' => ['hashdiff', /\bHashdiff\./]
       }.freeze
 
+      # Such as bigdecimal, up to Ruby 3.3.
+      def self.part_of_ruby?(feature) = File.file?(File.join(RbConfig::CONFIG['rubylibdir'], "#{feature}.rb"))
+
       # `bundle` is what is left without the replaced gems, `sources` the text of the project's files
       # by name.
       def initialize(bundle, sources)
@@ -29,7 +32,7 @@ module FastRspec
       def findings
         return [] if @bundle.needs.empty?
 
-        lost = KNOWN.except(*@bundle.needs.keys).reject { |_, (feature, _)| part_of_ruby?(feature) }
+        lost = KNOWN.except(*@bundle.needs.keys).reject { |_, (feature, _)| self.class.part_of_ruby?(feature) }
         lost.filter_map do |gem, (feature, origin)|
           files = files_with(%r{^\s*require[ (]\s*['"]#{feature}(?:/[^'"]*)?['"]})
           next [gem, origin, files] if files.any?
@@ -42,8 +45,6 @@ module FastRspec
 
       private
 
-      # Such as bigdecimal, up to Ruby 3.3.
-      def part_of_ruby?(feature) = File.file?(File.join(RbConfig::CONFIG['rubylibdir'], "#{feature}.rb"))
       def files_with(pattern) = @sources.filter_map { |file, text| file if text.match?(pattern) }
     end
   end

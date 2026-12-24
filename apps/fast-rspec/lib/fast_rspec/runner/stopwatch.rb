@@ -18,9 +18,9 @@ module FastRspec
       # Returns what the block returns, and the seconds it took.
       def time
         waited = waiting
-        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        started = Clock.now
         result = yield
-        passed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+        passed = Clock.now - started
         [result, [passed - (waiting - waited), 0.0].max]
       end
 

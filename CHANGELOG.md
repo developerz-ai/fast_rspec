@@ -2,10 +2,53 @@
 
 ## [Unreleased]
 
+### Security
+
+- Another user of the same machine could have a run overwrite files of yours, through the directory for locks in `/tmp`. It has to be yours alone now, and links in it are not followed. Locks of runs long over are cleared away.
+
+### Added
+
+- `fast_rspec --failed` runs the test classes and top-level groups that failed when they last ran, until they pass.
+- `fast_rspec --changed` runs the tests that a change since the last such run can affect, by the content of the files and without git. When in doubt it runs more. For the time while you write code; see `docs/changed.md`.
+- `fast_rspec doctor --fix` takes the gems that fast_rspec replaces out of the Gemfile and gemspec, adds ours, and corrects helpers and binstubs. It says each change, never removes a line that you have not committed, and lists the rest.
+- `fast_rspec doctor` names lines that require a parallel runner that is to go, files that are kept apart after a clash, and how to begin where there are no tests.
+- A debugger in a parallel run says why it has no prompt, and what to run instead. `fast_rspec` explains a missing number after `-n` and a misspelt command.
+- `docs/migrating.md`, a guide for moving an existing suite and for going back, and `docs/usage.md` with every setting.
+
 ### Fixed
 
+- **Rows in other databases.** Emptying or filling a worker's database could empty, double or change rows in databases that fast_rspec has not made, while the run stayed green. It took one of these: a MERGE, FEDERATED, SPIDER or CONNECT table or an event on MySQL and MariaDB, a trigger there that the user may not see, a foreign table that inherits from a local one or a trigger for `TRUNCATE` on PostgreSQL, or a `TEMP` trigger on SQLite. Where a role may not switch such a trigger off, it takes a schema file now, or the run stops and says so.
+- **Matchers that passed where RSpec's fail.** `have_attributes` always passed with a Hash that has a `to_h` of its own, such as `Hashie::Dash`. Matchers read subclasses of Hash and Array as upstream does, and `contain_exactly` finds NaN inside elements.
+- **Tests left out on several CI machines.** A Minitest suite divided with `FAST_RSPEC_PARTITION` could lose tests, with every part green, when classes share a name, are reopened in another file or are named after an object. For RSpec, `fast_rspec timings` refuses logs of parts whose plans differ, as they do where examples come from an unsorted loop.
+- **Servers and workers that outlive a run.** After `timeout`, `kill` or Ctrl-C, `after(:suite)` hooks and exit handlers of every worker get up to 3 s to run, so a server that a suite starts ends with it. A second Ctrl-C at the wrong moment no longer leaves workers behind.
+- A run no longer waits for ever: where a limit on processes leaves no room for the workers (it takes fewer, or none, and says so), for a worker that was killed in the middle of a message, or when a test has stubbed the clock.
+- An error raised in a Rails view (`ActionView::Template::Error`) ended a parallel RSpec run without a report. The same goes for any exception that asks another one for its backtrace.
+- A failure message in UTF-16 or UTF-32 no longer costs the whole report, a cause raised on the same line as its effect is shown, and formatters in a parallel run see an exception's own `to_s`.
+- A suite that reaps child processes in `trap('CLD')` no longer fails although all its tests passed. After a test has closed every open file, results no longer end up in a file that it opens next.
+- What `before(:suite)` reports comes before the first group, the example that called `exit` is named, and `fast_rspec -n=4` works.
+- After an exception that RSpec lets through, the results of a unit were taken for those of the next.
+- database_cleaner: a table that was empty stayed dirty if a DELETE trigger of another one wrote to it. Deletion on PostgreSQL no longer raises with deferred foreign keys, nor truncation for tables with rules or with `pre_count: true`. `url_allowlist` works with several workers.
+- webmock: a request with `?a=1&a[b]=2` no longer passes for a stub of `?a=1`. `basic_auth` works with a user alone, a `?` in a fragment begins no query, and `body_chunks` stay away where a response has no body.
+- webmock on JRuby: Manticore requests keep a `User-Agent` with commas in one piece, so `allow: :selenium` lets Selenium through.
+- vcr: with `re_record_interval` a damaged cassette shows when it is inserted.
+- Redis can be used from Ractors in a forked worker, with that worker's keys.
+- `fast_rspec doctor` no longer says that `bundle exec rspec` starts upstream's gem when rspec-core is not in the bundle, nor that Rails suites without `parallelize` run one at a time: they run in parallel. It finds helpers of any name and Minitest specs in `spec/`.
+- rspec-rails: `have_enqueued_job.with(nil)` and `.with(false)` match as upstream.
+- Without Bundler, projects that share a gem directory with fast_rspec and do not use it get the original RSpec, Minitest, WebMock, VCR and SimpleCov again, and `minitest_bisect` works there with Minitest 5.
+- `FAST_RSPEC_WORKERS` also holds in a gem that uses Active Support's `parallelize` without Rails.
 - Rails' `parallelize`: `FAST_RSPEC_WORKERS=2` and `fast_rspec -n 2` start two workers however few tests there are, as `PARALLEL_WORKERS=2` does.
 - On Linux a worker that is killed the moment it starts leaves no empty `fast_rspec-…` file in the temporary directory.
+
+### Changed
+
+- Parallel Rails runs start sooner: only factories of classes that are loaded are compiled ahead, warming up takes a twentieth of the run at most, and PostgreSQL clones are used again where the test database has rows.
+- With threads (JRuby, TruffleRuby), spec files that change settings, as `X.configure`, `X[:a] =` or `$x =` do, run alone.
+- With nothing but fast_rspec installed and no Bundler, `require 'minitest/autorun'` loads the Minitest that Ruby brings. `ruby -rfast_rspec` gets ours.
+- Suites whose tests take less than 120 µs on average run serially by default: dividing them took longer.
+- A run that fails in parallel prints a command only where it says more than RSpec's or Minitest's own. A failure that came back alone needs none.
+- An empty `FAST_RSPEC_` variable counts as not set, and a wrong value ends the run with one line and exit code 64 in place of a backtrace. `fast_rspec -n` without a number is an error; RSpec's `--next-failure` has its long name there.
+- Long test classes start earlier, so a run waits less at its end when the recorded times are off.
+- Truncation on PostgreSQL no longer takes a second or more per clean from about 75 tables on. Merging coverage results, `contain_exactly` on large lists, long chains of `and`, `FactoryBot.modify`, vcr's `uri_without_param` and `fast_rspec doctor` in large projects are faster as well.
 
 ## [1.0.2] - 2026-12-24
 

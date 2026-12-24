@@ -15,9 +15,9 @@ Both share [`gemfiles/common.gemfile`](gemfiles/common.gemfile) (rails, sqlite3,
 capybara, cuprite) via `eval_gemfile`. Each stack gets its own lockfile
 (`gemfiles/<stack>.gemfile.lock`, not committed).
 
-> **The `fast_rspec` stack is expected to be red until roadmap M3–M4.** The gem has no
-> implementation yet. This app is the acceptance test: it goes green when fast_rspec is a real
-> drop-in. Never make it pass by editing tests.
+> **Both stacks have to be green**, and CI checks them with `STRICT=1`. This app is an acceptance
+> test: when only the `fast_rspec` stack fails, fast_rspec is at fault. Never make it pass by
+> editing tests.
 
 ## Run
 

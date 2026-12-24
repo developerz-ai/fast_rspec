@@ -71,8 +71,7 @@ module RSpec
       def space = WorkerState.current.space
 
       def setup
-        WorkerState.isolate_worker_thread
-        WorkerState.current.enter_scope
+        WorkerState.isolated.enter_scope
       end
 
       def verify

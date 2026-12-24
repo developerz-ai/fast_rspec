@@ -14,13 +14,13 @@ Rule: rebuild when upstream costs every run (boot) or every test (hot path) **an
 | database_cleaner | tiny | tiny | ✅ **rebuild** — M3 | we own DB isolation anyway |
 | simplecov | small, fork-unaware | small (+ HTML) | ✅ **rebuild** — M5 | we must own cross-worker merging anyway |
 | vcr | 145 ms | ~4.9k LOC | ✅ **rebuild** — M4 | sits on our webmock; needs locked cassette writes |
-| factory_bot | ~213 ms (mostly activesupport, free in Rails) | ~3k LOC | 🟡 **rebuild later** — M6 | hot path (`create` per test) but win is modest; do after profiling |
+| factory_bot | ~213 ms (mostly activesupport, free in Rails) | ~3k LOC | ✅ **rebuild** — M6 | hot path (`create` per test); its share of the win is not measured yet |
 | shoulda-matchers / -context | cheap (only runs when used) | very wide AR/AM matcher API | ❌ **wire, don't rebuild** | low payoff, high surface; we ship the Rails 8.1 fix + auto `integrate` |
 | capybara + cuprite | 553 ms boot, but system tests are browser-bound | ~27k LOC, subtle waiting semantics | ❌ **wire, don't rebuild** | Ruby isn't the bottleneck; we own ports, per-worker browsers, lazy load |
 
 Wired gems (❌) stay optional: not in our gemspec, auto-configured when in the user's Gemfile. Zero runtime deps holds.
 
-**Rebuilt batteries (✅/🟡)**: each = `lib/fast_rspec/batteries/<name>/`: a lean implementation of the upstream public API under the upstream constant, plus auto-wiring (`applies?` · `configured_by_user?` · idempotent `install!`). Exact upstream APIs and real-world defaults: [`../target/`](../target/README.md). Oracle: the upstream gem's own suite.
+**Rebuilt batteries (✅)**: each = `lib/fast_rspec/batteries/<name>/`: a lean implementation of the upstream public API under the upstream constant, plus auto-wiring (`applies?` · `configured_by_user?` · idempotent `install!`). Exact upstream APIs and real-world defaults: [`../target/`](../target/README.md). Oracle: the upstream gem's own suite.
 
 ## Build notes per battery
 | Battery | Lean approach | Hard part |
@@ -33,8 +33,6 @@ Wired gems (❌) stay optional: not in our gemspec, auto-configured when in the 
 | simplecov | stdlib `Coverage` + merged per-worker results, same `.resultset.json` + HTML/JSON formatters | HTML report |
 
 **Wired upstream gems** (`lib/fast_rspec/wiring/<name>.rb`): shoulda (auto `integrate`, Rails 8.1 `executable` fix), capybara/cuprite (per-worker port, browser, `save_path`; required before user support files), devise.
-
-Fallback: until a rebuilt battery passes its oracle, if the user's bundle has the upstream gem we may delegate to it (logged at `FAST_RSPEC_DEBUG=1`); removed per battery once green.
 
 | Battery | Applies when | Default wiring |
 |---|---|---|

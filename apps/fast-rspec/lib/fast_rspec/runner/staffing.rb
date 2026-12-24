@@ -16,6 +16,12 @@ module FastRspec
       # Seconds it costs the parent and the worker to pass on the result of one test.
       REPORTING = 0.000_03
 
+      # Seconds that a test has to take on average for a suite to be divided. By the numbers above a little more
+      # than twice the REPORTING would do. But what the log has on so short a test may come from a run with several
+      # workers, where it took up to twice as long as alone: each copies the memory it writes to, and they share
+      # caches. Going by that, a suite would be divided again and again that takes longer so.
+      WORTH_REPORTING = 4 * REPORTING
+
       # Seconds after which a unit that still runs, or a worker that still boots, says something
       # about how long things take here.
       PATIENCE = 0.03
@@ -51,6 +57,8 @@ module FastRspec
       # until the workers can begin. Where that is long, each worker also warms up a large app, and what they
       # save should be more than what they cost.
       def worth_dividing?(seconds, tests, setup = 0)
+        return false if seconds < tests * WORTH_REPORTING
+
         divided = setup + (seconds / wanted(seconds, tests)) + (tests * REPORTING)
         seconds - divided > [WORTH_DIVIDING, setup].max
       end

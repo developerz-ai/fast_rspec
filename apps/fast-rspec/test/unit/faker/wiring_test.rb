@@ -91,7 +91,7 @@ class FakerWiringTest < Minitest::Test
 
   def installed
     2.times { WIRING.install!(seed: 1234) }
-    HOOKS.run(:before_fork)
+    HOOKS.run(:before_fork, 2, 1.0) # as a pool does: other hooks may be there as well
     yield
   ensure
     %i[before_fork worker_boot].each { |event| HOOKS.off(event, :faker) }

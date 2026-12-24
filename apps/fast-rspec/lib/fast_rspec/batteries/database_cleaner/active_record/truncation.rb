@@ -41,8 +41,9 @@ module DatabaseCleaner
       # The connection went back to the pool after the last clean; this may be another one.
       def refresh_connection = connection.__setobj__(lease_connection)
 
+      # It leaves out unused tables with and without `pre_count`, but has to know of all: PostgreSQL wants
+      # those that reference a used one to be named as well.
       def empty_tables(tables)
-        tables = connection.pre_count_tables(tables) if @pre_count == true
         connection.truncate_tables(tables, { truncate_option: @truncate_option })
       end
 

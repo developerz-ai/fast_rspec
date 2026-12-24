@@ -26,6 +26,6 @@ body:
     id: version
     attributes:
       label: Versions
-      placeholder: "fast_rspec 1.0.0, Ruby 4.0, webmock 3.26 before"
+      placeholder: "fast_rspec 1.0.2, Ruby 4.0, webmock 3.26 before"
     validations:
       required: true

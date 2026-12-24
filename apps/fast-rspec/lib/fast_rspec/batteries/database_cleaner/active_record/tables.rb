@@ -32,8 +32,11 @@ module DatabaseCleaner
 
       def pre_count_tables(tables) = tables_with_rows(tables)
 
+      # Whether a DELETE may write to other tables. One that was empty before then has to be emptied, too.
+      def delete_triggers? = false
+
       def truncate_tables(tables, _options)
-        used = pre_count_tables(tables)
+        used = delete_triggers? ? tables : pre_count_tables(tables)
         return if used.empty?
 
         disable_referential_integrity { used.each { |table| truncate_table(table) } }
@@ -79,6 +82,8 @@ module DatabaseCleaner
         used = sequences? ? select_values(TableUsage::SQLITE_USED_IDS) : []
         tables & (used + tables_with_rows(tables))
       end
+
+      def delete_triggers? = !select_value(TableUsage::SQLITE_HAS_TRIGGERS).nil?
 
       # SQLite has no TRUNCATE; its DELETE without WHERE is already optimised into one.
       def truncate_table(table)
@@ -136,11 +141,13 @@ module DatabaseCleaner
       # that no failure leaves triggers disabled.
       def without_foreign_keys(tables)
         transaction(requires_new: true) do
-          toggle_triggers(tables, 'DISABLE')
+          disabled = disable_triggers(tables)
           yield
-          toggle_triggers(tables, 'ENABLE')
+          toggle_triggers(tables, 'ENABLE') if disabled
         end
       end
+
+      def delete_triggers? = !select_value(TableUsage::POSTGRESQL_RUNS_TRIGGERS).nil?
 
       def reset_ids(table) = reset_pk_sequence!(table)
 
@@ -170,13 +177,19 @@ module DatabaseCleaner
         SQL
       end
 
-      # Only a superuser may; anyone else has to hope for a harmless order, as with Active Record.
-      def toggle_triggers(tables, action)
-        transaction(requires_new: true) do
-          execute(tables.map { |table| "ALTER TABLE #{quote_table_name(table)} #{action} TRIGGER ALL" }.join('; '))
-        end
+      # Only a superuser may, and nobody while a deferred foreign key waits for the end of the transaction. All
+      # that is left then is to hope for a harmless order, as with Active Record.
+      def disable_triggers(tables)
+        transaction(requires_new: true) { toggle_triggers(tables, 'DISABLE') }
+        true
       rescue ::ActiveRecord::StatementInvalid => e
-        raise unless e.message.match?(/permission denied|InsufficientPrivilege/)
+        raise unless e.message.match?(/permission denied|InsufficientPrivilege|pending trigger events|ObjectInUse/)
+
+        false
+      end
+
+      def toggle_triggers(tables, action)
+        execute(tables.map { |table| "ALTER TABLE #{quote_table_name(table)} #{action} TRIGGER ALL" }.join('; '))
       end
     end
 

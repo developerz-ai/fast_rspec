@@ -31,7 +31,8 @@ module VCR
 
       def call(real, recorded) = partial_uri_from(real) == partial_uri_from(recorded)
 
-      def to_proc = method(:call).to_proc
+      # Always the same one, by which the registry knows it when it gets a name.
+      def to_proc = @to_proc ||= method(:call).to_proc
 
       def partial_uri_from(request)
         uri = request.parsed_uri
@@ -56,12 +57,13 @@ module VCR
       if @registry.key?(name)
         warn "WARNING: There is already a VCR request matcher registered for #{name.inspect}. Overriding it."
       end
-      @registry[name] = Matcher.new(block)
+      without_params = @without_params.each_value.find { |matcher| matcher.to_proc.equal?(block) }
+      @registry[name] = matcher_for(without_params || block)
     end
 
     def [](matcher)
       @registry.fetch(matcher) do
-        next Matcher.new(matcher) if matcher.respond_to?(:call)
+        next matcher_for(matcher) if matcher.respond_to?(:call)
 
         raise Errors::UnregisteredMatcherError,
               "There is no matcher registered for #{matcher.inspect}. " \
@@ -76,6 +78,12 @@ module VCR
     alias uri_without_param uri_without_params
 
     private
+
+    def matcher_for(callable)
+      return Matcher.new(callable) unless callable.is_a?(URIWithoutParamsMatcher)
+
+      PropertyMatcher.new(->(request) { comparable(callable.partial_uri_from(request)) })
+    end
 
     def property_matchers
       {

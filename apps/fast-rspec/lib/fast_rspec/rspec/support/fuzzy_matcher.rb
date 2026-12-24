@@ -13,7 +13,9 @@ module RSpec
           elsif Array === expected && Enumerable === actual && !(Struct === actual)
             return arrays_match?(expected, actual.to_a)
           end
-          expected == actual || case_equal?(expected, actual)
+          return true if expected == actual # which may be an object that `!` makes another one of, not true
+
+          case_equal?(expected, actual)
         end
 
         private
@@ -33,8 +35,9 @@ module RSpec
         end
 
         def hashes_match?(expected, actual)
-          expected.size == actual.size &&
-            expected.all? { |key, value| actual.key?(key) && values_match?(value, actual.fetch(key)) }
+          return false unless expected.size == actual.size
+
+          expected.all? { |key, value| values_match?(value, actual.fetch(key) { return false }) }
         end
       end
     end

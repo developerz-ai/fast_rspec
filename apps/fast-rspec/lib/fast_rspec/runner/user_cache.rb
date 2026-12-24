@@ -8,6 +8,9 @@ module FastRspec
       # No file system in use has longer names than 255 bytes, and a new file has a longer one at first.
       LONGEST = 240
 
+      # The log, and what `--changed` keeps beside it.
+      SUFFIX = /\.(?:log|changed-(?:rspec|minitest))\z/
+
       # Not possible in the name of a file, on one system or another.
       ESCAPES = { '%' => '%25', '/' => '%2F', ':' => '%3A', '\\' => '%5C' }.freeze
 
@@ -29,8 +32,10 @@ module FastRspec
       # Forgets the projects that are gone.
       def prune
         Dir.each_child(directory) do |name|
-          root = name.b.delete_suffix('.log').gsub(/%(?:25|2F|3A|5C)/, ESCAPES.invert)
-          File.delete(File.join(directory, name)) if name.end_with?('.log') && !File.directory?(root)
+          next unless SUFFIX.match?(name.b)
+
+          root = name.b.sub(SUFFIX, '').gsub(/%(?:25|2F|3A|5C)/, ESCAPES.invert)
+          File.delete(File.join(directory, name)) unless File.directory?(root)
         rescue Errno::ENOENT
           next # another run was quicker
         end

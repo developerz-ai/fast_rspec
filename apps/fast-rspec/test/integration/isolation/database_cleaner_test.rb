@@ -9,6 +9,44 @@ class DatabaseCleanerIntegrationTest < Minitest::Test
   include IsolationHelper
   include CleanerHelper
 
+  # What becomes of the rows of two workers, and then of a try with a URL that a test has put in the variable.
+  def cleaned_in_workers(server, url, allowlist)
+    with_cleaner(server) do
+      ENV['DATABASE_URL'] = url
+      DatabaseCleaner.strategy = :truncation
+      DatabaseCleaner.url_allowlist = allowlist
+      run_workers(workers: 2) do
+        User.create!
+        [ENV.fetch('DATABASE_URL'), 'postgres://127.0.0.1/another_test'].map do |now|
+          ENV['DATABASE_URL'] = now
+          DatabaseCleaner.clean
+          User.count
+        rescue DatabaseCleaner::Safeguard::Error::UrlNotAllowed
+          :refused
+        end
+      end.values
+    end
+  end
+
+  # Every worker has a database of its own, and so another URL than the one that is on the list.
+  def test_a_url_on_the_allowlist_is_good_for_the_workers_copies_and_for_nothing_else
+    server = server('FAST_RSPEC_TEST_POSTGRES_URL')
+    url = "#{server}/frs_cleaner_postgres_test"
+    found = [[url, [url]], [server, [server]], [url, [->(allowed) { allowed.to_s.end_with?('_postgres_test') }]],
+             [url, ["#{server}/other_test"]], [url, []]].map do |given, allowlist|
+      cleaned_in_workers(:postgres, given, allowlist).uniq
+    end
+
+    assert_equal([*[[[0, :refused]]] * 3, *[[%i[refused refused]]] * 2], found)
+  end
+
+  def test_a_sqlite_file_on_the_allowlist_is_good_for_the_workers_copies
+    url = 'sqlite3:app_test.sqlite3'
+
+    assert_equal([[0, :refused]] * 2, cleaned_in_workers(:sqlite, url, [url]))
+    assert_equal([%i[refused refused]] * 2, cleaned_in_workers(:sqlite, url, ['sqlite3:other_test.sqlite3']))
+  end
+
   def sql_during(&)
     statements = []
     ActiveSupport::Notifications.subscribed(->(*, payload) { statements << payload[:sql] }, 'sql.active_record', &)
@@ -57,6 +95,22 @@ class DatabaseCleanerIntegrationTest < Minitest::Test
 
       assert_equal([['before'], 0], result)
     end
+  end
+
+  # SQLite's truncation is a DELETE, so it runs them as well. It lists the tables created last first.
+  def test_a_table_that_a_trigger_writes_to_while_others_are_emptied
+    counts = with_cleaner(:sqlite) do |connection|
+      %w[visits guests].each { |table| connection.execute("CREATE TABLE #{table} (name text)") }
+      connection.execute('CREATE TRIGGER log AFTER DELETE ON guests BEGIN INSERT INTO visits VALUES (OLD.name); END')
+      %i[truncation deletion].map do |strategy|
+        connection.execute('DELETE FROM visits')
+        connection.execute("INSERT INTO guests VALUES ('Ann')")
+        DatabaseCleaner.clean_with(strategy)
+        connection.select_value('SELECT COUNT(*) FROM visits')
+      end
+    end
+
+    assert_equal([0, 0], counts)
   end
 
   # As with Active Record's `disable_referential_integrity`, which upstream wraps it in.
@@ -137,6 +191,25 @@ class DatabaseCleanerIntegrationTest < Minitest::Test
     end
 
     assert_equal([*[[0, 0]] * 4, [1, 0]], result)
+  end
+
+  # Sequel lists tables in the order they were created.
+  def test_sequel_and_a_table_that_a_trigger_writes_to
+    counts = in_project do
+      require 'sequel'
+      require_battery('sequel')
+      db = Sequel.sqlite
+      %w[guests visits].each { |table| db.run("CREATE TABLE #{table} (name text)") }
+      db.run('CREATE TRIGGER log AFTER DELETE ON guests BEGIN INSERT INTO visits VALUES (OLD.name); END')
+      %i[truncation deletion].map do |strategy|
+        db.run('DELETE FROM visits')
+        db[:guests].insert(name: 'Ann')
+        DatabaseCleaner[:sequel].clean_with(strategy)
+        db[:visits].count
+      end
+    end
+
+    assert_equal([0, 0], counts)
   end
 
   # A string is the name of a table to leave alone, a symbol is not. database_cleaner-sequel 2.0.2 leaves

@@ -21,9 +21,6 @@ module RSpec
       FOR_WORKERS = %w[transfer result captured_output thread_output recorder worker_listeners replay
                        comparison].freeze
 
-      SERIAL = 'Passes with FAST_RSPEC_WORKERS=1, a serial run? Then examples that ran at the same time share a ' \
-               'file, a port or other state. Groups tagged `exclusive: true` run alone.'
-
       class << self
         # Returns whether everything passed, or nil if running in this process is better.
         def run(example_groups, configuration, reporter)
@@ -80,11 +77,11 @@ module RSpec
 
         # The block runs the examples and returns whether they passed.
         def take_notes(examples, notes)
-          started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          started = FastRspec::Clock.now
           yield.tap do |passed|
             notes.failed! unless passed
             notes.cut_short! if RSpec.world.wants_to_quit
-            next if Process.clock_gettime(Process::CLOCK_MONOTONIC) - started < FastRspec::Runner::Notes::SLOW
+            next if FastRspec::Clock.now - started < FastRspec::Runner::Notes::SLOW
 
             examples = examples.select { |example| example.execution_result.run_time }
             examples = examples.sort_by { |example| example.execution_result.started_at } if notes.opening
@@ -97,11 +94,17 @@ module RSpec
         def take_aftermath
           replay = @last_replay
           verdicts = @last_pool&.verdicts
-          @last_replay = @last_pool = nil
-          return [[], []] unless verdicts
+          passed = @sequence_passed
+          @last_replay = @last_pool = @sequence_passed = nil
+          aftermath = FastRspec::Runner::Aftermath
+          return [[], passed ? [aftermath::PASSED] : []] unless verdicts
 
-          [clashes(replay, verdicts), first_failure(replay, verdicts)]
+          repeat = ->(units) { "Reproduce: #{replay.reproduction_command(units)}" }
+          [aftermath.clashes(verdicts, &repeat), first_failure(replay, verdicts, &repeat)]
         end
+
+        # An example for people, who can run it by the first half.
+        def label(example) = "#{example.location_rerun_argument} \"#{example.full_description}\""
 
         def sequence_variable(units)
           require 'shellwords'
@@ -116,21 +119,22 @@ module RSpec
           threads ? FastRspec::Batteries.seed_thread(seed) : srand(seed)
         end
 
-        private
+        # Whether the unit has drawn any since. Then a run without its seed draws others.
+        def drew_random_numbers?(unit, seed, threads)
+          seed ^= Zlib.crc32(unit.id)
+          source = threads ? (::Faker::Config.random if defined?(::Faker::Config)) : Random
+          return false unless source.respond_to?(:seed) && source.seed == seed # or they are the suite's own
 
-        def clashes(replay, verdicts)
-          return [] if verdicts.clashes.empty?
-
-          command = replay.reproduction_command(verdicts.clashes.first.ran)
-          FastRspec::Runner::Aftermath.clashes(verdicts, "The worker with the first failure alone: #{command}")
+          source.rand(1 << 64) != Random.new(seed).rand(1 << 64)
         end
 
-        def first_failure(replay, verdicts)
-          return [] unless replay.first_failure
+        private
 
-          hint = FastRspec::Runner::Aftermath.hint(verdicts, replay.first_failure, SERIAL)
-          command = replay.reproduction_command(replay.before_first_failure)
-          ["Ran in parallel. #{hint}", "The worker with the first failure alone: #{command}"]
+        def first_failure(replay, verdicts, &)
+          ran = replay.before_first_failure
+          return [] unless ran
+
+          FastRspec::Runner::Aftermath.first_failure(verdicts, ran, random: replay.random?(ran.last), &)
         end
 
         # Runs here, one after another and seeded alike, the units a worker ran.
@@ -146,7 +150,7 @@ module RSpec
               unit.run(reporter) ? true : false
             end
             enter(open, [], reporter)
-            passed.all?
+            @sequence_passed = passed.all?
           end
         end
 

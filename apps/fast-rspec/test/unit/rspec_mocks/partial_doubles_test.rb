@@ -20,7 +20,12 @@ class RSpecPartialDoublesTest < Minitest::Test
 
   module Refusing
     LEVEL = 1
-    def self.module_eval(*) = raise('refused')
+
+    class << self
+      attr_accessor :willing
+
+      def module_eval(...) = willing ? super : raise('refused')
+    end
   end
 
   def test_methods_come_back
@@ -102,8 +107,19 @@ class RSpecPartialDoublesTest < Minitest::Test
     skip 'const_set leaves no location on TruffleRuby' if RUBY_ENGINE == 'truffleruby'
 
     error = assert_raises(RuntimeError) { failure { stub_const("#{Refusing}::LEVEL", 2) } }
+    defined = Refusing.const_defined?(:LEVEL)
+    close_the_scope_of(Refusing)
 
-    assert_equal ['refused', false], [error.message, Refusing.const_defined?(:LEVEL)]
+    assert_equal ['refused', false, 1], [error.message, defined, Refusing::LEVEL]
+  end
+
+  # Upstream, too, leaves it open when putting something back raises. Other tests would run in it.
+  def close_the_scope_of(mod)
+    mod.const_set(:LEVEL, 2)
+    mod.willing = true
+    RSpec::Mocks.teardown
+  ensure
+    mod.willing = false
   end
 
   def test_visibility_is_kept

@@ -20,6 +20,7 @@ module RSpec
           @postponed = {}.compare_by_identity
           @last = {}.compare_by_identity
           @histories = {}.compare_by_identity
+          @random = {}.compare_by_identity
           @seconds = Hash.new(0.0).compare_by_identity
           @after_suite = []
           @open_groups = []
@@ -61,7 +62,9 @@ module RSpec
 
         def add_crash(unit, reason, history)
           @passed = false
-          add(unit, [Recorder.error_event("running #{unit.group.id}\n#{reason}")], 0.0, history)
+          # The worker cannot say any more which it was.
+          only = " (#{Parallel.label(unit.examples.first)})" if unit.examples.one?
+          add(unit, [Recorder.error_event("running #{unit.group.id}#{only}\n#{reason}")], 0.0, history)
         end
 
         # Every worker process runs the suite hooks, but they are reported once.
@@ -87,10 +90,14 @@ module RSpec
           (reported + (errors.uniq - reported)).each { |event| play(event, nil) }
         end
 
-        # The unit with the first failure, if any, and what its worker had run until then.
-        attr_reader :first_failure
+        # The unit has failed and drawn random numbers.
+        def random(unit) = @random[unit] = true
+        def random?(unit) = @random.key?(unit)
 
+        # What the worker of the first failure, if there is any, had run by then: the unit that failed is the last.
         def before_first_failure
+          return unless @first_failure
+
           history = @histories[@first_failure]
           history.take(history.index { |unit| unit.equal?(@first_failure) } + 1)
         end
@@ -152,7 +159,7 @@ module RSpec
         end
 
         def impatient?
-          now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          now = FastRspec::Clock.now
           @waiting_since ||= now
           @impatient ||= now - @waiting_since > PATIENCE
         end

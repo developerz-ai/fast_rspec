@@ -21,7 +21,7 @@ module FastRspec
       def start
         @thread = Thread.new do
           loop do
-            sleep INTERVAL
+            Clock.sleep(INTERVAL)
             overdue.each { |watch| tell(watch) }
           end
         end
@@ -55,7 +55,7 @@ module FastRspec
         @lookout.trace(watch.index, watch.place, test, watch.thread.backtrace, stream)
       end
 
-      def clock = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      def clock = Clock.now
     end
   end
 end

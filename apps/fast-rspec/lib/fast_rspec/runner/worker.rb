@@ -20,6 +20,7 @@ module FastRspec
         @driver = driver
         @wire = wire
         @pid = Process.pid
+        @parent = Process.ppid
         @stopwatch = Stopwatch.new
       end
 
@@ -29,6 +30,12 @@ module FastRspec
           @way_out = tag # an object of its own, as tests throw symbols
           work if (booted = boot)
           @leaving = true # what comes now is not to be cut off, and nothing would catch the `throw`
+        rescue SignalException # in a hook of the suite, or between two units
+          ignore_signals
+          raise if @leaving || !told_to_leave?
+
+          @leaving = true
+          false
         end
         return shutdown unless finished
 
@@ -59,7 +66,7 @@ module FastRspec
           serve(index)
           entitle('idle')
         end
-        @leaving = true
+        leave
         entitle('ending')
         @wire.send_message([:bye, shutdown])
       end
@@ -67,8 +74,21 @@ module FastRspec
       # The parent's word is there before its signal. STOP does not count: units may still come before it.
       def interrupted_since? = @wire.word(0) == Wire::INTERRUPT
 
-      # For `top` and `ps`, as Rails' workers do.
-      def entitle(state) = Process.setproctitle("fast_rspec worker #{@id} - #{state}")
+      # A SIGTERM for the whole group, as `timeout` sends it, reaches us as well as the parent, and maybe earlier than
+      # what the parent has to say about it. On a busy machine that may take a while.
+      def told_to_leave? = !copy? && @wire.told_to_leave?(Supervisor::LAST_SECONDS)
+
+      # From here on such a signal must not cut off the hooks of the suite, or a server that they stop goes on running.
+      def leave
+        ignore_signals unless @leaving
+        @leaving = true
+      end
+
+      # The parent waits for us, though not for long. If it is gone nobody else would end us.
+      def ignore_signals = Termination.ignored_if { Process.ppid == @parent && told_to_leave? }
+
+      # For `top` and `ps`, as Rails' workers do. The name of a unit may be any text, but a title ends at a NUL.
+      def entitle(state) = Process.setproctitle("fast_rspec worker #{@id} - #{state.b.tr("\0", ' ')}")
 
       # The parent passes on what it gets, and says so. A SIGINT of which it says nothing comes from a test.
       # When it ends before its time, it has us leave: a `throw`, as no test can rescue it, while its
@@ -78,7 +98,7 @@ module FastRspec
 
         case copy? ? nil : @wire.word(AHEAD)
         when Wire::LEAVE
-          @leaving = true
+          leave
           throw @way_out
         when Wire::INTERRUPT
           @stopping = true
@@ -98,9 +118,11 @@ module FastRspec
         true
       rescue Unfit => e
         @wire.send_message([:unfit, e.message, e.payload])
-        @leaving = true # by way of its own hooks, like one that has done its work
+        leave # by way of its own hooks, like one that has done its work
+      rescue SignalException
+        raise # what it means is not known yet
       rescue Exception => e # rubocop:disable Lint/RescueException -- reported by the parent
-        @leaving = true # the parent will have all workers leave as soon as it knows
+        leave # the parent will have all workers leave as soon as it knows
         # Ours say what to do about them; where they were raised would only bury that.
         reason = e.is_a?(FastRspec::Error) ? e.message : "#{e.class}: #{e.message}\n#{Array(e.backtrace).join("\n")}"
         @wire.send_message([:fatal, reason])

@@ -27,6 +27,11 @@ module FastRspec
       # Follows the class in the name of a slice: its positions in the order the seed gives.
       SLICE = /\[(\d+)-(\d+)\]\z/
 
+      TEST_FILE = %r{(?:\A|/)test_[^/]*\.rb\z|_(?:test|spec)\.rb\z}
+
+      # What Ruby calls a class, whatever that says itself.
+      RUBY_NAME = Module.instance_method(:name)
+
       def initialize(options)
         @options = options
       end
@@ -55,7 +60,11 @@ module FastRspec
       # For one of several machines, one for each class of which it runs anything.
       def units_of(partition, suites)
         chunks = ->(unit) { unit.names.sort.zip if divisible?(unit) && never_ordered?(unit.klass) }
-        partition.select(whole_units(suites), chunks: chunks) { |unit| [unit.group, unit.names] }.map do |unit, names|
+        units = whole_units(suites)
+        mine = partition.select(units, chunks: chunks, look: look_in(units)) do |unit|
+          [Runner::Group.new(home_of(unit.klass, unit.names), unit.id), unit.names]
+        end
+        mine.map do |unit, names|
           unit.names &= names if (unit.part = !names.nil?)
           unit
         end
@@ -128,15 +137,44 @@ module FastRspec
           (suite <= ::Minitest::Test && suite.__independent?)
       end
 
-      # Names key the runtime log and the reproduction command, so they must be unique and the
-      # same next time: duplicates are numbered in load order, which no seed changes.
+      # Names key the runtime log and the reproduction command, so they must be unique and the same next time, and on
+      # every machine that divides the suite. Minitest::TestTask loads the files in another order each time, so those
+      # that share a name are numbered by where they are, and only those that look the same in the order of loading.
       def suite_ids
-        seen = Hash.new(0)
-        ::Minitest::Runnable.runnables.to_h do |suite|
-          name = suite.name || anonymous(suite)
-          count = seen[name] += 1
-          [suite, count == 1 ? name : "#{name}~#{count}"]
+        ids = {}
+        ::Minitest::Runnable.runnables.group_by { |suite| name_of(suite) }.each do |name, suites|
+          suites = suites.sort_by.with_index { |suite, place| [*look_of(suite), place] } if suites.size > 1
+          suites.each_with_index { |suite, index| ids[suite] = index.zero? ? name : "#{name}~#{index + 1}" }
         end
+        ids
+      end
+
+      # `describe Policy.new(1)` makes a class that is called after an object.
+      def name_of(suite) = Runner::Partition.portable(suite.name || anonymous(suite))
+
+      # The file, and the tests with their places.
+      def look_of(suite)
+        tests = suite.methods_matching(/^test_/).sort.map do |test|
+          [test, *suite.instance_method(test).source_location].map { |detail| detail.to_s.b }.join(':')
+        end
+        [home_of(suite, suite.methods_matching(/^test_/)), Runner::Partition.portable(tests.join("\n"))]
+      end
+
+      # Which of two that look the same is the first depends on the order of loading. So they stay on one machine.
+      def look_in(units)
+        names = units.map { |unit| name_of(unit.klass) }.tally
+        ->(unit) { [name_of(unit.klass), *look_of(unit.klass)] if names.fetch(name_of(unit.klass)) > 1 }
+      end
+
+      # The file that the class is filed under, but for one that two files have tests for, as both may say
+      # `class OrderTest`. Which of them has made it depends on the order of loading, too.
+      def home_of(suite, names)
+        file = file_of(suite, names)
+        files = suite.public_instance_methods(false).grep(/^test_/).filter_map do |test|
+          suite.instance_method(test).source_location&.first
+        end
+        files = files.uniq.map { |one| relative(one) }.grep(TEST_FILE)
+        files.include?(file) ? files.min : file
       end
 
       def anonymous(suite)
@@ -154,14 +192,24 @@ module FastRspec
         relative(file || $PROGRAM_NAME)
       end
 
-      # The class that `describe Invoice` makes is called Invoice, too, and is not.
+      # The class that `describe Invoice` makes says that it is called Invoice, too. Such a name may be any text, and
+      # to look it up may load code of the app. Here nothing is loaded that is not there yet.
       def file_of_constant(suite)
-        Object.const_source_location(suite.name)&.first if suite.name && Object.const_get(suite.name).equal?(suite)
-      rescue NameError
+        *outer, own = RUBY_NAME.bind_call(suite).to_s.split('::')
+        scope = outer.reduce(Object) { |mod, name| loaded_constant(mod, name) }
+        scope.const_source_location(own, false).first if own && suite.equal?(loaded_constant(scope, own))
+      rescue NameError # `#<Class:0x000078e1c8b3f0a8>::Inner` is no constant
         nil
       end
 
-      def relative(file) = file.delete_prefix("#{Dir.pwd}/")
+      # nil if there is none, or none yet.
+      def loaded_constant(scope, name)
+        return unless Module === scope && scope.const_defined?(name, false) && !scope.autoload?(name, false)
+
+        scope.const_get(name, false)
+      end
+
+      def relative(file) = Runner::Partition.relative(file)
     end
   end
 end

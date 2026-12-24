@@ -60,8 +60,18 @@ module DatabaseCleaner
         case db.database_type
         when :postgres then tables_in_plan(tables)
         when :mysql then tables & (tables_with_rows(tables) + mysql_used_ids)
-        when :sqlite then tables & (tables_with_rows(tables) + sqlite_used_ids)
+        when :sqlite then delete_triggers? ? tables : tables & (tables_with_rows(tables) + sqlite_used_ids)
         else tables
+        end
+      end
+
+      # Whether a DELETE may write to other tables. One that was empty before then has to be emptied, too.
+      # SQLite's truncation is one. On PostgreSQL triggers are off meanwhile.
+      def delete_triggers?
+        case db.database_type
+        when :sqlite then !db.fetch(TableUsage::SQLITE_HAS_TRIGGERS).empty?
+        when :mysql then !db.fetch(TableUsage::MYSQL_HAS_DELETE_TRIGGERS).empty?
+        else false
         end
       end
 

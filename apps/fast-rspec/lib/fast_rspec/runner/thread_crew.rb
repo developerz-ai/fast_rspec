@@ -87,7 +87,7 @@ module FastRspec
 
       # If one is on its way to this thread, it must not arrive once the run is over.
       def collect_interrupt
-        sleep(LAST_SECONDS) if @raising.pop
+        Clock.sleep(LAST_SECONDS) if @raising.pop
         raise Interrupt
       end
 
@@ -150,8 +150,8 @@ module FastRspec
       def put_down
         @slots.each { |slot| slot.inbox.close }
         threads = @slots.filter_map(&:thread).each(&:kill)
-        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + LAST_SECONDS
-        threads.each { |thread| thread.join([deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0].max) }
+        deadline = Clock.now + LAST_SECONDS
+        threads.each { |thread| thread.join([deadline - Clock.now, 0].max) }
         @slots.clear
       end
 
@@ -247,9 +247,9 @@ module FastRspec
 
       def measure(slot, index)
         notes = Notes.new
-        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        started = Clock.now
         outcome = @watchman.during(index, slot.id) { attempt { @driver.call(@driver.units[index], notes) } }
-        [outcome, Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, notes]
+        [outcome, Clock.now - started, notes]
       end
 
       # SystemExit included: `exit` in a test must not end the process under everyone else. But a SIGTERM

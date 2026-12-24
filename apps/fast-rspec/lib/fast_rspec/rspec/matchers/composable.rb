@@ -27,7 +27,7 @@ module RSpec
         if Matchers.is_a_describable_matcher?(item)
           DescribableItem.new(item)
         elsif Hash === item
-          item.to_h { |key, value| [surface_descriptions_in(key), surface_descriptions_in(value)] }
+          item.to_a.to_h { |key, value| [surface_descriptions_in(key), surface_descriptions_in(value)] }
         elsif Struct === item || unreadable_io?(item)
           Support::ObjectFormatter.format(item)
         elsif should_enumerate?(item)
@@ -64,7 +64,7 @@ module RSpec
         if Matchers.is_a_matcher?(object)
           object.clone
         elsif Hash === object
-          object.to_h { |key, value| [with_matchers_cloned(key), with_matchers_cloned(value)] }
+          object.to_a.to_h { |key, value| [with_matchers_cloned(key), with_matchers_cloned(value)] }
         elsif should_enumerate?(object)
           object.map { |subobject| with_matchers_cloned(subobject) }
         else

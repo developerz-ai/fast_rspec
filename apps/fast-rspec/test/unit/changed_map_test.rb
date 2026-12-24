@@ -19,12 +19,23 @@ class ChangedMapTest < Minitest::Test
   # Every project loads what is directly in lib/fast_rspec, and isolates its workers.
   IN_APPS = %r{\Alib/(?:generators/|fast_rspec/(?:(?:isolation|rails|runner|wiring)\b|rspec/rails\b|\w+\.rb))}
   ON_SERVERS = %r{\Alib/fast_rspec/(?:(?:isolation|runner|batteries/database_cleaner)\b|\w+\.rb)}
+  # What only a command of its own loads.
+  IN_NO_SUITE = %r{\Alib/fast_rspec/doctor\b}
+  # The tests of our scripts, which `bin/check fast` runs when it is one of these that changed.
+  OF_SCRIPTS = {
+    'bin/changed' => %w[changed changed_map], 'bin/check' => %w[check], 'bin/integration' => %w[integration_script],
+    'bin/support/stages.sh' => %w[check integration_script], 'bin/support/limits.sh' => %w[dev_scripts],
+    '.github/workflows/ci.yml' => %w[ci_workflow], 'bin/summarize' => %w[summarize],
+    'apps/fast-rspec/test/oracles/support/runner.rb' => %w[oracles_runner],
+    **%w[setup dev stop rake test].to_h { |name| ["bin/#{name}", %w[dev_scripts]] }
+  }.freeze
 
   def test_no_file_escapes_the_suites_that_run_on_it
     skip 'the map is the same for every engine' unless RUBY_ENGINE == 'ruby'
 
     compared = loaded_by_the_command_lines
-    missing = areas_of_each(kinds_of_files(compared)).filter_map do |path, areas|
+    kinds = kinds_of_files(compared)
+    missing = areas_of_each(kinds).filter_map do |path, areas|
       suites = suites_that_notice(path, compared) - areas
       [path, suites] if suites.any?
     end
@@ -32,14 +43,25 @@ class ChangedMapTest < Minitest::Test
     assert_operator compared.size, :>, 200
     assert_empty missing.to_h
 
-    narrowed = areas_of_each(compared, '--pull-request').reject { |_path, areas| areas.include?('every Ruby') }
+    narrowed = areas_of_each(kinds & compared, '--pull-request').reject { |_path, areas| areas.include?('every Ruby') }
 
     assert_empty narrowed.map(&:first), 'JRuby and TruffleRuby have to run all unit tests for what every run loads'
+  end
+
+  def test_the_tests_of_our_scripts_name_them
+    chosen = OF_SCRIPTS.keys.zip(answers_for_each(OF_SCRIPTS.keys, '--unit-tests').lines).to_h
+    missing = OF_SCRIPTS.to_h do |script, names|
+      [script, names.map { |name| "test/unit/#{name}_test.rb" } - chosen.fetch(script).split]
+    end
+
+    assert_empty(missing.reject { |_script, tests| tests.empty? })
   end
 
   private
 
   def suites_that_notice(path, compared)
+    return %w[code] if path.match?(IN_NO_SUITE) && !compared.include?(path)
+
     name = path[%r{\Alib/(?:compat|fast_rspec/batteries|fast_rspec)/(.*)}, 1].to_s
     suites = ['code', 'demo', *suites_of_its_gem(name)]
     suites << 'command_line' if compared.include?(path)
@@ -48,7 +70,7 @@ class ChangedMapTest < Minitest::Test
     suites
   end
 
-  # A gem's other entry points (factory_bot_rails) are its, and so is the suite of a newer major (webmock-6).
+  # A gem's other entry points are its, and so is the suite of a newer major, which has that at its end.
   def suites_of_its_gem(name)
     own = ORACLES.select { |oracle| name.tr('-', '/').start_with?(oracle.sub(/-\d\z/, '').tr('-', '/')) }
     ALSO.each { |start, oracles| own |= oracles if name.start_with?(start) }
@@ -62,11 +84,18 @@ class ChangedMapTest < Minitest::Test
     files.uniq { |path| path.count('/') < 4 ? path : [path.split('/').first(4), compared.include?(path)] }
   end
 
+  def areas_of_each(paths, *options)
+    answers = answers_for_each(paths.map { |path| "apps/fast-rspec/#{path}" }, *options).split(/^(?=code=)/)
+
+    assert_equal paths.size, answers.size
+    paths.zip(answers.map { |answer| answer.scan(/^(\w+)=true$/).flatten + suites_in(answer) })
+  end
+
   # What the script answers for each path if nothing else has changed. There are hundreds, so all in
   # one shell that starts no other program.
-  def areas_of_each(paths, *options)
+  def answers_for_each(paths, *options)
     shell = <<~'BASH'
-      git() { if [ "$1" = diff ]; then printf 'apps/fast-rspec/%s\0' "$path"; fi; }
+      git() { if [ "$1" = diff ]; then printf '%s\0' "$path"; fi; }
       dirname() { echo "${1%/*}"; }
       mktemp() { echo "$LIST"; }
       rm() { :; }
@@ -77,16 +106,13 @@ class ChangedMapTest < Minitest::Test
     end
 
     assert_predicate status, :success?, output
-    answers = output.split(/^(?=code=)/)
-
-    assert_equal paths.size, answers.size
-    paths.zip(answers.map { |answer| answer.scan(/^(\w+)=true$/).flatten + suites_in(answer) })
+    output
   end
 
   def suites_in(answer)
     units, integration, oracles = %w[units integration oracles].map { |key| JSON.parse(answer[/^#{key}=(.*)/, 1]) }
     whole = units.none? { |job| job['files'] } && units.map { |job| job['ruby'] }.uniq.size == 4
-    [*('every Ruby' if whole), *integration, *oracles.map { |job| job['suite'] }]
+    [*('every Ruby' if whole), *integration, *oracles.flat_map { |job| job['suite'].split }]
   end
 
   def loaded_by_the_command_lines
@@ -94,7 +120,8 @@ class ChangedMapTest < Minitest::Test
       File.write("#{dir}/list.rb", "at_exit { File.write(\"#{dir}/\#{$$}.list\", $LOADED_FEATURES.join(\"\\n\")) }\n")
       command_lines.each do |script, *args|
         command = [RbConfig.ruby, "-r#{dir}/list.rb", "#{GEM}/exe/#{script}", *args]
-        Open3.capture2e({ 'FAST_RSPEC_WORKERS' => '2' }, *command, chdir: dir)
+        # What fails does so on purpose, and to run it again loads nothing else.
+        Open3.capture2e({ 'FAST_RSPEC_WORKERS' => '2', 'FAST_RSPEC_CONFIRM' => '0' }, *command, chdir: dir)
       end
       files = Dir["#{dir}/*.list"].flat_map { |list| File.readlines(list, chomp: true) }
       files.uniq.filter_map { |path| path.delete_prefix("#{GEM}/") if path.start_with?("#{GEM}/lib/") }

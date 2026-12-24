@@ -23,5 +23,5 @@ Survey of ~30 local Ruby projects: Minitest in most Rails apps, RSpec mostly in 
 
 ## Non-goals
 - A new DSL or matcher library.
-- Reimplementing the batteries (factory_bot, vcr, …) — only RSpec + Minitest are ours.
+- Reimplementing every gem around the tests: shoulda, Capybara, Cuprite and Devise stay upstream's, and are wired ([06-batteries.md](06-batteries.md)).
 - Distributed CI queue as v1 (single machine first; `--partition i/n` for CI splitting).

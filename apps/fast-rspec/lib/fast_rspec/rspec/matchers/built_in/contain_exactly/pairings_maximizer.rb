@@ -21,15 +21,16 @@ module RSpec
           attr_reader :solution
 
           def initialize(expected_to_actual_matched_indexes, actual_to_expected_matched_indexes)
-            @actuals_for = expected_to_actual_matched_indexes
-            @expecteds_for = actual_to_expected_matched_indexes
+            @actuals_for = expected_to_actual_matched_indexes.transform_values(&:to_set)
+            @expecteds_for = actual_to_expected_matched_indexes.transform_values(&:to_set)
             @solution = Solution.new([], [], @actuals_for.keys, @expecteds_for.keys)
             settle
           end
 
           def find_best_solution
-            @partner_of = {} # actual => expected
-            undecided.each { |expected| augment(expected, {}) }
+            @expected_of = {} # by the actual one it has for now
+            @actual_of = {}
+            undecided.each { |expected| augment([expected]) }
             return everything_paired if everything_paired?
 
             until solution.candidate?
@@ -47,7 +48,7 @@ module RSpec
           # Which pairing is chosen only shows in a failure message, and with nothing left over
           # there is none.
           def everything_paired?
-            pairs = @partner_of.size
+            pairs = @expected_of.size
             pairs == undecided.size && pairs == solution.indeterminate_actual_indexes.size &&
               solution.unmatched_expected_indexes.empty? && solution.unmatched_actual_indexes.empty?
           end
@@ -71,48 +72,75 @@ module RSpec
           # Returns the ones without a candidate.
           def set_aside(indexes, candidates, reverse)
             unmatched, rest = indexes.partition { |index| candidates[index].empty? }
-            rest.reject! { |index| candidates[index].one? && reverse[candidates[index].first] == [index] }
+            rest.reject! do |index|
+              next unless candidates[index].size == 1
+
+              others = reverse[candidates[index].first]
+              others.size == 1 && others.include?(index)
+            end
             indexes.replace(rest)
             unmatched
           end
 
-          # Finds `expected` a partner, moving others to their alternatives where needed.
-          def augment(expected, visited)
-            @actuals_for[expected].any? do |actual|
-              next if visited[actual]
+          # Finds one of the expected elements a partner, moving others to their alternatives where
+          # needed. Breadth first: the way there can be too long for one method call per step.
+          def augment(starts, without = nil)
+            reached_from = { without => nil }
+            queue = starts.dup
+            queue.each do |expected|
+              @actuals_for[expected].each do |actual|
+                next if reached_from.key?(actual)
 
-              visited[actual] = true
-              occupant = @partner_of[actual]
-              @partner_of[actual] = expected if occupant.nil? || augment(occupant, visited)
+                reached_from[actual] = expected
+                return move_up(actual, reached_from) unless @expected_of.key?(actual)
+
+                queue << @expected_of[actual]
+              end
             end
+            false
+          end
+
+          def move_up(actual, reached_from)
+            while actual
+              expected = reached_from[actual]
+              left = @actual_of[expected]
+              assign(expected, actual)
+              actual = left
+            end
+            true
+          end
+
+          def assign(expected, actual)
+            @actual_of[expected] = actual
+            @expected_of[actual] = expected
           end
 
           # Whether some maximum matching contains this pair; if so, it becomes the current one.
           def keeps_optimum?(expected, actual)
-            return true if @partner_of[actual] == expected
+            previous = @actual_of[expected]
+            return true if previous == actual
 
-            before = @partner_of.dup
-            previous = @partner_of.key(expected)
-            displaced = @partner_of[actual]
-            @partner_of.delete(previous)
-            @partner_of[actual] = expected
+            displaced = @expected_of[actual]
+            @expected_of.delete(previous)
+            @actual_of.delete(displaced)
+            assign(expected, actual)
             # One pair fewer if both were taken, unless someone left over can fill the gap.
-            return true if previous.nil? || displaced.nil? || augment_any({ actual => true })
+            return true if previous.nil? || displaced.nil? || augment(left_over, actual)
 
-            @partner_of = before
+            assign(displaced, actual)
+            assign(expected, previous)
             false
           end
 
-          def augment_any(visited)
-            (undecided - @partner_of.values).any? { |expected| augment(expected, visited) }
-          end
+          def left_over = undecided.reject { |expected| @actual_of.key?(expected) }
 
           def pair(expected, actual)
             solution.indeterminate_expected_indexes.delete(expected)
             solution.indeterminate_actual_indexes.delete(actual)
-            @partner_of.delete(actual)
-            @actuals_for[expected].each { |other| @expecteds_for[other] -= [expected] }
-            @expecteds_for[actual].each { |other| @actuals_for[other] -= [actual] }
+            @expected_of.delete(actual)
+            @actual_of.delete(expected)
+            @actuals_for[expected].each { |other| @expecteds_for[other].delete(expected) }
+            @expecteds_for[actual].each { |other| @actuals_for[other].delete(actual) }
           end
         end
       end

@@ -166,13 +166,18 @@ class VerdictsTest < Minitest::Test
   def test_long_failures_are_given_up_sooner
     verdicts = verdicts_of(4)
     4.times { |index| verdicts.take(answer(index, seconds: Runner::Verdicts::GRACE * 2)) }
-    verdicts.run_again { |index| verdicts.take(answer(index)) }
+    _out, err = capture_io { verdicts.run_again { |index| verdicts.take(answer(index)) } }
 
-    hints = [0, 1].map { |unit| Runner::Aftermath.hint(verdicts, unit, 'Serially?')[/\S+ 3 .*/] }
-
+    assert_match(/\A\nfast_rspec: failures in 4 test classes or groups, /, err) # and not at the end of a row of dots
     assert_equal([[0], 3], [4.times.select { |unit| verdicts.confirmed?(unit) }, verdicts.unconfirmed])
-    assert_equal ['behind. 3 more groups or classes failed and did not run again.',
-                  'Serially? 3 groups or classes failed and did not run again.'], hints
+  end
+
+  # As in a serial run, or already alone: there is nothing that a second run could show.
+  def test_a_failure_without_others_around_is_as_certain_as_one_that_came_back
+    verdicts = verdicts_of(3)
+    3.times { |index| verdicts.take(answer(index, failed: index != 1), final: index < 2) }
+
+    assert_equal([0], 3.times.select { |unit| verdicts.confirmed?(unit) })
   end
 
   def test_switched_off_the_first_result_counts

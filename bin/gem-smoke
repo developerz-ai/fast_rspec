@@ -65,4 +65,10 @@ expect '2 examples, 0 failures' -- clean bundle exec rspec
 expect '3 runs' -- clean bundle exec minitest test/smoke_test.rb
 expect '3 runs' -- clean bundle exec ruby test/smoke_test.rb
 expect '2 examples, 0 failures' '3 runs' -- clean bundle exec fast_rspec
+# Without Bundler, whoever has not asked for ours gets the Minitest that Ruby brings along.
+shared="$home/gems:$(clean ruby -e 'puts Gem.default_dir')"
+expect '1 runs' 'on ours: false' -- clean env GEM_PATH="$shared" ruby -e '
+  require "minitest/autorun"
+  Class.new(Minitest::Test) { def test_it = pass }
+  Minitest.after_run { puts "on ours: #{Minitest.respond_to?(:legacy_api?)}" }'
 clean bundle exec ruby -e 'require "fast_rspec"; puts "smoke ok: fast_rspec #{FastRspec::VERSION}"'

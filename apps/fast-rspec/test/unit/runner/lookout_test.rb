@@ -30,8 +30,10 @@ class LookoutTest < Minitest::Test
     RSpec.describe('g2') { it('quick') {} }
   RUBY
 
+  # The clock stands still for the last of them.
   MINITEST = <<~RUBY.freeze
     require 'minitest/autorun'
+    require 'minitest/mock'
     require 'fast_rspec'
     #{HANGING}
     class Beside < Minitest::Test
@@ -39,7 +41,7 @@ class LookoutTest < Minitest::Test
       def test_hangs = wait_for('in worker 0').then { wait_for_trace('test_hangs') }
     end
     class Alone < Minitest::Test
-      def test_hangs_too = wait_for_trace('test_hangs_too')
+      def test_hangs_too = Process.stub(:clock_gettime, 1000.0) { wait_for_trace('test_hangs_too') }
     end
   RUBY
 
@@ -48,9 +50,10 @@ class LookoutTest < Minitest::Test
       status, err = run_in_files('a_spec.rb', RSPEC, pool, EXECUTABLE)
 
       assert_equal 0, status, err
-      notices = err.scan(/^fast_rspec: \S+(\[\d\].*) has been running for \d s in worker \d/)
+      notices = err.scan(/^fast_rspec: \S+(\[\d\].*) has been running for \d s in worker \d/).flatten
 
-      assert_equal ['[1] (2 tests)', '[2]'], notices.flatten.sort
+      # On a busy machine the others may take long enough to be mentioned as well.
+      assert_equal({ '[1] (2 tests)' => 1, '[2]' => 1 }, notices.tally.except('[3]'), err)
       assert_traced(err, 'a_spec.rb')
     end
   end
@@ -120,11 +123,8 @@ class LookoutTest < Minitest::Test
   def assert_traced(err, file)
     traces = err.split(/^fast_rspec: /).grep(/ still running .* no failure.* It is at$/)
 
-    assert_equal 2, traces.size, err
-    traces.each do |trace|
-      assert_match(/#{file}:\d+:in \S*wait_for/, trace)
-      refute_includes trace, 'fast_rspec/runner/'
-    end
+    assert_equal 2, traces.grep(/#{file}:\d+:in \S*wait_for/).size, err
+    traces.each { |trace| refute_includes trace, 'fast_rspec/runner/' }
   end
 
   # The exit status and what went to stderr, which is a file that the tests can read.

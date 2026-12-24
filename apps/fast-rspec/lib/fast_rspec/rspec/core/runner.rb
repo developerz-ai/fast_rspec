@@ -175,10 +175,12 @@ module RSpec
 
         require 'fast_rspec/rspec/core/parallel'
         with_examples = example_groups.reject { |group| group.descendant_filtered_examples.empty? }
-        parts = @partition.select(with_examples, chunks: Parallel::Pieces.method(:of)) do |group|
+        pieces = Parallel::Pieces
+        titles = pieces.titles_in(with_examples)
+        parts = @partition.select(with_examples, chunks: pieces.method(:of), titles: titles) do |group|
           [Parallel.log_group(group), group.descendant_filtered_examples.map(&:id)]
         end
-        parts.each { |group, ids| Parallel::Pieces.keep(group, ids) if ids }.map(&:first)
+        parts.each { |group, ids| pieces.keep(group, ids) if ids }.map(&:first)
       end
 
       # A part may be empty, but not the whole selection. Its files are the same for every part, so all of

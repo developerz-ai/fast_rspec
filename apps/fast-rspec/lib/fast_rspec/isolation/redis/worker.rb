@@ -15,7 +15,7 @@ module FastRspec
         NO_RIGHT = /permissions|user executing/i
 
         # They take everybody's keys along.
-        FLUSHES = %w[FLUSHDB FLUSHALL SWAPDB].freeze
+        FLUSHES = %w[FLUSHDB FLUSHALL SWAPDB].each(&:freeze).freeze
 
         # Where the workers share their keys, a flush in one test deletes those that others are using, and
         # they fail at random. No run in one process does that, so it is not sent. Not an error of the
@@ -31,8 +31,8 @@ module FastRspec
 
         attr_reader :prefix
 
-        def initialize
-          @prefix = "#{Namespace::START}#{Isolation.token}:"
+        def initialize(prefix = "#{Namespace::START}#{Isolation.token}:")
+          @prefix = prefix.freeze
           @namespaces = {}.freeze
           @lock = Monitor.new
         end
@@ -56,6 +56,9 @@ module FastRspec
         def renew = @namespaces.each_value { |namespace| namespace&.renew }
 
         def clear
+          Ractors.servers.each do |client, options|
+            namespace(options.values_at(:path, :host, :port)) { [client, options] }
+          end
           @namespaces.each_value do |namespace|
             namespace&.clear
           rescue *Redis.command_errors => e

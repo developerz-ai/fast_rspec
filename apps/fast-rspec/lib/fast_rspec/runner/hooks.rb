@@ -6,7 +6,8 @@ module FastRspec
     # never learn what a database or a browser is.
     #
     #   before_fork   in the parent, once, before the first worker: prepare and warm things up;
-    #                 gets the number of workers
+    #                 gets the number of workers, and the seconds that a step may take which only spares
+    #                 them work
     #   each_fork     in the parent, right before every fork, replacements for dead workers
     #                 included: close sockets a child must not share
     #   worker_boot   in the worker, before its first unit; gets the worker id
@@ -27,10 +28,17 @@ module FastRspec
         def off(event, key) = @hooks.fetch(event).delete(key)
 
         # Leaving goes in reverse: what was set up last may still use what was there before it.
-        def run(event, *)
+        def run(event, *arguments)
           hooks = @hooks.fetch(event).values
           hooks.reverse! if event == :worker_exit
-          hooks.each { |hook| hook.call(*) }
+          hooks.each { |hook| hook.call(*accepted(hook, arguments)) }
+        end
+
+        private
+
+        # A lambda or a method insists on its number of arguments, and an event may have got more of them since.
+        def accepted(hook, arguments)
+          hook.lambda? && !hook.arity.negative? ? arguments.first(hook.arity) : arguments
         end
       end
     end

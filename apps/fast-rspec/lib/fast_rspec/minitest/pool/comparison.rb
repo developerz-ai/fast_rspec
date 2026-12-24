@@ -23,7 +23,7 @@ module FastRspec
 
       def packet
         items = @items.values.flatten(1)
-        Packet.dump(items.map(&:result), items.each_index.select { |index| items[index].unannounced })
+        Packet.dump(items.map(&:result), items.each_index.select { |index| items[index].unannounced }, @unit.names)
       end
 
       def failed? = @items.each_value.any? { |items| failure(items) }
@@ -48,7 +48,7 @@ module FastRspec
 
       # By the name of the test.
       def items(packet)
-        results, unannounced = Packet.load(packet)
+        results, unannounced = Packet.load(packet, @unit.names)
         items = results.each_with_index.map { |result, index| Item.new(result, unannounced.include?(index)) }
         items.group_by { |item| item.result.name }
       end

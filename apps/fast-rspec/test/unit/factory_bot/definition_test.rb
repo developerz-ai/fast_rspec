@@ -95,6 +95,27 @@ module FactoryBotTests
       assert_equal %w[new new new], builds.call
     end
 
+    # An application may modify all the factories of an engine. Forgetting all for each of them is a square.
+    def test_modify_forgets_what_is_compiled_once_however_many_factories_it_changes
+      define { 5.times { |number| factory(:"user_#{number}", class: User) { name { 'old' } } } }
+      forgotten = []
+      FactoryBot.factories.each do |factory|
+        factory.define_singleton_method(:recompile) { (forgotten << name) && super() }
+      end
+      FactoryBot.modify { 5.times { |number| factory(:"user_#{number}") { name { 'new' } } } }
+
+      assert_equal 5, forgotten.size
+      assert_equal %w[new], Array.new(5) { |number| FactoryBot.build(:"user_#{number}").name }.uniq
+    end
+
+    def test_what_a_failing_modify_has_changed_counts
+      define { factory(:user, class: User) { name { 'old' } } }
+      FactoryBot.build(:user)
+      raised(KeyError) { FactoryBot.modify { factory(:user) { name { 'new' } } && factory(:unknown) } }
+
+      assert_equal 'new', FactoryBot.build(:user).name
+    end
+
     def test_attributes_named_after_kernel_methods_or_later_core_extensions
       Object.class_eval { def fast_rspec_late_extension = raise('shadowed') }
       attributes = Struct.new(:format, :fast_rspec_late_extension)

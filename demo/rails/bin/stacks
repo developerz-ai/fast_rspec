@@ -63,6 +63,12 @@ def first_error(out)
   line.sub(/\A.*?:in '[^']*': /, '').strip[0, 140]
 end
 
+# The failed tests in a log, as RSpec, Minitest and `rails test` list them.
+def failures(log)
+  File.read(log).scan(/^(rspec .+ # .*)$|^ *(?:\d+\) )?(?:Failure|Error):\n(.+?)(?: \[[^\]]*:\d+\])?:$/)
+      .flat_map(&:compact)
+end
+
 only = ARGV
 stacks = STACKS.select { |s| only.empty? || only.include?(s) || (only & STACKS).empty? }
 suites = SUITES.keys.select { |s| only.empty? || only.include?(s) || (only & SUITES.keys).empty? }
@@ -104,11 +110,13 @@ puts line.(rows.first)
 puts "|#{widths.map { |w| '-' * (w + 2) }.join('|')}|"
 rows.drop(1).each { |r| puts line.(r) }
 
+# In CI, bin/summarize looks for `Failed in` and what is indented below it.
 runs.reject { |r| r.status == 'green' }.each do |r|
-  puts "\n#{r.suite} × #{r.stack}: #{r.hint}\n  log: #{r.log.delete_prefix("#{ROOT}/")}"
+  puts "\nFailed in #{r.suite} × #{r.stack}: #{r.hint}", "  log: #{r.log.delete_prefix("#{ROOT}/")}",
+       "  again: bin/stacks #{r.suite} #{r.stack}", failures(r.log).map { |test| "  #{test}" }
 end
 
 strict = ENV['STRICT'] == '1'
 failed = runs.any? { |r| r.status != 'green' && (strict || r.stack == 'upstream') }
-puts "\nfast_rspec stack is expected red until roadmap M3–M4 (STRICT=1 makes it count)." unless strict
+puts "\nWithout STRICT=1 only the runs on upstream count." unless strict
 exit(failed ? 1 : 0)

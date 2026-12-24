@@ -1,10 +1,28 @@
 # 📚 Docs
 
-| Dir | What |
+**Using it**
+
+| Page | What |
 |---|---|
-| [`idea/`](idea/00-seed.md) | Design: pillars, architecture, runner, batteries, isolation, roadmap, prior art |
-| [`target/`](target/README.md) | Exact upstream API surfaces we must stay compatible with |
-| [`benchmarks.md`](benchmarks.md) | Upstream baselines + our numbers (every speed claim points here) |
+| [`migrating.md`](migrating.md) | Moving an existing suite: from RSpec and parallel_tests, Rails' Minitest, plain Minitest, for a gem with a gemspec; what to look out for, going back |
+| [`usage.md`](usage.md) | Commands, how a parallel run works, every setting, what each built-in part does |
+| [`changed.md`](changed.md) | `--failed` and `--changed`: running only the tests that matter now, how they are chosen, what that cannot see |
 | [`ci.md`](ci.md) | Sharing a suite among CI machines: GitHub Actions, GitLab, CircleCI, Buildkite; timings, coverage |
-| [`compat.md`](compat.md) | Oracle pass rates per upstream gem |
+
+**Evidence**
+
+| Page | What |
+|---|---|
+| [`benchmarks.md`](benchmarks.md) | Upstream baselines and our numbers. Every speed claim points here |
+| [`compat.md`](compat.md) | What passes of each upstream gem's own suite, other projects' suites, JRuby and TruffleRuby, what is not covered yet |
+| [`idea/parity-divergences.md`](idea/parity-divergences.md) | Every known difference from upstream, with its reason |
+
+**Working on it**
+
+| Page | What |
+|---|---|
+| [`idea/`](idea/00-seed.md) | Design: pillars, architecture, runner, batteries, isolation, performance, testing and CI, [roadmap](idea/11-roadmap.md), prior art |
+| [`target/`](target/README.md) | Exact upstream API surfaces we must stay compatible with |
 | `plans/` | Execution plans written by `/planx` (`plans/<YYYY>/<MM>/<DD>/<1NN>-<slug>/`) |
+
+In the root: [`AGENTS.md`](../AGENTS.md), the conventions for contributors and AI agents, and [`llms.txt`](../llms.txt), one file with what a coding agent needs to use the gem.

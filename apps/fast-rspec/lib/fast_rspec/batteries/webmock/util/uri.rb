@@ -261,8 +261,8 @@ module WebMock
       # Every request is compared with many stubs, so what the comparisons need is worked out once.
       def normalized_string = @normalized_string ||= normalize.to_s
 
-      # The same without the query, for stubs that check parameters themselves.
-      def normalized_resource = @normalized_resource ||= normalized_string.sub(/\?[^#]*/, '')
+      # The same without the query, for stubs that check parameters themselves. A fragment may have a "?", too.
+      def normalized_resource = @normalized_resource ||= normalized_string.sub(/\A([^?#]*)\?[^#]*/, '\1')
 
       def variations = @variations ||= self.class.variations_of_uri_as_strings(self)
 

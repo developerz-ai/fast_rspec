@@ -7,6 +7,16 @@ module FastRspec
     # run, or because it is `urgent`, but a worker that has run it gets only later ones from then
     # on: so in no process does a unit run before one that a serial run has before it.
     class WorkQueue
+      # A unit that takes at least this part of a worker's fair share is brought forward earlier than it has to be,
+      # by up to half of what it takes: estimates are often wrong, and what is left for the end then is short. But
+      # its worker has then come too far in the order for much of what is left, and another one starts in its
+      # place. So the time that this takes is not part of the head start.
+      LONG = 1 / 8r
+
+      # Orders units by their microseconds and then by position: as one number, as comparing pairs takes ten times
+      # as long. Good for 16 million units.
+      POSITIONS = 1 << 24
+
       # Tests in the queue.
       attr_reader :tests
 
@@ -20,6 +30,8 @@ module FastRspec
         @seconds = @cost = 0.0
         @tests = @unmeasured = 0
         @indexes.each { |index| count(index, 1) }
+        @long = @cost / workers * LONG
+        @setup = scheduler.setup
         @longest = longest_first
       end
 
@@ -74,8 +86,8 @@ module FastRspec
         index if index && (index == @indexes.first || yield)
       end
 
-      # One that takes as long as all workers together would need for what is left. There cannot be more
-      # of them than workers; those that have been taken are dropped here.
+      # One that takes as long as all workers together would need for what is left, or nearly. There cannot be
+      # more of them than twice the workers; those that have been taken are dropped here.
       def long(last)
         found = []
         while (index = @longest.first) && holds_up?(index)
@@ -89,8 +101,10 @@ module FastRspec
       # What takes no time at all does not, though all that is left may be like that.
       def holds_up?(index)
         cost = @scheduler.cost(index)
-        cost.positive? && cost >= @cost / @workers
+        cost.positive? && cost + head_start(cost) >= @cost / @workers
       end
+
+      def head_start(cost) = cost < @long ? 0 : [(cost / 2.0) - @setup, 0].max
 
       # These three are for lists in ascending order.
       def first_after(last, list) = list.bsearch { |index| index > last }
@@ -102,7 +116,7 @@ module FastRspec
         list.first == index ? list.shift : list.delete_at(list.bsearch_index { |other| other >= index })
       end
 
-      def longest_first = @indexes.sort_by { |index| [-@scheduler.cost(index), index] }
+      def longest_first = @indexes.sort_by { |index| index - ((@scheduler.cost(index) * 1_000_000).round * POSITIONS) }
 
       def count(index, sign)
         seconds = @scheduler.seconds(index)

@@ -4,11 +4,6 @@ module FastRspec
   module MinitestPool
     # The one line that repeats, in one process and in order, what a worker ran.
     class Reproduction
-      SERIAL = 'Passes with FAST_RSPEC_WORKERS=1, a serial run? Then tests that ran at the same time share a ' \
-               'file, a port or other state.'
-      PASSED = 'Passed without the other workers: what failed shares a file, a port or other state with tests ' \
-               'that ran at the same time. FAST_RSPEC_WORKERS=1 runs the suite serially.'
-
       VARIABLE = 'FAST_RSPEC_SEQUENCE'
       SEPARATOR = '|'
       PLAIN = %r{\A[\w@%+=:,./-]+\z}

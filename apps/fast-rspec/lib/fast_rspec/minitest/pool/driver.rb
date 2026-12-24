@@ -3,6 +3,7 @@
 require_relative 'collector'
 require_relative 'comparison'
 require_relative 'packet'
+require_relative 'serial_failures'
 require_relative 'settings'
 require_relative 'third_party'
 
@@ -92,7 +93,7 @@ module FastRspec
           # one failed and one passed is how it finds flaky tests.
           @beside_tests.each { |reporter| reporter.record(result) }
         end
-        Packet.dump(collector.results, collector.unannounced)
+        Packet.dump(collector.results, collector.unannounced, unit.names)
       end
 
       def test_on(thread) = thread.thread_variable_get(:fast_rspec_collector)&.running
@@ -116,7 +117,7 @@ module FastRspec
 
       # If something else than its tests has failed, or one has no result, the whole class runs again.
       def held(unit, payload, _soon)
-        results = payload ? Packet.load(payload).first : []
+        results = payload ? Packet.load(payload, unit.names).first : []
         return if results.map(&:name).sort != unit.names.sort || MinitestPool.runs_itself?(unit.klass)
 
         @again[unit] = suspects(unit, results.select { |result| failed?(result) }.map(&:name))
@@ -136,7 +137,7 @@ module FastRspec
         return :stop if @interrupted
         return (:stop if MinitestPool.fail_fast && !@reporter.passed?) if @serial
 
-        report(unit, *Packet.load(payload), worker)
+        report(unit, *Packet.load(payload, unit.names), worker)
       end
 
       def crashed(unit, reason, worker)
@@ -158,6 +159,8 @@ module FastRspec
           reporter.results.sort_by!.with_index { |result, index| [order.fetch(@positions[result], order.size), index] }
         end
       end
+
+      def log_failures(log) = @serial && SerialFailures.note(@units, @reporter, log, filtered: filtered?)
 
       private
 

@@ -58,6 +58,7 @@ module FastRspec
         # Tests that were promised a process of their own may do anything to it. Without fork
         # they cannot have one, so they run one after another, as they do unparallelized.
         unless parallelized? && configuration.pool == :fork
+          @serial = [suites, reporter, options]
           return suites.each { |suite| suite.run_suite(reporter, options) }
         end
 
@@ -76,9 +77,26 @@ module FastRspec
         MinitestPool.transparent = line_filtering unless picked?(options)
       end
 
-      def aftermath = @pool ? @pool.aftermath : []
+      def aftermath
+        return @pool.aftermath if @pool
+
+        note_failures(*@serial) if @serial
+        []
+      end
 
       private
+
+      # Not if a single worker was asked for, as a run has it that a test starts in this very project. For a part
+      # of the suite PartTimes does more than that.
+      def note_failures(suites, reporter, options)
+        return if FastRspec.configuration.workers < 2 || Runner::Partition.taken
+
+        require 'fast_rspec/minitest/pool/planner'
+        require 'fast_rspec/minitest/pool/serial_failures'
+        units = MinitestPool::Planner.new(options).whole_units(suites)
+        filtered = options.values_at(:include, :filter, :exclude).any?
+        MinitestPool::SerialFailures.note(units, reporter, Runner::RuntimeLog.default, filtered: filtered)
+      end
 
       # Rails runs each class its own way only to narrow the filter down to a line, as for
       # `rails test file:12`.

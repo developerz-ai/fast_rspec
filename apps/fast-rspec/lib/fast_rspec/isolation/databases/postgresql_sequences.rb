@@ -34,14 +34,14 @@ module FastRspec
         def starts(session) = session.rows(STARTS).to_h { |name, start| [name, [start, 'false']] }
 
         # Ids go on as in a serial run, where the template does. TRUNCATE sees to neither the sequence of a
-        # table that no row got into, nor that of a partitioned one.
+        # table that no row got into, nor that of a partitioned one. A row that is rolled back uses up its id.
         def restart(session)
           present = counters(session)
-          @counters.each do |name, state|
-            next if present.fetch(name, state) == state
+          moved = @counters.reject { |name, state| present.fetch(name, state) == state }
+          return if moved.empty?
 
-            session.rows("SELECT setval(#{session.quote(name)}, #{state.join(', ')})")
-          end
+          session.rows(moved.map { |name, state| "SELECT setval(#{session.quote(name)}, #{state.join(', ')})" }
+                            .join(' UNION ALL '))
         end
       end
     end

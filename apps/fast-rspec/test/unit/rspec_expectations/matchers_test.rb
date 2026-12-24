@@ -92,6 +92,21 @@ class RSpecMatchersTest < Minitest::Test
     assert_includes Example.failure { expect(4).to((be > 3).and(be_odd)) }, 'expected `4.odd?` to be truthy'
   end
 
+  # Asking them again for the message and for the diff doubled the work with each `and`.
+  def test_a_long_chain_asks_each_matcher_once
+    asked = []
+    odd = Class.new(RSpec::Matchers::BuiltIn::BaseMatcher) do
+      define_method(:match) { |number, actual| (asked << number) && actual.odd? }
+      define_method(:description) { "no. #{expected}" }
+      define_method(:failure_message) { "#{description} fails" }
+      define_method(:diffable?) { true }
+    end
+    message = Example.failure { expect(4).to((1..8).map { |number| odd.new(number) }.reduce(:and)) }
+
+    assert_equal (1..8).to_a, asked.sort
+    assert_equal (1..8).map(&:to_s), message.scan(/no\. (\d+) fails/).flatten
+  end
+
   def test_aggregated_failures
     message = Example.failure do
       aggregate_failures('both') do

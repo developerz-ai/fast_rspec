@@ -46,13 +46,15 @@ module FastRspec
         unreadable = files.reject { |file| File.file?(file) }
         return failed("no file #{unreadable.join(', ')}") if unreadable.any?
 
-        measured = measured(files)
+        logs = files.map { |file| RuntimeLog.new(file, root: @root) }
+        plans = Partition.different_plans(logs)
+        return failed(format(PLANS, plans.join(' and '))) if plans
+
+        logs << RuntimeLog.local(@root) if files.empty?
+        measured = measured(logs)
         return failed(files.empty? ? NOTHING_YET : "no timings in #{files.join(', ')}") if measured.empty?
 
-        known = RuntimeLog.new(@path, root: @root).to_h
-        timings = merge(known, measured)
-        store(timings, known) unless timings == known
-        report(timings, known)
+        enter(measured)
       rescue SystemCallError => e
         failed("#{RuntimeLog::TIMINGS} not written: #{e.message}")
       end
@@ -60,7 +62,10 @@ module FastRspec
       # Without workers a run keeps no log, or not of everything.
       NOTHING_YET = 'no timings here yet. Run the whole suite once. If it runs in one process, do that with ' \
                     '`--partition 1/1`, and name the log which that leaves in tmp/fast_rspec/'
-      private_constant :NOTHING_YET
+
+      PLANS = 'these logs go by different plans, %s. If they are of one run, its machines did not have the same ' \
+              "tests in the same order, and some may have run twice and others not at all: #{GUIDE}#one-plan".freeze
+      private_constant :NOTHING_YET, :PLANS
 
       private
 
@@ -69,11 +74,16 @@ module FastRspec
         1
       end
 
-      def measured(files)
-        logs = files.map { |file| RuntimeLog.new(file, root: @root) }
-        logs << RuntimeLog.local(@root) if files.empty?
+      def enter(measured)
+        known = RuntimeLog.new(@path, root: @root).to_h
+        timings = merge(known, measured)
+        store(timings, known) unless timings == known
+        report(timings, known)
+      end
+
+      def measured(logs)
         logs.map(&:to_h).reduce { |all, log| all.merge(log) { |_, one, other| sum(one, other) } }
-            .except(Ledger::SETUP).select { |group, _| exist?(group) }
+            .select { |group, _| group.file != Ledger::SETUP.file && exist?(group) }
       end
 
       # Of a group that was divided.
@@ -156,7 +166,7 @@ module FastRspec
 
       # A log can come from a run of a few files. These may also have no tests, or none that run by default.
       def unknown_files(timings)
-        files = Doctor::SUITES.values.flat_map { |pattern| Dir.glob(pattern, base: @root) }.grep_v(Doctor::HELPER)
+        files = Dir.glob([Doctor::Suites::SPECS, Doctor::Suites::TESTS], base: @root).grep_v(Doctor::HELPER)
         files -= timings.keys.map { |group| group.file.delete_prefix('./') }
         "No timings for #{files.size} test files, such as #{files.min}. Was it the whole suite?" if files.any?
       end

@@ -7,7 +7,13 @@ module FactoryBot
       include Methods
 
       def define(&) = DSL.new.instance_eval(&)
-      def modify(&) = ModifyDSL.new.instance_eval(&)
+
+      def modify(&)
+        ModifyDSL.new.instance_eval(&)
+      ensure
+        # Any factory may descend from a modified one.
+        Internal.factories.each(&:recompile)
+      end
 
       # `self` inside FactoryBot.define.
       class DSL
@@ -37,9 +43,6 @@ module FactoryBot
         def factory(name, _options = {}, &)
           definition = Internal.factory_by_name(name).definition.overridable
           DefinitionProxy.new(definition).instance_eval(&)
-        ensure
-          # Any factory may descend from the modified one.
-          Internal.factories.each(&:recompile)
         end
       end
     end

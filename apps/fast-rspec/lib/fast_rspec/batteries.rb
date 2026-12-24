@@ -85,6 +85,7 @@ module FastRspec
 
       # Before the first file of the suite; `frontend` is :rspec or :minitest.
       def prepare(frontend)
+        FastRspec.configuration.review_environment
         return if FastRspec.configuration.disabled?(:factory_bot) || !FactoryBot::Wiring.applies?
 
         FactoryBot::Wiring.include_syntax(frontend)
@@ -92,12 +93,14 @@ module FastRspec
 
       # After the last one; `seed` is the suite's.
       def install!(seed:)
-        FastRspec.configuration.seed = seed
+        config = FastRspec.configuration
+        config.seed = seed
+        FastRspec.debug { Runner::Headcount.one(config) } if config.workers < 2
         Isolation.install!
-        foreign = Upstream.loaded_batteries.reject { |name| FastRspec.configuration.disabled?(name) }
+        foreign = Upstream.loaded_batteries.reject { |name| config.disabled?(name) }
         Upstream.warn_about_batteries(foreign) if foreign.any?
         NAMES.except(*foreign).each { |name, constant| wire(name, const_get(constant)::Wiring) }
-        Wiring::Capybara.isolate_workers if defined?(::Capybara) && !FastRspec.configuration.disabled?(:capybara)
+        Wiring::Capybara.isolate_workers if defined?(::Capybara) && !config.disabled?(:capybara)
       end
 
       # Threads share Ruby's own generator, but Faker can have one per thread.
@@ -110,7 +113,13 @@ module FastRspec
 
         own = wiring.configured_by_user?
         wiring.install!
-        FastRspec.debug { "#{name}: #{own ? "the project's own configuration" : 'configured'}" }
+        FastRspec.debug { "#{name}: #{own ? "the project's own configuration" : 'configured'}" } if in_use?(name)
+      end
+
+      # Some are set up for whatever a test may be the first to mention.
+      def in_use?(name)
+        constant = NAMES.fetch(name, :SimpleCov)
+        Object.const_defined?(constant, false) && !Object.autoload?(constant, false)
       end
     end
   end

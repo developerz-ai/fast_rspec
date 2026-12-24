@@ -112,8 +112,14 @@ class RSpecCoreParallelTest < Minitest::Test
   def test_exit_in_an_example_fails_the_run
     each_pool(groups('it(%q(a)) {}; it(%q(b)) { exit 0 if i == 1 }')) do |result|
       assert_equal 1, result.status
-      assert_includes result.out, 'An example called `exit(0)`.'
+      assert_includes result.out, %( while running ./a_spec.rb[2]\nThe example ./a_spec.rb:1 "g1 b" called `exit(0)`.\n)
       assert_includes result.out, '8 examples, 0 failures, 1 error'
+    end
+  end
+
+  def test_exit_in_a_hook_is_not_laid_at_the_door_of_an_example
+    each_pool(groups('after(:context) { exit 0 if i == 1 }; it(%q(a)) {}')) do |result|
+      assert_match(/ while running \S+\[2\]\nA hook of the group called `exit\(0\)`\.$/, result.out)
     end
   end
 
@@ -123,7 +129,19 @@ class RSpecCoreParallelTest < Minitest::Test
     result = run_spec(groups('it(%q(a)) { exit!(3) if i == 1 }'), env: workers('fork'))
 
     assert_equal 1, result.status
-    assert_includes result.out, 'An error occurred while running ./a_spec.rb[2]'
+    assert_includes result.out, 'An error occurred while running ./a_spec.rb[2] (./a_spec.rb:1 "g1 a")'
+  end
+
+  # No example keeps this one to itself. The worker goes on with b, once c keeps the other one busy.
+  def test_what_came_before_an_exception_that_ends_a_unit_is_not_taken_for_the_next
+    files = { 'a_spec.rb' => "RSpec.describe('a') { it('passes') {}; it('ends it') { raise NoMemoryError } }",
+              'b_spec.rb' => "RSpec.describe('b') { it('passes') {} }",
+              'c_spec.rb' => "RSpec.describe('c') { it('passes') { sleep 1 } }" }
+    run = with_specs(files) { |dir| rspec(dir, *files.keys, env: { 'FAST_RSPEC_WORKERS' => '2' }) }
+
+    assert_equal 1, run.status
+    assert_includes run.out, '2 examples, 0 failures, 1 error occurred outside of examples'
+    refute_includes run.err, 'NoMethodError'
   end
 
   def test_death_of_a_worker_that_is_finishing_fails_the_run

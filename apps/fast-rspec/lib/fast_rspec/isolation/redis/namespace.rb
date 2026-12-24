@@ -18,14 +18,19 @@ module FastRspec
         ABANDONED = 86_400 # seconds
         RENEWAL = 600
 
-        # Tests change the time and stub the method, or count on what it returns next.
-        CLOCK = Process.method(:clock_gettime)
+        # Tests change the time and stub the method, or count on what it returns next. This is another: the one that
+        # objects get from Process.
+        module Clock
+          extend ::Process
+
+          def self.now = clock_gettime(::Process::CLOCK_MONOTONIC)
+        end
 
         # Keys that the server looks at in one go, which takes it a few milliseconds.
         PAGE = 10_000
 
         # Commands that work on the whole keyspace, in terms of the namespace's part of it.
-        KEYSPACE = %w[KEYS SCAN DBSIZE RANDOMKEY FLUSHDB FLUSHALL SWAPDB].freeze
+        KEYSPACE = %w[KEYS SCAN DBSIZE RANDOMKEY FLUSHDB FLUSHALL SWAPDB].each(&:freeze).freeze
         # Without these the server says what is missing.
         ARGUMENTS = { 'KEYS' => 2, 'SCAN' => 2, 'SWAPDB' => 3 }.freeze
 
@@ -35,7 +40,7 @@ module FastRspec
         }.merge(%w[BLPOP BRPOP BZPOPMIN BZPOPMAX LMPOP BLMPOP ZMPOP BZMPOP].to_h { |name| [name, :first] }).freeze
 
         # What SORT gives patterns of keys to.
-        PATTERNS = %w[BY GET].freeze
+        PATTERNS = %w[BY GET].each(&:freeze).freeze
 
         FLUSHED = 'something has emptied a Redis database while the tests ran, their keys included: a run in one ' \
                   'process beside this one, for instance, whose keys have no prefix, or a program that a test starts.'
@@ -109,10 +114,10 @@ module FastRspec
 
         private
 
-        # Back in time is as good as forth, for CLOCK may be that of a library that changes it.
+        # Back in time is as good as forth, for the clock may be that of a library that changes it.
         def due? = (clock - @renewed).abs > RENEWAL
 
-        def clock = CLOCK.call(Process::CLOCK_MONOTONIC)
+        def clock = Clock.now
 
         def enter(database)
           return if @databases.key?(database)

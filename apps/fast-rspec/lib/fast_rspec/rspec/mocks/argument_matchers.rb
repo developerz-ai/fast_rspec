@@ -29,7 +29,7 @@ module RSpec
 
       # `hash_including(:a, b: 1)`: a key without a value only has to be there.
       def self.anythingize_lonely_keys(*args)
-        hash = Hash === args.last ? args.pop.dup : {}
+        hash = Hash === args.last ? args.pop : {}
         args.each { |key| hash[key] = AnyArgMatcher::INSTANCE }
         hash
       end
@@ -73,7 +73,7 @@ module RSpec
         end
 
         def description
-          shown = @expected.to_h { |key, value| [describe(key), describe(value)] }
+          shown = @expected.map { |key, value| [describe(key), describe(value)] }.to_h # rubocop:disable Style/MapToHash -- a subclass may have a `to_h` of its own
           "#{self.class::NAME}(#{shown.inspect.sub(/^\{/, '').sub(/\}$/, '')})"
         end
 

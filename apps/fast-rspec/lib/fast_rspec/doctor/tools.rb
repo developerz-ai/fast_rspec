@@ -23,13 +23,7 @@ module FastRspec
 
       # Without Datadog's no test of a run is recorded, and nothing says so. `bundle` is what is left
       # without the replaced gems.
-      def missing(bundle)
-        return [] unless datadog?
-
-        (@gems - bundle.needs.keys).map do |gem|
-          "add `gem '#{gem}', require: false` to the Gemfile: Datadog CI looks for it, and records no test without"
-        end
-      end
+      def absent(bundle) = datadog? ? @gems - bundle.needs.keys : []
 
       def hints
         return [] if !ruby_lsp? || @bundle.named.include?('minitest')

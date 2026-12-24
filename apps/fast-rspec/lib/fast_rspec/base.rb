@@ -11,6 +11,7 @@ require_relative 'upstream'
 module FastRspec
   autoload :Autoloads,     'fast_rspec/autoloads'
   autoload :CLI,           'fast_rspec/cli'
+  autoload :Clock,         'fast_rspec/clock'
   autoload :Configuration, 'fast_rspec/configuration'
   autoload :Detect,        'fast_rspec/detect'
   autoload :Doctor,        'fast_rspec/doctor'

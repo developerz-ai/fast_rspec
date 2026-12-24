@@ -5,6 +5,8 @@
 #   bin/changed --all    every area, as for a release
 #   bin/changed --pull-request [base]  the same areas, but on JRuby and TruffleRuby, which take ten times as
 #                        long, only the unit tests that name what changed; main runs all of them
+#   bin/changed --unit-tests [base]    nothing but the unit tests that name what changed, on one line, or
+#                        `all`: for `bin/check fast`
 # Prints `key=value` lines, ready for $GITHUB_OUTPUT:
 #   code=true|false      the gem or its tooling: unit tests, package, other Rubies
 #   units=[{…}]          the unit tests as a JSON list of jobs: {"ruby":"4.0"}, {"ruby":"jruby","part":"1/4"},
@@ -14,14 +16,15 @@
 #                        "rails-8.1" and "rails-7.2" for the Rails integration in sample apps
 #   command_line=true|false  what `rspec` and `minitest` accept, print and exit with, compared with upstream's
 #   oracles=[{…}]        the upstream suites whose implementation changed, as a JSON list of jobs:
-#                        {"suite":"vcr"}, or {"suite":"simplecov-1","part":"1/2"} and one for 2/2
+#                        {"suite":"faker minitest","cache":"short"} for all that take seconds,
+#                        {"suite":"simplecov-1","cache":"simplecov-1","part":"1/2"} and one for 2/2
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 ALL_ORACLES="database_cleaner factory_bot faker minitest minitest-6 rspec-core rspec-expectations rspec-mocks rspec-rails simplecov simplecov-1 vcr webmock webmock-6"
 
-pull_request=false
-if [ "${1:-}" = --pull-request ]; then pull_request=true; shift; fi
+mode=push
+case "${1:-}" in --pull-request | --unit-tests) mode="${1#--}"; shift ;; esac
 
 paths="$(mktemp)"
 trap 'rm -f "$paths"' EXIT
@@ -37,21 +40,39 @@ else
   git ls-files -z --others --exclude-standard >>"$paths"
 fi
 
-# The unit tests that have to do with a file: those that name what it belongs to. `all` if every run loads it,
-# which changed_map_test.rb finds out, or if this does not know the file.
-unit_tests_about() {
+# The unit tests with this in their path or their text.
+tests_with() {
+  (cd apps/fast-rspec && {
+    find test/unit -name '*_test.rb' | grep -E "$1"
+    grep -rliE --include='*_test.rb' "$1" test/unit
+  }) || true
+}
+
+# Adds the unit tests that have to do with a file to `units`: those that name what it belongs to. `all` if every
+# run loads it, which changed_map_test.rb finds out, or if this does not know the file.
+add_unit_tests_about() {
   local about="" found
   case "$1" in
-    test/unit/*_test.rb) if [ -f "apps/fast-rspec/$1" ]; then echo "$1"; fi; return ;;
-    # They run on the pinned Ruby, and the tests of our scripts say the same on every one.
-    bin/* | bench/* | test/integration/*) return ;;
+    bench/* | test/integration/*) return ;; # no unit test is about them
+    # On the slower Rubies the tests of our scripts say what they say on the pinned one.
+    bin/*) if [ "$mode" != unit-tests ]; then return; fi ;;
+  esac
+  if [ "$mode" = push ]; then units+=" all"; return; fi
+  case "$1" in
+    test/unit/*_test.rb) if [ -f "apps/fast-rspec/$1" ]; then units+=" $1"; fi; return ;;
+    # What the tests of a directory share is there for them and for those that load it from elsewhere.
+    test/unit/*/*)
+      about="${1#test/unit/}" about="${about%%/*}"
+      about="^test/unit/$about/|require_relative '(\.\./)*$about/" ;;
+    bin/support/*) units+=" $(tests_with 'support/(\*|[a-z]+)\.sh')"; return ;;
+    bin/* | .github/*) units+=" $(tests_with "${1//./\\.}\\b")"; return ;; # not each of them has any
     test/oracles/*) about=oracles ;;
     lib/fast_rspec/batteries/*/wiring.rb | lib/fast_rspec/batteries/factory_bot/project.rb) ;;
     lib/fast_rspec/rails/* | lib/fast_rspec/rspec/rails* | lib/compat/rspec/rails* | lib/compat/rspec-rails* | \
       lib/generators/*) about='rspec[-_/]rails|generator' ;;
     lib/fast_rspec/isolation/*/*) about=isolation ;;
     lib/fast_rspec/wiring/*) about=wiring ;;
-    lib/fast_rspec/doctor*) about=doctor ;;
+    lib/fast_rspec/doctor*) about='doctor|timings' ;;
     lib/fast_rspec/batteries/database_cleaner* | lib/compat/database_cleaner*) about=database_cleaner ;;
     lib/fast_rspec/batteries/factory_bot* | lib/compat/factory_bot*) about=factory_bot ;;
     lib/fast_rspec/batteries/faker* | lib/compat/faker*) about=faker ;;
@@ -59,17 +80,15 @@ unit_tests_about() {
     lib/fast_rspec/batteries/vcr* | lib/compat/vcr*) about=vcr ;;
     lib/fast_rspec/batteries/webmock* | lib/compat/webmock*) about='webmock|vcr' ;; # VCR hooks into it
   esac
-  if [ -z "$about" ]; then echo all; return; fi
-  found="$(cd apps/fast-rspec && {
-    find test/unit -name '*_test.rb' | grep -E "$about"
-    grep -rliE --include='*_test.rb' "$about" test/unit
-  })" || true
-  if [ -z "$found" ]; then echo all; return; fi
+  found="${about:+$(tests_with "$about")}"
+  if [ -z "$found" ]; then units+=" all"; return; fi
   # A thread pool loads all that is ours before its first test, whatever the suite uses.
-  echo test/unit/autoloads_test.rb "$found"
+  case "$1" in lib/*) units+=" test/unit/autoloads_test.rb" ;; esac
+  units+=" $found"
 }
 
-# Whether nothing but the number is another one. release.yml runs all of CI on the merged commit before it publishes.
+# Whether nothing but the number is another one. release.yml runs all of CI on the merged commit before it publishes,
+# which neither the pull request nor main has to do as well.
 only_the_version() {
   local but_the_version=(sed -E "/^  VERSION = '[0-9A-Za-z.]+'\$/d")
   [ "$1" = apps/fast-rspec/lib/fast_rspec/version.rb ] && [ -f "$1" ] &&
@@ -79,15 +98,20 @@ only_the_version() {
 code=false demo=false databases=false rails=false command_line=false oracles="" units=""
 while IFS= read -r -d '' path; do
   rel="${path#apps/fast-rspec/}"
-  if $pull_request && only_the_version "$path"; then code=true units+=" test/unit/version_test.rb"; continue; fi
+  if only_the_version "$path"; then
+    code=true
+    if [ "$mode" != push ]; then units+=" test/unit/version_test.rb"; fi
+    continue
+  fi
   case "$path" in
     *.md | '') continue ;;
     demo/*) demo=true ;;
     apps/* | bin/* | Gemfile* | mise.toml) code=true ;;
-    .github/workflows/ci.yml) code=true demo=true databases=true rails=true command_line=true oracles="$ALL_ORACLES" units=all ;;
+    .github/workflows/ci.yml) code=true demo=true databases=true rails=true command_line=true oracles="$ALL_ORACLES" ;;
   esac
   case "$rel" in
     exe/* | Rakefile | *.gemspec) demo=true ;;
+    lib/fast_rspec/doctor*) add_unit_tests_about "$rel"; continue ;; # for commands of its own: no suite loads it
   esac
   case "$rel" in
     lib/fast_rspec/isolation* | lib/fast_rspec/runner* | lib/fast_rspec/batteries/database_cleaner/wiring.rb | \
@@ -130,18 +154,33 @@ while IFS= read -r -d '' path; do
       for oracle in $ALL_ORACLES; do case "$name" in "$oracle" | "${oracle%-[0-9]}") oracles+=" $oracle" ;; esac; done ;;
     lib/*) demo=true oracles+=" minitest minitest-6 rspec-core" ;; # shared engine: both frontends run on it
   esac
-  if $pull_request && $code; then case "$path" in apps/* | bin/* | Gemfile* | mise.toml) units+=" $(unit_tests_about "$rel")" ;; esac; fi
+  case "$path" in
+    # It runs them, so nothing less would show what it does now. A checkout can only look at it.
+    .github/workflows/ci.yml) if [ "$mode" = unit-tests ]; then add_unit_tests_about "$path"; else units+=" all"; fi ;;
+    apps/* | bin/* | Gemfile* | mise.toml) add_unit_tests_about "$rel" ;;
+  esac
 done <"$paths"
 
-json=""
+files=""
+case " $units " in
+  *" all "*) files=all ;;
+  *) files="$(tr -s ' \n' '\n' <<<"$units" | sort -u | paste -sd' ' -)" files="${files# }" ;;
+esac
+if [ "$mode" = unit-tests ]; then echo "$files"; exit; fi
+
+# To set a machine up takes longer than most of these suites, so they share one. Alone are those that take a
+# minute, and those that need a server or a library.
+json="" short=""
 for name in $ALL_ORACLES; do
   case " $oracles " in *" $name "*) ;; *) continue ;; esac
   case "$name" in
     # Too long for one machine. Its .floor has a line for each part.
-    simplecov-1) for part in 1/2 2/2; do json+="${json:+,}{\"suite\":\"$name\",\"part\":\"$part\"}"; done ;;
-    *) json+="${json:+,}{\"suite\":\"$name\"}" ;;
+    simplecov-1) for part in 1/2 2/2; do json+=",{\"suite\":\"$name\",\"cache\":\"$name\",\"part\":\"$part\"}"; done ;;
+    vcr | webmock*) json+=",{\"suite\":\"$name\",\"cache\":\"$name\"}" ;;
+    *) short+="${short:+ }$name" ;;
   esac
 done
+if [ -n "$short" ]; then json=",{\"suite\":\"$short\",\"cache\":\"short\"}$json"; fi
 
 integration=()
 if $databases; then integration+=('"databases"'); fi
@@ -149,17 +188,17 @@ if $rails; then integration+=('"rails-8.1"' '"rails-7.2"'); fi
 
 # The support floor (the gemspec minimum catches a too-new API), the pinned Ruby, and the two engines nobody
 # develops on. Canary covers the Rubies in between and head. Most tests start a Ruby of their own, which takes
-# seconds of every core on the JVM and on GraalVM, so several machines share the suite.
+# seconds of every core on the JVM and on GraalVM, so several machines share the suite. Where no unit test has to
+# do with the change, because it is one of our scripts, those two have nothing to say.
 rubies=()
 if $code; then rubies+=('{"ruby":"3.2"}' '{"ruby":"4.0"}'); fi
-if $code && { ! $pull_request || [[ " $units " == *" all "* ]]; }; then
+if [ "$files" = all ]; then
   for part in 1/4 2/4 3/4 4/4; do rubies+=("{\"ruby\":\"jruby\",\"part\":\"$part\"}"); done
   for part in 1/2 2/2; do rubies+=("{\"ruby\":\"truffleruby\",\"part\":\"$part\"}"); done
-elif [ -n "${units// /}" ]; then
-  files="$(tr -s ' \n' '\n' <<<"$units" | sort -u | paste -sd' ' -)"
-  for ruby in jruby truffleruby; do rubies+=("{\"ruby\":\"$ruby\",\"files\":\"${files# }\"}"); done
+elif [ -n "$files" ]; then
+  for ruby in jruby truffleruby; do rubies+=("{\"ruby\":\"$ruby\",\"files\":\"$files\"}"); done
 fi
 
-list() { local IFS=,; echo "[$*]"; }
-printf '%s=%s\n' code "$code" units "$(list ${rubies[@]+"${rubies[@]}"})" demo "$demo" \
-  integration "$(list ${integration[@]+"${integration[@]}"})" command_line "$command_line" oracles "[$json]"
+IFS=, # between the jobs of a list
+printf '%s=%s\n' code "$code" units "[${rubies[*]-}]" demo "$demo" integration "[${integration[*]-}]" \
+  command_line "$command_line" oracles "[${json#,}]"

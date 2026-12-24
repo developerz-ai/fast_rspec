@@ -26,6 +26,7 @@ module DatabaseCleaner
       end
 
       def candidate_tables(connection)
+        return super if connection.delete_triggers?
         return connection.pre_count_tables(super) if @reset_ids
         return connection.tables_with_rows(super) unless connection.stable_rows_query?
 

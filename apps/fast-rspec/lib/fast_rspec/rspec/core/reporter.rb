@@ -218,7 +218,7 @@ module RSpec
 
       # Runs several times per example, so nothing is built for events nobody listens to.
       def notify_example(event, example)
-        ensure_listeners_ready
+        ensure_listeners_ready unless @setup
         notify(event, Notifications::ExampleNotification.for(example)) if @listeners.key?(event)
       end
 

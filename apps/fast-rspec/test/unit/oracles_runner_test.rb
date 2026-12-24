@@ -321,12 +321,22 @@ class OraclePinTest < OracleFixtureTest
     end
   end
 
+  def test_the_filter_takes_several_names
+    Dir.mktmpdir do |root|
+      %w[alpha beta gamma].each { |name| build_oracle(root, name, sha: local_pin(root, name), run: PASS_SCRIPT) }
+
+      _status, rows, _output = run_runner(root, filter: 'alpha gamma')
+
+      assert_equal(%w[alpha gamma], rows.map { |row| row['name'] })
+    end
+  end
+
   def test_unknown_oracle_filter_aborts
     Dir.mktmpdir do |root|
       build_oracle(root, 'alpha', sha: local_pin(root, 'alpha'), run: PASS_SCRIPT)
 
       exited = silence_stderr do
-        run_runner(root, filter: 'nope')
+        run_runner(root, filter: 'alpha nope')
         false
       rescue SystemExit
         true
@@ -520,13 +530,37 @@ class OraclesRunnerTest < OracleFixtureTest
   def test_a_suite_that_got_worse_shows_the_end_of_its_log
     script = "#!/bin/sh\necho 'rspec ./a_spec.rb:3 # a b'\necho 'ORACLE RESULT pass=1 fail=1 skip=0'\n"
     { 1 => false, 2 => true }.each do |floor, shown|
-      Dir.mktmpdir do |root|
-        build_oracle(root, 'beta', sha: local_pin(root, 'beta'), run: script)
-        File.write(File.join(root, 'test/oracles/beta/.floor'), "#{floor}\n")
-        _status, _rows, output = run_runner(root)
+      output = output_with_floor(script, floor)
 
-        assert_equal shown, output.include?("The end of beta's log:\n    rspec ./a_spec.rb:3 # a b\n"), output
-      end
+      assert_equal shown, output.include?("The end of beta's log:\n    rspec ./a_spec.rb:3 # a b\n"), output
+    end
+  end
+
+  # Several runs make a suite, and what failed in an early one is not at the end of the log.
+  def test_a_suite_that_got_worse_names_all_that_failed
+    script = <<~SH
+      #!/bin/sh
+      printf '  1) Failure:\\nATest#test_a [x] [test/a_test.rb:3]:\\nno\\n\\n  2) Error:\\nBTest#test_b:\\nno\\n'
+      echo 'rspec ./a_spec.rb:3 # a b'
+      seq 100
+      echo 'ORACLE RESULT pass=1 fail=3 skip=0'
+    SH
+    output = output_with_floor(script, 2, 'ORACLE_PART' => '')
+
+    assert_includes output, <<~TEXT
+      Failed in beta: 3 failure(s); regressed: 2 passed before
+        again: bin/rake test:oracles ORACLE=beta
+        ATest#test_a [x]
+        BTest#test_b
+        rspec ./a_spec.rb:3 # a b
+    TEXT
+  end
+
+  def output_with_floor(script, floor, env = {})
+    Dir.mktmpdir do |root|
+      build_oracle(root, 'beta', sha: local_pin(root, 'beta'), run: script)
+      File.write(File.join(root, 'test/oracles/beta/.floor'), "#{floor}\n")
+      run_runner(root, env: env).last
     end
   end
 

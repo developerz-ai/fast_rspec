@@ -75,7 +75,8 @@ module RSpec
 
           def priority_matches?(job) = @priority.nil? || @priority == job[:priority]
 
-          def arguments_match?(job) = @args.empty? || arguments_match_list?(@args, job)
+          # As upstream: `with(nil)` and `with(false)` ask for nothing.
+          def arguments_match?(job) = @args.none? || arguments_match_list?(@args, job)
 
           def arguments_match_list?(expected, job)
             matcher = RSpec::Mocks::ArgumentListMatcher.new(*round_trip(expected))

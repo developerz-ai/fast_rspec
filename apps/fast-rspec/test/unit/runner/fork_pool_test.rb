@@ -49,6 +49,38 @@ class ForkPoolTest < Minitest::Test
     end
   end
 
+  # The hooks have to know what the run is worth to spend no more than that on it.
+  def test_the_hooks_hear_what_they_may_take
+    skip unless FORK
+
+    heard = [nil, 3.0].map do |seconds|
+      given = nil
+      FastRspec::Runner::Hooks.on(:before_fork, :pool_test) { |*args| given = args }
+      run_pool(FastRspec::Runner::ForkPool.new(2), Driver.new([1, 2, 3, 4]) { |n| n }, seconds: seconds)
+      given
+    ensure
+      FastRspec::Runner::Hooks.off(:before_fork, :pool_test)
+    end
+
+    share = FastRspec::Runner::ForkPool::SHARE
+
+    assert_equal [[2, 2 * FastRspec::Runner::ForkPool::GUESS * share], [2, 6.0 * share]], heard
+  end
+
+  # All workers wait for that, and it hardly makes them faster.
+  def test_the_heap_is_compacted_for_long_runs_only
+    skip unless FORK && Process.respond_to?(:warmup)
+
+    pool = FastRspec::Runner::ForkPool.new(2)
+    compacted = [0.001, 60].map do |seconds|
+      done = false
+      Process.stub(:warmup, -> { done = true }) { pool.__send__(:prepare_heap, seconds) }
+      done
+    end
+
+    assert_equal [false, true], compacted
+  end
+
   # What ours say is advice, and a backtrace would bury it. Anyone else's comes with one.
   def test_only_foreign_errors_while_booting_come_with_a_backtrace
     skip unless FORK

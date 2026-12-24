@@ -74,6 +74,15 @@ class MinitestMeasuredTimesTest < Minitest::Test
     end
   end
 
+  # As in two files that both say `describe Invoice`.
+  def test_classes_with_the_same_name_are_measured_each_by_itself
+    same = "describe('Same') { it('waits') { sleep 0.1 } }\ndescribe('Same') { it('waits') {} }"
+    run = MinitestRuns.suite("Dir.mkdir('tmp')\n#{CLASSES}\n#{same}", env: { 'FAST_RSPEC_PARTITION' => '1/1' })
+    times = run.out.scan(/^([\d.]+)\t1\t-\tsuite.rb\t(Same.*)$/).to_h { |time, name| [name, time.to_f.round(1)] }
+
+    assert_equal({ 'Same' => 0.1, 'Same~2' => 0.0 }, times, run.out)
+  end
+
   def test_a_part_with_some_tests_only_says_nothing_about_their_classes
     code = "Dir.mkdir('tmp')\n#{CLASSES}"
     run = MinitestRuns.suite(code, '-n', 'test_0', workers: 0, env: { 'FAST_RSPEC_PARTITION' => '1/1' })

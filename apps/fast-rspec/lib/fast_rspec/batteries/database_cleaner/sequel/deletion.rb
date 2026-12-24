@@ -8,7 +8,7 @@ module DatabaseCleaner
       private
 
       def empty_tables(tables)
-        tables = tables_with_rows(tables)
+        tables = tables_with_rows(tables) unless delete_triggers?
         return if tables.empty?
 
         db.transaction do

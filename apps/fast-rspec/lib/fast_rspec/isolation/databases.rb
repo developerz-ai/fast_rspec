@@ -73,7 +73,14 @@ module FastRspec
           Isolation.after_exit_handlers { @clones.release(id) } unless Isolation.threads?
           @clones.provision(id)
           @stores.each { |store| store.boot(id) }
-          ENV.update(moves(id)) unless Isolation.threads?
+          lead_variables(moves(id)) unless Isolation.threads?
+        end
+
+        # What a variable said before it was made to lead to this worker's copy. Nil if it says something else by now,
+        # or was left as it was.
+        def original(variable)
+          before, copy = @led&.fetch(variable, nil)
+          before if copy && ENV[variable] == copy
         end
 
         def release(id)
@@ -117,6 +124,11 @@ module FastRspec
 
         # Variables of the environment that have to change for a worker.
         def moves(id) = Urls.moves(@clones.names(id)) { |*address| @clones.same_server?(*address) }
+
+        def lead_variables(moves)
+          @led = moves.to_h { |variable, copy| [variable, [ENV.fetch(variable, nil), copy]] }
+          ENV.update(moves)
+        end
 
         # Last of all, as exit handlers of tests may use their database.
         def watch_exit

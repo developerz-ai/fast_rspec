@@ -122,20 +122,67 @@ module FactoryBotTests
       end
     end
 
+    # The classes whose factories the hook compiles.
+    COMPILED = <<~RUBY
+      compiled = []
+      FactoryBot::CompiledFactory.singleton_class.prepend(Module.new { define_method(:new) { |*a| compiled << a[1]; super(*a) } })
+      FastRspec::Runner::Hooks.run(:before_fork, 2, 60)
+    RUBY
+
     def test_factories_are_compiled_before_the_fork_and_broken_ones_wait_for_their_test
       in_project do |dir|
         script = <<~RUBY
           #{PREAMBLE}
           W.install!
           FactoryBot.find_definitions
-          compiled = []
-          FactoryBot::CompiledFactory.singleton_class.prepend(Module.new { define_method(:new) { |*a| compiled << a[1]; super(*a) } })
-          FastRspec::Runner::Hooks.run(:before_fork)
+          #{COMPILED}
           FactoryBot.build(:thing)
           p compiled, (FactoryBot.build(:broken) rescue $!.class)
         RUBY
 
         assert_equal "[Object]\nNameError", ruby(script, chdir: dir)
+      end
+    end
+
+    def test_compiling_before_the_fork_ends_when_its_time_is_up
+      in_project do |dir|
+        script = <<~RUBY
+          #{PREAMBLE}
+          W.install!
+          FactoryBot.define { 20.times { |number| factory(:"number_\#{number}", class: Object) } }
+          compiled = 0
+          FactoryBot::CompiledFactory.singleton_class.prepend(Module.new { define_method(:new) { |*a| compiled += 1; sleep 0.02; super(*a) } })
+          FastRspec::Runner::Hooks.run(:before_fork, 2, 0.05)
+          p compiled < 10, FactoryBot.build(:number_19).class
+        RUBY
+
+        assert_equal "true\nObject", ruby(script, chdir: dir)
+      end
+    end
+
+    # What the suite has not loaded would be the greater part of an app, for a run of a few files.
+    def test_compiling_before_the_fork_loads_no_class
+      in_project do |dir|
+        FileUtils.mkdir_p("#{dir}/lib/shop")
+        File.write("#{dir}/lib/user.rb", 'class User; end')
+        File.write("#{dir}/lib/shop/item.rb", 'class Shop::Item; end')
+        script = <<~RUBY
+          #{PREAMBLE}
+          autoload :User, '#{dir}/lib/user'
+          module Shop; autoload(:Item, '#{dir}/lib/shop/item'); class Order; end; end
+          W.install!
+          FactoryBot.define do
+            factory(:user) { factory(:admin) }
+            factory(:item, class: 'Shop::Item')
+            factory(:order, class: 'shop/order')
+            factory(:row, class: Struct.new(:id))
+          end
+          #{COMPILED}
+          p compiled.size, compiled.first, Object.autoload?(:User).nil?, Shop.autoload?(:Item).nil?
+          p [FactoryBot.build(:admin), FactoryBot.build(:item)].map(&:class)
+        RUBY
+
+        assert_equal "2\nShop::Order\nfalse\nfalse\n[User, Shop::Item]", ruby(script, chdir: dir)
       end
     end
 

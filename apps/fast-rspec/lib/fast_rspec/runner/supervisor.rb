@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require 'io/wait'
+require_relative 'room'
+require_relative 'termination'
 
 module FastRspec
   module Runner
@@ -58,8 +60,7 @@ module FastRspec
         listen until @slots.empty?
         raise Interrupt if @interrupts.positive?
       ensure
-        trap('INT', previous || 'DEFAULT')
-        dismiss
+        Termination.held_back { dismiss(previous) }
       end
 
       private
@@ -103,6 +104,7 @@ module FastRspec
       end
 
       def start(id)
+        Room.check
         pid, wire = @start.call(id)
         @started += 1
         @slots[wire.io] = WorkerSlot.new(id, pid, wire, [], clock, [], -1, :booting)
@@ -110,7 +112,7 @@ module FastRspec
         raise BootError, "worker #{id} could not be started: #{e.message}" if @slots.empty?
 
         @limit = @slots.size
-        Runner.say "no room for more than #{@limit} workers: #{e.message}"
+        Runner.say "no room for more than #{@limit} #{@limit == 1 ? 'worker' : 'workers'}: #{e.message}"
       end
 
       def listen
@@ -131,10 +133,10 @@ module FastRspec
         mention_stragglers if @interrupts.positive? && !@waiting
       end
 
-      def clock = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      def clock = Clock.now
 
       def receive(slot)
-        type, *body = slot.wire.read_message
+        type, *body = slot.wire.read_message { slot.ended? }
         case type
         when :ready then welcome(slot, *body)
         when :unfit then excuse(slot, *body)
@@ -235,33 +237,26 @@ module FastRspec
       def stopped? = @verdicts.ended? || @verdicts.paused? || @interrupts.positive?
 
       # Nobody is left unless the run ends before its time: a SIGTERM, say, or a formatter that raised.
-      # Servers that `before(:suite)` has started are not to outlive it.
-      def dismiss
+      # Servers that `before(:suite)` has started are not to outlive it. With the handler from before an interrupt may
+      # raise: in here, so that whoever is left is killed all the same.
+      def dismiss(handler)
+        trap('INT', handler || 'DEFAULT')
         return if @slots.empty?
 
         tell(Wire::LEAVE)
         deadline = clock + LAST_SECONDS
-        sleep 0.01 until @slots.each_value.all?(&:ended?) || clock > deadline
+        Clock.sleep(0.01) until @slots.each_value.all?(&:ended?) || clock > deadline
       ensure
-        signal('KILL')
+        Termination.at_once { signal('KILL') }
         lost = @slots.each_value.reject { |slot| dismissed?(slot) }
         lost.each { |slot| Hooks.run(:worker_lost, slot.id) }
       end
 
       # In good order, that is. Either way nothing of it is left here.
       def dismissed?(slot)
-        slot.status ||= Process.wait2(slot.pid).last
-        slot.status.success? && left?(slot)
+        slot.reap.success? && slot.got_through?
       ensure
         slot.wire.close
-      end
-
-      # From what is still to be read. A handler of a test may have cut off the others, by `exit!` say.
-      def left?(slot)
-        while !slot.left && slot.wire.io.wait_readable(0) && (type, = slot.wire.read_message)
-          slot.left = type == :left
-        end
-        slot.left
       end
 
       # The signal has them look at what is on the wire.
@@ -276,7 +271,7 @@ module FastRspec
 
       # Waits before forgetting the slot: a worker stuck on its way out can still be interrupted.
       def retire(slot)
-        slot.status ||= Process.wait2(slot.pid).last
+        slot.reap
         @slots.delete(slot.wire.io)
         slot.wire.close
       end

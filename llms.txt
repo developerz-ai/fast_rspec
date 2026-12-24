@@ -19,10 +19,16 @@ Install: in the `:development, :test` group: `gem 'fast_rspec', '~> 1.0'`, and r
 | Everything (RSpec + Minitest) | `bundle exec fast_rspec` |
 | RSpec | `bundle exec rspec`, `rspec spec/x_spec.rb:12`, every upstream flag |
 | Minitest / Rails | `bin/rails test`, `bin/rails test test/x_test.rb:12`, `rake test`, `minitest test/x_test.rb:12` |
-| Serial | `FAST_RSPEC_WORKERS=1` or `fast_rspec -n 1` |
+| Start a suite | `bundle exec rspec --init`; in Rails `bin/rails generate rspec:install` |
+| What failed the last time it ran | `bundle exec fast_rspec --failed` |
+| What a change since the last such run can affect | `bundle exec fast_rspec --changed` (the first one runs everything and learns; before a merge run all tests) |
+| Serial, also for `binding.irb` and `debugger` | `FAST_RSPEC_WORKERS=1` or `fast_rspec -n 1` |
 | Kind of workers | `FAST_RSPEC_POOL=fork` or `thread` (default: fork on CRuby, thread elsewhere) |
 | What is left to do after adding the gem | `bundle exec fast_rspec doctor` |
-| Share a suite among CI machines | `FAST_RSPEC_PARTITION=2/5` or `fast_rspec --partition 2/5`; `auto` on GitLab CI, CircleCI, Buildkite; `fast_rspec timings` for parts that take equally long. Snippets: `docs/ci.md` |
+| Do what of it is certain | `bundle exec fast_rspec doctor --fix`, then `bundle install` |
+| Share a suite among CI machines | `FAST_RSPEC_PARTITION=2/5` or `fast_rspec --partition 2/5`; `auto` on GitLab CI, CircleCI, Buildkite and others that number their jobs; `fast_rspec timings` for parts that take equally long. Snippets: `docs/ci.md` |
+| The first failure counts, without a second run | `FAST_RSPEC_CONFIRM=0` |
+| Measure coverage without a line of code | `FAST_RSPEC_COVERAGE=1` |
 | Turn parts off | `FAST_RSPEC_DISABLE=vcr,capybara` |
 | See what was set up | `FAST_RSPEC_DEBUG=1` |
 
@@ -39,13 +45,17 @@ end
 ## Pitfalls
 
 - Another gem brings minitest, rspec-core or simplecov into the bundle (minitest-reporters, rspec-its, simplecov-cobertura)? Then `require 'fast_rspec'` must be the first line of `test_helper.rb` or `spec_helper.rb`. This is the one exception to rule 1.
-- Tests written for Minitest 5 need `gem 'minitest', '~> 5.0', require: false` in the Gemfile; without it fast_rspec behaves like Minitest 6. This is the one exception to rule 2.
-- `parallelize(workers: 1)` keeps its meaning: serial.
+- Tests written for Minitest 5 need `gem 'minitest', '~> 5.0', require: false` in the Gemfile; without it fast_rspec behaves like the Minitest that another gem brings, or like Minitest 6. This is the one exception to rule 2. Outside of Rails, `require 'fast_rspec'` must then be the first line of `test_helper.rb`.
+- `rails generate model` writes a factory only once the project mentions FactoryBot, for example with `config.include FactoryBot::Syntax::Methods` in `rails_helper.rb`.
+- In plain Ruby `Faker`, `VCR` and `WebMock` need a `require`, as upstream; `--require fast_rspec` in `.rspec` does it for all.
+- Rails' tests run in workers, each with its own database, also if the suite does not call `parallelize`. `parallelize(workers: 1)` keeps its meaning: serial.
 - Tests that depend on run order fail under some seed here as they do upstream.
+- `spec_helper.rb` and `test_helper.rb` are loaded once, before there are workers. What needs `TEST_ENV_NUMBER` belongs in `before(:suite)` or `parallelize_setup`, which run in each worker.
 - With threads (JRuby, TruffleRuby) tests that change process-wide state run alone; mark ones that do so out of sight with `exclusive: true`.
 - Examples that share a file, a port or other state fail beside each other, and pass when they run again alone. On forked workers too, `exclusive: true` on them or their group runs them alone, after everything else. Do that for specs that write into the repository: a clash can damage a fixture, which running again does not repair.
 - Differences from upstream are listed in `docs/idea/parity-divergences.md`. Report others as a "Compatibility gap" issue.
 
 ## Links
 
+- Moving an existing suite: `docs/migrating.md` · All settings: `docs/usage.md` · All pages: `docs/README.md`
 - Compatibility numbers: `docs/compat.md` · Benchmarks: `docs/benchmarks.md` · Design: `docs/idea/00-seed.md` · Contributor/agent rules: `AGENTS.md`

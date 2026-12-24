@@ -2,7 +2,8 @@
 
 module FastRspec
   # `fast_rspec doctor`: what a run would use here, and what is left of the stack fast_rspec
-  # replaces. It only reads. The exit code says whether anything is left to do.
+  # replaces. It only reads, unless told to `--fix` what is certain. The exit code says whether
+  # anything is left to do.
   class Doctor
     BUILT_IN = %w[
       rspec rspec-core rspec-expectations rspec-mocks rspec-support rspec-rails minitest minitest-mock
@@ -20,126 +21,122 @@ module FastRspec
     ].freeze
     # They start a process per core, each of which would start workers of its own.
     PARALLEL_RUNNERS = %w[parallel_tests turbo_tests].freeze
+    REPLACED = [*BUILT_IN, *PARALLEL_RUNNERS].freeze
 
     BINSTUBS = { 'rspec' => 'rspec-core', 'minitest' => 'minitest' }.freeze
 
-    SUITES = { 'rspec' => 'spec/**/*_spec.rb', 'minitest' => 'test/**/{test_*,*_test}.rb' }.freeze
-
-    # What starts a suite other than our rspec command, which puts ours first: Minitest's
-    # own files, and what mentions one of these.
-    TEST_HELPERS = '{,*/,*/*/}test/test_helper.rb'
-    TEST_FILES = [TEST_HELPERS, SUITES['minitest']].freeze
-    RSPEC_FILES = %w[Rakefile lib/tasks/**/*.rake spec/**/*_spec.rb].freeze
-    # What can load a helper in spec/.
-    SPEC_LOADERS = %w[.rspec{,-local} Rakefile lib/tasks/**/*.rake spec/**/*.rb].freeze
-    RSPEC_AUTORUN = %r{^\s*require ['"]rspec/autorun['"]}
-    RSPEC_TASK = %r{^\s*require ['"]rspec/core/rake_task['"]}
-    # The task that loads Minitest ahead of the test files, unless its `test_prelude` says otherwise.
-    MINITEST_TASK = /^(?!.*#).*\bMinitest::TestTask\b/
-    # Upstream's process starts over with ours once something loads us.
-    HANDED_OVER = %w[minitest rspec rspec-core].freeze
-
+    HELPERS = %w[spec/{spec_helper,helper,minitest_helper}.rb test/{test_helper,helper,minitest_helper}.rb].freeze
     COVERAGE_FILES = %w[.simplecov test/test_helper.rb spec/spec_helper.rb spec/rails_helper.rb].freeze
-    COVERAGE_LOADERS = %w[.rspec Rakefile bin/* config/**/*.rb {features,spec,test}/**/*.rb].freeze
 
-    # The last call decides for every class, also when it is made in a single one.
-    PARALLELIZE = /^\s*parallelize\b/
-    ONE_AT_A_TIME = /^\s*parallelize[ (]\s*workers:\s*[01]\b/
-
-    # Upstream's framework hands over to ours as soon as a file does one of these.
-    LOADS_OURS = %r{^\s*(?:require ['"]fast_rspec['"]|Bundler\.require\b|require.*config/environment)}
     REQUIRE = /^\s*(?:require|require_relative|load)[ (]\s*['"]([^'"]+)['"]/
     # What it loads is checked where it is defined.
-    HELPER = %r{(?:\A|/)(?:test|spec|rails)_helper(?:\.rb)?\z}
+    HELPER = %r{(?:\A|/)(?:(?:minitest|rails|spec|test)_)?helper(?:\.rb)?\z}
 
     autoload :Bundle,      'fast_rspec/doctor/bundle'
     autoload :Commands,    'fast_rspec/doctor/commands'
+    autoload :FirstLines,  'fast_rspec/doctor/first_lines'
+    autoload :Fix,         'fast_rspec/doctor/fix'
+    autoload :GemChanges,  'fast_rspec/doctor/gem_changes'
+    autoload :GemEditor,   'fast_rspec/doctor/gem_editor'
+    autoload :Gemfile,     'fast_rspec/doctor/gemfile'
+    autoload :GemLines,    'fast_rspec/doctor/gem_lines'
+    autoload :Gemspec,     'fast_rspec/doctor/gemspec'
+    autoload :LoadOrder,   'fast_rspec/doctor/load_order'
+    autoload :Log,         'fast_rspec/doctor/log'
     autoload :LostGems,    'fast_rspec/doctor/lost_gems'
+    autoload :Manifest,    'fast_rspec/doctor/manifest'
+    autoload :Manifests,   'fast_rspec/doctor/manifests'
     autoload :MinitestSix, 'fast_rspec/doctor/minitest_six'
+    autoload :Orphans,     'fast_rspec/doctor/orphans'
+    autoload :Overview,    'fast_rspec/doctor/overview'
+    autoload :Project,     'fast_rspec/doctor/project'
+    autoload :Repository,  'fast_rspec/doctor/repository'
+    autoload :Source,      'fast_rspec/doctor/source'
+    autoload :Stays,       'fast_rspec/doctor/stays'
+    autoload :Suites,      'fast_rspec/doctor/suites'
     autoload :Tools,       'fast_rspec/doctor/tools'
 
     def initialize(root: Dir.pwd, bundle: Bundle.current, starts_over: Upstream::CommandLine.known?, out: $stdout)
-      @root = root
+      @project = Project.new(root)
       @bundle = bundle
       @starts_over = starts_over
       @commands = Commands.new(root)
       @out = out
     end
 
-    def run
-      todo = [*gems_to_change, coverage_threshold, coverage_never_started, *upstream_binstubs, upstream_command,
-              *misled_files, minitest_task, *minitest_six, *parallel_commands, *parallel_setups].compact
-      @out.puts(environment, '', *suites, *ci, *deciders, *kept_gems, *unused_gems, *tools.hints, '')
-      @out.puts(todo.empty? ? 'Nothing left to do.' : ['To do:', *todo.map { |item| "  - #{item}" }])
+    def self.start(fix:, out:) = (fix ? Fix : self).new(out: out).run
+
+    # `also` has what is left to do besides, from before a change that hides it for example.
+    def run(also: [])
+      todo = also | things_to_do
+      overview = Overview.new(@project, suite_files, @commands)
+      @out.puts(*overview.lines, *deciders, *kept_gems, *unused_gems, *two_commands, *tools.hints, '')
+      @out.puts(todo.empty? ? overview.next_step : ['To do:', *todo.map { |item| "  - #{item}" }])
       todo.empty? ? 0 : 1
     end
 
+    def replaced = (@bundle.named & REPLACED) - @bundle.deciding - of_the_app - tools.wanted.keys
+
+    # The bundle once the replaced gems are gone.
+    def left = @left ||= @bundle.without(replaced)
+
+    # The gems of lines that have to stay, but not to load upstream's.
+    def to_unrequire = (@bundle.deciding | (tools.wanted.keys & @bundle.named)) - @bundle.unrequired
+
+    # Gems that Datadog CI looks for.
+    def absent_for_tools = tools.absent(left)
+
+    # They load whatever Bundler put first, and still do without the gems that are to be removed.
+    def lost_gems
+      sources = files('{app,config,features,lib,spec,test}/**/*.rb').to_h { |file| [file, read(file)] }
+      LostGems.new(left, sources).findings
+    end
+
+    def first_lines = @first_lines ||= FirstLines.new(@project, left, suite_files, starts_over: @starts_over)
+
+    def orphans = Orphans.new(@project, @bundle, left).lines
+
+    # By the name of the script, the upstream gem that it starts.
+    def upstream_binstubs
+      BINSTUBS.select do |name, gem|
+        file = path("bin/#{name}")
+        File.file?(file) && @project.starts?(gem, file)
+      end
+    end
+
+    # Whether a run that upstream's `rspec` command starts may stay one of upstream's. Without rspec-core in the bundle
+    # Bundler has that command run ours, whatever other projects have installed next to it.
+    def never_handed_over?
+      left.needs.key?('rspec-core') && suite_files.key?('rspec') && !File.file?(path('bin/rspec')) &&
+        !first_lines.helper_loads_ours?
+    end
+
+    # simplecov 0.x counts a file that nothing loaded by its lines alone, 1.x and ours by its code.
+    def coverage_threshold
+      return unless @bundle.named.include?('simplecov') && @bundle.major('simplecov')&.zero?
+
+      files = files(COVERAGE_FILES).select { |file| read(file).match?(/^[^#\n]*\bminimum_coverage\b/) }
+      return if files.empty?
+
+      'ours counts files that no test loads as simplecov 1.x does, not as 0.x: check `minimum_coverage` in ' \
+        "#{some(files)} against the first report"
+    end
+
+    def suite_files = (@suites ||= Suites.new(@project)).to_h
+
     private
 
-    def environment
-      config = FastRspec.configuration
-      kind = config.pool == :fork ? 'forked processes' : 'threads'
-      "fast_rspec #{VERSION} on #{RUBY_ENGINE} #{RUBY_ENGINE_VERSION}: #{workers(config)} (#{kind})"
+    def things_to_do
+      [*gems_to_change, coverage_threshold, coverage_never_started, *binstubs_to_change, upstream_command,
+       *misled_files, minitest_task, *minitest_six, *orphans_to_remove, *parallel_commands, *parallel_setups].compact
     end
-
-    def workers(config)
-      return "#{config.workers} workers" unless config.workers == 1
-
-      why = ', because TEST_ENV_NUMBER or PARALLEL_TEST_GROUPS is set' if config.divided? && !config.workers_forced?
-      "1 worker#{why}"
-    end
-
-    def suites
-      found = suite_files.map do |name, tests|
-        directory = SUITES[name][%r{\A\w+/}]
-        "  #{name.ljust(8)}  #{directory}, #{tests.size} #{tests.one? ? 'file' : 'files'}#{serial_note(name)}"
-      end
-      found.empty? ? ['  no *_spec.rb in spec/ and no *_test.rb in test/'] : found
-    end
-
-    def suite_files
-      @suite_files ||= SUITES.transform_values { |pattern| files(pattern).grep_v(HELPER) }
-                             .reject { |_, tests| tests.empty? }
-    end
-
-    # Rails leaves the choice to the suite, and so do we.
-    def serial_note(name)
-      return unless name == 'minitest' && rails?
-
-      tests = files('test/**/*.rb')
-      unless tests.any? { |file| read(file).match?(PARALLELIZE) }
-        return ', one at a time: test_helper.rb does not call `parallelize`'
-      end
-
-      line = tests.filter_map { |file| place(file, ONE_AT_A_TIME) }.first
-      ", one at a time: `parallelize(workers: 1)` in #{line} holds for the whole run, not for one class" if line
-    end
-
-    def ci = serial_ci + divided_ci
-
-    def serial_ci
-      return [] unless rails?
-
-      @commands.one_worker.map { |line| "  #{line} sets PARALLEL_WORKERS to 1: Rails tests run one at a time there" }
-    end
-
-    # Nothing is wrong with it.
-    def divided_ci
-      @commands.dividers.uniq(&:last).map do |line, tool|
-        "  #{line} divides the suite with #{tool}: `fast_rspec --partition` can do that, see #{Runner::Timings::GUIDE}"
-      end
-    end
-
-    def rails? = File.exist?(path('bin/rails'))
 
     def gems_to_change
-      [replaced_gems, *gems_of_the_app, *lost_gems, *required_deciders, *required_for_tools,
-       *tools.missing(@bundle.without(replaced))]
+      [replaced_gems, *gems_of_the_app, *gems_to_name, *required_deciders, *required_for_tools, *gems_for_tools]
     end
 
     # A gem that builds on RSpec brings it along.
     def unused_gems
-      left = @bundle.without(replaced)
       brought = (left.needs.keys & BUILT_IN) - left.named
       { 'not used' => brought - left.ahead,
         'found before ours until something loads fast_rspec' => brought & left.ahead }.filter_map do |fate, gems|
@@ -147,10 +144,17 @@ module FastRspec
       end
     end
 
-    def replaced = (@bundle.named & (BUILT_IN + PARALLEL_RUNNERS)) - @bundle.deciding - of_the_app - tools.wanted.keys
+    # With both in the bundle it says so at each start, whoever's script that goes through.
+    def two_commands
+      return [] unless left.needs.key?('rspec-core') && suite_files.key?('rspec')
+
+      ['  Bundler remarks in three lines that there are two `rspec` commands, ours and rspec-core\'s. That does no ' \
+       'harm, and `bundle exec fast_rspec` starts without']
+    end
 
     def tools
-      @tools ||= Tools.new(@bundle, suites: suite_files.keys, rails: rails?, editor: File.directory?(path('.vscode')))
+      @tools ||= Tools.new(@bundle, suites: suite_files.keys, rails: @project.rails?,
+                                    editor: File.directory?(path('.vscode')))
     end
 
     # Where the project may use upstream's gem without having ours.
@@ -198,30 +202,14 @@ module FastRspec
     end
 
     # Not to be made anew by Bundler, for the project may have added something to them.
-    def upstream_binstubs
-      BINSTUBS.filter_map do |name, gem|
-        file = path("bin/#{name}")
-        next unless File.file?(file) && starts?(gem, file)
-
+    def binstubs_to_change
+      upstream_binstubs.map do |name, gem|
         "bin/#{name} would start the upstream gem: write `fast_rspec` in place of `#{gem}` where it calls `bin_path`"
       end
     end
 
-    # simplecov 0.x counts a file that nothing loaded by its lines alone, 1.x and ours by its code.
-    def coverage_threshold
-      return unless @bundle.named.include?('simplecov') && @bundle.major('simplecov')&.zero?
-
-      files = files(COVERAGE_FILES).select { |file| read(file).match?(/^\s*(?:SimpleCov\.)?minimum_coverage\b/) }
-      return if files.empty?
-
-      'ours counts files that no test loads as simplecov 1.x does, not as 0.x: check `minimum_coverage` in ' \
-        "#{some(files)} against the first report"
-    end
-
-    # They load whatever Bundler put first, and still do without the gems that are to be removed.
-    def lost_gems
-      sources = files('{app,config,features,lib,spec,test}/**/*.rb').to_h { |file| [file, read(file)] }
-      LostGems.new(@bundle.without(replaced), sources).findings.map do |gem, origin, files, feature|
+    def gems_to_name
+      lost_gems.map do |gem, origin, files, feature|
         line = "add `gem '#{gem}'` to the Gemfile"
         if feature
           "#{line} and `require '#{feature}'` to #{some(files)}: only #{origin} brought and loaded it"
@@ -231,75 +219,51 @@ module FastRspec
       end
     end
 
-    # Upstream's gem reads .simplecov when Bundler.require loads it. Ours loads with the first mention.
-    def coverage_never_started
-      return unless files('.simplecov').any? { |file| read(file).match?(/^[^#\n]*\bstart\b/) }
-      return if files(COVERAGE_LOADERS).any? { |file| read(file).match?(/^[^#\n]*simplecov/i) }
+    def gems_for_tools
+      absent_for_tools.map do |gem|
+        "add `gem '#{gem}', require: false` to the Gemfile: Datadog CI looks for it, and records no test without"
+      end
+    end
 
-      helper = files(%w[spec/spec_helper.rb test/test_helper.rb]).join(' and ')
-      lines = "`require 'simplecov'` the first line"
-      lines = "`require 'fast_rspec'` and `require 'simplecov'` the first lines" if ahead?('simplecov')
-      "make #{lines} of #{helper.empty? ? 'the test helper' : helper}: .simplecov starts the coverage, and nothing " \
+    def coverage_never_started
+      return unless first_lines.coverage_never_started?
+
+      helper = first_lines.coverage_helpers.join(' and ')
+      lines = first_lines.coverage_features.map { |feature| "`require '#{feature}'`" }.join(' and ')
+      "make #{lines} the first #{lines.include?(' and ') ? 'lines' : 'line'} of " \
+        "#{helper.empty? ? 'the test helper' : helper}: .simplecov starts the coverage, and nothing " \
         'loads it where Bundler.require did'
     end
 
     def misled_files
-      bundle = @bundle.without(replaced)
-      return [] if bundle.ahead.empty?
-
-      starts = helper_loads_ours? ? RSPEC_AUTORUN : Regexp.union(RSPEC_AUTORUN, RSPEC_TASK)
-      starters = files(TEST_FILES).uniq + files(RSPEC_FILES).select { |file| read(file).match?(starts) }
-      misled = starters.group_by { |file| misled_by(bundle, file) }
-      misled.except(nil).map do |gem, files|
+      first_lines.misled.map do |gem, files|
         "make `require 'fast_rspec'` the first line of #{some(files)}, or upstream's #{gem} is loaded there, not ours"
       end
     end
 
-    def misled_by(bundle, file)
-      features = read(file).scan(REQUIRE).flatten
-      gem = bundle.misled_by(features)
-      gem unless @starts_over && HANDED_OVER.include?(gem) && (loads_ours?(file) || helped?(features))
-    end
-
-    def helped?(features)
-      features.grep(HELPER).any? { |name| name.include?('test') ? test_helper_loads_ours? : helper_loads_ours? }
-    end
-
     def minitest_task
-      return if (@starts_over && files(TEST_FILES).any? { |file| loads_ours?(file) }) || !ahead?('minitest')
-
-      tasks = files(%w[Rakefile lib/tasks/**/*.rake]).select do |file|
-        read(file).match?(MINITEST_TASK) && !read(file).include?('test_prelude')
-      end
+      tasks = first_lines.minitest_tasks
       "add #{Upstream::PRELUDE} in #{tasks.join(', ')}, or upstream's minitest is loaded there, not ours" if tasks.any?
     end
 
     def upstream_command
       command = @bundle.rspec_command
-      return unless command && starts?('rspec-core', command) && files('spec/**/*_spec.rb').any?
-      return if File.file?(path('bin/rspec')) || helper_loads_ours?
+      return unless command && @project.starts?('rspec-core', command) && never_handed_over?
 
       "`bundle exec rspec` starts the upstream gem, and no helper in spec/ loads ours: make `require 'fast_rspec'` " \
         'the first line of spec/spec_helper.rb, or use `bundle exec fast_rspec`'
     end
 
-    def ahead?(gem) = @bundle.without(replaced).ahead.include?(gem)
-
-    def helper_loads_ours? = files('spec/*.rb').any? { |file| loads_ours?(file) && loaded?(file) }
-
-    # What no other file mentions is a leftover.
-    def loaded?(helper)
-      return true if helper.match?(HELPER)
-
-      name = File.basename(helper, '.rb').b
-      (files(SPEC_LOADERS) - [helper]).any? { |file| read(file).include?(name) }
+    def minitest_six
+      helper = files(HELPERS).max_by { |file| file.start_with?('test/') ? 1 : 0 } || 'test/test_helper.rb'
+      MinitestSix.new(@bundle, files('{test,spec}/**/*.rb').to_h { |file| [file, read(file)] }, helper: helper).findings
     end
 
-    def test_helper_loads_ours? = files(TEST_HELPERS).any? { |file| loads_ours?(file) }
-    def loads_ours?(file) = read(file).match?(LOADS_OURS)
-
-    def minitest_six
-      MinitestSix.new(@bundle, files('{test,spec}/**/*.rb').to_h { |file| [file, read(file)] }).findings
+    def orphans_to_remove
+      orphans.map do |line|
+        "#{line} requires #{line.feature}, which goes with #{line.gem}: take that out too, or whatever loads the " \
+          'file ends in a LoadError'
+      end
     end
 
     def parallel_commands
@@ -316,20 +280,9 @@ module FastRspec
       end
     end
 
-    # RubyGems and Bundler write these scripts: `load Gem.bin_path("rspec-core", "rspec")`.
-    def starts?(gem, script) = File.read(script, encoding: 'BINARY').match?(/bin_path\(["']#{gem}["']/)
-
-    def files(patterns) = Dir.glob(patterns, base: @root).select { |name| File.file?(path(name)) }.sort
-    def path(file) = File.join(@root, file)
-
-    # "test/a_test.rb:3"
-    def place(file, pattern)
-      index = read(file).lines.index { |line| line.match?(pattern) }
-      "#{file}:#{index + 1}" if index
-    end
-
-    def read(file) = File.read(path(file), encoding: 'BINARY')
-
-    def some(files) = files.size > 3 ? "#{files.first(2).join(', ')} and #{files.size - 2} more" : files.join(', ')
+    def files(patterns) = @project.files(patterns)
+    def path(file) = @project.path(file)
+    def read(file) = @project.read(file)
+    def some(files) = @project.some(files)
   end
 end

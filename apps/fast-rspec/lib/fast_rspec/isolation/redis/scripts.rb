@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require 'digest'
+require 'digest/sha1'
 
 module FastRspec
   module Isolation
@@ -8,7 +8,7 @@ module FastRspec
       # Scripts, those of the app and ours. A script may make up names of keys, besides those that it
       # is given in KEYS, and call FLUSHDB. So it gets a `redis` that prefixes keys itself.
       class Scripts
-        COMMANDS = %w[EVAL EVALSHA EVAL_RO EVALSHA_RO SCRIPT].freeze
+        COMMANDS = %w[EVAL EVALSHA EVAL_RO EVALSHA_RO SCRIPT].each(&:freeze).freeze
 
         # KEYS is a command that servers are often told to forget. SCAN may name a key twice.
         MATCHING = <<~LUA
@@ -36,7 +36,7 @@ module FastRspec
         # first run in one process.
         # For SWAPDB the keys of one database travel under other names, as the other may have the same. A
         # database that is none is left to SELECT to refuse: a real SWAPDB would take everybody's keys along.
-        WRAPPER = <<~LUA.tr("\n", ' ').squeeze(' ')
+        WRAPPER = <<~LUA.tr("\n", ' ').squeeze(' ').freeze
           local redis = (function(real)
             #{MATCHING}
             local told, known, specs = table.remove(ARGV), {}, {}
@@ -236,7 +236,7 @@ module FastRspec
         LUA
 
         # No script has this digest.
-        UNKNOWN = '0' * 40
+        UNKNOWN = ('0' * 40).freeze
 
         # By the digest the app knows a script by, that of the script the server has.
         @digests = {}
@@ -247,14 +247,22 @@ module FastRspec
           def wrap(script)
             interpreter = script[/\A#!.*\n/].to_s
             wrapped = "#{interpreter}#{WRAPPER} #{script.delete_prefix(interpreter)}"
-            digest = Digest::SHA1.hexdigest(script)
-            @lock.synchronize { @digests[digest] ||= Digest::SHA1.hexdigest(wrapped) }
+            with_digests { |known| known[Digest::SHA1.hexdigest(script)] ||= Digest::SHA1.hexdigest(wrapped) }
             wrapped
           end
 
           # Of a script that was loaded before there were workers, or by somebody else, there is only
           # the digest. Clients send the script itself when the server says that it has none.
-          def digest(given) = @lock.synchronize { @digests.fetch(given.downcase, UNKNOWN) }
+          def digest(given) = with_digests { |known| known.fetch(given.downcase, UNKNOWN) }
+
+          private
+
+          # A Ractor has its own: it knows the scripts that it has sent itself.
+          def with_digests
+            @lock.synchronize { yield @digests }
+          rescue *OUT_OF_REACH
+            yield ::Ractor.current[:fast_rspec_digests] ||= {}
+          end
         end
 
         def initialize(prefix)

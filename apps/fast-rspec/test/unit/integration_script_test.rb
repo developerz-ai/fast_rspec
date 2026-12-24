@@ -4,9 +4,14 @@ require 'test_helper'
 require 'fileutils'
 require 'open3'
 require 'tmpdir'
+require_relative 'support/script_files'
 
 # bin/integration with a stand-in for Docker: which servers each suite gets, and that none stays behind.
 class IntegrationScriptTest < Minitest::Test
+  include ScriptFiles
+
+  parallelize_me!
+
   BIN = File.expand_path('../../../../bin', __dir__).freeze
   SUITES = 'apps/fast-rspec/test/integration'
   DOCKER = <<~'SH'
@@ -18,7 +23,8 @@ class IntegrationScriptTest < Minitest::Test
       rm) echo "remove $3 $4" >> "$LOG" ;;
     esac
   SH
-  STARTED = %w[dragonfly memcached mysql-1 mysql-2 mysql-3 postgres-1 postgres-2 postgres-3 redis redis-4 redis-old]
+  STARTED = %w[dragonfly mariadb memcached mysql-1 mysql-2 mysql-3 postgres-1 postgres-2 postgres-3 redis redis-4
+               redis-old]
             .map { |name| "start #{name}" }.freeze
   REMOVED = 'remove a1 b2'
 
@@ -32,7 +38,8 @@ class IntegrationScriptTest < Minitest::Test
   def test_every_suite_runs_with_servers_of_its_own
     lines, output, = integration
 
-    assert_equal ['isolation 4 ~> 4.8 redis_test.rb', 'isolation 5  redis_test.rb cache_test.rb',
+    assert_equal ['isolation 4 ~> 4.8 redis_test.rb', 'isolation 5  outside_test.rb', # on MariaDB
+                  'isolation 5  redis_test.rb cache_test.rb',
                   'part 1/3 on 101 clones_test.rb', 'part 2/3 on 102 clones_test.rb', 'part 3/3 on 103 clones_test.rb',
                   'rails ~> 7.2.0', 'rails ~> 8.1.0'],
                  lines.grep(/^(isolation|part|rails)/).sort
@@ -51,7 +58,7 @@ class IntegrationScriptTest < Minitest::Test
     lines, = integration('databases', '--', "#{SUITES.delete_prefix('apps/fast-rspec/')}/isolation/redis_test.rb")
 
     assert_equal ['isolation 5  redis_test.rb'], lines.grep(/^(isolation|part)/)
-    assert_equal ['start mysql-1', 'start postgres-1'], lines.grep(/sql|postgres/).sort
+    assert_equal ['start mysql-1', 'start postgres-1'], lines.grep(/sql|postgres|maria/).sort
   end
 
   def test_rails_needs_no_docker_and_databases_say_that_they_do
@@ -97,7 +104,5 @@ class IntegrationScriptTest < Minitest::Test
     SH
   end
 
-  def script(root, name, body)
-    File.write(File.join(root, name), "#!/bin/sh\n#{body}", perm: 0o700)
-  end
+  def script(root, name, body) = write_script(File.join(root, name), "#!/bin/sh\n#{body}")
 end

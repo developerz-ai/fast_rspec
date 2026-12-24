@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require 'minitest/mock'
 require 'fast_rspec/rspec/expectations'
 
 RSpec::Expectations.configuration.syntax = :expect
@@ -59,7 +60,53 @@ class RSpecContainExactlyTest < Minitest::Test
     assert mismatch(contain_exactly(*matchers), [0, *numbers.drop(1)])
   end
 
+  # As FuzzyMatcher compares: numbers by value, wherever they are.
+  def test_elements_that_match_though_they_are_not_eql
+    assert contain_exactly({ a: 1.0 }, [:b, [2]], 3).matches?([3.0, [:b, [2.0]], { a: 1 }])
+    assert contain_exactly({ a: 1, b: 2 }).matches?([{ b: 2.0, a: 1 }])
+    assert contain_exactly([/a/, String]).matches?([%w[cat text]])
+  end
+
+  def test_elements_that_contain_themselves
+    list = [1]
+    list << list
+
+    assert contain_exactly(list, 2).matches?([2, list])
+  end
+
+  # Comparing each with each would be 160,000 comparisons.
+  def test_large_plain_collections_of_which_one_element_differs
+    row = ->(id) { { 'id' => id, 'tags' => ['a', id.to_s] } }
+    matcher = contain_exactly(*(1..400).map(&row))
+    message = nil
+
+    assert_operator comparisons { message = matcher.matches?((2..401).map(&row)) || matcher.failure_message }, :<, 4000
+    assert_includes message, "the missing elements were:      [#{row[1].inspect}]\n"
+    assert_includes message, "the extra elements were:        [#{row[401].inspect}]\n"
+  end
+
+  # Each has to move on by one for the last to find a place.
+  def test_a_pairing_that_moves_ten_thousand_others
+    last = 10_000
+    actuals_for = (0...last).to_h { |index| [index, [index, index + 1]] }.merge(last => [0])
+    expecteds_for = actuals_for.each_with_object(Hash.new { |all, key| all[key] = [] }) do |(expected, actuals), all|
+      actuals.each { |actual| all[actual] << expected }
+    end
+    maximizer = RSpec::Matchers::BuiltIn::ContainExactly::PairingsMaximizer.new(actuals_for, expecteds_for)
+    solution = maximizer.find_best_solution
+
+    assert_equal 0, solution.unmatched_item_count
+    assert_predicate solution, :candidate?
+  end
+
   private
 
   def mismatch(matcher, actual) = !matcher.matches?(actual)
+
+  def comparisons(&)
+    count = 0
+    compare = RSpec::Support::FuzzyMatcher.method(:values_match?).unbind.bind(RSpec::Support::FuzzyMatcher)
+    RSpec::Support::FuzzyMatcher.stub(:values_match?, ->(*pair) { (count += 1) && compare.call(*pair) }, &)
+    count
+  end
 end

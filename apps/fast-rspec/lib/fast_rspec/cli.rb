@@ -2,17 +2,24 @@
 
 require 'io/wait'
 require 'rbconfig'
+require_relative 'environment'
 
 module FastRspec
   # `fast_rspec [-n WORKERS] [paths and framework flags]`: runs whichever suites the project has.
   # Everything after our own flags goes to the framework untouched.
   class CLI
+    autoload :Mistakes, 'fast_rspec/cli/mistakes'
+
     USAGE = <<~TEXT
       Usage: fast_rspec [-n WORKERS] [paths] [rspec or minitest options]
-             fast_rspec doctor           what a run would use here, and what is left of the old stack
+             fast_rspec doctor [--fix]   what a run would use here, and what is left of the old stack;
+                                         --fix changes what is certain, from the Gemfile on
              fast_rspec timings [LOGS]   write .fast_rspec_timings, by which machines divide a suite
 
         -n, --workers N   worker count (1 = serial; default: every core)
+        --failed          run only the test classes and top-level groups that failed when they last ran
+        --changed         run only the test files that a change since the last such run can affect.
+                          The first one runs them all, to learn which files each of them needs
         --partition I/N   run only part I of N, for a suite that N machines share; `auto` on CI
                           systems that number parallel jobs
         -v, --version     print the version
@@ -27,6 +34,7 @@ module FastRspec
     LOCATION = /(:\d+)+\z|\[[\d:,]+\]\z/
 
     WORKER_FLAGS = %w[-n --workers].freeze
+    CHOICES = %w[--failed --changed].freeze
 
     # RSpec's and Minitest's options whose value is the next argument: that is no path, even
     # when a file of that name exists.
@@ -48,12 +56,11 @@ module FastRspec
       return print(USAGE) if options.intersect?(%w[-h --help])
       return print("fast_rspec #{VERSION}\n") if options.intersect?(%w[-v --version])
 
-      return Doctor.new(out: @out).run if @args == ['doctor'] && !File.exist?('doctor')
+      return doctor if @args - ['--fix'] == ['doctor'] && !File.exist?('doctor')
       return Runner::Timings.new(out: @out).update(@args.drop(1)) if @args.first == 'timings' && !File.exist?('timings')
 
-      extract_workers
-      problem = extract_partition
-      problem ? bad_partition(problem) : run_suites
+      problem = extract_options
+      problem ? bad_usage(problem) : run_tests
     end
 
     # [framework, arguments] pairs, RSpec first. Each gets the options and its own paths, in the
@@ -66,13 +73,32 @@ module FastRspec
       end
     end
 
+    def self.spec?(path) = path.include?('_spec.rb') || path.split(File::SEPARATOR).include?('spec')
+
     private
 
-    def run_suites
+    def run_tests
       suites = suites_to_run
       return usage_error if suites.empty?
 
-      suites.size == 1 ? start(suites.first) : run_all(suites)
+      @choice == '--failed' ? run_failed(suites) : run_suites(suites)
+    end
+
+    def run_suites(suites) = suites.size == 1 ? start(suites.first) : run_all(suites)
+
+    def run_failed(suites)
+      failures = Runner::Partition::Failures.new
+      suites = failures.narrow(suites.map { |suite| with_files(suite) })
+      Runner.say("--failed: #{failures.summary}")
+      return failures.unknown? ? 1 : 0 if suites.empty?
+
+      ENV[Runner::Partition::VARIABLE] = Runner::Partition::FAILED
+      run_suites(suites)
+    end
+
+    def with_files((framework, args))
+      owners = path_owners(args)
+      Impact::Suite.new(framework, args, owners.each_index.select { |index| owners[index] })
     end
 
     def print(text)
@@ -85,8 +111,8 @@ module FastRspec
       64
     end
 
-    def bad_partition(problem)
-      warn "fast_rspec: --partition: #{problem}"
+    def bad_usage(problem)
+      warn "fast_rspec: #{problem}"
       64
     end
 
@@ -101,17 +127,41 @@ module FastRspec
       places
     end
 
+    def doctor
+      Environment.new.review
+      Doctor.start(fix: @args.size > 1, out: @out)
+    end
+
+    # Our own. Returns what is wrong with the command line, if anything. The environment has its turn once it has what
+    # the options say, and before there are two processes for two suites.
+    def extract_options
+      unknown_command || extract_workers || extract_partition || Environment.new.review || extract_choice
+    end
+
+    # A first argument is neither an option nor the value of one.
+    def unknown_command
+      word = @args.first
+      Mistakes.command(word) if word&.match?(/\A[a-z]\w*\z/i) && !File.exist?(word)
+    end
+
+    # Returns what is wrong with it, if anything.
     def extract_workers
       index = places_of_options.find { |place| workers?(@args[place], @args[place + 1]) }
-      return unless index
+      return missing_number unless index
 
       flag = @args.delete_at(index)
       ENV['FAST_RSPEC_WORKERS'] = flag[/\d+\z/] || @args.delete_at(index)
+      nil
     end
 
     # Minitest's own `-n NAME` stays Minitest's: only a number makes it a worker count.
     def workers?(flag, value)
-      flag.match?(/\A(-n|--workers=?)\d+\z/) || (WORKER_FLAGS.include?(flag) && value.to_s.match?(/\A\d+\z/))
+      flag.match?(/\A(-n|--workers)=?\d+\z/) || (WORKER_FLAGS.include?(flag) && value.to_s.match?(/\A\d+\z/))
+    end
+
+    def missing_number
+      place = places_of_options.find { |index| @args[index].match?(/\A(-n|--workers)(=|\z)/) }
+      Mistakes.number(@args[place], @args[place + 1], suites_to_run.map(&:first)) if place
     end
 
     # Returns what is wrong with it, if anything.
@@ -121,28 +171,49 @@ module FastRspec
 
       flag = @args.delete_at(index)
       value = flag.include?('=') ? flag.split('=', 2).last : @args.delete_at(index)
-      ENV[Runner::Partition::VARIABLE] = Runner::Partition.resolve(value.to_s) { |problem| return problem }
+      ENV[Runner::Partition::VARIABLE] = Runner::Partition.resolve(value.to_s) do |problem|
+        return "--partition: #{problem}"
+      end
       nil
     end
+
+    # The same for one of the CHOICES.
+    def extract_choice
+      places = places_of_options.select { |place| @args[place].start_with?(/(?:#{CHOICES.join('|')})(?:=|\z)/) }
+      choices = @args.values_at(*places).uniq
+      places.reverse_each { |place| @args.delete_at(place) }
+      return "either #{CHOICES.join(' or ')}, not both" if choices.size > 1
+      return "#{choices.first}: this option takes no value" if choices.first&.include?('=')
+      return unless (@choice = choices.first)
+
+      require_relative 'impact'
+      return "#{@choice} and a partition do not go together: #{TOGETHER}" if ENV.key?(Runner::Partition::VARIABLE)
+
+      "--changed #{Impact.obstacle}" if @choice == '--changed' && Impact.obstacle
+    end
+
+    TOGETHER = 'the machines would not agree on which tests there are to divide'
+    private_constant :TOGETHER
 
     def default_suites
       [(:rspec if Detect.rspec?), (:minitest if Detect.minitest?)].compact
     end
 
     # For each argument, the framework whose path it is; nil for options and their values.
-    def path_owners
-      @args.each_with_index.map do |arg, index|
-        next if index.positive? && VALUE_FLAGS.include?(@args[index - 1])
+    def path_owners(args = @args)
+      args.each_with_index.map do |arg, index|
+        next if index.positive? && VALUE_FLAGS.include?(args[index - 1])
         next unless File.exist?(arg.sub(LOCATION, ''))
 
-        spec?(arg) ? :rspec : :minitest
+        self.class.spec?(arg) ? :rspec : :minitest
       end
     end
 
-    def spec?(path) = path.include?('_spec.rb') || path.split(File::SEPARATOR).include?('spec')
-
     # In this process: another would have to load Ruby and the bundle once more, which takes longer than many a suite.
     def start(suite)
+      suite = affected_by_changes(suite) if @choice == '--changed'
+      return 0 unless suite
+
       directories, script, args = command(suite)
       Upstream::CommandLine.given = [*directories.map { |directory| "-I#{directory}" }, script, *args]
       $LOAD_PATH.unshift(*directories.map { |directory| File.expand_path(directory) })
@@ -153,6 +224,12 @@ module FastRspec
       Batteries.start_coverage if ENV.key?('FAST_RSPEC_COVERAGE')
       load(script)
       0
+    end
+
+    # Nil if there is nothing to run.
+    def affected_by_changes(suite)
+      args = Impact::Session.new(with_files(suite)).prepare
+      [suite.first, args] if args
     end
 
     # Each framework owns its process state and exit code, so two suites are two processes.

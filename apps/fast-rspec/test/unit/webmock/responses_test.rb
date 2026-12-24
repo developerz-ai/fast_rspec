@@ -18,6 +18,19 @@ class WebMockResponsesTest < Minitest::Test
     end
   end
 
+  # As WebMock 6.0.0, which gives the client a `body` in the same place.
+  def test_chunks_stay_away_where_a_server_sends_no_body
+    with_webmock do
+      stub_request(:any, 'a.com').to_return(body_chunks: %w[ab cd])
+      stub_request(:any, 'b.com').to_return(body_chunks: %w[ab cd], status: 304)
+      stub_request(:head, 'c.com').to_return(body: 'ab')
+      bodies = %w[a.com b.com c.com].map { |host| Net::HTTP.start(host) { |http| http.head('/').body.to_s } }
+
+      assert_equal(['', '', 'ab'], bodies)
+      assert_equal(['abcd', ''], %w[a.com b.com].map { |host| get("http://#{host}/").body.to_s })
+    end
+  end
+
   # WebMock takes a list for a body, though only curb makes something of it.
   def test_net_http_leaves_a_list_as_it_is
     with_webmock do

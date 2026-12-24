@@ -5,30 +5,45 @@ module FastRspec
     # What a parallel run with failures ends with, in a few lines for people.
     module Aftermath
       # Has to be true whatever the reason was, which only a person can find out.
-      REASONS = 'They share a file, a port or other state with those, depend on what runs before them, or fail by ' \
-                'chance. FAST_RSPEC_WORKERS=1 runs the suite serially.'
+      REASONS = 'They share a file, a port or other state with other tests, or fail by chance. ' \
+                'FAST_RSPEC_WORKERS=1 runs the suite serially.'
 
-      CONFIRMED = 'The first failure came back when it ran alone. Passes with FAST_RSPEC_WORKERS=1, a serial run? ' \
-                  'Then it needs what earlier tests leave behind.'
+      # Above a command that runs these units once more, in one process. The first of what had passed alone:
+      CLASHED = 'The command repeats what the worker of the first one had run. If it passes, tests in other workers ' \
+                'were involved; if it fails, tests that ran before it.'
+      # A failure that nothing has been compared with:
+      UNCONFIRMED = 'The command repeats what the worker of the first failure had run. If it passes, tests in other ' \
+                    'workers were involved. FAST_RSPEC_WORKERS=1 runs the suite serially.'
+
+      # A failure that came back alone, but may not do so in a run that draws other numbers:
+      RANDOM = 'The first failure has used random numbers. The command draws the same ones again.'
+
+      # After that command has passed.
+      PASSED = 'Passed without the other workers: what failed shares a file, a port or other state with tests ' \
+               'that ran at the same time. FAST_RSPEC_WORKERS=1 runs the suite serially.'
 
       WIDTH = 160
 
       class << self
-        # About the units that failed at first and then passed. `command` repeats what the worker of
-        # the first of them had run.
-        def clashes(verdicts, command)
+        # About the units that failed at first and then passed. The block returns the line that repeats some units,
+        # which says nothing new about one that its worker had run first: alone, that has passed by now.
+        def clashes(verdicts)
+          return [] if verdicts.clashes.empty?
+
           later = ', and will run last from now on' if verdicts.remembered?
+          ran = verdicts.clashes.first.ran
           ["Failed with other tests around, passed alone#{later}:",
-           *verdicts.clashes.map { |clash| "  #{clash.id}: #{clash.failure}" }, REASONS, command]
+           *verdicts.clashes.map { |clash| "  #{clash.id}: #{clash.failure}" }, REASONS,
+           *([CLASHED, yield(ran)] if ran.size > 1)]
         end
 
-        # On what basis the first failure is one. `otherwise` is what to say if it had no second run.
-        def hint(verdicts, unit, otherwise)
-          confirmed = verdicts&.confirmed?(unit)
-          text = confirmed ? CONFIRMED : otherwise
-          return text if verdicts.nil? || verdicts.unconfirmed.zero?
+        # About the first failure, the last of the units that its worker `ran`. Of one that came back when it ran
+        # alone the summary says all there is to say: other tests had nothing to do with it. Unless it was `random`,
+        # that is had numbers which the framework's own command would not repeat.
+        def first_failure(verdicts, ran, random: false)
+          return [UNCONFIRMED, yield(ran)] unless verdicts.confirmed?(ran.last)
 
-          "#{text} #{verdicts.unconfirmed} #{'more ' if confirmed}groups or classes failed and did not run again."
+          [*others(verdicts.unconfirmed), *([RANDOM, yield(ran)] if random)]
         end
 
         # About workers whose share the others do. The reason is given once.
@@ -63,6 +78,13 @@ module FastRspec
         end
 
         private
+
+        def others(count)
+          return if count.zero?
+
+          "#{count} more #{count == 1 ? 'group or class' : 'groups or classes'} failed and did not run again, alone. " \
+            'What passes with FAST_RSPEC_WORKERS=1 had to do with tests in other workers.'
+        end
 
         # Messages may be of any encoding, or bytes that somebody has read.
         def utf8(text)

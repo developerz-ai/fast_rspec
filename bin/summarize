@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Runs the command of a CI job. When it fails, the summary of the job names the tests that failed and the commands
+# that repeat them in a checkout. What the command prints and its exit status stay as they are.
+#   bin/summarize REPEAT -- COMMAND...
+# REPEAT is what a developer runs in place of COMMAND. `{}` in it is where a file and a name go, if it can run a
+# single test: 'bin/test {}', 'bin/integration databases -- {}'.
+set -uo pipefail
+if [ $# -lt 3 ] || [ "$2" != -- ]; then echo "usage: bin/summarize REPEAT -- COMMAND..." >&2; exit 64; fi
+repeat="$1"; shift 2
+
+log="$(mktemp)"
+trap 'rm -f "$log"' EXIT
+status=0
+"$@" 2>&1 | tee "$log" || status="${PIPESTATUS[0]}"
+if [ "$status" -eq 0 ] || [ -z "${GITHUB_STEP_SUMMARY:-}" ]; then exit "$status"; fi
+
+cd "$(dirname "$0")/../apps/fast-rspec" || exit "$status"
+# Minitest has the name on the line below `1) Failure:`, `rails test` below `Failure:`, and RSpec a command for each
+# example, all indented where they are those of a stage. A runner of several suites says `Failed in SUITE` with all
+# that failed indented below it, which is then the better list.
+failed="$(awk '
+  { gsub(/\033\[[0-9;]*m/, "") }
+  /^Failed in / { suites = suites $0 "\n"; below = 1; next }
+  below && /^  / { suites = suites $0 "\n"; next }
+  { below = 0; sub(/^ +/, "") }
+  named { sub(/( \[[^]]*:[0-9]+\])?:$/, ""); if (!seen[$0]++) tests = tests $0 "\n" }
+  { named = /^([0-9]+\) )?(Failure|Error):$/ }
+  /^rspec .* # / && !seen[$0]++ { tests = tests $0 "\n" }
+  END { printf "%s", suites != "" ? suites : tests }' "$log")"
+
+# Another Ruby than the pinned one has to be asked for.
+ruby="$(ruby -e 'print RUBY_ENGINE == "ruby" ? RUBY_VERSION : "#{RUBY_ENGINE}-#{RUBY_ENGINE_VERSION}"')"
+case "$ruby" in "$(<.ruby-version)"*) ruby="" ;; *) ruby="RBENV_VERSION=$ruby " ;; esac
+whole="${repeat% \{\}}" whole="${whole% --}"
+
+# The commands for up to twenty tests, each in the file that has its class. Without one there, the command for all.
+commands() {
+  local test file
+  while IFS= read -r test; do
+    file=""
+    if [[ "$repeat" == *"{}" && "$test" == [A-Z]*"#"* ]]; then
+      file="$(grep -rlE --include='*_test.rb' "class ([A-Za-z0-9_]+::)*$(sed 's/#.*//; s/.*:://' <<<"$test")\b" test/unit test/integration | head -1)"
+    fi
+    if [ -z "$file" ]; then echo "$ruby$whole"; return; fi
+    echo "$ruby${repeat%\{\}}$file -n $(printf %q "${test#*#}")"
+  done < <(head -20 <<<"$failed")
+}
+
+{
+  if [ -n "$failed" ]; then
+    printf '### What failed\n\n```text\n%s\n```\n' "$(head -100 <<<"$failed")"
+  else
+    printf '### Failed, and no test is named\n\n```text\n%s\n```\n' "$(grep -v '^ *$' "$log" | tail -30)"
+  fi
+  printf '\nTo repeat it in a checkout:\n\n```sh\n%s\n```\n' "$(commands)"
+  # Their neighbours can be the reason. The gem prints a command for that, with the paths of this machine.
+  order="$(sed -nE "s/^ *Reproduce: (([A-Z_]+=('[^']*'|[^ ]+) )+).*/\1/p" "$log" | head -1)"
+  if [ -n "$order" ]; then printf '\nAnd if it passes, with what ran before it:\n\n```sh\n%s\n```\n' "$ruby$order$whole"; fi
+} >>"$GITHUB_STEP_SUMMARY"
+exit "$status"

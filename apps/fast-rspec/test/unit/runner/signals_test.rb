@@ -50,6 +50,17 @@ class SignalsTest < Minitest::Test
     end
   end
 
+  # Which a test may have stopped for itself, as Timecop does, while the worker waits for a word of the parent.
+  def test_an_interrupt_that_a_test_sends_to_itself_while_the_clock_stands_still
+    skip unless FORK
+
+    driver = Timeout.timeout(60) do
+      fork_run([1, 2]) { Process.stub(:clock_gettime, 1000.0) { sent_to_itself('INT') } }
+    end
+
+    assert_equal({ 1 => '', 2 => '' }, driver.results)
+  end
+
   private
 
   def pool_with_late_signals
