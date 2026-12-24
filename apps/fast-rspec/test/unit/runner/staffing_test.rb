@@ -23,6 +23,15 @@ class StaffingTest < Minitest::Test
     refute staffing.worth_dividing?(0.4, 10, 0.2)
   end
 
+  # Beside other workers trivial tests took up to twice as long as alone, and the log goes by that.
+  def test_tests_that_are_as_short_as_their_report_are_not_divided_however_many
+    staffing = FastRspec::Runner::Staffing.new(8)
+
+    refute staffing.worth_dividing?(4.0, 40_000, 0.1)
+    assert staffing.worth_dividing?(8.0, 40_000, 0.1)
+    assert staffing.worth_dividing?(4.0, 4_000, 0.1)
+  end
+
   def test_a_number_somebody_asked_for_is_not_reconsidered
     assert_equal 4, FastRspec::Runner::Staffing.new(4, all: true).wanted(0.001, 4)
   end

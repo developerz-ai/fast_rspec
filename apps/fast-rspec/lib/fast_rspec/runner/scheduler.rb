@@ -17,6 +17,7 @@ module FastRspec
         @tests = driver.units.map { |unit| driver.weight(unit) }
         @estimates = Estimates.new(log)
         @costs = driver.units.each_index.map { |index| estimate(index) }
+        @entries = @groups.map { |group| log[group] } # looked at several times for each unit
         @ledger = Ledger.new(log, sizes, filtered: driver.filtered?)
       end
 
@@ -39,7 +40,7 @@ module FastRspec
       def cost(index) = @costs[index]
 
       # How long the unit takes, or nil if that would be a guess.
-      def seconds(index) = (@costs[index] if @estimates.known?(@groups[index]))
+      def seconds(index) = (@costs[index] if @entries[index])
 
       def tests(index) = @tests[index]
 
@@ -54,7 +55,9 @@ module FastRspec
       # is not to be taken for a short one because the models are fast.
       def total_at_worst
         divisible.sum do |index|
-          @estimates.strange?(@groups[index]) ? [@costs[index], @tests[index] * LONG].max : @costs[index]
+          next @costs[index] if @entries[index] || !@estimates.strange?(@groups[index])
+
+          [@costs[index], @tests[index] * LONG].max
         end
       end
 
@@ -81,7 +84,7 @@ module FastRspec
       private
 
       # By what happened in earlier runs.
-      def apart?(index) = @confirm && @log[@groups[index]]&.apart.to_i.positive?
+      def apart?(index) = @confirm && @entries[index]&.apart.to_i.positive?
 
       def names(indexes) = indexes.map { |index| @driver.id(@driver.units[index]) }.join(', ')
 
@@ -94,7 +97,7 @@ module FastRspec
       def sizes = @groups.zip(@tests).each_with_object(Hash.new(0)) { |(group, tests), sums| sums[group] += tests }
 
       def failed_before?(index)
-        @log[@groups[index]]&.failed || @driver.failed_before?(@driver.units[index])
+        @entries[index]&.failed || @driver.failed_before?(@driver.units[index])
       end
     end
   end
