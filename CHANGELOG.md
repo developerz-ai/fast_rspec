@@ -22,6 +22,7 @@
 - **Tests left out on several CI machines.** A Minitest suite divided with `FAST_RSPEC_PARTITION` could lose tests, with every part green, when classes share a name, are reopened in another file or are named after an object. For RSpec, `fast_rspec timings` refuses logs of parts whose plans differ, as they do where examples come from an unsorted loop.
 - **Servers and workers that outlive a run.** After `timeout`, `kill` or Ctrl-C, `after(:suite)` hooks and exit handlers of every worker get up to 3 s to run, so a server that a suite starts ends with it. A second Ctrl-C at the wrong moment no longer leaves workers behind.
 - A run no longer waits for ever: where a limit on processes leaves no room for the workers (it takes fewer, or none, and says so), for a worker that was killed in the middle of a message, or when a test has stubbed the clock.
+- An error raised in a Rails view (`ActionView::Template::Error`) ended a parallel RSpec run without a report. The same goes for any exception that asks another one for its backtrace.
 - A failure message in UTF-16 or UTF-32 no longer costs the whole report, a cause raised on the same line as its effect is shown, and formatters in a parallel run see an exception's own `to_s`.
 - A suite that reaps child processes in `trap('CLD')` no longer fails although all its tests passed. After a test has closed every open file, results no longer end up in a file that it opens next.
 - What `before(:suite)` reports comes before the first group, the example that called `exit` is named, and `fast_rspec -n=4` works.

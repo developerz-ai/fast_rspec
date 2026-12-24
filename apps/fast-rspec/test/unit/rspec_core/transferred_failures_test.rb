@@ -44,6 +44,25 @@ class RSpecCoreTransferredFailuresTest < Minitest::Test
     assert_equal serial, parallel
   end
 
+  # As ActionView::Template::Error does, which any view may raise. What it was made for stays in the worker.
+  def test_one_that_asks_another_for_its_backtrace
+    skip unless POOLS.include?('fork')
+
+    spec = <<~RUBY
+      class Wraps < StandardError
+        def initialize = super('wrapped').then { @origin = $! }
+        def backtrace = @origin.backtrace
+        def backtrace_locations = @origin.backtrace_locations
+      end
+      RSpec.describe('a') { it('b') { begin; nil.nothing; rescue NoMethodError; raise Wraps; end } }
+      RSpec.describe('c') { it('d') {} }
+    RUBY
+    serial, parallel = [{}, workers('fork')].map { |env| run_spec(spec, env: env).normalized }
+
+    assert_match(/Wraps:\n +wrapped\n +# .*a_spec\.rb:6/, serial)
+    assert_equal serial, parallel
+  end
+
   # A BasicObject cannot be asked what it is, and an object with a method of its own cannot be sent.
   def test_the_receiver_of_an_unknown_message_may_be_anything
     skip unless POOLS.include?('fork')

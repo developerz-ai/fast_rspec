@@ -21,7 +21,6 @@ module RSpec
           def restore(parts)
             parts[:variables].each { |name, value| instance_variable_set(name, value) }
             @fast_rspec_parts = parts
-            set_backtrace(parts[:backtrace]) if parts[:backtrace]
             answer_what_is_known
           end
 
@@ -29,6 +28,16 @@ module RSpec
           def to_s = @fast_rspec_parts.fetch(:to_s, message)
           def detailed_message(**) = @fast_rspec_parts[:detailed_message]
           def cause = @fast_rspec_parts[:cause]
+
+          # Not left to the class: ActionView::Template::Error asks the exception that it was made for, which has
+          # stayed in the worker.
+          def backtrace = @fast_rspec_parts[:backtrace]
+          def backtrace_locations = nil
+
+          def set_backtrace(lines) # rubocop:disable Naming/AccessorMethodName -- Ruby's own
+            super
+            @fast_rspec_parts = @fast_rspec_parts.merge(backtrace: lines)
+          end
 
           # `dup` leaves the singleton class behind.
           def dup = super.extend(Restored).answer_what_is_known

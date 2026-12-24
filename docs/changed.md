@@ -53,7 +53,7 @@ Comments do not count in a Ruby file that is loaded before the tests, unless a t
 
 ### What it costs
 
-Each test class or top-level group runs in a process of its own, forked after the suite is loaded. Otherwise one test would find in memory what another has computed, and nobody could tell that it depends on that code, too. So a full run takes longer than usual, and `before(:suite)` hooks run once for each group. Runs without the flag cost nothing extra, and write nothing.
+Each test class or top-level group runs in a process of its own, forked after the suite is loaded. Otherwise one test would find in memory what another has computed, and nobody could tell that it depends on that code, too. So a full run takes longer: two and a half to three times as long in a suite of 300 files with 20 short tests each, and a tenth longer in a small Rails app with slower tests ([measured](benchmarks.md#what---changed-costs)). Later runs make up for it: about a second if nothing has changed. `before(:suite)` hooks run once for each group. Runs without the flag cost nothing extra, and write nothing.
 
 SimpleCov, and Ruby's `Coverage`, may be on at the same time.
 

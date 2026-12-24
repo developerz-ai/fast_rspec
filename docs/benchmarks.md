@@ -75,6 +75,20 @@ stacks (`demo/*/bin/stacks`).
 Reproduce: `bin/rake bench` (`BENCH_RUNS=N` samples per cell, `BENCH_SUITE=TEXT` for the suites with that
 in their title).
 
+## What --changed costs
+
+The first run with `--changed` learns which files each group needs, in a process for each. 2026-12-24, 8 cores, Ruby
+4.0.10 without YJIT, three alternating rounds beside other work (load 7 to 11). Medians, and the range of the factor:
+
+| Suite | Plain, wall / CPU | First run with `--changed` | Wall | CPU |
+|---|---|---|---|---|
+| RSpec, 300 files with 20 tests each | 6.3 / 25.1 s | 17.5 / 68.3 s | 2.8 (1.9 to 3.8) | 2.7 (2.6 to 3.3) |
+| Minitest, the same | 5.6 / 20.9 s | 12.7 / 49.7 s | 2.5 (2.3 to 2.6) | 2.4 (2.3 to 2.4) |
+| Rails demo, RSpec, 14 spec files | 8.6 / 17.7 s | 9.4 / 22.2 s | 1.1 (1.0 to 1.5) | 1.25 (1.2 to 1.8) |
+
+It is a price for each group, not for each test. Later runs, measured once: about 1 s if nothing has changed, and 3.4 s
+(RSpec) and 4.2 s (Minitest) for the 6 of 300 files that one changed method affects.
+
 ## Whole suites of public projects
 
 2026-12-23, each project's own suite on its own test stack and on fast_rspec, in turns on the same machine:
