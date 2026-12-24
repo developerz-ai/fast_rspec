@@ -55,7 +55,9 @@ databases() {
   containers=true
   local image pulls=() pull part parts=(1 2 3) dragonfly=ghcr.io/dragonflydb/dragonfly:v1.38.0
   [ $# -eq 0 ] || parts=(1) # a file or two are not worth dividing
-  for image in postgres:18 mysql:8.4 mariadb:11 redis:8 redis:6.2-alpine memcached:1.6 "$dragonfly"; do
+  local images=(postgres:18 mysql:8.4 redis:8 redis:6.2-alpine memcached:1.6 "$dragonfly")
+  [ $# -gt 0 ] || images+=(mariadb:11)
+  for image in "${images[@]}"; do
     docker image inspect "$image" >/dev/null 2>&1 || { docker pull -q "$image" >/dev/null & pulls+=("$!"); }
   done
   for pull in ${pulls[@]+"${pulls[@]}"}; do wait "$pull"; done
@@ -65,7 +67,7 @@ databases() {
     server "mysql-$part" 3306 mysql:8.4 -e MYSQL_ROOT_PASSWORD=mysql --tmpfs /var/lib/mysql -- --federated
   done
   # For what leads out of a database, which is not the same there as on MySQL.
-  server mariadb 3306 mariadb:11 -e MARIADB_ROOT_PASSWORD=mysql --tmpfs /var/lib/mysql -- \
+  [ $# -gt 0 ] || server mariadb 3306 mariadb:11 -e MARIADB_ROOT_PASSWORD=mysql --tmpfs /var/lib/mysql -- \
     --plugin-load-add=ha_federatedx
   # One each for the two runs on Redis, which flush theirs.
   server redis 6379 redis:8
@@ -79,7 +81,7 @@ databases() {
     ready "postgres-$part" pg_isready -h 127.0.0.1
     ready "mysql-$part" mysqladmin -h127.0.0.1 -uroot -pmysql ping
   done
-  ready mariadb mariadb-admin -h127.0.0.1 -uroot -pmysql ping
+  [ $# -gt 0 ] || ready mariadb mariadb-admin -h127.0.0.1 -uroot -pmysql ping
   ready redis redis-cli ping
   ready redis-4 redis-cli ping
   ready redis-old redis-cli ping

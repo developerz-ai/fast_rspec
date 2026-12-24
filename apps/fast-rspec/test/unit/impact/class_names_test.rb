@@ -49,6 +49,8 @@ class ClassNamesTest < Minitest::Test
 
   # rubocop:disable Minitest/MultipleAssertions -- each step begins where the one before has ended
   def test_changed
+    skip 'needs worker processes' unless Process.respond_to?(:fork)
+
     in_project do
       assert_equal 0, failed_in('--changed')
       broken do
@@ -64,6 +66,8 @@ class ClassNamesTest < Minitest::Test
 
   # Those that are filed under a file that nobody has asked for run as well, and what has not run is not forgotten.
   def test_changed_with_a_path
+    skip 'needs worker processes' unless Process.respond_to?(:fork)
+
     in_project do
       failed_in('--changed')
       broken do

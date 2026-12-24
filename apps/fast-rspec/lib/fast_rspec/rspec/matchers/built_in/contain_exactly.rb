@@ -49,7 +49,8 @@ module RSpec
           # those it holds will do, and so will those it yields if there are as many as it says.
           return true if values_match?(safe_sort(expected), safe_sort(@actual))
 
-          @elements = @actual.each_with_index.map { |item, _index| item }
+          @elements = []
+          @actual.each { |item| @elements << item } # TruffleRuby's Enumerable does not call an `each` of its own
           expected.size == @actual.size && same_elements?
         end
 

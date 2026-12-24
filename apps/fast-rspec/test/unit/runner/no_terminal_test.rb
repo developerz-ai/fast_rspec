@@ -59,6 +59,7 @@ class NoTerminalTest < Minitest::Test
 
   def test_irb
     out = on_a_terminal("#{SUITE}class Stops < Minitest::Test; def test_it = (binding.irb; pass); end")
+    skip 'this Ruby is installed without irb' if out.include?('cannot load such file -- irb')
 
     assert_equal 1, out.scan(NOTICE).size, out
     assert_includes out, '3 runs, 3 assertions, 0 failures, 0 errors, 0 skips'

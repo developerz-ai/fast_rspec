@@ -41,7 +41,7 @@ module DoctorRepair
 
   # The names of the gems and their groups are read from the files, as Bundler does.
   def fix_in(root, versions: {}, needs: {}, load_path: [], shared: false)
-    lines = Bundler::Dsl.evaluate("#{root}/Gemfile", Pathname("#{root}/Gemfile.lock"), nil).dependencies
+    lines = Bundler::Dsl.evaluate("#{root}/Gemfile", Pathname("#{root}/Gemfile.lock"), {}).dependencies
     named = lines.map(&:name)
     bundle = FastRspec::Doctor::Bundle.new(
       named: named, unrequired: lines.select { |line| line.autorequire == [] }.map(&:name), elsewhere: {},

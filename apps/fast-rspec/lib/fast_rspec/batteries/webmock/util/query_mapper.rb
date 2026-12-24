@@ -97,11 +97,18 @@ module WebMock
           names = subscripts(key)
           node = result
           names[0..-2].each_with_index do |(name, list), depth|
+            holder = node
             node = descend(node, name, list, names.drop(depth))
-            return result[key] = value unless node
+            next if node
+
+            holder = holder.last if holder.is_a?(Array)
+            return left_out?(holder[name], *names[depth + 1]) ? result : result[key] = value
           end
           node.is_a?(Array) ? store_in_list(node, *names.last, value) : store_in_hash(node, *names.last, value)
         end
+
+        # Of `x=5&x[5][]=1` upstream's specs expect the first alone: it finds the name of the list in the value.
+        def left_out?(value, name, list) = list && value.is_a?(String) && value.include?(name)
 
         # In bytes, as keys need not be valid UTF-8. An empty key, as in `=1`, is one like any other; WebMock
         # 6.0.0 raises a NoMethodError.

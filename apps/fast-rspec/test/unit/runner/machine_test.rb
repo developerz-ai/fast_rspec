@@ -69,6 +69,8 @@ class MachineTest < Minitest::Test
 
   # The topmost group has no limits, so it has no files for them. `ruby -d`, or `minitest -d`, would tell of each.
   def test_a_missing_file_raises_nothing
+    skip 'TruffleRuby has no such event' if RUBY_ENGINE == 'truffleruby'
+
     raised = []
     machine('proc/loadavg' => "0.10 0.20 0.30 2/500 4711\n", 'proc/self/cgroup' => "0::/app\n") do |here|
       TracePoint.new(:raise) { |trace| raised << trace.raised_exception }.enable do

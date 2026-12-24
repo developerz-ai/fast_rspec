@@ -64,6 +64,14 @@ class WebMockMatchingTest < Minitest::Test
     end
   end
 
+  # Upstream finds the name of the list in the value, and its specs expect that.
+  def test_a_list_within_a_value_that_contains_its_name
+    with_webmock do
+      assert_equal({ 'x' => '5' }, WebMock::Util::QueryMapper.query_to_values('x=5&x[5][]=1'))
+      assert_equal({ 'x' => '5', 'x[6][]' => '1' }, WebMock::Util::QueryMapper.query_to_values('x=5&x[6][]=1'))
+    end
+  end
+
   # As WebMock 6.0.0, and as clients send a user without a password.
   def test_basic_auth_with_a_user_alone
     with_webmock do

@@ -107,6 +107,8 @@ class CommandProcessTest < Minitest::Test
 
   # It would run the other suite, too.
   def test_a_failure_is_not_repeated_with_the_command
+    skip 'threads run these classes one after the other, so there is no command' unless Process.respond_to?(:fork)
+
     in_project('spec/a_spec.rb' => SPEC, 'test/a_test.rb' => TEST, 'test/b_test.rb' => TEST.sub('ATest', 'BTest')) do
       out, = command('-n', '2', 'FAIL' => '1', 'FAST_RSPEC_CONFIRM' => '0')
       again = out[/^Reproduce: (.*)/, 1]

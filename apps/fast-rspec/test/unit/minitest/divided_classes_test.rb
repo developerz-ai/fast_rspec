@@ -122,8 +122,9 @@ class MinitestDividedClassesTest < Minitest::Test
     ran = of_the_worker(again)
 
     assert_match(%r{\A\d/5\z}, variables['FAST_RSPEC_PARTITION'])
-    assert_equal of_the_worker(first).last(ran.size), ran
     assert_operator ran.size, :>, 1
+    # Threads share the tests of a class that asks for it, in an order that no command can repeat.
+    assert_equal of_the_worker(first).last(ran.size), ran if Process.respond_to?(:fork)
   end
 
   # Up to the failure. A thread may have run other tests before.
