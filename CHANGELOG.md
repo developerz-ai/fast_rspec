@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- On Dragonfly the run says that workers share their keys because the server allows less in scripts, and no longer asks for rights that would not help.
+
 ## [1.0.1] - 2026-12-24
 
 ### Fixed

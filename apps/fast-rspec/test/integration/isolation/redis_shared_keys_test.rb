@@ -4,7 +4,7 @@ require 'open3'
 require 'rbconfig'
 require_relative 'redis_helper'
 
-# A server that does not let us tell the keys of the workers apart: one whose user may not use EVAL.
+# A server that does not let us tell the keys of the workers apart: one whose user may not use EVAL, or Dragonfly.
 class RedisSharedKeysTest < Minitest::Test
   include RedisHelper
 
@@ -34,6 +34,27 @@ class RedisSharedKeysTest < Minitest::Test
     [-> { redis.flushdb }, -> { redis.flushall(async: true) }, -> { command(redis, 'swapdb', '2', '3') },
      -> { redis.pipelined { |pipe| pipe.set('sent', 1) && pipe.flushdb } },
      -> { redis.multi { |multi| multi.set('sent', 1) && multi.flushdb } }]
+  end
+
+  # No right would help there, so none is asked for.
+  def test_dragonfly
+    url = server('FAST_RSPEC_TEST_DRAGONFLY_URL')
+    counter = "frs_#{SecureRandom.hex(4)}" # other runs may use the server as well
+    results, said = in_project do
+      require 'redis'
+      listen { run_workers { share(Redis.new(url: url), counter) } }
+    end
+
+    assert_equal(['(but not on a Redis Cluster or Dragonfly)'], results.values.uniq)
+    assert_equal(['takes a server that allows SCAN, TIME and COMMAND in scripts'],
+                 said.map { |line| line[/takes a .*? in scripts|takes a user with a right/] })
+  end
+
+  # Returns once every worker has counted, which takes the same key for all.
+  def share(redis, counter)
+    redis.multi { |multi| multi.incr(counter) && multi.expire(counter, 60) }
+    sleep 0.01 until redis.get(counter) == WORKERS.to_s
+    assert_raises(FastRspec::Isolation::Error) { redis.flushdb }.message[/\(but not on .*?\)/]
   end
 
   FLUSHING = <<~RUBY

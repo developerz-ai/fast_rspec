@@ -69,10 +69,10 @@ Databases and Redis are never mocked.
 - `bin/rake test` gives the unit suite a temporary directory of its own and fails if anything is left in it: that is
   either a test that forgets to clean up or a clean-up hook of ours that did not run.
 - `bin/integration` runs the integration suites as CI does, or one of them: `databases`, `rails-8.1`, `rails-7.2`. The
-  first starts PostgreSQL, MySQL, Redis and memcached in Docker, on free ports, and removes them at the end; `bin/stop`
+  first starts PostgreSQL, MySQL, Redis, Dragonfly and memcached in Docker, on free ports, and removes them at the end; `bin/stop`
   removes what killed runs left, containers and processes, and leaves alone what is still running. One file: `bin/integration databases -- test/integration/isolation/clones_test.rb`.
   With servers of your own: `test/integration/isolation/run`, which takes them from `FAST_RSPEC_TEST_POSTGRES_URL`,
-  `FAST_RSPEC_TEST_MYSQL_URL`, `FAST_RSPEC_TEST_REDIS_URL`, `FAST_RSPEC_TEST_OLD_REDIS_URL` (6.2) and `FAST_RSPEC_TEST_MEMCACHED_SERVER`, and skips the tests of
+  `FAST_RSPEC_TEST_MYSQL_URL`, `FAST_RSPEC_TEST_REDIS_URL`, `FAST_RSPEC_TEST_OLD_REDIS_URL` (6.2), `FAST_RSPEC_TEST_DRAGONFLY_URL` and `FAST_RSPEC_TEST_MEMCACHED_SERVER`, and skips the tests of
   those that are not set.
 - A part that failed in CI: `bin/test --partition 2/4`, with the numbers of its job.
 - JRuby and TruffleRuby: `RBENV_VERSION=jruby-10.1.3.1 bin/setup`, then `bin/test` with the same variable.

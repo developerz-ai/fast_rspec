@@ -2,7 +2,7 @@
 # The integration suites as CI runs them. Their servers are containers of this run, on free ports,
 # and gone when it ends, so nothing else on the machine is touched.
 #   bin/integration                every suite
-#   bin/integration databases      worker isolation on PostgreSQL, MySQL, Redis and memcached
+#   bin/integration databases      worker isolation on PostgreSQL, MySQL, Redis, Dragonfly and memcached
 #   bin/integration rails-8.1      or rails-7.2: the Rails integration, which needs no Docker
 #   bin/integration databases -- test/integration/isolation/clones_test.rb -n NAME
 set -euo pipefail
@@ -53,8 +53,8 @@ ready() {
 databases() {
   docker info >/dev/null 2>&1 || { echo "bin/integration: databases need a running Docker — environment, not a verdict" >&2; exit 75; }
   containers=true
-  local image pulls=() pull
-  for image in postgres:18 mysql:8.4 redis:8 redis:6.2-alpine memcached:1.6; do
+  local image pulls=() pull dragonfly=ghcr.io/dragonflydb/dragonfly:v1.38.0
+  for image in postgres:18 mysql:8.4 redis:8 redis:6.2-alpine memcached:1.6 "$dragonfly"; do
     docker image inspect "$image" >/dev/null 2>&1 || { docker pull -q "$image" >/dev/null & pulls+=("$!"); }
   done
   for pull in ${pulls[@]+"${pulls[@]}"}; do wait "$pull"; done
@@ -66,16 +66,20 @@ databases() {
   # For the tests with two servers that do not know the same commands.
   server redis-old 6379 redis:6.2-alpine
   server memcached 11211 memcached:1.6
+  # Its threads and memory are those of the machine otherwise.
+  server dragonfly 6379 "$dragonfly" -- --proactor_threads=1 --maxmemory=256mb
   ready postgres pg_isready -h 127.0.0.1
   ready mysql mysqladmin -h127.0.0.1 -uroot -pmysql ping
   ready redis redis-cli ping
   ready redis-4 redis-cli ping
   ready redis-old redis-cli ping
+  ready dragonfly redis-cli ping
 
   local env=(env "FAST_RSPEC_TEST_POSTGRES_URL=postgres://postgres:postgres@$(address postgres 5432)"
              "FAST_RSPEC_TEST_MYSQL_URL=mysql://root:mysql@$(address mysql 3306)"
              "FAST_RSPEC_TEST_REDIS_URL=redis://$(address redis 6379)"
              "FAST_RSPEC_TEST_OLD_REDIS_URL=redis://$(address redis-old 6379)"
+             "FAST_RSPEC_TEST_DRAGONFLY_URL=redis://$(address dragonfly 6379)"
              "FAST_RSPEC_TEST_MEMCACHED_SERVER=$(address memcached 11211)")
   if [ $# -gt 0 ]; then
     stage databases "${env[@]}" test/integration/isolation/run "$@"

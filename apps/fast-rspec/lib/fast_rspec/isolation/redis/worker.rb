@@ -11,6 +11,9 @@ module FastRspec
         # What a server says that could answer at another time, or to somebody else.
         LATER = /\A(?!ERR|NOPERM)/
 
+        # How it says that this user may not do something. Redis 6 calls them "the user executing the script".
+        NO_RIGHT = /permissions|user executing/i
+
         # They take everybody's keys along.
         FLUSHES = %w[FLUSHDB FLUSHALL SWAPDB].freeze
 
@@ -21,7 +24,7 @@ module FastRspec
           raise Isolation::Error, <<~TEXT.tr("\n", ' ').strip
             fast_rspec does not send #{name}: all workers share the keys on this Redis server, so it would take those that
             other tests are using. Allow the user of Redis to use EVAL, SCAN, TIME, COMMAND and keys named
-            #{Namespace::START}*, and each worker has keys of its own (but not on a Redis Cluster). Or run with
+            #{Namespace::START}*, and each worker has keys of its own (but not on a Redis Cluster or Dragonfly). Or run with
             FAST_RSPEC_WORKERS=1, or with FAST_RSPEC_DISABLE=redis if each worker has a Redis of its own already.
           TEXT
         end
@@ -77,9 +80,16 @@ module FastRspec
           Redis.mention(:shared, <<~TEXT.tr("\n", ' ').strip)
             all workers share the keys on the Redis server #{address.compact.join(':')}, so tests may disturb each other,
             and FLUSHDB, FLUSHALL and SWAPDB are refused.
-            Telling them apart takes Redis or Valkey, and a user with a right to EVAL, SCAN, TIME, COMMAND and
-            keys named #{Namespace::START}*. The server says: #{e}
+            Telling them apart takes #{missing(e.to_s)}. The server says: #{e}
           TEXT
+        end
+
+        def missing(reason)
+          if NO_RIGHT.match?(reason)
+            return "a user with a right to EVAL, SCAN, TIME, COMMAND and keys named #{Namespace::START}*"
+          end
+
+          'a server that allows SCAN, TIME and COMMAND in scripts, as Redis and Valkey do and Dragonfly does not'
         end
       end
     end

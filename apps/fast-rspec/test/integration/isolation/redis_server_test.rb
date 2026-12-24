@@ -212,6 +212,7 @@ class RedisServerTest < Minitest::Test
       assert_equal(1, said.size, said)
       assert_match(/\Afast_rspec: all workers share the keys on the Redis server .* FLUSHALL .* The server says: \S+/,
                    said.first)
+      assert_match(/ takes a user with a right to EVAL, /, said.first)
       assert_equal({ 0 => ['mine'], 2 => ['x'] }, left)
     end
   end
