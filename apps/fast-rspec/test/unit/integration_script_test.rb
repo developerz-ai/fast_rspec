@@ -13,12 +13,13 @@ class IntegrationScriptTest < Minitest::Test
     case "$1" in
       info) [ -z "$NO_DOCKER" ] ;;
       run) echo "start $(echo "$*" | sed 's/.*--name fast_rspec-[0-9]*-\([^ ]*\) .*/\1/')" >> "$LOG" ;;
-      port) case "$2" in *-redis-4) echo 127.0.0.1:4 ;; *) echo 127.0.0.1:5 ;; esac ;;
+      port) case "$2" in *-redis-4) echo 127.0.0.1:4 ;; *-postgres-?) echo "127.0.0.1:10${2##*-}" ;; *) echo 127.0.0.1:5 ;; esac ;;
       ps) echo "$*" | grep -q 'label=fast_rspec.integration=.*:[0-9]' && printf 'a1\nb2\n' ;;
       rm) echo "remove $3 $4" >> "$LOG" ;;
     esac
   SH
-  STARTED = %w[dragonfly memcached mysql postgres redis redis-4 redis-old].map { |name| "start #{name}" }.freeze
+  STARTED = %w[dragonfly memcached mysql-1 mysql-2 mysql-3 postgres-1 postgres-2 postgres-3 redis redis-4 redis-old]
+            .map { |name| "start #{name}" }.freeze
   REMOVED = 'remove a1 b2'
 
   def test_the_servers_start_and_go
@@ -31,9 +32,10 @@ class IntegrationScriptTest < Minitest::Test
   def test_every_suite_runs_with_servers_of_its_own
     lines, output, = integration
 
-    assert_equal ['isolation 4 ~> 4.8 redis_test.rb', 'isolation 5  clones_test.rb',
-                  'isolation 5  redis_test.rb cache_test.rb', 'rails ~> 7.2.0', 'rails ~> 8.1.0'],
-                 lines.grep(/^(isolation|rails)/).sort
+    assert_equal ['isolation 4 ~> 4.8 redis_test.rb', 'isolation 5  redis_test.rb cache_test.rb',
+                  'part 1/3 on 101 clones_test.rb', 'part 2/3 on 102 clones_test.rb', 'part 3/3 on 103 clones_test.rb',
+                  'rails ~> 7.2.0', 'rails ~> 8.1.0'],
+                 lines.grep(/^(isolation|part|rails)/).sort
     assert_includes output, '✓ all green'
   end
 
@@ -42,13 +44,14 @@ class IntegrationScriptTest < Minitest::Test
 
     assert_equal 1, status.exitstatus
     assert_equal REMOVED, lines.last
-    assert_includes output, '✗ failed: sql'
+    assert_includes output, '✗ failed: sql-1 sql-2 sql-3'
   end
 
   def test_files_go_to_the_suite_named
     lines, = integration('databases', '--', "#{SUITES.delete_prefix('apps/fast-rspec/')}/isolation/redis_test.rb")
 
-    assert_equal ['isolation 5  redis_test.rb'], lines.grep(/^isolation/)
+    assert_equal ['isolation 5  redis_test.rb'], lines.grep(/^(isolation|part)/)
+    assert_equal ['start mysql-1', 'start postgres-1'], lines.grep(/sql|postgres/).sort
   end
 
   def test_rails_needs_no_docker_and_databases_say_that_they_do
@@ -86,7 +89,10 @@ class IntegrationScriptTest < Minitest::Test
     script(root, "#{SUITES}/rails/run", 'echo "rails $RAILS_VERSION" >> "$LOG"')
     script(root, "#{SUITES}/isolation/run", <<~SH)
       files=$(for file; do basename "$file"; done | paste -sd' ' -)
-      echo "isolation ${FAST_RSPEC_TEST_REDIS_URL##*:} ${REDIS_VERSION:-} $files" >> "$LOG"
+      case "$FAST_RSPEC_PARTITION" in
+        "") echo "isolation ${FAST_RSPEC_TEST_REDIS_URL##*:} ${REDIS_VERSION:-} $files" >> "$LOG" ;;
+        *) echo "part $FAST_RSPEC_PARTITION on ${FAST_RSPEC_TEST_POSTGRES_URL##*:} $files" >> "$LOG" ;;
+      esac
       [ "$files" != "$FAIL" ]
     SH
   end

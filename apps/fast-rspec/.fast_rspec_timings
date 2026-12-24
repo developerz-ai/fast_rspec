@@ -1,0 +1,204 @@
+# Made by `fast_rspec timings`: seconds, tests, -, file, test class or top-level group; below the longest their slow tests
+17.0000	13	-	test/integration/isolation/app_databases_test.rb	AppDatabasesTest
+	2.3000	test_two_runs_at_once_postgres
+37.0000	37	-	test/integration/isolation/clones_test.rb	ClonesTest
+	5.8000	test_an_open_transaction_on_a_mysql_clone_does_not_block_the_next_run
+	6.1000	test_an_open_transaction_on_a_postgres_clone_does_not_block_the_next_run
+53.0000	18	-	test/integration/isolation/contents_test.rb	ContentsTest
+	7.5000	test_a_postgresql_clone_from_the_schema_file_has_the_settings_and_grants_of_the_template
+	4.6000	test_a_postgresql_clone_keeps_nothing_of_a_large_object
+	4.8000	test_a_postgresql_clone_keeps_nothing_of_a_refreshed_view
+	5.1000	test_a_postgresql_clone_keeps_nothing_of_a_view_refreshed_concurrently
+5.8000	15	-	test/integration/isolation/database_cleaner_test.rb	DatabaseCleanerIntegrationTest
+63.0000	44	-	test/integration/isolation/databases_test.rb	DatabasesIsolationTest
+	6.5000	test_a_busy_postgresql_template_falls_back_to_the_schema_file
+	6.4000	test_a_busy_postgresql_template_with_rows_is_not_replaced_by_its_schema_file
+	2.3000	test_mysql_routines_write_to_the_clone_when_they_name_the_template
+	2.5000	test_postgres_clones_are_reused_emptied_until_the_schema_changes
+3.1000	2	-	test/integration/isolation/foreign_connections_test.rb	ForeignConnectionsTest
+72.0000	53	-	test/integration/isolation/marks_test.rb	MarksTest
+	2.7000	test_a_mysql_clone_that_a_test_makes_again_is_still_a_clone
+	2.9000	test_a_postgres_clone_that_a_test_makes_again_is_still_a_clone
+	2.3000	test_a_postgres_clone_that_somebody_has_restored_from_a_dump_is_theirs
+	3.0000	test_a_postgres_database_that_another_run_is_using_is_not_renewed
+	2.3000	test_a_postgresql_database_that_somebody_has_restored_under_a_recorded_name_is_kept
+	2.9000	test_a_sqlite_clone_that_a_test_makes_again_is_still_a_clone
+	2.5000	test_every_run_uses_the_mysql_clones_of_the_first
+	2.5000	test_every_run_uses_the_postgres_clones_of_the_first
+	2.4000	test_every_run_uses_the_sqlite_clones_of_the_first
+	2.1000	test_what_a_killed_postgres_run_has_left_unfinished_is_cleared_up
+12.0000	12	-	test/integration/isolation/mysql_databases_test.rb	MysqlDatabasesTest
+2.9000	7	-	test/integration/isolation/postgresql_cleaner_test.rb	PostgresqlCleanerTest
+16.0000	14	-	test/integration/isolation/rights_test.rb	RightsTest
+	1.7000	test_postgresql_clones_that_belong_to_another_role_are_left_alone
+4.2000	4	-	test/integration/isolation/sequel_databases_test.rb	SequelDatabasesTest
+16.0000	6	-	test/unit/autoloads_test.rb	AutoloadsTest
+9.1000	4	-	test/unit/batteries_lookup_test.rb	BatteriesLookupTest
+0.0016	1	-	test/unit/changed_map_test.rb	ChangedMapTest
+0.8000	16	-	test/unit/changed_test.rb	ChangedTest
+5.0000	9	-	test/unit/check_test.rb	CheckTest
+0.0320	2	-	test/unit/ci_workflow_test.rb	CIWorkflowTest
+0.0240	9	-	test/unit/cli_test.rb	CLITest
+11.0000	11	-	test/unit/command_process_test.rb	CommandProcessTest
+0.0093	8	-	test/unit/configuration_test.rb	ConfigurationTest
+0.0098	7	-	test/unit/database_cleaner/core_test.rb	DatabaseCleanerCoreTest
+0.0760	4	-	test/unit/dev_scripts_test.rb	DevAndStopScriptTest
+0.1800	3	-	test/unit/dev_scripts_test.rb	LimitsTest
+0.0180	1	-	test/unit/dev_scripts_test.rb	RakeScriptTest
+0.2300	10	-	test/unit/dev_scripts_test.rb	SetupScriptTest
+0.1000	4	-	test/unit/dev_scripts_test.rb	TestScriptTest
+0.0310	6	-	test/unit/doctor/implicit_loading_test.rb	DoctorImplicitLoadingTest
+0.0560	4	-	test/unit/doctor/minitest_six_test.rb	DoctorMinitestSixTest
+0.0340	5	-	test/unit/doctor/tools_test.rb	DoctorToolsTest
+0.1100	27	-	test/unit/doctor_test.rb	DoctorTest
+0.0420	16	-	test/unit/factory_bot/definition_test.rb	FactoryBotTests::DefinitionTest
+13.0000	7	-	test/unit/factory_bot/loading_test.rb	FactoryBotTests::LoadingTest
+0.9300	1	-	test/unit/factory_bot/project_test.rb	FactoryBotTests::ProjectTest
+0.0041	4	-	test/unit/factory_bot/rails_test.rb	FactoryBotTests::RailsTest
+0.2600	9	-	test/unit/factory_bot/sequence_test.rb	FactoryBotTests::SequenceTest
+0.0120	7	-	test/unit/factory_bot/strategy_test.rb	FactoryBotTests::StrategyTest
+29.0000	10	-	test/unit/factory_bot/wiring_test.rb	FactoryBotTests::WiringTest
+0.1300	5	-	test/unit/faker/base_test.rb	FakerBaseTest
+0.0010	1	-	test/unit/faker/golden_test.rb	FakerGoldenTest
+6.9000	7	-	test/unit/faker/i18n_bridge_test.rb	FakerI18nBridgeTest
+1.4000	7	-	test/unit/faker/locales_test.rb	FakerLocalesTest
+0.0270	6	-	test/unit/faker/wiring_test.rb	FakerWiringTest
+0.3800	6	-	test/unit/integration_script_test.rb	IntegrationScriptTest
+0.0020	3	-	test/unit/isolation/belongings_test.rb	IsolationBelongingsTest
+0.0052	5	-	test/unit/isolation/connections_test.rb	IsolationConnectionsTest
+0.0099	11	-	test/unit/isolation/database_urls_test.rb	DatabaseUrlsTest
+0.0011	1	-	test/unit/isolation/generators_test.rb	GeneratorsIsolationTest
+0.2500	15	-	test/unit/isolation/isolation_test.rb	IsolationTest
+0.0290	12	-	test/unit/isolation/mysql_definition_test.rb	MysqlDefinitionTest
+0.0160	3	-	test/unit/isolation/parallelize_setup_test.rb	ParallelizeSetupTest
+5.2000	3	-	test/unit/minitest/after_run_test.rb	MinitestAfterRunTest
+13.0000	5	-	test/unit/minitest/bisect_test.rb	MinitestBisectTest
+83.0000	31	-	test/unit/minitest/compat_test.rb	MinitestCompatTest
+23.0000	13	-	test/unit/minitest/confirmation_test.rb	MinitestConfirmationTest
+16.0000	3	-	test/unit/minitest/divided_classes_test.rb	MinitestDividedClassesTest
+1.1000	10	-	test/unit/minitest/library_test.rb	MinitestLibraryTest
+6.1000	5	-	test/unit/minitest/measured_times_test.rb	MinitestMeasuredTimesTest
+0.0028	3	-	test/unit/minitest/parallelize_slices_test.rb	MinitestParallelizeSlicesTest
+20.0000	18	-	test/unit/minitest/pool_test.rb	MinitestPoolTest
+110.0000	13	-	test/unit/minitest/runtime_test.rb	MinitestRuntimeTest
+	32.0000	test_name_filters
+	14.0000	test_the_seed_decides_the_order
+5.3000	1	-	test/unit/minitest/test_task_test.rb	MinitestTestTaskTest
+43.0000	16	-	test/unit/minitest/third_party_test.rb	MinitestThirdPartyTest
+0.0770	4	-	test/unit/oracles_runner_test.rb	OracleEnginesTest
+0.0600	3	-	test/unit/oracles_runner_test.rb	OracleFetchTest
+0.0160	3	-	test/unit/oracles_runner_test.rb	OracleGuardsTest
+0.8900	2	-	test/unit/oracles_runner_test.rb	OracleKnownFailuresTest
+0.5300	3	-	test/unit/oracles_runner_test.rb	OracleLauncherExitTest
+2.1000	7	-	test/unit/oracles_runner_test.rb	OracleLifecycleTest
+0.0330	7	-	test/unit/oracles_runner_test.rb	OraclePinTest
+0.0660	4	-	test/unit/oracles_runner_test.rb	OracleResultsTest
+0.2800	17	-	test/unit/oracles_runner_test.rb	OraclesRunnerTest
+0.0050	4	-	test/unit/oracles_runner_test.rb	OraclesTotalsCLITest
+0.0017	7	-	test/unit/oracles_runner_test.rb	OraclesTotalsTest
+0.0770	5	-	test/unit/oracles_runner_test.rb	OraclesVerdictTest
+120.0000	11	-	test/unit/rspec_core/command_test.rb	RSpecCoreCommandTest
+	31.0000	test_bisect_finds_the_examples_that_cause_a_failure
+	33.0000	test_examples_by_line_id_tag_and_name
+0.0026	1	-	test/unit/rspec_core/confirmation_cut_short_test.rb	RSpecCoreConfirmationCutShortTest
+110.0000	18	-	test/unit/rspec_core/confirmation_test.rb	RSpecCoreConfirmationTest
+	18.0000	test_bisect_is_not_confused
+	16.0000	test_what_is_told_at_the_end_is_in_the_order_of_a_serial_run
+37.0000	4	-	test/unit/rspec_core/divided_groups_test.rb	RSpecCoreDividedGroupsTest
+10.0000	2	-	test/unit/rspec_core/file_selection_test.rb	RSpecCoreFileSelectionTest
+10.0000	4	-	test/unit/rspec_core/filters_test.rb	RSpecCoreFiltersTest
+84.0000	22	-	test/unit/rspec_core/formatters_test.rb	RSpecCoreFormattersTest
+33.0000	17	-	test/unit/rspec_core/lifecycle_test.rb	RSpecCoreLifecycleTest
+13.0000	5	-	test/unit/rspec_core/loading_test.rb	RSpecCoreLoadingTest
+6.6000	2	-	test/unit/rspec_core/ordering_test.rb	RSpecCoreOrderingTest
+15.0000	6	-	test/unit/rspec_core/parallel_output_test.rb	RSpecCoreParallelOutputTest
+49.0000	7	-	test/unit/rspec_core/parallel_schedule_test.rb	RSpecCoreParallelScheduleTest
+56.0000	18	-	test/unit/rspec_core/parallel_test.rb	RSpecCoreParallelTest
+4.9000	2	-	test/unit/rspec_core/process_wide_test.rb	RSpecCoreProcessWideTest
+1.9000	2	-	test/unit/rspec_core/rake_task_test.rb	RSpecCoreRakeTaskTest
+22.0000	4	-	test/unit/rspec_core/reproduction_test.rb	RSpecCoreReproductionTest
+15.0000	3	-	test/unit/rspec_core/stubbed_core_test.rb	RSpecCoreStubbedCoreTest
+0.0064	4	-	test/unit/rspec_core/suite_hooks_test.rb	RSpecCoreSuiteHooksTest
+32.0000	12	-	test/unit/rspec_core/third_party_test.rb	RSpecCoreThirdPartyTest
+20.0000	5	-	test/unit/rspec_core/threads_test.rb	RSpecCoreThreadsTest
+4.3000	7	-	test/unit/rspec_expectations/contain_exactly_test.rb	RSpecContainExactlyTest
+0.0260	17	-	test/unit/rspec_expectations/matchers_test.rb	RSpecMatchersTest
+1.3000	14	-	test/unit/rspec_mocks/doubles_test.rb	RSpecDoublesTest
+0.0320	13	-	test/unit/rspec_mocks/partial_doubles_test.rb	RSpecPartialDoublesTest
+1.1000	20	-	test/unit/rspec_mocks/space_test.rb	RSpecMocksSpaceTest
+0.0059	3	-	test/unit/rspec_rails/compat_test.rb	RspecRailsCompatTest
+0.1900	9	-	test/unit/rspec_support/differ_test.rb	RSpecDifferTest
+22.0000	6	-	test/unit/rspec_support/loading_test.rb	RSpecLibrariesLoadingTest
+0.0019	2	-	test/unit/rspec_support/method_signature_test.rb	RSpecMethodSignatureTest
+0.0019	2	-	test/unit/rspec_support/object_formatter_test.rb	RSpecObjectFormatterTest
+3.1000	3	-	test/unit/runner/deadlocks_test.rb	DeadlocksTest
+0.0072	3	-	test/unit/runner/early_end_test.rb	EarlyEndCommandTest
+0.0021	4	-	test/unit/runner/early_end_test.rb	EarlyEndTest
+13.0000	2	-	test/unit/runner/exit_handlers_test.rb	ExitHandlersCommandTest
+0.0036	5	-	test/unit/runner/exit_handlers_test.rb	ExitHandlersTest
+0.0100	25	-	test/unit/runner/fork_pool_test.rb	ForkPoolTest
+17.0000	6	-	test/unit/runner/lookout_test.rb	LookoutTest
+0.0190	6	-	test/unit/runner/machine_test.rb	MachineTest
+0.0021	4	-	test/unit/runner/parallel_job_test.rb	ParallelJobTest
+69.0000	15	-	test/unit/runner/partition_test.rb	PartitionTest
+2.7000	8	-	test/unit/runner/pool_test.rb	PoolTest
+1.5000	17	-	test/unit/runner/runtime_log_test.rb	RuntimeLogTest
+0.1500	12	-	test/unit/runner/scheduler_test.rb	SchedulerTest
+3.8000	3	-	test/unit/runner/signals_test.rb	SignalsCommandTest
+0.0024	3	-	test/unit/runner/signals_test.rb	SignalsTest
+0.0022	6	-	test/unit/runner/staffing_test.rb	StaffingTest
+0.1000	2	-	test/unit/runner/stopwatch_test.rb	StopwatchTest
+0.0630	6	-	test/unit/runner/surroundings_test.rb	SurroundingsTest
+4.6000	20	-	test/unit/runner/thread_pool_test.rb	ThreadPoolTest
+0.0680	12	-	test/unit/runner/timings_test.rb	TimingsTest
+4.1000	7	-	test/unit/runner/user_cache_test.rb	UserCacheTest
+1.5000	22	-	test/unit/runner/verdicts_test.rb	VerdictsTest
+0.0054	5	-	test/unit/runner/warm_up_test.rb	WarmUpTest
+0.0017	2	-	test/unit/runner/wire_test.rb	WireTest
+2.7000	7	-	test/unit/runner/work_queue_test.rb	WorkQueueTest
+0.0017	2	-	test/unit/runner/worker_process_test.rb	WorkerProcessTest
+0.0160	2	-	test/unit/simplecov/configuration_test.rb	SimpleCovBaselineFileTest
+0.0014	1	-	test/unit/simplecov/configuration_test.rb	SimpleCovBaselineTest
+0.0170	12	-	test/unit/simplecov/configuration_test.rb	SimpleCovConfigurationTest
+0.0039	4	-	test/unit/simplecov/configuration_test.rb	SimpleCovFilterTest
+0.0023	2	-	test/unit/simplecov/configuration_test.rb	SimpleCovKeyParserTest
+87.0000	24	-	test/unit/simplecov/lifecycle_test.rb	SimpleCovLifecycleTest
+	6.7000	test_a_baseline_holds_each_file_to_its_own_floor
+	5.8000	test_a_refused_drop_fails_the_run
+	6.1000	test_a_worker_of_another_runner_leaves_the_report_to_the_first
+	9.2000	test_suites_merge_until_the_timeout
+	5.7000	test_the_resultset_lock_blocks_other_processes
+31.0000	8	-	test/unit/simplecov/other_runners_test.rb	SimpleCovOtherRunnersTest
+0.0019	2	-	test/unit/simplecov/result_adapter_test.rb	SimpleCovResultAdapterTest
+48.0000	19	-	test/unit/simplecov/unusual_runs_test.rb	SimpleCovUnusualRunsTest
+8.8000	7	-	test/unit/simplecov/wiring_test.rb	SimpleCovWiringTest
+26.0000	9	-	test/unit/simplecov/worker_coverage_test.rb	SimpleCovWorkerCoverageTest
+66.0000	12	-	test/unit/stdlib_test.rb	StdlibTest
+2.1000	3	-	test/unit/switches_test.rb	SwitchesTest
+0.0057	2	-	test/unit/upstream/command_line_test.rb	UpstreamCommandLineTest
+140.0000	16	-	test/unit/upstream_conflict_test.rb	UpstreamConflictTest
+	27.0000	test_a_command_that_loaded_upstreams_minitest_first_starts_over_on_ours_as_it_was
+	18.0000	test_every_part_that_works_without_our_frameworks_brings_the_warning_along
+	41.0000	test_the_handed_over_rspec_command_keeps_the_options_for_ruby
+	14.0000	test_upstreams_rspec_command_hands_over_to_ours_with_its_arguments
+0.1300	13	-	test/unit/vcr/cassette_test.rb	VCRCassetteTest
+1.2000	1	-	test/unit/vcr/compat_test.rb	VCRCompatTest
+4.0000	14	-	test/unit/vcr/concurrency_test.rb	VCRConcurrencyTest
+0.9400	1	-	test/unit/vcr/typhoeus_hook_test.rb	VCRTyphoeusHookTest
+14.0000	4	-	test/unit/vcr/webmock_hook_test.rb	VCRWebMockHookTest
+8.5000	4	-	test/unit/vcr/wiring_test.rb	VCRWiringTest
+0.0005	1	-	test/unit/version_test.rb	VersionTest
+25.0000	10	-	test/unit/webmock/clients_test.rb	WebMockClientsTest
+19.0000	8	-	test/unit/webmock/compat_test.rb	WebMockCompatTest
+2.7000	22	-	test/unit/webmock/matching_test.rb	WebMockMatchingTest
+0.0440	7	-	test/unit/webmock/responses_test.rb	WebMockResponsesTest
+0.0180	2	-	test/unit/webmock/scope_test.rb	WebMockScopeTest
+0.0690	17	-	test/unit/webmock/stubbing_test.rb	WebMockStubbingTest
+0.0970	3	-	test/unit/webmock/upload_body_test.rb	WebMockUploadBodyTest
+0.0059	5	-	test/unit/webmock/uri_template_test.rb	WebMockURITemplateTest
+0.0049	2	-	test/unit/webmock/uri_test.rb	WebMockURITest
+5.9000	3	-	test/unit/webmock/wiring_test.rb	WebMockWiringTest
+3.1000	1	-	test/unit/wiring/capybara_test.rb	CapybaraWiringTest
+0.8000	4	-	test/unit/wiring/optional_helpers_test.rb	OptionalHelpersTest
+6.3000	3	-	test/unit/wiring/registry_test.rb	WiringRegistryTest
+0.0170	5	-	test/unit/worker_group_test.rb	WorkerGroupTest

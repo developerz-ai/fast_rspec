@@ -3,13 +3,13 @@
 The loop is `bin/test FILE` (seconds), `bin/check` (lint, the unit suite and the package), then CI (a few minutes, every
 engine). `bin/check` and CI run only what a change can break. `bin/changed` is the one place that knows what that is, and
 `changed_map_test.rb` checks for every file in `lib/` that its gem's own suite is among them, and the command-line
-comparison if that loads the file.
+comparison if that loads the file, and all unit tests on every Ruby if every run loads it.
 
 ## Suites
 
 | Suite | Proves | Runs on |
 |---|---|---|
-| `test/unit` | ours, on our own Minitest and runner. `rake test` first checks from outside that a failing test still fails (`test/canary`) | every PR that touches code: Ruby 3.2, 4.0, JRuby, TruffleRuby |
+| `test/unit` | ours, on our own Minitest and runner. `rake test` first checks from outside that a failing test still fails (`test/canary`) | every PR that touches code: all of it on Ruby 3.2 and 4.0, on JRuby and TruffleRuby what the change calls for; all of it on `main` |
 | `rake smoke` | the built gem, installed alone, runs both frameworks | 4.0 |
 | `demo/{ruby,rails}/bin/stacks` | the same spec and test files pass on the upstream gems and on fast_rspec; `STRICT=1` in CI, so either failing fails | the pinned Ruby |
 | `test/oracles` | the upstream projects' own suites pass on our implementation, never fewer examples than `.floor` | the pinned Ruby, the suites whose implementation changed |
@@ -22,17 +22,29 @@ Databases and Redis are never mocked.
 
 - Branch protection requires one check, `CI OK`. It accepts a skipped job only where `bin/changed` proved that the
   change cannot reach it. A push to `main` is judged by its own diff in the same way.
+- **JRuby and TruffleRuby run the unit tests that name what changed** (`bin/changed --pull-request`). The unit suite takes
+  them ten times as long as CRuby (28 and 15 minutes of work, 2026-12-24), and few of its tests load a file of one
+  battery, of the Rails integration or of database isolation. For a file that every run loads (`changed_map_test.rb`
+  finds out which), a helper of the tests, a Gemfile or anything new, they run all. So do every push to `main`, and a
+  release before it is published. Both CRubies always run all, so only what differs between the engines can wait for
+  `main`.
+- **A pull request that changes nothing but `VERSION`** runs the unit tests and the package. `release.yml` runs all of CI
+  on the merged commit before it publishes.
 - Every job should finish within 2.5 minutes. The rules that keep it so:
   - **Tests that start processes say `parallelize_me!`.** Most of ours do nothing but start a Ruby and read its output,
     so they can share a process. On CRuby that changes nothing; JRuby and TruffleRuby run every other class alone, one
     test after another, and a start takes them seconds.
   - **Long suites are shared among machines** with fast_rspec's own `FAST_RSPEC_PARTITION=1/3`: the unit tests on JRuby
     and TruffleRuby, and the command-line comparison, which starts three processes per test. A new file is in some
-    part without anyone listing it, and `ci_workflow_test.rb` checks that no part is missing from the matrix. Every
-    part works out the whole plan and prints its checksum; the parts of one Ruby must print the same one. No runtime
-    log is restored there: two parts with different logs would make different plans and could skip a test. So the
-    parts are equal in tests, not in time; the slowest has a little under half of all starts.
-  - Nor is one restored for CRuby. With four workers the better order it allows saved less than a second of
+    part without anyone listing it; `changed_test.rb` and `ci_workflow_test.rb` check that no part is missing. Every
+    part works out the whole plan and prints its checksum; the parts of one Ruby must print the same one.
+  - **`.fast_rspec_timings` makes the parts equal in work.** Without it the four of JRuby had 237 to 591 s of it. It is
+    in the repository, so all go by the same. What is left is the machines: one can be half as fast as the next. When a
+    part says that it was much more work than planned, run `fast_rspec timings` on the logs of all parts, as in
+    [`docs/ci.md`](../ci.md#timings). JRuby's proportions are in it, as it takes the longest.
+  - **The tests of database isolation run in three parts side by side** on one machine, each with a PostgreSQL and a
+    MySQL server of its own. One after another they took 170 to 240 s and left three of its four cores idle.
+  - No runtime log is restored for CRuby. With four workers the better order it allows saved less than a second of
     simulated time, about what restoring and saving it costs. The big classes are cut up without it.
   - **Test processes start without Bundler** (`test/test_helper.rb`). Loading it took a third more CPU time in each on
     CRuby and more than twice as much on JRuby (22.6 s against 10.3 s for one `rspec`, on a busy machine, 2026-12-22).

@@ -16,8 +16,9 @@ class ChangedMapTest < Minitest::Test
   # What is not in a directory with the name of its gem.
   ALSO = { 'rspec/matchers' => %w[rspec-expectations],
            'rspec/support' => %w[rspec-core rspec-expectations rspec-mocks] }.freeze
-  # Every project loads what is directly in lib/fast_rspec.
-  INTEGRATED = %r{\Alib/(?:generators/|fast_rspec/(?:(?:isolation|rails|runner|wiring)\b|\w+\.rb))}
+  # Every project loads what is directly in lib/fast_rspec, and isolates its workers.
+  IN_APPS = %r{\Alib/(?:generators/|fast_rspec/(?:(?:isolation|rails|runner|wiring)\b|rspec/rails\b|\w+\.rb))}
+  ON_SERVERS = %r{\Alib/fast_rspec/(?:(?:isolation|runner|batteries/database_cleaner)\b|\w+\.rb)}
 
   def test_no_file_escapes_the_suites_that_run_on_it
     skip 'the map is the same for every engine' unless RUBY_ENGINE == 'ruby'
@@ -30,6 +31,10 @@ class ChangedMapTest < Minitest::Test
 
     assert_operator compared.size, :>, 200
     assert_empty missing.to_h
+
+    narrowed = areas_of_each(compared, '--pull-request').reject { |_path, areas| areas.include?('every Ruby') }
+
+    assert_empty narrowed.map(&:first), 'JRuby and TruffleRuby have to run all unit tests for what every run loads'
   end
 
   private
@@ -38,7 +43,8 @@ class ChangedMapTest < Minitest::Test
     name = path[%r{\Alib/(?:compat|fast_rspec/batteries|fast_rspec)/(.*)}, 1].to_s
     suites = ['code', 'demo', *suites_of_its_gem(name)]
     suites << 'command_line' if compared.include?(path)
-    suites << 'integration' if path.match?(INTEGRATED)
+    suites << 'databases' if path.match?(ON_SERVERS)
+    suites.push('rails-8.1', 'rails-7.2') if path.match?(IN_APPS)
     suites
   end
 
@@ -58,16 +64,16 @@ class ChangedMapTest < Minitest::Test
 
   # What the script answers for each path if nothing else has changed. There are hundreds, so all in
   # one shell that starts no other program.
-  def areas_of_each(paths)
+  def areas_of_each(paths, *options)
     shell = <<~'BASH'
       git() { if [ "$1" = diff ]; then printf 'apps/fast-rspec/%s\0' "$path"; fi; }
       dirname() { echo "${1%/*}"; }
       mktemp() { echo "$LIST"; }
       rm() { :; }
-      for path; do (set -- HEAD; . "$0"); done
+      for path; do (set -- $OPTIONS HEAD; . "$0"); done
     BASH
     output, status = Tempfile.create('paths') do |list|
-      Open3.capture2e({ 'LIST' => list.path }, 'bash', '-c', shell, SCRIPT, *paths)
+      Open3.capture2e({ 'LIST' => list.path, 'OPTIONS' => options.join(' ') }, 'bash', '-c', shell, SCRIPT, *paths)
     end
 
     assert_predicate status, :success?, output
@@ -77,7 +83,11 @@ class ChangedMapTest < Minitest::Test
     paths.zip(answers.map { |answer| answer.scan(/^(\w+)=true$/).flatten + suites_in(answer) })
   end
 
-  def suites_in(answer) = JSON.parse(answer[/^oracles=(.*)/, 1]).map { |job| job['suite'] }
+  def suites_in(answer)
+    units, integration, oracles = %w[units integration oracles].map { |key| JSON.parse(answer[/^#{key}=(.*)/, 1]) }
+    whole = units.none? { |job| job['files'] } && units.map { |job| job['ruby'] }.uniq.size == 4
+    [*('every Ruby' if whole), *integration, *oracles.map { |job| job['suite'] }]
+  end
 
   def loaded_by_the_command_lines
     Dir.mktmpdir do |dir|

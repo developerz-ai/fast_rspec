@@ -39,9 +39,19 @@ module RSpec
           file
         end
 
-        # Its name is gone at once, or a worker that is killed would leave it. Appending, as other processes may
-        # write to it too. The tempfile library would take longer to load than the rest of RSpec's core.
-        def temporary_file
+        # It has no name, or a worker that is killed would leave it. Appending, as other processes may write to it
+        # too. The tempfile library would take longer to load than the rest of RSpec's core.
+        def temporary_file = nameless_file || unlinked_file
+
+        # Linux makes them so, on most file systems.
+        def nameless_file
+          File.new(directory, File::RDWR | File::TMPFILE | File::APPEND, 0o600) if File.const_defined?(:TMPFILE)
+        rescue Errno::EOPNOTSUPP, Errno::EISDIR
+          nil
+        end
+
+        # Elsewhere the name is gone at once.
+        def unlinked_file
           path = File.join(directory, "fast_rspec-#{Process.pid}-#{Random.urandom(8).unpack1('H*')}")
           file = File.new(path, File::RDWR | File::CREAT | File::EXCL | File::APPEND, 0o600)
           File.unlink(path)
