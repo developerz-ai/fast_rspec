@@ -11,11 +11,14 @@ class BatteriesLookupTest < Minitest::Test
   LIB = File.expand_path('../../lib', __dir__)
 
   # The second thread waits for the first one's `require`, which then returns false to it.
+  # Our own files are loaded by then, as before the threads of a run: TruffleRuby lets a thread have a class whose
+  # file another one is still loading.
   def test_threads_that_mention_a_constant_while_it_loads_all_get_it
     Dir.mktmpdir do |dir|
       File.write(File.join(dir, 'vcr.rb'), "sleep 0.3\nmodule VCR; end\n")
       out, err, = Open3.capture3(RbConfig.ruby, "-I#{LIB}", '-e', <<~RUBY, dir)
         require 'fast_rspec'
+        FastRspec::Autoloads.settle!
         $LOAD_PATH.unshift(ARGV[0])
         threads = Array.new(2) { Thread.new { VCR } }
         p threads.map { |thread| thread.value rescue $!.class }

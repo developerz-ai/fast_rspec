@@ -118,6 +118,21 @@ class RailsTestCommandTest < Minitest::Test
     end
   end
 
+  # As with PARALLEL_WORKERS.
+  def test_a_number_that_fast_rspec_was_told_holds_below_the_threshold_too
+    in_parallel_app do
+      files = %w[test/models/alpha_test.rb test/models/beta_test.rb]
+      outcome = rails('test', *files, env: { 'FAST_RSPEC_WORKERS' => '2' })
+
+      assert_passes(outcome)
+      assert_output(outcome, /Running 4 tests in parallel using 2 processes/)
+      assert_equal(['setup 0', 'setup 1'], log.grep(/\Asetup/).sort)
+
+      assert_output(rails('test', *files, env: { 'FAST_RSPEC_WORKERS' => '1' }), /4 runs, 4 assertions, 0 failures/)
+      assert_equal(2, log.grep(/\Asetup/).size)
+    end
+  end
+
   def test_parallel_workers_wins_over_the_number_in_the_code
     in_parallel_app do
       assert_passes(rails('test', env: { 'PARALLEL_WORKERS' => '2' }))

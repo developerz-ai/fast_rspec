@@ -12,6 +12,6 @@ Our own Minitest: `Minitest::Test`, `Minitest::Spec`, assertions, expectations, 
 ## Rails integration points (from [`../target/minitest-rails.md`](../target/minitest-rails.md))
 - `ActiveSupport::TestCase.parallelize` is routed to our pool (it only sets `Minitest.parallel_executor`, which is ours). Our executor must pass `is_a?(ActiveSupport::Testing::ParallelizeExecutor)` (Isolation checks it).
 - Rails calls both minitest 5 (`__run`, `run_one_method`, `test_order`) and 6 (`run_all_suites`, `run_suite`, `run_order`) names depending on version → we implement both surfaces, so Rails 7.2/8.0/8.1 all work (fixes the upstream 7.2 + minitest 6 breakage for free).
-- Rails threshold (50 tests, counted pre-filter) and `PARALLEL_WORKERS` semantics honored.
+- Rails threshold (50 tests, counted pre-filter) and `PARALLEL_WORKERS` semantics honored. `FAST_RSPEC_WORKERS` goes before the threshold as well.
 - `parallelize_setup` per worker; `parallelize_teardown` per worker (+ parent on 8.1).
 - `--fail-fast` = `Interrupt` from the reporter → drain pool, exit 1. `rails test -e` = environment, `-x` = exclude.
