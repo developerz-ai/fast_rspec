@@ -29,6 +29,10 @@ Canonical guide for AI coding agents working on this repository.
 | Batteries | Ours: webmock, vcr, faker, factory_bot (+ rails), database_cleaner, simplecov. Upstream, wired: shoulda, Capybara/Cuprite, Devise |
 | Platforms | CRuby: preloaded fork pool; JRuby 10+ / TruffleRuby 24+ and anything without fork: thread pool |
 
+## Finding code: ulsp
+
+Ask the `ulsp` MCP server before a grep and read loop: `explore` for where something is and how it works, `relations` for who calls it. Before you change a symbol run `impact`, and fix the cause its callers share. Grep stays right for strings, comments and config.
+
 ## Commands
 
 Keep this table aligned with `bin/check` and `apps/fast-rspec/Rakefile`. Unsupported tasks are not green gates.
