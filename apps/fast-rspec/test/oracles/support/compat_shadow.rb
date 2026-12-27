@@ -30,6 +30,6 @@ if ENV['ORACLE_LEAKS'] && ENV['ORACLE_SRC']
   end
 end
 
-if ENV['ORACLE_SRC'] && ENV['ORACLE_NAME'].to_s.match?(/\Arspec-(mocks|expectations)/)
+if ENV['ORACLE_SRC'] && %w[rspec-expectations rspec-mocks].include?(ENV.fetch('ORACLE_NAME', nil))
   require_relative 'rspec_warning_setup'
 end
