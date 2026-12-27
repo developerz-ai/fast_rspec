@@ -1,5 +1,9 @@
 # frozen_string_literal: true
 
+require 'fileutils'
+require 'open3'
+require 'tmpdir'
+
 require 'fast_rspec/isolation'
 
 # What a `parallelize_setup` block does is read from its source.
@@ -44,7 +48,49 @@ class ParallelizeSetupTest < Minitest::Test
     end
   end
 
-  # In a process of its own, for the hook is registered for good.
+  def test_storage_distinguishes_rails_hooks_from_application_setup
+    Dir.mktmpdir do |dir|
+      stock = File.join(dir, 'active_storage/test_disk_services.rb')
+      app = File.join(dir, 'test_helper.rb')
+      FileUtils.mkdir_p(File.dirname(stock))
+      write_setup_hook(stock, "require 'active_storage/service/disk_service'")
+      write_setup_hook(app, <<~'RUBY'.strip)
+        ActiveStorage::Blob.service.root = "tmp/custom-#{worker}"
+      RUBY
+
+      lib = File.expand_path('../../../lib', __dir__)
+      output, status = Open3.capture2e(RbConfig.ruby, '-I', lib, '-rfast_rspec/base', '-e', storage_scan, stock, app)
+
+      assert_predicate(status, :success?, output)
+      assert_equal "false\ntrue\n", output
+    end
+  end
+
+  def write_setup_hook(path, body)
+    File.write(path, <<~RUBY)
+      ActiveSupport::Testing::Parallelization.after_fork_hooks << proc do |worker|
+        #{body}
+      end
+    RUBY
+  end
+
+  def storage_scan
+    <<~RUBY
+      module ActiveSupport
+        module Testing
+          module Parallelization
+            def self.after_fork_hooks = @hooks ||= []
+          end
+        end
+      end
+
+      ARGV.each do |path|
+        load path
+        puts FastRspec::Isolation::Storage.configured_by_user?
+      end
+    RUBY
+  end
+
   def configured?(resource, line)
     Dir.mktmpdir do |dir|
       file = File.join(dir, 'hook.rb')
