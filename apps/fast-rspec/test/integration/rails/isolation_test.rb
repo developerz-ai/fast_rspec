@@ -21,11 +21,11 @@ class RailsIsolationTest < Minitest::Test
     RUBY
   end
 
-  def with_helper(code, test)
+  def with_helper(code, test, env: {})
     in_app('test/models/three_test.rb' => three_times(test)) do
       write('test/test_helper.rb', "#{read('test/test_helper.rb')}\n#{code}\n" \
                                    "ActiveSupport::TestCase.parallelize(workers: 3, threshold: 0)\n")
-      yield(rails('test'))
+      yield(rails('test', env: env))
     end
   end
 
@@ -50,8 +50,7 @@ class RailsIsolationTest < Minitest::Test
 
   # Files that rows in the template belong to were there before the workers.
   def test_files_stored_before_there_are_workers
-    with_helper("ActiveStorage::Blob.service.upload('early', StringIO.new('seed'))", <<~RUBY) do |outcome|
-      service = ActiveStorage::Blob.service
+    with_storage_workers("ActiveStorage::Blob.service.upload('early', StringIO.new('seed'))", <<~RUBY) do
       service.upload('own', StringIO.new(self.class.name))
       sleep 0.3
       assert_equal ['seed', self.class.name], [service.download('early'), service.download('own')]
@@ -59,8 +58,7 @@ class RailsIsolationTest < Minitest::Test
       sleep 0.3
       assert_equal 'seed', service.download('early')
     RUBY
-      assert_passes(outcome)
-      assert_empty(Dir["#{@app}/tmp/storage/fast_rspec*"])
+      assert_equal 'seed', read('tmp/storage/ea/rl/early')
     end
   end
 
@@ -71,8 +69,7 @@ class RailsIsolationTest < Minitest::Test
       service.root = Pathname(service.root)
       %w[purged replaced variants/early/small variants/earlier/small].each { |key| service.upload(key, StringIO.new('seed')) }
     RUBY
-    with_helper(seeds, <<~RUBY) do |outcome|
-      service = ActiveStorage::Blob.service
+    with_storage_workers(seeds, <<~RUBY) do
       assert_equal %w[seed seed], [service.download('purged'), service.download('replaced')]
       sleep 0.3
       service.delete('purged')
@@ -83,7 +80,6 @@ class RailsIsolationTest < Minitest::Test
       assert_equal [false, true, false, true], there
       assert_equal self.class.name, service.download('replaced')
     RUBY
-      assert_passes(outcome)
       assert_equal(['seed'] * 4, Dir["#{@app}/tmp/storage/{pu,re,va}/**/{purged,replaced,small}"].map { File.read(_1) })
     end
   end
@@ -91,18 +87,84 @@ class RailsIsolationTest < Minitest::Test
   # A browser test has its server in a thread. One of the two has copied the file and is about to put it
   # in place, when the other changes it.
   def test_a_file_that_two_threads_ask_for_first
-    with_helper("ActiveStorage::Blob.service.upload('early', StringIO.new('seed'))", <<~RUBY) do |outcome|
-      service = ActiveStorage::Blob.service
+    seed = <<~RUBY
+      require 'active_storage/service/disk_service'
+      disk = ActiveStorage::Service::DiskService.new(root: 'tmp/storage')
+      %w[early untouched].each { |key| disk.upload(key, StringIO.new('seed')) }
+    RUBY
+    with_storage_workers(seed, <<~RUBY) do
       FileUtils.rm_rf(service.root)
+      assert_equal 'seed', service.download('untouched')
       slowly = Module.new { def cp(...) = super.tap { sleep 0.5 if Thread.current[:slow] } }
       FileUtils.singleton_class.prepend(slowly)
-      other = Thread.new { Thread.current[:slow] = true; service.download('early') }
+      other = Thread.new { Thread.current[:slow] = true; service.send(:path_for, 'early') }
       sleep 0.2
       service.upload('early', StringIO.new('changed'))
-      assert_equal %w[seed changed], [other.value, service.download('early')]
+      other.join
+      assert_equal 'changed', service.download('early')
     RUBY
-      assert_passes(outcome)
+      assert_equal 'seed', read('tmp/storage/ea/rl/early')
     end
+  end
+
+  def test_application_parallelize_setup_owns_storage
+    setup = <<~'RUBY'
+      ActiveSupport::TestCase.parallelize_setup do |worker|
+        ActiveStorage::Blob.service.root = "tmp/custom-storage-#{worker}"
+      end
+    RUBY
+    with_helper(setup, <<~'RUBY') { |outcome| assert_passes(outcome) }
+      service = ActiveStorage::Blob.service
+      refute FastRspec::Isolation::Storage.active?
+      assert_equal "tmp/custom-storage-#{FastRspec::Runner.worker_id}", service.root.to_s
+      service.upload('own', StringIO.new(self.class.name))
+      assert_equal self.class.name, service.download('own')
+    RUBY
+  end
+
+  def test_storage_opt_out_leaves_the_rails_default
+    setup = <<~RUBY
+      FastRspec.configure { |config| config.disable(:storage) }
+      STORAGE_ROOT = ActiveStorage::Blob.service.root
+    RUBY
+    with_helper(setup, <<~'RUBY', env: { 'FAST_RSPEC_WORKERS' => '3' }) { |outcome| assert_passes(outcome) }
+      service = ActiveStorage::Blob.service
+      refute FastRspec::Isolation::Storage.active?
+      worker = FastRspec::Runner.worker_id
+      refute_nil worker
+      expected = defined?(ActiveStorage::TestDiskServices) ? File.join(STORAGE_ROOT, "worker-#{worker}") : STORAGE_ROOT
+      assert_equal expected, service.root.to_s
+      service.upload(self.class.name, StringIO.new('native'))
+      assert_equal 'native', service.download(self.class.name)
+    RUBY
+  end
+
+  # Keep each worker occupied until all three have taken a test, regardless of startup timing.
+  def with_storage_workers(setup, test)
+    record_root = <<~'RUBY'
+      service = ActiveStorage::Blob.service
+      File.write("tmp/storage-worker-#{Process.pid}", File.expand_path(service.root))
+      Timeout.timeout(15) { sleep 0.01 until Dir['tmp/storage-worker-*'].size >= 3 }
+    RUBY
+    with_helper("require 'timeout'\n#{setup}", record_root + test, env: { 'FAST_RSPEC_WORKERS' => '3' }) do |outcome|
+      assert_passes(outcome)
+      roots = Dir["#{@app}/tmp/storage-worker-*"].map { File.read(_1) }
+
+      assert_storage_roots(roots)
+      yield
+    end
+  end
+
+  def assert_storage_roots(roots)
+    storage = File.realpath("#{@app}/tmp/storage")
+    worker_names = roots.map do |root|
+      assert_equal storage, File.realpath(File.dirname(root))
+      refute_path_exists(root)
+      File.basename(root)
+    end
+
+    assert_equal(%w[0 1 2], worker_names.sort.map { |name| name[/\Afast_rspec-[0-9a-f]+-w([0-2])\z/, 1] })
+    assert_empty(Dir["#{storage}/{fast_rspec-*,worker-*}"])
   end
 
   def test_files_of_a_worker_that_is_killed

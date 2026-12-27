@@ -9,9 +9,6 @@ module FastRspec
     module WorkerHooks
       REGISTRY = ::ActiveSupport::Testing::Parallelization
 
-      # Rails registers this one to create a database per worker.
-      RAILS_DATABASES = 'active_record/test_databases.rb'
-
       # Reports a failed setup with every test of the worker, as Rails does: any of them may
       # have failed because of it, and none of them can be trusted.
       module SetupFailure
@@ -68,8 +65,13 @@ module FastRspec
       def leave_worker(id) = REGISTRY.run_cleanup_hooks.each { |hook| hook.call(id) }
       private_class_method :leave_worker
 
-      # Our isolation layer has given the worker its databases already.
-      def replaced?(hook) = Isolation::Databases.active? && hook.source_location.first.end_with?(RAILS_DATABASES)
+      # Keep Rails' stock hooks for resources we did not take responsibility for.
+      def replaced?(hook)
+        path, = hook.source_location
+        setup = Isolation::ParallelizeSetup
+        (setup.rails_database_hook?(path) && Isolation::Databases.active?) ||
+          (setup.rails_storage_hook?(path) && Isolation::Storage.active?)
+      end
       private_class_method :replaced?
     end
   end
