@@ -87,6 +87,8 @@ bundle exec fast_rspec     # RSpec, Minitest or both, whichever the project has
 
 bundle exec fast_rspec --failed    # what failed the last time it ran
 bundle exec fast_rspec --changed   # what your changes since the last such run can affect
+bundle exec fast_rspec --watch     # stay, and do that whenever you save a file
+bundle exec fast_rspec report      # what failed, what clashes, what holds up the run
 ```
 
 - **Each worker has its own** database, Redis keys, caches and server port.

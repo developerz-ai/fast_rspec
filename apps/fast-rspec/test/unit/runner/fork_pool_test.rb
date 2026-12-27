@@ -20,6 +20,17 @@ class ForkPoolTest < Minitest::Test
     def marshal_dump = raise('cannot dump')
   end
 
+  # As where a database server has no connection left. The suite has done nothing that its driver could report.
+  def test_a_run_whose_workers_all_find_no_room_says_why
+    skip unless FORK
+
+    driver = Driver.new([1, 2, 3]) { |n| n }
+    driver.define_singleton_method(:boot) { |_id| raise FastRspec::Runner::Unfit.new('The server is full.', nil) }
+    error = assert_raised(FastRspec::Runner::BootError) { run_pool(FastRspec::Runner::ForkPool.new(2), driver) }
+
+    assert_equal('no worker could be started. The server is full.', error.message)
+  end
+
   # What ours say is advice, and a backtrace would bury it. Anyone else's comes with one.
   def test_only_foreign_errors_while_booting_come_with_a_backtrace
     skip unless FORK

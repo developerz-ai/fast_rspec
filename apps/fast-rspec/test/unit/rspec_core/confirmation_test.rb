@@ -44,6 +44,16 @@ class RSpecCoreConfirmationTest < Minitest::Test
     end
   end
 
+  # The text of such an error is another one each time.
+  def test_an_error_in_a_hook_that_names_an_object_has_not_passed
+    hook = 'after(:context) { raise Object.new.inspect if i == 1 }'
+    spec = "4.times { |i| RSpec.describe(i.to_s) { #{hook}; it('a') {} } }"
+    each_pool(spec) do |result|
+      assert_equal 1, result.status
+      refute_includes result.out, 'passed alone'
+    end
+  end
+
   def test_the_next_run_keeps_them_apart
     POOLS.each do |pool|
       with_specs('a_spec.rb' => SHARING, 'tmp/x' => '') do |dir|

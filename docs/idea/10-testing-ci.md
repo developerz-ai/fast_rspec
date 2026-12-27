@@ -112,6 +112,7 @@ Databases and Redis are never mocked.
   those that are not set.
 - A part that failed in CI: `bin/test --partition 2/6`, with the numbers of its job.
 - JRuby and TruffleRuby: `RBENV_VERSION=jruby-10.1.3.1 bin/setup`, then `bin/test` with the same variable.
+- On JRuby the tests that run a `ruby` command do so in a second Ruby within the same JVM (`test/unit/support/ruby_command.rb`): 1.5 s of CPU instead of 10.
 
 ## Look ahead (`canary.yml`, monthly)
 

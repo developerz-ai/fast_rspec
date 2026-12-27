@@ -27,7 +27,7 @@ module RSpec
           \bENV\.(?:update|merge!|replace|delete(?:_if)?|store|clear|keep_if|(?:reject|select|filter)!)(?![\w?]) |
           \b(?:Dir\.chdir|FileUtils\.(?:cd|chdir)|(?:File|Process)\.umask)\b |
           (?:\$std(?:out|err)|\bSTD(?:OUT|ERR))\.reopen\b |
-          \b(?:travel(?:_to)?|freeze_time)\b | \b(?:Timecop|ClimateControl)\.
+          \b(?:travel(?:_to)?|freeze_time)\b | \b(?:Timecop|ClimateControl)\. | \bThread\.list\b
         /x
 
         # In the table that `example_status_persistence_file_path` names.

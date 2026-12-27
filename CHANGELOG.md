@@ -2,6 +2,48 @@
 
 ## [Unreleased]
 
+### Added
+
+- `fast_rspec --watch` stays open and runs what a change can affect whenever you save a file, beginning with the tests nearest to it. A save during a run comes first. Enter, `a`, `f` and `q` in a terminal; without one it works the same. See `docs/changed.md`.
+- `fast_rspec report` says what earlier runs have taught, without starting a test: what failed last and how to repeat it, which tests passed only when they ran again alone and what to do about them, how long the next run takes and which file, test or slow start holds it up, and what is slower than the rest. `-n 16` asks about another number of workers, `--json` is for tools; see `docs/report.md`.
+- `fast_rspec report --github`, as a step after the tests, puts the failed tests on the page of a GitHub Actions run and at their lines in the pull request.
+- `docs/ci.md` shows how to keep `tmp/fast_rspec` from one CI run to the next.
+
+### Fixed
+
+- **A worker that died left a green run and not a word** with `FAST_RSPEC_CONFIRM=0` or `confirm_failures = false`: its tests ran again. Now they have failed, with the line on how it died.
+- **Checks that passed wrongly in rspec-rails:** `not_to` with `send_email`, `have_performed_job`, `have_been_performed` and `have_broadcasted_to` fails for any number, as in rspec-rails 8.1.1. Two mails used to pass for none.
+- **With threads** (JRuby, TruffleRuby, `FAST_RSPEC_POOL=thread`): `exit` in a thread that a test has started no longer ends the run with "0 examples, 0 failures" and status 0. A test that ends all other threads no longer hangs the run, and an exception from a thread with `abort_on_exception` no longer costs the results of the others.
+- webmock: the body of a form, a multipart form, a file or a stream sent with http.rb is recorded. It was empty, so `with(body: ..)` did not match it and vcr's cassettes lacked it: record those anew.
+- On Ruby 3.3 a run no longer hangs where a limit on processes leaves no room for the workers.
+- A gem that stands above fast_rspec in the Gemfile and requires a part of RSpec, Minitest or a battery (rspec-its, factory_trace, …) no longer ends `rails server`, `console`, `db:*` and other rake tasks in `upstream rspec-core is running this suite`. What is loaded from upstream by then stays upstream's as a whole; a suite still runs on ours or is refused.
+- Faker in a test that stubs `File.read`, `File.binread`, `JSON.parse` or `JSON.load_file`. The first call of Faker in a process read its words through them, so such a test failed by chance, depending on the order.
+- Rails 8.2: Active Storage's own hook for workers is no longer taken for the project's.
+- rspec-rails: `file_fixture` works in classes that include `RSpec::Rails::FileFixtureSupport`, such as factories, and after a change of directory. `ActiveStorage::FixtureSet` finds the same files.
+- rspec-rails loads in suites that keep Capybara out by marking its files as loaded.
+- On TruffleRuby tests no longer fail at first, and take a second run, because another thread sees a module of the project while its file is still loading. Rails apps have `config.eager_load` for that.
+- `fast_rspec --changed` works on Ruby 4.1 without `prism` in the Gemfile. A file saved while the tests ran no longer makes the next run a full one, and a SIGTERM at the end of a run no longer loses what it had learned.
+- ci-queue's `rspec-queue` works, and so do groups that get examples after they ran empty.
+- Minitest: a class with its own `def self.run(*args)` runs once, and `minitest FILE:9-5` no longer crashes.
+- Projects that set `backtrace_exclusion_patterns` themselves no longer see fast_rspec's own lines in every failure. Failure messages name `nil` arguments, and examples in groups without a description have the full name that RSpec gives them.
+- webmock: `to_rack` works with a lambda where nothing else has loaded Rack. Real responses with trailers keep their status text and headers with curb, and their trailers with async-http. `read_body` with a block is called for an empty body with Net::HTTP, and a text that Patron streams is no longer recorded as binary.
+- vcr: with `hook_into :typhoeus`, a response over HTTP/2 plays back with a `status_message`. Cassettes recorded with Excon list several cookies where upstream's do.
+- factory_bot: `set_sequence` gives up on a value that cannot be reached also when a test has frozen `Process.clock_gettime`.
+- simplecov on JRuby: files that no test loads count with their branches and methods. On TruffleRuby their lines are those that Ruby itself counts.
+- RSpec: after a crash or an error in a context hook that did not run again, the run ends with the command that repeats it, as with Minitest.
+- On CI without a log of an earlier run, "will run last from now on" was not true. The run says which directory to keep instead.
+- `rspec` without `bundle exec` no longer settles the version of the `etc` gem before a `require 'bundler/setup'` in the suite.
+- One run on a busy machine could keep later ones on a single worker, and suites with thousands of very short tests could stay on several workers for good, though that took twice as long.
+- `fast_rspec --failed` knows of a group whose worker died in the very first run.
+- `fast_rspec doctor` finds Minitest's files in `test/` by all four names (`spec_*` and `*_spec` as well), tells a parallel runner of the project's own from the gem whose name it has, asks for no gem that only a generator requires, and in a repository of several gems names the ones that have the tests.
+
+### Changed
+
+- rspec-rails is followed up to 8.1.2: where the app has `executor_around_test_case` (`load_defaults` 7.0 and later), examples run in the Rails executor.
+- Workers begin as soon as they are ready, not when the last one has been started, and get the next tests before the last ones are reported.
+- `fast_rspec --changed` runs the tests nearest to the change first, and nothing for a Ruby file or Markdown that no test loads or reads. A new file in `test/` no longer runs all of `spec/`.
+- webmock: stubbed responses of several MB, JSON bodies of that size and suites with many stubs take less time.
+
 ## [1.1.0] - 2026-12-24
 
 ### Security

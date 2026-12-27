@@ -142,7 +142,7 @@ module FastRspec
       @files = Files.new(tree)
       # The runs are copies of this process, so they need neither read every file nor load the parser.
       Impact::Snapshot.new(tree).remember
-      require 'prism'
+      Impact::Prism
     end
   end
 end

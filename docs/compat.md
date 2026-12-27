@@ -20,7 +20,7 @@ WebMock's suites ran with the status service CI starts for them; without it some
 | rspec-core | 3.13.7 | 2240 | 0 | 19 |  |
 | rspec-expectations | 3.13.6 | 2439 | 0 | 17 |  |
 | rspec-mocks | 3.13.9 | 1850 | 0 | 11 |  |
-| rspec-rails | 8.1.0 | 974 | 11 | 5 | specs that stub a private method of rspec-core (10) or look at the controller class's `view_paths` (1) |
+| rspec-rails | 8.1.2 | 991 | 11 | 1 | specs that stub a private method of rspec-core (10) or look at the controller class's `view_paths` (1) |
 | minitest | 5.27.0 | 446 | 0 | 10 |  |
 | minitest | 6.1.0 | 427 | 1 | 4 | `must_verify` is there too: `minitest/autorun` brings our mock under 6 as well |
 | factory_bot | 6.7.0 | 785 | 0 | 0 |  |

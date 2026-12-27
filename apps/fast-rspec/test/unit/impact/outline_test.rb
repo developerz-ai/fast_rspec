@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require 'open3'
 require 'fast_rspec/impact'
 
 if FastRspec::Impact::Outline.available?
@@ -105,6 +106,25 @@ if FastRspec::Impact::Outline.available?
     def test_requires_are_told_by_the_path_they_lead_to
       assert_equal %w[rails_helper], Outline.new(SPEC, 'spec/models/a_spec.rb', tests: true).requires
       assert_equal %w[/test/test_helper], Outline.new(TEST, 'test/models/a_test.rb', tests: true).requires
+    end
+
+    # As on Ruby 4.1, where Prism is a part of Ruby and no gem that every bundle has. In a process of its own, as it
+    # takes a constant away.
+    def test_goes_by_the_prism_that_is_a_part_of_ruby
+      script = <<~RUBY
+        require 'prism'
+        Object.const_set(:Ruby, Module.new) unless defined?(Ruby)
+        Ruby.const_set(:Prism, Object.__send__(:remove_const, :Prism)) unless defined?(Ruby::Prism)
+        $LOADED_FEATURES.reject! { |file| file.end_with?('/prism.rb') }
+        $LOAD_PATH.reject! { |directory| File.file?(File.join(directory, 'prism.rb')) }
+        require 'fast_rspec/base'
+        require 'fast_rspec/impact'
+        outline = FastRspec::Impact::Outline.new("def a\n  1\nend\n", 'a.rb')
+        print FastRspec::Impact::Outline.available?, outline.omitted
+      RUBY
+      output, = Open3.capture2e(RbConfig.ruby, "-I#{File.expand_path('../../../lib', __dir__)}", '-e', script)
+
+      assert_equal 'true[1]', output
     end
 
     private

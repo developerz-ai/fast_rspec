@@ -22,6 +22,8 @@ Install: in the `:development, :test` group: `gem 'fast_rspec', '~> 1.0'`, and r
 | Start a suite | `bundle exec rspec --init`; in Rails `bin/rails generate rspec:install` |
 | What failed the last time it ran | `bundle exec fast_rspec --failed` |
 | What a change since the last such run can affect | `bundle exec fast_rspec --changed` (the first one runs everything and learns; before a merge run all tests) |
+| The same after every save, for a person at a terminal | `bundle exec fast_rspec --watch` (an agent is better off with `--changed`, which ends with an exit code) |
+| What failed, what clashes, what holds up the run, as data | `bundle exec fast_rspec report --json`; for GitHub Actions `report --github` |
 | Serial, also for `binding.irb` and `debugger` | `FAST_RSPEC_WORKERS=1` or `fast_rspec -n 1` |
 | Kind of workers | `FAST_RSPEC_POOL=fork` or `thread` (default: fork on CRuby, thread elsewhere) |
 | What is left to do after adding the gem | `bundle exec fast_rspec doctor` |

@@ -80,6 +80,16 @@ jobs:
           - { ruby: jruby, suite: vcr }
           - { ruby: jruby, suite: faker }
           - { ruby: jruby, suite: database_cleaner, workers: 1 }
+          - { ruby: jruby, suite: factory_bot, workers: 1 }
+          - { ruby: jruby, suite: simplecov, workers: 1 }
+          - { ruby: jruby, suite: webmock, workers: 1 }
+          - { ruby: jruby, suite: rspec-rails, workers: 1 }
+          - { ruby: truffleruby, suite: vcr, workers: 1 }
+          - { ruby: truffleruby, suite: faker, workers: 1 }
+          - { ruby: truffleruby, suite: database_cleaner, workers: 1 }
+          - { ruby: truffleruby, suite: factory_bot, workers: 1 }
+          - { ruby: truffleruby, suite: simplecov, workers: 1 }
+          - { ruby: truffleruby, suite: webmock, workers: 1 }
     env:
       FAST_RSPEC_WORKERS: ${{ matrix.workers }}
     steps:
@@ -87,6 +97,12 @@ jobs:
         with: { persist-credentials: false }
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with: { ruby-version: '${{ matrix.ruby }}', bundler-cache: true, working-directory: apps/fast-rspec }
+      # What WebMock's own CI runs beside its specs, for those that make real requests.
+      - if: matrix.suite == 'webmock'
+        run: |
+          docker run -d -p 127.0.0.1:80:80 -e ASPNETCORE_URLS=http://+:80 ghcr.io/aaronpowell/httpstatus:f1c763d1f33cd10566f18ec190fc853895bdbdd7
+          curl -fsS -o /dev/null --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1/200
+          echo 'HTTP_STATUS_SERVICE=http://127.0.0.1' >> "$GITHUB_ENV"
       - run: ../../bin/summarize 'bin/rake test:oracles ORACLE=${{ matrix.suite }}' -- bundle exec rake test:oracles ORACLE=${{ matrix.suite }}
       - if: always()
         run: tail -n 200 tmp/oracles/${{ matrix.suite }}.${{ matrix.ruby }}.log

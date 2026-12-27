@@ -221,6 +221,8 @@ FAST_RSPEC_CONFIRM=0 bundle exec rspec
 
 If that stays green, set it in CI, too. A CI job starts without the memory of the last runs, so there such tests clash every time.
 
+**A file that fails only in parallel runs, with `uninitialized constant` or `undefined method`,** may need something that an earlier file loads. It then fails alone as well, with upstream too: `rspec FILE` shows it. Add the `require` to that file.
+
 ### Other things
 
 - **Databases.** PostgreSQL and MySQL [keep the workers' databases](usage.md#databases-that-stay) for the next run. The user in `database.yml` needs the right to make them: `CREATEDB` on PostgreSQL. If it is missing, the run says what to do. [Details](idea/07-isolation.md#sql-databases).

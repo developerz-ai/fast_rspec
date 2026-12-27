@@ -14,6 +14,7 @@ module FastRspec
     autoload :Outline,   'fast_rspec/impact/outline'
     autoload :Outputs,   'fast_rspec/impact/outputs'
     autoload :Pool,      'fast_rspec/impact/pool'
+    autoload :Prism,     'fast_rspec/impact/prism'
     autoload :Reads,     'fast_rspec/impact/reads'
     autoload :Record,    'fast_rspec/impact/record'
     autoload :Recording, 'fast_rspec/impact/recording'

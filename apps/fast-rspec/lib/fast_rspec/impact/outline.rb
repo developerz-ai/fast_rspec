@@ -22,10 +22,10 @@ module FastRspec
       # What a test class inherits from, or is called. One without a superclass is there already, and everybody's.
       TEST_CLASS = /(?:Test|TestCase|Spec)\z/
 
-      # Ruby has Prism since 3.3. Without it every change is one to the whole file. Not loaded here, as a run that finds
-      # nothing to do has no use for it, and takes a quarter less without.
+      # Without Prism every change is one to the whole file. Not loaded here, as a run that finds nothing to do has no
+      # use for it, and takes a quarter less without.
       def self.available?
-        $LOAD_PATH.resolve_feature_path('prism') || require('prism')
+        defined?(::Ruby::Prism) || $LOAD_PATH.resolve_feature_path('prism') || require('prism')
         true
       rescue LoadError
         false
@@ -44,7 +44,6 @@ module FastRspec
       attr_reader :requires
 
       def initialize(source, name, tests: false)
-        require 'prism'
         @name = name
         @tests = tests
         @requires = []

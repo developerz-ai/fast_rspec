@@ -101,9 +101,11 @@ module FastRspec
         mention_excused
       end
 
-      # No worker could be set up, or none that is left for so many units.
+      # No worker could be set up, or none that is left for so many units. Without a `payload` the suite had no part in
+      # it, a server without a connection for any of them say, so there is nothing for the driver to report.
       def unfit(payload, reason, count)
         raise BootError, Aftermath.not_set_up(reason, count, again: !@again.nil?) if @begun_units
+        raise BootError, "no worker could be started. #{reason}" unless payload
 
         @excused.clear
         @ended = true

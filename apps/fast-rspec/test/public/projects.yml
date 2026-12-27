@@ -21,9 +21,9 @@ rubocop:
 fastlane:
   repository: fastlane/fastlane
   sha: 9da0c9fff1c8a05edf1c75d8ba3d88bbc69c8525
-puppet:
-  repository: puppetlabs/puppet
-  sha: e227c27540975c25aa22d533a52424a9d2fc886a
+  env:
+    # Its Sinatra apps behind `to_rack` get a Host header since WebMock 6, and refuse unknown ones in development.
+    APP_ENV: test
 graphql-ruby:
   repository: rmosolgo/graphql-ruby
   sha: 9cd4cac8fbd5d6aa62e5f1e258c36063bc7a1709

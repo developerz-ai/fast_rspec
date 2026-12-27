@@ -9,10 +9,12 @@ module FastRspec
       module_function
 
       def follow(trace)
-        require 'prism'
         wrap(IO.singleton_class, %i[read binread readlines foreach copy_stream], trace)
         wrap(File, [:initialize], trace) # also for File.open
-        wrap(Prism.singleton_class, Prism.singleton_methods.grep(/_file/), trace)
+        # On Ruby 4.1 the gem can be there beside Ruby's own.
+        [Prism, *(::Prism if defined?(::Prism))].uniq.each do |parser|
+          wrap(parser.singleton_class, parser.singleton_methods.grep(/_file/), trace)
+        end
       end
 
       def wrap(owner, names, trace)

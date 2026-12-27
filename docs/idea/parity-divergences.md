@@ -89,6 +89,8 @@ What a project notices that comes from the older major. Everything it calls stil
 - `to_return` without anything, and `to_raise(:timeout)`, raise `ArgumentError`.
 - Net::HTTP unpacks a stubbed body with `Content-Encoding: gzip`, as it does a real one.
 - `webmock/rspec` turns WebMock on when it is required, not before the first example.
+- An app that answers through `to_rack` always gets a `Host`, as from a server. Sinatra 4.1 and later answers hosts that it does not
+  know with a 403 in its development environment, which is the one without `APP_ENV` or `RACK_ENV`: set `APP_ENV=test`.
 - `Curl::Multi` is intercepted. `Set-Cookie` values keep their order.
 - Failure messages read differently.
 
