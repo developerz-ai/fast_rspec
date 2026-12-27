@@ -29,3 +29,7 @@ if ENV['ORACLE_LEAKS'] && ENV['ORACLE_SRC']
     File.write(ENV.fetch('ORACLE_LEAKS'), leaks.map { |path| "#{path}\n" }.join, mode: 'a') if leaks.any?
   end
 end
+
+if ENV['ORACLE_SRC'] && %w[rspec-expectations rspec-mocks].include?(ENV.fetch('ORACLE_NAME', nil))
+  require_relative 'rspec_warning_setup'
+end

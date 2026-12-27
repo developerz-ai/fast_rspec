@@ -11,13 +11,18 @@ module FastRspec
 
         def mentions?(pattern) = sources.any? { |source| source.match?(pattern) }
 
+        def rails_database_hook?(path) = path&.end_with?('active_record/test_databases.rb')
+        def rails_storage_hook?(path) = path&.end_with?('/active_storage/test_disk_services.rb')
+
         private
 
         def sources
           [*rails_hooks, *after_parallel_fork].filter_map do |hook|
             path, line = hook.source_location
-            # Rails registers a hook of its own to create databases.
-            block_source(path, line) if path && !path.end_with?('active_record/test_databases.rb') && File.file?(path)
+            # Rails' own hooks do not mean the application has taken over either resource.
+            next if !path || rails_database_hook?(path) || rails_storage_hook?(path) || !File.file?(path)
+
+            block_source(path, line)
           end
         end
 

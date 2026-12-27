@@ -1098,6 +1098,119 @@ class OracleKnownFailuresTest < Minitest::Test
   end
 end
 
+class OracleRSpecWarningSetupTest < Minitest::Test
+  def test_setup_enables_supported_warnings_when_strict_unused_block_is_unavailable
+    assert_warning_setup('deprecated experimental')
+  end
+
+  def test_setup_keeps_strict_unused_block_when_the_runtime_supports_it
+    assert_warning_setup('deprecated experimental strict_unused_block')
+  end
+
+  def test_setup_is_not_adapted_for_other_oracle_names
+    %w[rspec-core rspec-expectations-extra rspec-mocks-extra].each do |oracle|
+      _out, err, status = boot(oracle)
+
+      assert_equal 1, status.exitstatus, oracle
+      assert_includes err, 'unknown category: strict_unused_block'
+    end
+  end
+
+  def test_unrelated_setter_errors_propagate
+    _out, err, status = boot('rspec-expectations', 'TEST_WARNING_ERROR' => 'experimental')
+
+    assert_equal 1, status.exitstatus
+    assert_includes err, 'unexpected setter failure'
+  end
+
+  # Model the pinned helper and the runtime capability independently, without a fetch.
+  WARNING_HELPER = <<~RUBY
+    RSpec::Support.require_rspec_support 'ruby_features'
+
+    module RSpec::Support
+      module Spec
+        module Warnings
+          SUPPORTED_WARNINGS = %i[deprecated experimental strict_unused_block].freeze
+
+          def self.setup
+            SUPPORTED_WARNINGS.each { |flag| Warning[flag] = true }
+          end
+        end
+      end
+    end
+  RUBY
+
+  WARNING_RUNTIME = <<~'RUBY'
+    categories = ENV.fetch('TEST_WARNING_CATEGORIES').split.map(&:to_sym) + [:performance]
+    ENABLED_WARNINGS = {}
+    Warning.define_singleton_method(:categories) { categories }
+    Warning.define_singleton_method(:[]=) do |category, value|
+      raise ArgumentError, "unknown category: #{category}" unless categories.include?(category)
+      raise ArgumentError, 'unexpected setter failure' if category.to_s == ENV['TEST_WARNING_ERROR']
+
+      ENABLED_WARNINGS[category] = value
+    end
+    WARNING_SETTER = Warning.method(:[]=)
+  RUBY
+
+  WARNING_BOOT = <<~RUBY
+    require 'rspec/support'
+    RSpec::Support.require_rspec_support 'spec/warnings'
+    RSpec::Support::Spec::Warnings.setup
+    abort 'Warning setter changed' unless WARNING_SETTER == Warning.method(:[]=)
+    abort 'Warning list unfrozen' unless RSpec::Support::Spec::Warnings::SUPPORTED_WARNINGS.frozen?
+    puts ENABLED_WARNINGS.select { |_, value| value }.keys.join(' ')
+    begin
+      Warning[:not_a_warning_category] = true
+    rescue ArgumentError => e
+      puts e.message
+    end
+  RUBY
+  private_constant :WARNING_HELPER, :WARNING_RUNTIME, :WARNING_BOOT
+
+  private
+
+  def assert_warning_setup(categories)
+    %w[rspec-expectations rspec-mocks].each do |oracle|
+      out, err, status = boot(oracle, 'TEST_WARNING_CATEGORIES' => categories)
+
+      assert_predicate status, :success?, err
+      assert_equal '', err
+      assert_equal "#{categories}\nunknown category: not_a_warning_category\n", out
+    end
+  end
+
+  def boot(oracle, overrides = {})
+    Dir.mktmpdir do |src|
+      lib = File.join(src, 'rspec-support/lib')
+      runtime = File.join(src, 'warning_runtime.rb')
+      leaks = File.join(src, 'leaks')
+      write_warning_fixture(lib, runtime)
+      result = Open3.capture3(warning_env(src, lib, runtime, leaks, oracle).merge(overrides),
+                              RbConfig.ruby, '-e', WARNING_BOOT)
+
+      refute_path_exists leaks, 'the bootstrap loaded an upstream library file'
+      result
+    end
+  end
+
+  def warning_env(src, lib, runtime, leaks, oracle)
+    {
+      'RUBYOPT' => "-r#{runtime} #{Oracles::RUBYOPT_PREFIX}", 'RUBYLIB' => lib,
+      'ORACLE_SRC' => src, 'ORACLE_NAME' => oracle, 'ORACLE_LEAKS' => leaks,
+      'TEST_WARNING_CATEGORIES' => 'deprecated experimental', 'TEST_WARNING_ERROR' => nil
+    }
+  end
+
+  def write_warning_fixture(lib, runtime)
+    helper = File.join(lib, 'rspec/support/spec/warnings.rb')
+    FileUtils.mkdir_p(File.dirname(helper))
+    File.write(helper, WARNING_HELPER)
+    File.write(File.join(lib, 'rspec/support.rb'), "abort 'upstream rspec/support was loaded'\n")
+    File.write(runtime, WARNING_RUNTIME)
+  end
+end
+
 # The oracle run scripts parse the upstream suite's totals line through
 # test/oracles/support/totals.rb: the unit suite pins that parsing so a wrong
 # regex cannot ship unnoticed and turn a failing suite into a skip.

@@ -20,10 +20,17 @@ module RSpec
           end
 
           def connection_class
+            return super if !_connection_class && respond_to?(:tests_connection) && channel_spec?
+
             _described(_connection_class, ::ActionCable::Connection::Base, 'connection', 'tests MyConnectionClass')
           end
 
           private
+
+          def channel_spec?
+            klass = _channel_class || described_class
+            klass.is_a?(Class) && klass <= ::ActionCable::Channel::Base
+          end
 
           def _described(explicit, base, kind, hint)
             klass = explicit || described_class
