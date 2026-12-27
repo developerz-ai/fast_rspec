@@ -1098,6 +1098,87 @@ class OracleKnownFailuresTest < Minitest::Test
   end
 end
 
+class OracleRSpecWarningSetupTest < Minitest::Test
+  def test_setup_enables_supported_warnings_when_strict_unused_block_is_unavailable
+    assert_warning_setup('deprecated experimental')
+  end
+
+  def test_setup_keeps_strict_unused_block_when_the_runtime_supports_it
+    assert_warning_setup('deprecated experimental strict_unused_block')
+  end
+
+  WARNING_HELPER = <<~RUBY
+    module RSpec::Support
+      module Spec
+        module Warnings
+          SUPPORTED_WARNINGS = %i[deprecated experimental strict_unused_block].freeze
+
+          def self.setup
+            SUPPORTED_WARNINGS.each { |flag| Warning[flag] = true }
+          end
+        end
+      end
+    end
+  RUBY
+
+  WARNING_RUNTIME = <<~'RUBY'
+    categories = ENV.fetch('TEST_WARNING_CATEGORIES').split.map(&:to_sym) + [:performance]
+    ENABLED_WARNINGS = {}
+    Warning.define_singleton_method(:categories) { categories }
+    Warning.define_singleton_method(:[]=) do |category, value|
+      raise ArgumentError, "unknown category: #{category}" unless categories.include?(category)
+
+      ENABLED_WARNINGS[category] = value
+    end
+    WARNING_SETTER = Warning.method(:[]=)
+  RUBY
+
+  WARNING_BOOT = <<~'RUBY'
+    require 'rspec/support'
+    require 'rspec/support/spec/warnings'
+    RSpec::Support::Spec::Warnings.setup
+    abort 'Warning setter changed' unless WARNING_SETTER == Warning.method(:[]=)
+    abort 'Warning list unfrozen' unless RSpec::Support::Spec::Warnings::SUPPORTED_WARNINGS.frozen?
+    library = %r{\A#{Regexp.escape(File.realpath(ENV.fetch('ORACLE_SRC')))}/lib/(?!rspec/support/spec/)}
+    leaks = $LOADED_FEATURES.grep(library)
+    abort "Upstream library loaded: #{leaks.join(', ')}" unless leaks.empty?
+    puts ENABLED_WARNINGS.select { |_, value| value }.keys.join(' ')
+    begin
+      Warning[:not_a_warning_category] = true
+    rescue ArgumentError => e
+      puts e.message
+    end
+  RUBY
+  private_constant :WARNING_HELPER, :WARNING_RUNTIME, :WARNING_BOOT
+
+  private
+
+  def assert_warning_setup(categories)
+    Dir.mktmpdir do |dir|
+      out, err, status = Open3.capture3(warning_env(dir, categories), RbConfig.ruby, '-e', WARNING_BOOT)
+
+      assert_predicate status, :success?, err
+      assert_equal '', err
+      assert_equal "#{categories}\nunknown category: not_a_warning_category\n", out
+    end
+  end
+
+  def warning_env(dir, categories)
+    lib = File.join(dir, 'lib')
+    helper_dir = File.join(lib, 'rspec/support/spec')
+    FileUtils.mkdir_p(helper_dir)
+    File.write(File.join(helper_dir, 'warnings.rb'), WARNING_HELPER)
+    File.write(File.join(lib, 'rspec/support.rb'), "module RSpec; module Support; end; end\n")
+    runtime = File.join(dir, 'warning_runtime.rb')
+    File.write(runtime, WARNING_RUNTIME)
+    shadow = File.expand_path('../oracles/support/compat_shadow.rb', __dir__)
+    {
+      'RUBYOPT' => "-r#{runtime} -r#{shadow}", 'RUBYLIB' => lib,
+      'ORACLE_SRC' => dir, 'ORACLE_NAME' => 'rspec-mocks', 'TEST_WARNING_CATEGORIES' => categories
+    }
+  end
+end
+
 # The oracle run scripts parse the upstream suite's totals line through
 # test/oracles/support/totals.rb: the unit suite pins that parsing so a wrong
 # regex cannot ship unnoticed and turn a failing suite into a skip.
