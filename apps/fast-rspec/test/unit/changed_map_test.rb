@@ -25,7 +25,8 @@ class ChangedMapTest < Minitest::Test
   OF_SCRIPTS = {
     'bin/changed' => %w[changed changed_map], 'bin/check' => %w[check], 'bin/integration' => %w[integration_script],
     'bin/support/stages.sh' => %w[check integration_script], 'bin/support/limits.sh' => %w[dev_scripts],
-    '.github/workflows/ci.yml' => %w[ci_workflow], 'bin/summarize' => %w[summarize],
+    '.github/workflows/ci.yml' => %w[ci_workflow], '.github/workflows/release.yml' => %w[ci_workflow],
+    'bin/summarize' => %w[summarize],
     'apps/fast-rspec/test/oracles/support/runner.rb' => %w[oracles_runner],
     **%w[setup dev stop rake test].to_h { |name| ["bin/#{name}", %w[dev_scripts]] }
   }.freeze

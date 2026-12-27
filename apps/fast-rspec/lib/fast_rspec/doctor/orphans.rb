@@ -38,9 +38,16 @@ module FastRspec
         lines.each_with_index.filter_map do |line, index|
           feature = line[REQUIRE, 1]
           gem = feature && gem_of(feature)
-          next if gem.nil? || lines.drop(index + 1).join.match?(RESCUED)
+          next if gem.nil? || own?(feature, file) || lines.drop(index + 1).join.match?(RESCUED)
 
           Line.new(file, index + 1, feature, gem, line.match?(ALONE))
+        end
+      end
+
+      # Whether the project has it. It may have a parallel runner of its own, made after the gem and called like it.
+      def own?(feature, file)
+        [File.dirname(file), 'lib', 'spec', 'test'].any? do |directory|
+          File.file?(@project.path("#{directory}/#{feature.delete_suffix('.rb')}.rb"))
         end
       end
 

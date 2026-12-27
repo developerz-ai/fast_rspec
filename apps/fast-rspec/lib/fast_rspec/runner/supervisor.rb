@@ -7,8 +7,8 @@ require_relative 'termination'
 module FastRspec
   module Runner
     # Parent side of the process pools. Starts as many workers as the work is worth and hands them
-    # units. The unit of a worker that dies runs once more: with all others that failed, as Verdicts
-    # has it, or at once if that is switched off.
+    # units. The unit of a worker that dies has failed like any other: Verdicts has it run once more, unless that is
+    # switched off.
     class Supervisor
       # How often to look for workers that died without their socket closing (a process the test
       # left behind can hold it open).
@@ -32,10 +32,10 @@ module FastRspec
       NO_ROOM = [Errno::EAGAIN, Errno::ENOMEM, Errno::EMFILE, Errno::ENFILE].freeze
 
       # For the units with these indexes. `start` is called with a worker id and returns [pid, wire].
-      # `begun` is when the pool began to prepare for the first worker. `alone` says that nothing else
-      # runs in the meantime.
-      def initialize(verdicts, staffing, indexes, begun: nil, alone: false, &start)
-        @begun = begun
+      # `prepared` is the seconds that the pool took to get ready for the first worker. `alone` says that
+      # nothing else runs in the meantime.
+      def initialize(verdicts, staffing, indexes, prepared: nil, alone: false, &start)
+        @prepared = prepared
         @alone = alone
         @verdicts = verdicts
         @driver = verdicts.driver
@@ -46,7 +46,6 @@ module FastRspec
         @start = start
         @queue = WorkQueue.new(scheduler, indexes, @limit, urgent: indexes.select { |index| scheduler.failed?(index) })
         @boot = 0.0
-        @retried = {}
         @slots = {}
         @interrupts = @started = 0
         @next_reap = clock + REAP_SECONDS
@@ -55,7 +54,7 @@ module FastRspec
       # Until all units have run, or failures have to be confirmed first. Then call it again.
       def run
         previous = trap('INT') { interrupt }
-        @staffing.in_any_case.times { |id| start(id) if id < @limit } if @started.zero?
+        @staffing.in_any_case.times { |id| start_beside(id) if id < @limit } if @started.zero?
         hire
         listen until @slots.empty?
         raise Interrupt if @interrupts.positive?
@@ -74,7 +73,13 @@ module FastRspec
         seconds = @queue.seconds(@staffing.pace(under_way))
         return if seconds < @boot * (useful + 1) # they are done before it is ready
 
-        missing(seconds).times { start(free_id) if vacancies? }
+        missing(seconds).times { start_beside(free_id) if vacancies? && !stopped? }
+      end
+
+      # With a large app each fork takes a while. Those that are ready need not wait for the last one.
+      def start_beside(id)
+        start(id)
+        hear(0)
       end
 
       # Those that are still booting will each take a unit.
@@ -117,10 +122,15 @@ module FastRspec
 
       def listen
         patience = vacancies? && @queue.guesswork? ? HIRING_SECONDS : REAP_SECONDS
-        ready, = IO.select(@slots.keys, nil, nil, patience)
-        ready&.each { |io| receive(@slots.fetch(io)) }
+        hear(patience)
         reap if clock >= @next_reap
         hire
+      end
+
+      # Takes in what the workers have to say, a message from each, or waits that long for one.
+      def hear(patience)
+        ready, = IO.select(@slots.keys, nil, nil, patience)
+        ready&.each { |io| receive(@slots.fetch(io)) }
       end
 
       # A dead worker is buried once everything it managed to send has been read.
@@ -152,12 +162,14 @@ module FastRspec
         end
       end
 
-      def welcome(slot, answers)
+      # `seconds` is what the worker took to boot, without waiting for a CPU. Counting that in, one run on a busy
+      # machine would have many later ones believe that workers do not pay.
+      def welcome(slot, answers, seconds)
         slot.answers = answers
         @verdicts.set_up
-        @scheduler.record_setup(clock - @begun) if @begun
-        @begun = nil # the others need not wait for that
-        @boot = clock - slot.since
+        @scheduler.record_setup(@prepared + seconds) if @prepared
+        @prepared = nil # the others need not wait for that
+        @boot = seconds
         dispatch(slot)
       end
 
@@ -207,8 +219,12 @@ module FastRspec
         index = finish(slot)
         @staffing.learn(seconds, tests(index)) unless @scheduler.seconds(index)
         final = @alone ? slot.history.one? : serial_so_far?(slot, index)
-        @verdicts.take(Verdicts::Answer.new(index, slot, payload, nil, seconds, notes), final: final)
-        dispatch(slot)
+        answer = Verdicts::Answer.new(index, slot, payload, nil, seconds, notes)
+        # Unless this may end the run, the worker need not wait until it has been reported.
+        reported_first = !@queue.empty? && (answer.failed? || answer.cut_short? || @driver.fail_fast?)
+        dispatch(slot) unless reported_first
+        @verdicts.take(answer, final: final)
+        dispatch(slot) if reported_first
       end
 
       # Whether the unit has just run as in a serial run: in the only worker there has been, after all
@@ -287,7 +303,7 @@ module FastRspec
         raise BootError, "#{reason} while starting" if slot.state == :booting
 
         @queue.put_back(slot.backlog.drop(1))
-        retry_unit(slot.backlog.first) || report_death(slot, reason)
+        report_death(slot, reason)
         start(slot.id) if vacancies? && !stopped?
       end
 
@@ -297,13 +313,6 @@ module FastRspec
         return if @interrupts > 1 || slot.status.success? || (slot.status.exited? && !@driver.heeds_exit_status?)
 
         @driver.crashed(nil, "an exit handler has ended worker #{slot.id} (#{slot.status})", slot)
-      end
-
-      def retry_unit(index)
-        return if index.nil? || stopped? || @retried[index] || @verdicts.confirm?
-
-        @retried[index] = true
-        @queue.retry(index)
       end
 
       def report_death(slot, reason)

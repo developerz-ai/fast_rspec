@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
-# pre-commit — owned by this repository's maintainers. Lint only (~4 s): the hook stays fast
-# enough that nobody skips it. The tests are `bin/check`, before a PR, and CI.
-# ACTIVATE IT (once, per clone): git config core.hooksPath .githooks
+# RuboCop on the Ruby files of this commit, nothing else: a hook that takes long gets skipped. The tests are
+# `bin/check`, before a pull request, and CI. bin/setup activates it: git config core.hooksPath .githooks
 set -euo pipefail
 . "$(dirname "$0")/../bin/support/env.sh"
-exec bundle exec rubocop --parallel
+files=()
+while IFS= read -r -d '' file; do files+=("$file"); done < <(
+  git diff --cached --name-only --relative --diff-filter=d -z -- '*.rb' '*.gemspec' Gemfile Rakefile 'exe/*' \
+    .rubocop.yml)
+case " ${files[*]-} " in
+  '  ') exit ;;
+  *' .rubocop.yml '*) exec bundle exec rubocop --parallel ;;
+esac
+exec bundle exec rubocop --force-exclusion "${files[@]}"

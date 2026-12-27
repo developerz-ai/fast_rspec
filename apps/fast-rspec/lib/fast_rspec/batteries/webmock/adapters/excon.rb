@@ -68,11 +68,15 @@ module WebMock
           real.data
         end
 
-        # Excon joins the cookies in the headers, and lists them beside those.
+        # Excon joins the cookies in the headers, and lists them beside those. They come last, as in a cassette
+        # recorded with WebMock 6.0.0.
         def webmock_response(real)
           headers = real.headers
           cookies = real[:cookies]
-          headers = { **headers, 'Set-Cookie' => cookies.map(&:dup) } if cookies && cookies.size > 1
+          if cookies && cookies.size > 1
+            headers = headers.to_h.reject { |name, _| name.casecmp?('Set-Cookie') }
+            headers['Set-Cookie'] = cookies.map(&:dup)
+          end
           response([real.status, real.reason_phrase], headers, real.body.dup)
         end
 

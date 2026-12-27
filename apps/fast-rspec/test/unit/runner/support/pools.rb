@@ -132,6 +132,16 @@ module PoolFixtures
     end
   end
 
+  # The number of workers that were started meanwhile.
+  def forks
+    count = 0
+    FastRspec::Runner::Hooks.on(:each_fork, :test) { count += 1 }
+    yield
+    count
+  ensure
+    FastRspec::Runner::Hooks.off(:each_fork, :test)
+  end
+
   # Counts across processes: each call appends a byte and returns the new total.
   def with_attempts
     Tempfile.create('attempts') do |file|

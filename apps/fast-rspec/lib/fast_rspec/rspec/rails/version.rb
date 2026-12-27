@@ -4,7 +4,7 @@ module RSpec
   module Rails
     # The upstream release whose behaviour this frontend follows.
     module Version
-      STRING = '8.1.0'
+      STRING = '8.1.2'
     end
   end
 end

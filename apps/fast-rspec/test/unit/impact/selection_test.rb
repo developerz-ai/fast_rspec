@@ -14,9 +14,9 @@ class ImpactSelectionTest < Minitest::Test
     A => "require 'rails_helper'\nRSpec.describe('a') { it { } }",
     B => "require 'rails_helper'\nRSpec.describe('b') { it { } }",
     'app/a.rb' => 'class A; end', 'app/home.rb' => "class Home\n  def a = 1\nend",
-    'app/early.rb' => "class Early\n  def self.a = 1\nend", 'app/unknown.rb' => 'class Unknown; end',
+    'app/early.rb' => "class Early\n  def self.a = 1\nend", 'app/unused.rb' => 'class Unused; end',
     'app/views/a.html.erb' => '<p>', 'config/a.yml' => 'a: 1', 'config/routes.rb' => 'routes',
-    'db/schema.rb' => 'schema', 'test/helper.rb' => 'x = 1', 'out.txt' => 'before'
+    'db/schema.rb' => 'schema', 'test/helper.rb' => 'x = 1', 'out.txt' => 'before', 'README.md' => 'a'
   }.freeze
 
   # Stand-ins for a Snapshot and a Suite.
@@ -50,8 +50,16 @@ class ImpactSelectionTest < Minitest::Test
   end
 
   def test_what_nobody_can_attribute_counts_for_all
-    ['app/unknown.rb', 'config/a.yml', 'config/routes.rb', 'db/schema.rb', 'out.txt'].each do |file|
+    ['config/a.yml', 'config/routes.rb', 'db/schema.rb', 'out.txt'].each do |file|
       assert_equal everything(file), reasons({ file => 'x' }), file
+    end
+  end
+
+  # A test that loads it later on has changed itself, or something that it needs.
+  def test_what_no_test_has_loaded_or_read_counts_for_none
+    ['app/unused.rb', 'README.md'].each do |file|
+      assert_empty reasons({ file => 'x' })
+      assert_equal everything(file), reasons({ file => nil }), 'as somebody may look which files there are'
     end
   end
 
@@ -76,7 +84,8 @@ class ImpactSelectionTest < Minitest::Test
   end
 
   def test_the_other_suite_and_what_the_tests_write_do_not_count
-    assert_empty reasons({ 'test/helper.rb' => 'x = 2' })
+    ['x = 2', nil].each { |content| assert_empty reasons({ 'test/helper.rb' => content }) }
+    assert_empty reasons({ 'test/a_test.rb' => 'x' })
     assert_empty reasons({ 'out.txt' => 'after' }, record: record(outputs: ['out.txt']))
   end
 
@@ -87,6 +96,17 @@ class ImpactSelectionTest < Minitest::Test
     # It is known what the file is for: the others, which have passed, did without.
     assert_equal({ A => :failed }, reasons({ 'app/a.rb' => 'x' }, record: failed))
     assert_equal({ A => :failed, B => 'app/new.rb' }, reasons({ 'app/new.rb' => 'x' }, record: failed))
+  end
+
+  # Where all have to run, they are what somebody waits for who has just edited the file.
+  def test_the_tests_that_need_what_has_changed_are_nearest
+    everybodys = { 'app/early.rb' => 'x' }
+    found = [{}, { 'app/a.rb' => 'x' }, { 'spec/c_spec.rb' => FILES[A] }].map do |edit|
+      selection(everybodys.merge(edit)).nearest
+    end
+
+    assert_equal [[], [A], ['spec/c_spec.rb']], found
+    assert_empty selection({ 'app/a.rb' => 'x' }).nearest, 'as there are no others'
   end
 
   # As it may have started a program that runs any of it.
@@ -111,9 +131,11 @@ class ImpactSelectionTest < Minitest::Test
 
   private
 
-  def reasons(edits = {}, record: self.record, options: '')
+  def reasons(...) = selection(...).reasons
+
+  def selection(edits = {}, record: self.record, options: '')
     contents = FILES.merge(edits).compact
-    Selection.new(record, Files.new(contents), Suite.new(contents.keys.grep(/_spec\.rb/), options)).reasons
+    Selection.new(record, Files.new(contents), Suite.new(contents.keys.grep(/_spec\.rb/), options))
   end
 
   def everything(reason) = { A => reason, B => reason }

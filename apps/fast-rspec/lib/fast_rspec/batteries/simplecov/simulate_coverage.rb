@@ -8,19 +8,19 @@ module SimpleCov
   module SimulateCoverage
     module_function
 
-    # +synthesize+: whether to find its branches and methods, which takes compiling it.
-    def call(absolute_path, synthesize: true, lines: true)
+    # +synthesize+: whether to find its branches and methods, which takes compiling it. +stub+: what Ruby says about
+    # its lines, if that is known.
+    def call(absolute_path, synthesize: true, lines: true, stub: nil)
       source = File.file?(absolute_path) ? SourceFile::Reader.read(absolute_path) : []
       tables = synthesize ? StaticCoverageExtractor.call(source.join) : StaticCoverageExtractor::EMPTY
-      lines ? { 'lines' => lines_of(absolute_path, source), **tables } : tables
+      lines ? { 'lines' => lines_of(absolute_path, source, stub), **tables } : tables
     end
 
     # What Ruby would measure, less what comments leave out.
-    def lines_of(path, source)
+    def lines_of(path, source, stub = nil)
       relevant = LinesClassifier.new.classify(source)
-      return relevant if source.empty? || !Coverage.respond_to?(:line_stub)
-
-      Coverage.line_stub(path).zip(relevant).map { |hits, code| hits if code }
+      stub ||= Coverage.line_stub(path) if Coverage.respond_to?(:line_stub) && source.any?
+      stub ? stub.zip(relevant).map { |hits, code| hits if code } : relevant
     rescue SyntaxError
       relevant
     end

@@ -90,13 +90,13 @@ class UserCacheTest < Minitest::Test
       others.each do |path|
         save(path, 'HOME' => home)
         log = cache(path, 'HOME' => home).path.delete_suffix('.log')
-        FileUtils.touch(["#{log}.changed-rspec", "#{log}.changed-minitest"])
+        FileUtils.touch(["#{log}.changed-rspec", "#{log}.changed-minitest", "#{log}.failed-rspec"])
       end
       FileUtils.rm_r(others.last)
 
       left = save(root, 'HOME' => home)
 
-      assert_equal 4, left.size
+      assert_equal 5, left.size
       assert(left.none? { |name| name.include?('gone') })
     end
   end

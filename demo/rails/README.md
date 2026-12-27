@@ -15,23 +15,22 @@ Both share [`gemfiles/common.gemfile`](gemfiles/common.gemfile) (rails, sqlite3,
 capybara, cuprite) via `eval_gemfile`. Each stack gets its own lockfile
 (`gemfiles/<stack>.gemfile.lock`, not committed).
 
-> **Both stacks have to be green**, and CI checks them with `STRICT=1`. This app is an acceptance
+> **Both stacks have to be green**, with the same number of tests, and CI checks that. This app is an acceptance
 > test: when only the `fast_rspec` stack fails, fast_rspec is at fault. Never make it pass by
 > editing tests.
 
 ## Run
 
 ```bash
-bin/stacks                     # both suites × both stacks, prints the matrix
-bin/stacks upstream            # one stack   (or: fast_rspec)
+bin/stacks                     # both suites on upstream, on fast_rspec with 4 workers and in one process
+bin/stacks upstream            # one of them (or: fast_rspec, serial)
 bin/stacks minitest            # one suite   (or: rspec)
-STRICT=1 bin/stacks            # also fail (exit 1) when the fast_rspec stack is red
 DEMO_JS=0 bin/stacks           # skip the Chrome/cuprite system tests
 ```
 
 `bin/stacks` runs `bundle install` for each gemfile, `bin/rails db:prepare` (`RAILS_ENV=test`),
-then `bundle exec rspec` and `bin/rails test:all` (includes `test/system`). It exits non-zero only
-when an **upstream** run fails. Full output: `tmp/stacks/<suite>-<stack>.log`.
+then `bundle exec rspec` and `bin/rails test:all` (includes `test/system`). It fails if a run fails or if
+the runs of a suite had different numbers of tests. Full output: `tmp/stacks/`.
 
 By hand:
 

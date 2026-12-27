@@ -8,13 +8,16 @@ module RSpec
         # At the start of any line, as upstream: names of examples end up in reports and filters.
         JOINED_TO_MODULE = /^(?:#|::|\.)/
 
-        # Joining rule for descriptions: "Array#size" and "Array.new", but "Array when empty".
-        def self.join_descriptions(parent, child, parent_part = parent, child_part = child)
+        def self.join_descriptions(parent, child)
           return parent.to_s unless child
           return child.to_s if parent.to_s.empty?
 
-          glued = parent_part.is_a?(Module) && JOINED_TO_MODULE.match?(child_part.to_s)
-          "#{parent}#{' ' unless glued}#{child}"
+          "#{parent}#{separator(parent, child)}#{child}"
+        end
+
+        # "Array#size" and "Array.new", but "Array when empty".
+        def self.separator(parent, child)
+          ' ' unless parent.is_a?(Module) && JOINED_TO_MODULE.match?(child.to_s)
         end
 
         # [relative, absolute] by raw path: a file's groups and examples all share one entry.
@@ -154,12 +157,13 @@ module RSpec
           @metadata[:parent_example_group]&.fetch(:described_class)
         end
 
+        # With a separator even where one of the two is empty: reports and `-e` know the example by this name.
         def full_description
           parent = @metadata[:parent_example_group]
           return @metadata[:description] unless parent
 
-          Builder.join_descriptions(parent[:full_description], @metadata[:description],
-                                    parent[:description_args].last, @description_args.first)
+          separator = Builder.separator(parent[:description_args].last, @description_args.first)
+          "#{parent[:full_description]}#{separator}#{@metadata[:description]}"
         end
       end
     end

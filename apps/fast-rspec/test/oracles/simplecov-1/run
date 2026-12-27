@@ -35,8 +35,10 @@ module SandboxProject
   def html_report_data(coverage_dir: "coverage") = coverage_json(coverage_dir: coverage_dir)
 end
 RUBY
-# Sandbox projects without a Gemfile use the one here: this oracle's, in place of upstream's.
-cp "$oracle/Gemfile" "$oracle/Gemfile.lock" .
+# Sandbox projects without a Gemfile use the one here: this oracle's, in place of upstream's. Each engine has a
+# lockfile of its own.
+cp "$oracle/Gemfile" .
+cp "$BUNDLE_GEMFILE.lock" Gemfile.lock
 
 # In place of the runner's own RUBYOPT, which sets up this bundle in every process: the sandbox
 # projects have theirs. Its check for upstream files has nothing to find here.

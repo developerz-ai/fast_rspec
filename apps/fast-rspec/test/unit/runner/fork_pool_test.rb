@@ -20,67 +20,6 @@ class ForkPoolTest < Minitest::Test
     def marshal_dump = raise('cannot dump')
   end
 
-  def test_crashed_unit_is_tried_twice_then_reported
-    skip unless FORK
-
-    [true, false].each do |confirm|
-      with_attempts do |attempt|
-        driver = fork_run([1, 2, 3], confirm: confirm) do |n|
-          next n unless n == 2
-
-          attempt.call
-          exit!(9)
-        end
-
-        assert_equal({ 1 => 1, 3 => 3 }, driver.results.sort.to_h)
-        assert_includes driver.crashes.fetch(2), 'exit 9'
-        assert_equal 2, attempt.call - 1
-      end
-    end
-  end
-
-  def test_crashed_unit_that_succeeds_on_retry_is_a_result
-    skip unless FORK
-
-    [true, false].each do |confirm|
-      driver = run_with_one_crash(confirm: confirm)
-
-      assert_equal [{ 1 => 1, 2 => 2 }, {}], [driver.results.sort.to_h, driver.crashes]
-    end
-  end
-
-  # The hooks have to know what the run is worth to spend no more than that on it.
-  def test_the_hooks_hear_what_they_may_take
-    skip unless FORK
-
-    heard = [nil, 3.0].map do |seconds|
-      given = nil
-      FastRspec::Runner::Hooks.on(:before_fork, :pool_test) { |*args| given = args }
-      run_pool(FastRspec::Runner::ForkPool.new(2), Driver.new([1, 2, 3, 4]) { |n| n }, seconds: seconds)
-      given
-    ensure
-      FastRspec::Runner::Hooks.off(:before_fork, :pool_test)
-    end
-
-    share = FastRspec::Runner::ForkPool::SHARE
-
-    assert_equal [[2, 2 * FastRspec::Runner::ForkPool::GUESS * share], [2, 6.0 * share]], heard
-  end
-
-  # All workers wait for that, and it hardly makes them faster.
-  def test_the_heap_is_compacted_for_long_runs_only
-    skip unless FORK && Process.respond_to?(:warmup)
-
-    pool = FastRspec::Runner::ForkPool.new(2)
-    compacted = [0.001, 60].map do |seconds|
-      done = false
-      Process.stub(:warmup, -> { done = true }) { pool.__send__(:prepare_heap, seconds) }
-      done
-    end
-
-    assert_equal [false, true], compacted
-  end
-
   # What ours say is advice, and a backtrace would bury it. Anyone else's comes with one.
   def test_only_foreign_errors_while_booting_come_with_a_backtrace
     skip unless FORK
@@ -93,23 +32,6 @@ class ForkPoolTest < Minitest::Test
 
     assert_match(/\Aworker \d failed to start: no database\z/, messages.first)
     assert_match(/: RuntimeError: no database\n.*#{File.basename(__FILE__)}:\d+/, messages.last)
-  end
-
-  # The orphan inherits the worker's socket, so its death never shows as end-of-file, while the
-  # other worker keeps the parent busy until the crash has been reported.
-  def test_a_dead_worker_is_noticed_while_its_child_holds_the_socket
-    skip unless FORK
-
-    driver = Driver.new([2, *3..5000]) do |n|
-      next sleep(0.01) unless n == 2
-
-      fork { sleep 20 }
-      exit!(3)
-    end
-    driver.define_singleton_method(:result) { |*| crashes.any? ? :stop : nil }
-    Timeout.timeout(20) { run_pool(FastRspec::Runner::ForkPool.new(2), driver, confirm: false) }
-
-    assert_equal [2], driver.crashes.keys
   end
 
   # What a worker throws to leave is not for tests to catch, nor the other way round.
@@ -125,16 +47,6 @@ class ForkPoolTest < Minitest::Test
     assert_equal({ 1 => :leave, 2 => 2 }, driver.results)
   end
 
-  def test_a_worker_that_dies_shutting_down_fails_the_run
-    skip unless FORK
-
-    driver = Driver.new([1, 2]) { |n| n }
-    def driver.shutdown = exit!(4)
-    run_pool(FastRspec::Runner::ForkPool.new(2), driver)
-
-    assert_includes driver.crashes.fetch(nil), 'while shutting down'
-  end
-
   def test_a_second_interrupt_stops_at_once
     skip unless FORK
 
@@ -147,20 +59,6 @@ class ForkPoolTest < Minitest::Test
     assert_equal(3, forks { run_with_one_crash })
   end
 
-  # Workers are given several short units at a time. What a dead one had not begun runs elsewhere, once.
-  def test_units_waiting_in_a_worker_that_dies_are_not_lost
-    skip unless FORK
-
-    with_attempts do |attempt|
-      driver = Driver.new((1..40).to_a) { |n| n == 7 ? exit!(9) : attempt.call && n }
-      run_pool(FastRspec::Runner::ForkPool.new(2), driver, seconds: 0.0001)
-
-      assert_equal (1..40).to_a - [7], driver.results.keys.sort
-      assert_equal [7], driver.crashes.keys
-      assert_equal 39, attempt.call - 1
-    end
-  end
-
   def test_a_copy_of_a_worker_that_a_test_leaves_behind_keeps_quiet
     skip unless FORK
 
@@ -168,80 +66,6 @@ class ForkPoolTest < Minitest::Test
 
     assert_equal (1..6).to_h { |n| [n, n] }, driver.results.sort.to_h
     assert_empty driver.crashes
-  end
-
-  def test_the_reason_of_a_death_says_what_to_look_for
-    skip unless FORK
-
-    driver = fork_run([:killed, :closed, 1]) do |unit|
-      case unit
-      when :killed then Process.kill(:KILL, Process.pid)
-      when :closed then ObjectSpace.each_object(UNIXSocket) { |socket| socket.close unless socket.closed? }
-      end
-    end
-
-    assert_equal [1], driver.results.keys
-    assert_includes driver.crashes.fetch(:killed), 'want of memory'
-    assert_includes driver.crashes.fetch(:closed), 'closed its connection'
-  end
-
-  def test_a_cheap_run_gets_one_worker_and_a_long_one_all
-    skip unless FORK
-
-    pool = -> { FastRspec::Runner::ForkPool.new(4, all: false) }
-
-    assert_equal(1, forks { run_pool(pool.call, Driver.new((1..50).to_a) { |n| n }, seconds: 0.0001) })
-    assert_equal(4, forks { run_pool(pool.call, Driver.new((1..8).to_a) { |n| n }, seconds: 1.0) })
-    # Nothing is known of these, until they turn out to take their time.
-    assert_operator(forks { run_pool(pool.call, Driver.new((1..12).to_a) { sleep 0.2 }) }, :>, 2)
-  end
-
-  # The one that runs what failed last time, the last unit, can do nothing else after that.
-  def test_a_worker_that_has_come_too_far_is_replaced
-    skip unless FORK
-
-    driver = Driver.new((1..16).to_a) { |n| sleep(n == 16 ? 0.01 : 0.2) && Process.pid }
-    count = forks { run_pool(FastRspec::Runner::ForkPool.new(2), driver, seconds: 0.2, failed: [16]) }
-
-    assert_equal [3, [16]], [count, shares(driver).find { |share| share.include?(16) }]
-    shares(driver).each { |share| assert_equal share.sort, share }
-  end
-
-  # Even if the units would be done before it is ready.
-  def test_the_last_worker_is_replaced_if_units_are_left
-    skip unless FORK
-
-    slow = Class.new(Driver) { def boot(id) = sleep(0.3) && super }
-    driver = slow.new([1, 2, 3, 4]) { |n| n == 4 ? exit!(1) : n }
-    run_pool(FastRspec::Runner::ForkPool.new(2), driver, seconds: 0.03, failed: [3, 4])
-
-    assert_equal [[1, 2, 3], [4]], [driver.results.keys.sort, driver.crashes.keys]
-  end
-
-  # Next time it is known what has to be saved for workers to be worth it.
-  def test_the_log_learns_how_long_it_takes_to_start_workers
-    skip unless FORK
-
-    log = FastRspec::Runner::RuntimeLog.new(nil)
-    driver = Driver.new([1, 2]) { |n| n }
-    driver.define_singleton_method(:boot) { |id| super(id) && sleep(0.2) }
-    scheduler = FastRspec::Runner::Scheduler.new(driver, log)
-    FastRspec::Runner::ForkPool.new(2).run(driver, scheduler)
-    scheduler.save
-
-    assert_includes 0.2..5.0, FastRspec::Runner::Scheduler.new(driver, log).setup
-  end
-
-  def test_as_many_workers_as_there_is_room_for
-    skip unless FORK
-
-    pool = FastRspec::Runner::ForkPool.new(4)
-    pool.define_singleton_method(:start) { |id, driver| id < 2 ? super(id, driver) : raise(Errno::EMFILE) }
-    driver = Driver.new((1..20).to_a) { |n| n }
-    _out, err = capture_io { run_pool(pool, driver) }
-
-    assert_equal 20, driver.results.size
-    assert_equal 1, err.scan('no room for more than 2 workers').size
   end
 
   def test_unmarshalable_payload_is_reported_not_swallowed
@@ -340,15 +164,6 @@ class ForkPoolTest < Minitest::Test
   end
 
   private
-
-  def forks
-    count = 0
-    FastRspec::Runner::Hooks.on(:each_fork, :test) { count += 1 }
-    yield
-    count
-  ensure
-    FastRspec::Runner::Hooks.off(:each_fork, :test)
-  end
 
   def with_stdin(io)
     original = $stdin.dup

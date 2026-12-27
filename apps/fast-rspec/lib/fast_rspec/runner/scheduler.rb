@@ -13,6 +13,7 @@ module FastRspec
         @driver = driver
         @log = log
         @confirm = confirm
+        @first_run = !File.file?(log.path.to_s)
         @groups = driver.units.map { |unit| driver.group(unit) }
         @tests = driver.units.map { |unit| driver.weight(unit) }
         @estimates = Estimates.new(log)
@@ -73,11 +74,18 @@ module FastRspec
 
       def lost(index) = @ledger.lost(@groups[index])
 
-      # The unit failed, and passed when it ran again, alone.
-      def clashed(index) = @ledger.clashed(@groups[index])
+      # The unit failed, as this line says, and passed when it ran again, alone.
+      def clashed(index, failure = '') = @ledger.clashed(@groups[index], failure)
 
       # Whether the next run will know what this one has found out.
-      def remembers? = @log.kept?
+      def remembers? = @log.kept? && !directory_to_keep
+
+      # Where that is, if it is most likely thrown away: on CI, by a job that has not found the log of an earlier one.
+      def directory_to_keep
+        return unless @log.kept? && @first_run && !['', 'false'].include?(ENV.fetch('CI', ''))
+
+        File.dirname(@log.path).delete_prefix("#{Dir.pwd}/")
+      end
 
       def save = @ledger.save
 

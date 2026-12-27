@@ -243,6 +243,16 @@ class MinitestConfirmationTest < Minitest::Test
     end
   end
 
+  def test_switched_off_a_test_that_ends_its_worker_has_failed
+    skip unless POOLS.include?('fork')
+
+    code = "#{FIRST}\nsuite('A') { def test_it = (exit!(true) if first?(1)) }\nsuite('B') { def test_it = pass }"
+    run = MinitestRuns.suite(code, workers: 3, pool: 'fork', env: { 'FAST_RSPEC_CONFIRM' => '0' })
+
+    assert_failed run
+    assert_match(/^RuntimeError: result not reported: worker \d died \(.*exit 0\)$/, run.out)
+  end
+
   private
 
   def each_pool(code, *, clashes: true, **)

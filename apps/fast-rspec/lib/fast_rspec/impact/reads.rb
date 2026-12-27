@@ -9,6 +9,7 @@ module FastRspec
       module_function
 
       def follow(trace)
+        require 'prism'
         wrap(IO.singleton_class, %i[read binread readlines foreach copy_stream], trace)
         wrap(File, [:initialize], trace) # also for File.open
         wrap(Prism.singleton_class, Prism.singleton_methods.grep(/_file/), trace)

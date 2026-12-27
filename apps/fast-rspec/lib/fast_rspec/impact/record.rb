@@ -17,7 +17,7 @@ module FastRspec
       # have others the next time.
       Group = Struct.new(:file, :name, :options, :home, :own, :passed, :tests)
 
-      # Of `files` the digest by name, of `outlines` the digest and what a test file requires. `outputs` are files
+      # Of `files` the digest by name, of `outlines` what Outline.summary returns. `outputs` are files
       # that the runs themselves write.
       attr_reader :files, :outlines, :outputs, :groups
 
@@ -40,7 +40,13 @@ module FastRspec
       # A record is of use only to the same versions of everything that has no file here.
       HEADER = "# fast_rspec #{VERSION} --changed, #{RUBY_DESCRIPTION}\n".freeze
 
+      # Each has a record of its own.
+      FRAMEWORKS = %i[rspec minitest].freeze
+
       class << self
+        # Nil if there is no place for one.
+        def path(framework, log = Runner::RuntimeLog.local) = log.beside("changed-#{framework}")
+
         def load(path)
           header, digest, body = File.binread(path).split("\n", 3) if path
           return new unless body && "#{header}\n" == HEADER && digest == Digest::SHA256.hexdigest(body)

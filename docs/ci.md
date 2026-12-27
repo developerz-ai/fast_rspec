@@ -1,8 +1,33 @@
-# Splitting a suite among CI machines
+# fast_rspec on CI
 
 One machine already runs a suite on all of its cores. If that is not enough, several machines can share it: with `FAST_RSPEC_PARTITION=2/4` a machine runs the second of four parts. `rspec`, `fast_rspec`, `bin/rails test` and `rake test` all understand it, and `fast_rspec --partition 2/4` is the same. Every test is in exactly one part, whatever the seed and the number of cores, and a part with a failure fails. Test classes and top-level groups stay whole unless one is [too long for a machine](#long-classes-and-groups).
 
-## GitHub Actions
+- On one machine: [keep what a run has learned](#keep-what-a-run-has-learned) · [failures on the page of a GitHub run](#failures-on-the-page-of-a-github-run)
+- On several: [GitHub Actions](#several-machines-on-github-actions) · [GitLab CI, CircleCI, Buildkite and others](#gitlab-ci-circleci-buildkite-and-others) · [timings](#timings) · [one plan](#one-plan) · [coverage](#coverage) · [how many machines](#how-many-machines) · [long classes and groups](#long-classes-and-groups)
+
+## Keep what a run has learned
+
+This is for one machine that runs the whole suite. Each run writes down how long everything took and which tests got in each other's way, in `tmp/fast_rspec/`. A CI job starts without that, so every run is like the first one. One step keeps it, here on GitHub Actions, in front of the tests:
+
+```yaml
+      - uses: actions/cache@v6
+        with:
+          path: tmp/fast_rspec # in a gem without a tmp/, ~/.cache/fast_rspec
+          key: fast_rspec-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fast_rspec-
+      - run: bundle exec fast_rspec
+```
+
+No two runs have the same key, as GitHub never changes what it has saved under one. `restore-keys` then finds the latest log, of this branch or else of the main one. It is saved when the job is green. With several jobs in the workflow, by Ruby version say, put what tells them apart in front of the number in both lines: `fast_rspec-${{ matrix.ruby }}-`.
+
+What it is good for:
+
+- **The run ends sooner.** Test files that take long go first, and are divided, so nobody waits for one at the end.
+- **Tests that clash stay apart.** What failed beside others and passed alone runs alone from the start the next times, instead of failing first.
+
+Elsewhere it is the same directory in the cache of your CI system. The log is an aid only: a job without it, or with an old one, runs the same tests. Machines that share a suite do not go by it, but by [timings in the repository](#timings).
+
+## Several machines on GitHub Actions
 
 ```yaml
 name: Tests
@@ -127,6 +152,25 @@ It happens where the machines do not have the same tests in the same order:
 - another `.fast_rspec_timings`, or another commit.
 
 The order in which the files are loaded, the directory of the project and `describe SomeClass.new` do no harm.
+
+## Failures on the page of a GitHub run
+
+Nobody has to look for a failure in the log of a job. Two lines after the tests:
+
+```yaml
+      - run: bundle exec fast_rspec # or rspec, bin/rails test, rake test: whatever runs your tests
+      - run: bundle exec fast_rspec report --github
+        if: always()
+```
+
+What the tests print stays as it is. The second step starts none, and goes by what the run has left:
+
+- **in the summary of the job** each failed test with its message, and the commands that repeat them in a checkout; which test classes and groups failed and [passed when they ran again, alone](usage.md#tests-that-get-in-each-others-way), and what to do about them; and [what holds up the run](report.md), if it could be shorter by a second and a tenth;
+- **at the line in the pull request** an error for each failed test, and a warning for each group that passed only alone. GitHub shows ten of each for a step.
+
+A run in which nothing of that happened gets no summary. Where several machines divide the suite, each job has a summary of its own. The step is green even if tests have failed: the one before it is red already. For other CI systems there is [`report --json`](report.md#--json).
+
+Like the log, this needs a place: in a gem without a `tmp/` it is the user's cache directory, which is fine for two steps of one job.
 
 ## Coverage
 

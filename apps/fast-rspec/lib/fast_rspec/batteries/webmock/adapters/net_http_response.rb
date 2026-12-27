@@ -43,9 +43,10 @@ module WebMock # rubocop:disable Style/OneClassPerFile -- both only make sense t
     # `pieces` are what a block given to `read_body` gets, one by one.
     def initialize(response, pieces)
       @response = response
-      @encoding = pieces.first&.encoding
-      @pieces = pieces.reject(&:empty?)
+      @encoding = (pieces.first || ''.b).encoding
       @encoded = !response['content-encoding'].nil?
+      # Read as it is, an empty body comes as an empty string. Among chunks it would be the end.
+      @pieces = @encoded || response.chunked? ? pieces.reject(&:empty?) : pieces.dup
       @chunk = nil
       @spent = false
     end
@@ -54,12 +55,14 @@ module WebMock # rubocop:disable Style/OneClassPerFile -- both only make sense t
 
     # An empty string takes on the encoding of what is appended only if that is not all ASCII.
     # A stub's body is to have its own in any case, unless it comes out of a decoder.
-    def empty_string = @encoded || @encoding.nil? ? +'' : String.new(encoding: @encoding)
+    def empty_string = @encoded ? +'' : String.new(encoding: @encoding)
 
     def read_all(dest = +'')
       raise EOFError, 'end of file reached' if @spent
 
       @spent = true
+      return dest.replace(bytes(@pieces.shift)) if whole?(dest) # which shares a large body instead of copying it
+
       dest << bytes(@pieces.shift) until @pieces.empty?
       dest
     end
@@ -91,6 +94,11 @@ module WebMock # rubocop:disable Style/OneClassPerFile -- both only make sense t
     end
 
     private
+
+    # Whether the one piece there is can be the string to read into.
+    def whole?(dest)
+      @pieces.one? && dest.instance_of?(String) && dest.empty? && dest.encoding == @pieces.first.encoding
+    end
 
     def read_chunk(dest)
       dest << bytes(@chunk.shift)

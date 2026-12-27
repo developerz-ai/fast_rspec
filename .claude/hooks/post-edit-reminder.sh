@@ -1,21 +1,18 @@
 #!/usr/bin/env bash
-# PostToolUse hook (Edit|Write|MultiEdit). Cheap and non-blocking: always exits 0.
-# Adds a context reminder when load-bearing code is edited.
-input=$(cat)
-path=$(printf '%s' "$input" | jq -r '.tool_input.file_path // empty' 2>/dev/null)
-[ -z "$path" ] && exit 0
-
-msg=""
+# PostToolUse (Edit, Write): the first edit in an area says what proves a change there. Once for each agent of a
+# session, as every word stays in its context. Never blocks.
+IFS=$'\t' read -r session agent path < <(jq -r '[.session_id, .agent_id // "main", .tool_input.file_path // ""] | @tsv' 2>/dev/null)
 case "$path" in
-  */lib/fast_rspec/runner/*|*/lib/fast_rspec/isolation/*)
-    msg="Runner/isolation edited: check fork safety (sockets closed before fork, reconnected in child), no per-example allocation in the parent loop, and that serial (-n 1) and parallel results match on a demo app (demo/*/bin/stacks)." ;;
-  */lib/fast_rspec/rspec/*|*/lib/fast_rspec/minitest/*|*/lib/compat/*)
-    msg="Drop-in surface edited: match docs/target/*.md exactly (flags, output, exit codes, seed order). Run the relevant oracle ('bin/rake test:oracles'). Any intentional difference needs a row in docs/idea/parity-divergences.md." ;;
-  */lib/fast_rspec/batteries/*)
-    msg="Battery edited: same public API as upstream (docs/target/), lazy-loaded, idempotent install!, user config wins. Run that battery's oracle." ;;
-  */fast_rspec.gemspec)
-    msg="gemspec edited: zero runtime dependencies is a hard rule (AGENTS.md)." ;;
+  */lib/fast_rspec/runner/* | */lib/fast_rspec/isolation/*)
+    area=parallel
+    say="This runs before, across and after a fork, and in threads on JRuby and TruffleRuby. Proof beside the unit tests: demo/ruby/bin/stacks (serial and parallel runs give the same), bin/integration databases redis for isolation. The fork-safety-auditor agent gives a second look." ;;
+  */lib/fast_rspec/rspec/* | */lib/fast_rspec/minitest/* | */lib/fast_rspec/batteries/* | */lib/compat/*)
+    area=upstream
+    say="Upstream decides what is right here: docs/target/, or run it. \`bin/changed HEAD\` names the oracles for this file, bin/rake test:oracles ORACLE=<name> runs one. A difference that stays needs a row in docs/idea/parity-divergences.md." ;;
+  *) exit 0 ;;
 esac
-[ -z "$msg" ] && exit 0
-jq -cn --arg m "$msg" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $m}}'
-exit 0
+seen="${CLAUDE_PROJECT_DIR:-.}/tmp/reminders"
+mkdir -p "$seen"
+find "$seen" -mindepth 1 -maxdepth 1 -mtime +2 -exec rmdir {} +
+mkdir "$seen/$session-$agent-$area" 2>/dev/null || exit 0
+jq -cn --arg say "$say" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $say}}'

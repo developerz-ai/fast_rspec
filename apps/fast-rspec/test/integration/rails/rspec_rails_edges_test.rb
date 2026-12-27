@@ -98,6 +98,110 @@ class RspecRailsEdgesTest < Minitest::Test
     end
   end
 
+  # `not_to` counted as `to` does, so two passed where one failed.
+  NONE_AT_ALL = <<~RUBY
+    class NoteJob < ActiveJob::Base; def perform(*) = nil; end
+    class NoteMailer < ActionMailer::Base
+      def note = mail(to: 'a@example.com', from: 'b@example.com', subject: 'Note', body: '')
+    end
+
+    RSpec.describe 'Two where there should be none', type: :job do
+      before { ActionCable.server.config.cable = { 'adapter' => 'test' } }
+
+      def refused(message) = raise_error(RSpec::Expectations::ExpectationNotMetError, message)
+
+      it 'is about performed jobs' do
+        two = -> { perform_enqueued_jobs { 2.times { NoteJob.perform_later(1) } } }
+        expect { expect(&two).not_to have_performed_job(NoteJob).with(1) }
+          .to refused('expected not to perform any jobs, with [1], but performed 2')
+        expect { expect(NoteJob).not_to have_been_performed }.to refused(/any jobs, but performed 2/)
+      end
+
+      it 'is about broadcasts' do
+        two = -> { 2.times { ActionCable.server.broadcast('news', 'text') } }
+        expect { expect(&two).not_to have_broadcasted_to('news').with('text') }
+          .to refused('expected not to broadcast any messages to news with "text", but broadcast 2')
+      end
+
+      it 'is about emails' do
+        two = -> { 2.times { NoteMailer.note.deliver_now } }
+        expect { expect(&two).not_to send_email }.to refused('Expected not to send an email but it was sent.')
+        expect(&two).not_to send_email(subject: 'Other')
+        expect { expect(&two).to send_email }.to refused(/More than 1 matching/)
+      end
+    end
+  RUBY
+
+  def test_negated_matchers_refuse_any_number
+    in_rspec_app('spec/lib/none_spec.rb' => spec(NONE_AT_ALL)) do
+      assert_output(rspec, '3 examples, 0 failures')
+    end
+  end
+
+  EXECUTOR = <<~RUBY
+    class Current < ActiveSupport::CurrentAttributes; attribute :user; end
+    EVENTS = []
+    Rails.application.executor.to_run { EVENTS << :run }
+    Rails.application.executor.to_complete { EVENTS << :complete }
+
+    RSpec.configure do |config|
+      config.around do |example|
+        EVENTS << :around
+        Current.user = 'Ada'
+        example.run
+      end
+    end
+
+    RSpec.describe('An executor', order: :defined) do
+      it('encloses the hooks of the configuration') { expect(EVENTS).to eq(EXPECTED) }
+      it('comes again for each example') { expect(EVENTS.count(:run)).to eq(EXPECTED.count(:run) * 2) }
+    end
+
+    RSpec.describe('Current attributes', type: :request) do
+      it('keep what such a hook has set') { expect(Current.user).to eq(EXPECTED.include?(:run) ? 'Ada' : nil) }
+    end
+  RUBY
+
+  # `load_defaults` has the setting switched on since 7.0.
+  def test_examples_run_in_the_executor_as_rails_tests_do
+    in_rspec_app('spec/lib/executor_spec.rb' => spec("EXPECTED = %i[run around]\n#{EXECUTOR}")) do
+      assert_output(rspec('--order', 'defined'), '3 examples, 0 failures')
+
+      write('config/environments/test.rb',
+            'Rails.application.configure { config.active_support.executor_around_test_case = false }')
+      write('spec/lib/executor_spec.rb', spec("EXPECTED = %i[around]\n#{EXECUTOR}"))
+
+      assert_output(rspec('--order', 'defined'), '3 examples, 0 failures')
+    end
+  end
+
+  PATHS = <<~RUBY
+    RSpec.describe 'posts/index', type: :view do
+      it 'knows the extra parameters in its links' do
+        controller.extra_params = { id: 7 }
+        render inline: '<%= url_for(action: :show, only_path: true) %>'
+        expect(rendered).to eq('/posts/7')
+      end
+
+      it 'finds files from any directory, and so do the fixtures of Active Storage' do
+        Dir.chdir('/') { expect(file_fixture('a.txt').read).to eq('text') }
+        expect(ActiveStorage::FixtureSet.file_fixture_path).to eq(file_fixture_path)
+      end
+
+      it 'gives them to a class that makes factories, too' do
+        factory = Class.new { include RSpec::Rails::FileFixtureSupport }.new
+        expect(factory.file_fixture('a.txt')).to eq(file_fixture('a.txt'))
+      end
+    end
+  RUBY
+
+  def test_paths_of_views_and_of_file_fixtures
+    in_rspec_app('spec/views/posts/index.html.erb_spec.rb' => spec(PATHS), 'spec/fixtures/files/a.txt' => 'text',
+                 'config/routes.rb' => 'Rails.application.routes.draw { resources :posts }') do
+      assert_output(rspec, '3 examples, 0 failures')
+    end
+  end
+
   # No group here has a type, so nothing has loaded Rails' test cases before.
   NAMES_OF_TEST_CASES = <<~RUBY
     RSpec.configuration.warnings = true

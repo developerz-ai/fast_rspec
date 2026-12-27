@@ -91,14 +91,18 @@ class VerdictsTest < Minitest::Test
     end
   end
 
+  # However long they take, as time is another reason to give up: on a busy machine five workers can take 3 s to start.
   def test_after_five_in_a_row_the_rest_have_failed_for_good
-    enough = Runner::Verdicts::ENOUGH
+    original = Runner::Verdicts.method(:new)
+    timeless = ->(*args) { original.call(*args).tap { |verdicts| verdicts.define_singleton_method(:clock) { 0.0 } } }
     each_pool do |pool|
       with_attempts do |attempt|
-        driver = run_pool(pool, Driver.new((1..30).to_a) { attempt.call && :failed })
+        driver = Runner::Verdicts.stub(:new, timeless) do
+          run_pool(pool, Driver.new((1..30).to_a) { attempt.call && :failed })
+        end
 
-        assert_equal [30, 30 + enough], [driver.results.size, attempt.call - 1]
-        assert_equal 30 - enough, pool.verdicts.unconfirmed
+        assert_equal [30, 30 + Runner::Verdicts::ENOUGH], [driver.results.size, attempt.call - 1]
+        assert_equal 30 - Runner::Verdicts::ENOUGH, pool.verdicts.unconfirmed
       end
     end
   end

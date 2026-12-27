@@ -215,4 +215,33 @@ class RSpecCoreThirdPartyTest < Minitest::Test
 
     assert_match(/\Anil$/, run_spec(spec).out)
   end
+
+  # Its `rspec-queue` has a runner of its own, options for it, and runs an example again if that failed.
+  QUEUE = <<~'RUBY'
+    require 'rspec/core'
+    RSpec::Core::Parser.prepend(Module.new do
+      private
+
+      def parser(options) = super.tap { |parser| parser.on('--queue URL') { |url| puts "queue: #{url}" } }
+    end)
+    RSpec::Core::Example.prepend(Module.new do
+      private
+
+      def start(*)
+        @metadata[:execution_result] = RSpec::Core::Example::ExecutionResult.new
+        super
+      end
+    end)
+    exit RSpec::Core::Runner.run(%w[--queue list.txt a_spec.rb])
+  RUBY
+
+  def test_ci_queue_finds_the_private_methods_that_it_extends
+    files = { 'queue.rb' => QUEUE, 'a_spec.rb' => "RSpec.describe('g') { it('a') {}; it('b') { skip } }" }
+    out, = with_specs(files) do |dir|
+      RubyCommand.capture(ENVIRONMENT, "-I#{ROOT}/lib/compat", "-I#{ROOT}/lib", 'queue.rb', chdir: dir)
+    end
+
+    assert_match(/\Aqueue: list.txt\n\.\*\n/, out)
+    assert_includes out, "2 examples, 0 failures, 1 pending\n"
+  end
 end

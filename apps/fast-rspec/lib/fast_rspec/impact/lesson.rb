@@ -1,17 +1,12 @@
 # frozen_string_literal: true
 
-require 'open3'
-
 module FastRspec
   module Impact
     # Makes the next Record of what a run has shown, and of what in the last one still holds.
     class Lesson
-      # Stands in for the digest of a file that somebody has edited while the tests ran: some of them saw the
-      # one version, some the other.
+      # Stands in for the digest of a file that somebody has edited while the tests ran: of those that needed it some
+      # saw the one version, some the other. For those that did not its outline counts, which is that of the first one.
       EDITED = ''
-
-      # What a project may well keep out of git, and yet not write itself.
-      SETTINGS = %r{(?:\A|/)(?:config/|\.env)}
 
       # The Choice is there if it was made among classes rather than files.
       def initialize(recording, selection, record, snapshot, suite, choice = nil)
@@ -90,23 +85,39 @@ module FastRspec
       # The files there were before the tests, and whether more of them counts than what they do when loaded.
       def home = @home ||= @recording.trace.home.to_h { |name, lines| [name, whole?(name, lines)] }
 
+      # If one of its methods has run that early, whatever was loaded then may depend on what is in there.
       def whole?(name, lines)
         return true if !name.end_with?('.rb') || lines.key?(nil)
 
-        @tests ||= @recording.results.keys.to_set { |group| name_of(group.file) }
-        lines.any? && Outline.new(@snapshot.read(name).to_s, name, tests: @tests.include?(name), ran: lines).whole?
+        _digest, omitted, = outline(name)
+        omitted.nil? || omitted.any? { |line| lines.key?(line) }
       end
 
-      # Of all files that have been there before the tests of some group and do not count as a whole.
+      # Of all Ruby files that have been there before the tests of some group.
       def outlines
-        names = @groups.homes.flat_map { |home| home.keys.reject { |name| home[name] } }
-        names.uniq.to_h do |name|
-          next [name, [EDITED, []]] if moved.include?(name)
+        names = @groups.homes.flat_map(&:keys).uniq.select { |name| name.end_with?('.rb') }
+        names.to_h { |name| [name, outline(name)] }
+      end
 
-          tests = @groups.tests?(name)
-          known = @old.outlines[name] if @old.files[name] == @snapshot.digests[name] && @old.tests?(name) == tests
-          [name, known || Outline.summary(@snapshot.read(name).to_s, name, tests: tests)]
-        end
+      def outline(name)
+        @outlines ||= {}
+        @outlines[name] ||=
+          if moved.include?(name) && !@snapshot.kept?(name)
+            [EDITED, nil, []]
+          else
+            known_outline(name) || Outline.summary(@snapshot.read(name).to_s, name, tests: tests?(name))
+          end
+      end
+
+      # Those of a large application take seconds.
+      def known_outline(name)
+        @old.outlines[name] if @old.files[name] == @snapshot.digests[name] && @old.tests?(name) == tests?(name)
+      end
+
+      # Whether there are tests in the file: by this run or, if it was left out, by the last one.
+      def tests?(name)
+        @tests ||= @recording.results.keys.to_set { |group| name_of(group.file) }
+        @tests.include?(name) || (@old.tests?(name) && !@selection.reasons.key?(name))
       end
 
       # Files that are not now what they were when the run began.
@@ -117,26 +128,13 @@ module FastRspec
         end
       end
 
-      # What a run writes is no edit, though it is not always easy to tell: the framework says so, or the file
-      # has changed while the tests ran and is none of those in git.
+      # The framework says so, or it looks like it.
       def outputs
         written = @suite.outputs.map { |path| name_of(path) }
-        candidates = moved.reject { |name| name.match?(SETTINGS) || @groups.loaded?(name) }
-        @old.outputs | written | ignored_by_git(candidates)
+        @old.outputs | written | Outputs.among(moved, [@groups], @snapshot.root)
       end
 
       def name_of(path) = File.expand_path(path, @snapshot.root).delete_prefix("#{@snapshot.root}/")
-
-      def ignored_by_git(names)
-        return [] if names.empty?
-
-        # Writes and reads at the same time: with thousands of names either pipe may be full.
-        ignored, = Open3.capture2('git', '-C', @snapshot.root, 'check-ignore', '-z', '--stdin',
-                                  stdin_data: names.join("\0"), err: File::NULL)
-        ignored.split("\0")
-      rescue Errno::ENOENT
-        []
-      end
     end
   end
 end

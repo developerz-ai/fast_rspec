@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the command of a CI job. When it fails, the summary of the job names the tests that failed and the commands
-# that repeat them in a checkout. What the command prints and its exit status stay as they are.
+# that repeat them in a checkout. When it succeeds, it names those that failed at first and passed alone: nobody
+# reads the log of a green job. What the command prints and its exit status stay as they are.
 #   bin/summarize REPEAT -- COMMAND...
 # REPEAT is what a developer runs in place of COMMAND. `{}` in it is where a file and a name go, if it can run a
 # single test: 'bin/test {}', 'bin/integration databases -- {}'.
@@ -12,7 +13,18 @@ log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 status=0
 "$@" 2>&1 | tee "$log" || status="${PIPESTATUS[0]}"
-if [ "$status" -eq 0 ] || [ -z "${GITHUB_STEP_SUMMARY:-}" ]; then exit "$status"; fi
+if [ -z "${GITHUB_STEP_SUMMARY:-}" ]; then exit "$status"; fi
+if [ "$status" -eq 0 ]; then
+  clashes="$(awk '
+    { gsub(/\033\[[0-9;]*m/, "") }
+    /^Failed with other tests around, passed alone/ { below = 1; next }
+    below && /^  / { print; next }
+    { below = 0 }' "$log")"
+  if [ -n "$clashes" ]; then
+    printf '### Passed only when they ran again, alone\n\n```text\n%s\n```\n' "$clashes" >>"$GITHUB_STEP_SUMMARY"
+  fi
+  exit
+fi
 
 cd "$(dirname "$0")/../apps/fast-rspec" || exit "$status"
 # Minitest has the name on the line below `1) Failure:`, `rails test` below `Failure:`, and RSpec a command for each

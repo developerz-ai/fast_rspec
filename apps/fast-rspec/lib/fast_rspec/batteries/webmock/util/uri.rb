@@ -56,8 +56,9 @@ module WebMock
 
           text = uri.to_s.strip
           text = "http://#{text}" unless text.match?(%r{\A[a-z][a-z0-9+.-]*:/}i)
-          text = text.sub(%r{\A(https?):/+}i, '\1://')
-          parse(text.sub(%r{(?<=://)[^/?#]+}) { |authority| authority.gsub(' ', '%20') })
+          text = text.sub(%r{\A(https?):/+}i, '\1://') unless text.match?(%r{\Ahttps?://[^/]}i)
+          text = text.sub(%r{(?<=://)[^/?#]+}) { |authority| authority.gsub(' ', '%20') } if text.include?(' ')
+          parse(text)
         end
 
         # A URL is typically seen several times: in the stub, each request and each assertion.
@@ -137,25 +138,32 @@ module WebMock
       attr_reader(*COMPONENTS)
 
       def initialize(components = {})
-        components.each { |name, value| assign(name, value) }
+        @scheme, @user, @password, @host, @path, @query, @fragment =
+          components.values_at(:scheme, :user, :password, :host, :path, :query, :fragment)
+        @port = port_number(components[:port])
         @path ||= ''
         @path = "/#{@path}" if @host && !@path.empty? && !@path.start_with?('/')
         validate!
       end
 
       # As Addressable's: a copy's components are its own, so changing one in place leaves the
-      # original, and the copies remembered by normalize_uri, as they were.
+      # original, and the copies remembered by normalize_uri, as they were. One by one, as every request
+      # takes some copies, and going through a list takes eight times as long.
       def initialize_copy(source)
         super
-        COMPONENTS.each do |name|
-          value = instance_variable_get(:"@#{name}")
-          instance_variable_set(:"@#{name}", value.dup) if value.is_a?(String)
-        end
+        @scheme = @scheme.dup
+        @user = @user.dup
+        @password = @password.dup
+        @host = @host.dup
+        @path = @path.dup
+        @query = @query.dup
+        @fragment = @fragment.dup
       end
 
       COMPONENTS.each do |name|
+        variable = :"@#{name}"
         define_method(:"#{name}=") do |value|
-          assign(name, value)
+          instance_variable_set(variable, name == :port ? port_number(value) : value)
           @path ||= ''
           forget_derived
         end
@@ -280,9 +288,8 @@ module WebMock
         @normalized_string = @normalized_resource = @variations = nil
       end
 
-      def assign(name, value)
-        value = Integer(value, 10) if name == :port && value.is_a?(String)
-        instance_variable_set(:"@#{name}", value)
+      def port_number(value)
+        value.is_a?(String) ? Integer(value, 10) : value
       rescue ArgumentError
         raise InvalidURIError, "Invalid port number: #{value.inspect}"
       end
@@ -330,6 +337,8 @@ module WebMock
       end
 
       def remove_dot_segments(segments)
+        return segments.join('/') unless segments.include?('.') || segments.include?('..')
+
         last = segments.size - 1
         kept = segments.each_with_index.with_object([]) do |(segment, index), output|
           output.pop if segment == '..' && output.size > 1

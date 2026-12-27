@@ -1,9 +1,8 @@
 # frozen_string_literal: true
 
 require 'fileutils'
-require 'open3'
-require 'rbconfig'
 require 'tmpdir'
+require_relative '../../support/ruby_command'
 
 module RSpecCore
   # Runs our `rspec` command on spec files in a directory of their own.
@@ -41,8 +40,8 @@ module RSpecCore
     end
 
     # What passes only when it runs again, alone, does so for a reason, which a test has to expect.
-    def rspec(dir, *, env: {}, clashes: false)
-      out, err, status = Open3.capture3(ENVIRONMENT.merge(env), RbConfig.ruby, EXECUTABLE, *, chdir: dir)
+    def rspec(dir, *, env: {}, clashes: false, **)
+      out, err, status = RubyCommand.capture(ENVIRONMENT.merge(env), EXECUTABLE, *, chdir: dir, **)
       raise Minitest::Assertion, out + err if !clashes && (out + err).include?('passed alone')
 
       Result.new(out, err, status.exitstatus)

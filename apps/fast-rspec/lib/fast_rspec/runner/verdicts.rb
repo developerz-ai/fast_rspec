@@ -75,6 +75,9 @@ module FastRspec
       # Whether the runtime log will keep the clashing units apart next time.
       def remembered? = @scheduler.remembers?
 
+      # The directory without which it will not, though it could. Else nil.
+      def directory_to_keep = @scheduler.directory_to_keep
+
       # `final` says that the unit ran as it would in a serial run, or already alone.
       def take(answer, final: false)
         @begun_units = true
@@ -178,7 +181,7 @@ module FastRspec
       def clash(first, failure)
         forgive
         @clashes << Clash.new(first.index, @driver.id(unit(first)), failure, first.worker, first.position)
-        @scheduler.clashed(first.index)
+        @scheduler.clashed(first.index, failure)
       end
 
       def mention_excused

@@ -78,13 +78,13 @@ if FastRspec::Impact::Outline.available?
       end
     end
 
-    def test_a_file_with_an_error_or_a_method_that_ran_early_counts_as_a_whole
-      assert_predicate Outline.new("#{MODEL}\ndef", 'a.rb'), :whole?
-      line = MODEL.lines.index { |text| text.include?('def newest') } + 1
+    # Not blocks: those in the body of a class run early in any case, and are in the outline.
+    def test_where_what_is_left_out_begins
+      lines = MODEL.lines.each_with_index.filter_map { |text, index| index + 1 if text.match?(/def |->/) }
 
-      assert_predicate Outline.new(MODEL, 'a.rb', ran: [line]), :whole?
-      # A block in the body of a class runs early in any case, and is in the outline.
-      refute_predicate Outline.new(MODEL, 'a.rb', ran: [line + 3]), :whole?
+      assert_equal lines, Outline.new(MODEL, 'a.rb').omitted.sort
+      assert_empty Outline.new(TEST, 'a_test.rb', tests: true).omitted
+      assert_nil Outline.new("#{MODEL}\ndef", 'a.rb').omitted
     end
 
     def test_tests_do_nothing_for_others

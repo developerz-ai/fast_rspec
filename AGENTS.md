@@ -1,98 +1,72 @@
 # AGENTS.md
 
-Canonical guide for AI coding agents working on this repository.
-`CLAUDE.md` is a symlink to this file. Edit only `AGENTS.md`; preserve the alias.
+For AI agents and people who work on this repository. `CLAUDE.md` is a symlink to this file: edit only `AGENTS.md`.
+
+fast_rspec replaces RSpec, Minitest, WebMock, VCR, Faker, factory_bot, DatabaseCleaner and SimpleCov by one gem that runs a suite on every core, without a change to its tests. The gem is in `apps/fast-rspec/`. It is released: what is in the tree works.
 
 ## Non-negotiables
 
-- **Drop-in compatibility:** preserve existing spec/test files, helpers, support files, DSLs, constants, require paths, CLI flags, matchers, exit codes and formatter output. Reject speedups that break compatibility.
-- **Zero runtime dependencies:** never add one to the gemspec. Implement public behavior from `docs/target/` and upstream oracles; never copy upstream source or internals.
-- **User configuration wins:** detect the host stack, never double-configure, make installs idempotent, and give every battery an off switch.
-- **Plain Ruby stays plain:** load Rails integration only when `defined?(Rails::Railtie)`.
-- **Fork safety:** close DB/Redis/HTTP sockets before fork, reconnect in children, and never share sockets across forks.
-- **Determinism:** the same `--seed` and runtime log give the same initial queue, the same order inside each unit and the same Faker values. Which worker takes a unit depends on timing (idle workers pull; failed and crashed units run again last, alone), so failures print a one-line command that replays the failing worker's exact sequence.
-- **Pure Ruby:** no C extension. Nothing here has been slow enough in Ruby to earn one; the first would need a benchmark, a pure-Ruby twin for JRuby and TruffleRuby, and byte-identical output of both.
-- **Real services:** use real Postgres, MySQL, SQLite and Redis in integration tests; never mock the database or Redis isolation layer.
-- **Measured claims:** no “faster than” or “Nx faster” claim in README/llms.txt without numbers in `docs/benchmarks.md`.
-- Never add dead code, speculative abstractions or backwards-compat shims. Planned upstream require-path adapters are part of the drop-in API, not permission for unrelated shims.
-- Never use `--no-verify`, force-push to `main`, `git stash` or git worktrees. Work in this checkout; split team work into disjoint file ownership.
-
-## Stack and status
-
-**Released. Both frontends, every battery, isolation and the runner work and are checked against the upstream suites.** Never bump `version.rb` along with other work: a merged bump publishes the gem.
-
-| Area | Current stack |
-|---|---|
-| Runtime | Ruby >= 3.2; development pin Ruby 4.0 (`mise.toml`, `apps/fast-rspec/.ruby-version`); no runtime gem dependencies |
-| Tooling | Bundler (gems in `tmp/bundle`, never the machine's), Rake, RuboCop with Minitest/performance/Rake plugins |
-| Frameworks | Our RSpec 3.13 and Minitest 5/6 on one runner, including `ActiveSupport::TestCase` and rspec-rails; Rails 7.2+ tested |
-| Batteries | Ours: webmock, vcr, faker, factory_bot (+ rails), database_cleaner, simplecov. Upstream, wired: shoulda, Capybara/Cuprite, Devise |
-| Platforms | CRuby: preloaded fork pool; JRuby 10+ / TruffleRuby 24+ and anything without fork: thread pool |
-
-## Finding code: ulsp
-
-Ask the `ulsp` MCP server before a grep and read loop: `explore` for where something is and how it works, `relations` for who calls it. Before you change a symbol run `impact`, and fix the cause its callers share. Grep stays right for strings, comments and config.
+- **Drop-in:** spec, test, helper and support files, DSLs, constants, require paths, matchers, CLI flags, exit codes and formatter output stay as upstream has them. Reject speedups that break that. Upstream's behaviour is the specification: a difference is our defect, unless `docs/idea/parity-divergences.md` gives its reason.
+- **Zero runtime dependencies**, and never upstream's source or internals: implement the public behaviour from `docs/target/` and the oracles.
+- **User configuration wins:** look for it before you wire anything, never configure twice, make installs idempotent, give every battery an off switch. A default never changes what a passing test does: no cleaning, blocking, faking or adapter swaps unless the project asks.
+- **Plain Ruby stays plain:** Rails code loads only when `defined?(Rails::Railtie)`.
+- **Fork safety:** close DB, Redis and HTTP sockets before the fork, reconnect in the children, never share one.
+- **Determinism:** the same `--seed` and runtime log give the same initial queue, the same order inside each unit and the same Faker values. Which worker takes a unit depends on timing, so a failure prints the command that replays its worker's exact sequence.
+- **Pure Ruby:** a first C extension would need a benchmark, and a Ruby twin for JRuby and TruffleRuby with byte-identical output.
+- **Real services:** integration tests use real PostgreSQL, MySQL, SQLite and Redis. Never mock the isolation of databases or Redis, nor the behaviour under test.
+- **Measured claims:** no "faster" in README or llms.txt without numbers in `docs/benchmarks.md`.
+- No dead code, speculative abstractions or backwards-compat shims. Upstream's require paths in `lib/compat/` are API.
+- Never `--no-verify`, a force-push to `main`, `git stash` or worktrees. A team shares this checkout and divides the files.
+- Merging a change of `version.rb` publishes the gem: never bump it along with other work.
 
 ## Commands
 
-Keep this table aligned with `bin/check` and `apps/fast-rspec/Rakefile`. Unsupported tasks are not green gates.
+From any directory. The scripts find the Ruby (series 4.0; a plain `bundle exec` needs `RBENV_VERSION=4.0.x` with rbenv) and keep the gems in `tmp/bundle`, never among the machine's. `bin/check --help` lists them all.
 
-| Task | Command and actual behavior |
+| Command | What it does |
 |---|---|
-| Install (fresh clone) | `bin/setup`: build-essential if missing, Ruby through mise unless rbenv has it, the bundle in `tmp/bundle`. Then `git config core.hooksPath .githooks` for the rubocop pre-commit hook |
-| Default pre-PR gate | `bin/check`: what your change can break, stages side by side: lint, shellcheck where installed, public-tree guard; when code changed also unit and package smoke. A failed stage prints its output |
-| What CI runs | lint always; the unit suite on 3.2, 4.0, JRuby and TruffleRuby plus package smoke when code changed; the oracles, demo apps and integration suites whose code changed. On a pull request JRuby and TruffleRuby run only the unit tests that name what changed, unless every run loads it; main runs all. A version bump alone runs the unit tests: `release.yml` runs all of CI on that commit. `bin/changed` is the one path map, read by CI and `bin/check`. Monthly canary: 3.3, 3.4 and Ruby head |
-| Fast gate (inner loop) | `bin/check fast`: lint + the unit tests that name what changed since `origin/main`, or all of them when every run loads it. `bin/check fast HEAD`: only what is not committed |
-| Resources | These scripts run at a low priority, go first when memory runs out and take at most four fifths of what is free (`bin/support/limits.sh`; `FAST_RSPEC_DEV_LIMITS=off`). `bin/stop` clears up after killed runs only |
-| Full gate | `bin/check full`: every stage whatever changed, plus oracles (the pinned upstream suites, where skips-with-reason don't gate), the demo apps (strict), the command lines compared with upstream's, and the integration suites (Docker) |
-| Own suite | `bin/rake test`: our own Minitest on every core. Its `test:canary` first checks from outside that failures are still reported. Fails if the suite leaves anything in the temporary directory |
-| Single files | `bin/test test/unit/cli_test.rb`, `file.rb:12`, `-n NAME`, `--seed N` |
-| Lint | `bundle exec rubocop` (in `apps/fast-rspec/`) |
-| Demo stacks | `demo/rails/bin/stacks`, `demo/ruby/bin/stacks`; `bin/rake test:apps` runs both; `STRICT=1`, as in CI, also fails on fast_rspec failures |
-| Integration | `bin/integration`, as in CI: `databases` (worker isolation on PostgreSQL, MySQL, Redis and memcached in throwaway containers), `rails-8.1`, `rails-7.2`; one file with `-- FILE`. Underneath: `test/integration/{isolation,rails,command_line}/run`; on servers of your own, `isolation/run` with `FAST_RSPEC_TEST_{POSTGRES,MYSQL,REDIS}_URL` and `FAST_RSPEC_TEST_MEMCACHED_SERVER` |
-| Build + install smoke | `bin/rake smoke`: builds, installs into a temporary GEM_HOME, runs an RSpec and a Minitest suite with nothing else in the Gemfile |
-| Oracles | `bin/rake test:oracles` (`ORACLE=<name>` for one, `ORACLE='a b'` for several): the pinned upstream suite per `test/oracles/<gem>/.sha` with `lib/compat` shadowed. Falling below the pass count in `.floor` fails; raise the floor when it rises. `ORACLE_PART=1/2` runs a share of `simplecov-1`, whose `.floor` has a line for each part. A suite that loads upstream's own library is `blocked` |
-| Benchmarks | `bin/rake bench`: generated suites on upstream and on this checkout, as a markdown table for `docs/benchmarks.md`. Idle machine only |
+| `bin/setup` | once per clone; with `RBENV_VERSION=jruby-10.1.3.1` for another Ruby |
+| `bin/test test/unit/cli_test.rb:12` | the inner loop: files, lines, `-n NAME`, `--seed N` |
+| `bin/check lint FILE…` | RuboCop on these files |
+| `bin/check fast` | lint and the unit tests that name what changed since `origin/main`; `fast HEAD`: what is not committed |
+| `bin/check` | before a pull request: lint, all unit tests and the package, as far as the change can break them |
+| `bin/check full` | everything, for long: once, in the background |
+| `bin/changed HEAD` | the oracles, demo apps and integration suites that the change can break. CI goes by the same map |
+| `bin/rake test:oracles ORACLE=webmock` | upstream's own suite on our code. Fewer passes than `.floor` fail; raise the floor when more pass |
+| `bin/integration databases` | also `redis`, `rails-8.1`, `rails-7.2`; Docker. One file: `-- test/integration/isolation/clones_test.rb` |
+| `demo/ruby/bin/stacks`, `demo/rails/bin/stacks` | the same tests on upstream, on ours with four workers and in one process: all green, the same number |
+| `bin/rake bench` | for `docs/benchmarks.md`; idle machine only |
+
+While others work in the checkout, name your files: `bin/check fast` and `bin/check` judge everybody's changes.
+
+Ask the `ulsp` MCP server where something is and who calls it (`explore`), and what breaks before you change a symbol (`impact`). Grep is right for strings, comments and config.
 
 ## Layout
 
-The gem lives under `apps/fast-rspec/`; `bin/`, `demo/` and `docs/` are at the repository root.
+In `apps/fast-rspec/`:
 
 | Path | Responsibility |
 |---|---|
-| `lib/fast_rspec.rb` | What Bundler.require loads: constants on demand, the Railtie |
-| `lib/fast_rspec/base.rb` | What everything else requires: autoloads, configuration, the load path |
-| `lib/fast_rspec/runner{.rb,/}` | Driver contract, serial/fork/thread pools, second runs of what failed or crashed, lifecycle hooks, runtime log, serial-order scheduling with long units ahead |
-| `lib/fast_rspec/rspec/` | core (`parallel/` connects it to the runner), support, expectations, matchers, mocks, rails |
-| `lib/fast_rspec/minitest/` | Minitest; `pool/` connects it to the runner |
-| `lib/fast_rspec/rails/` | Railtie, `parallelize`, worker hooks, warm-up |
-| `lib/fast_rspec/batteries{.rb,/}` | Our implementations; `<name>/wiring.rb` sets each up: `applies?`, `configured_by_user?`, idempotent `install!` |
-| `lib/fast_rspec/wiring/` | The same for upstream gems we do not rebuild |
-| `lib/fast_rspec/isolation{.rb,/}` | A database, Redis key prefix, caches and tmp per worker |
-| `lib/compat/` | Upstream's require paths, each a `require` of ours. First in the gem's `require_paths`. Those a process begins with let upstream go first where nobody asked for us (`upstream/unasked.rb`) |
-| `lib/generators/` | rspec-rails' generators, where Rails looks for them |
-| `exe/` | `fast_rspec`, `rspec`, `minitest` |
-| `test/unit`, `test/integration`, `test/oracles`, `test/canary` | See Commands |
+| `lib/fast_rspec.rb`, `base.rb` | what `Bundler.require` loads; autoloads, configuration and load path for everything else |
+| `lib/fast_rspec/runner/` | forked workers on CRuby, threads on JRuby 10+ and TruffleRuby 24+; queue, second runs of what failed, runtime log. Knows neither frontend |
+| `lib/fast_rspec/rspec/`, `minitest/` | the frontends: RSpec 3.13 with rspec-rails, Minitest 5 and 6. `rspec/core/parallel/` and `minitest/pool/` connect them to the runner |
+| `lib/fast_rspec/rails/` | Railtie, `parallelize`, worker hooks; Rails 7.2+ |
+| `lib/fast_rspec/batteries/` | ours: webmock, vcr, faker, factory_bot, database_cleaner, simplecov. `<name>/wiring.rb` has `applies?`, `configured_by_user?`, `install!` |
+| `lib/fast_rspec/wiring/` | the same for gems that stay upstream's: shoulda, Capybara with Cuprite, Devise |
+| `lib/fast_rspec/isolation/` | a database, Redis keys, caches and files per worker |
+| `lib/compat/` | upstream's require paths, each a `require` of ours |
+| `test/{unit,integration,oracles,canary}`, `bench/` | see [testing and CI](docs/idea/10-testing-ci.md) |
 
 ## Conventions
 
-- SOLID, especially SRP: detection has no installation side effects; batteries know nothing about the runner.
-- Build against `docs/target/*.md`; load lazily and check allocations. Keep RuboCop `TargetRubyVersion` aligned with the gemspec floor.
-- Before wiring anything, check for user configuration. A default must never change what a passing test does: no cleaning, blocking, faking or adapter swaps unless the project asks. Log automatic wiring at `FAST_RSPEC_DEBUG=1`.
-- Use frozen string literals everywhere. Comments explain non-obvious reasons, not the code itself.
-- Minimize allocations/syscalls in scheduler/reporter loops: one IPC message per unit, not per example; no per-test process spawn.
-- Pin the Ruby series, not an exact patch (`4.0`, not `4.0.10`) in `mise.toml` and `apps/fast-rspec/.ruby-version`: CI runner images build only the latest patch of each series, so an exact-patch pin 404s in `ruby/setup-ruby`.
+- Detection installs nothing; what is wired is said under `FAST_RSPEC_DEBUG=1`; batteries know nothing about the runner; one reason to change per class.
+- Load lazily. No per-example object, message or syscall in the loops of scheduler and reporter: one message per unit, no process per test.
+- `# frozen_string_literal: true` everywhere. Comments give reasons that the code cannot.
+- Keep RuboCop's `TargetRubyVersion` at the gemspec's floor (3.2). Pin the Ruby series (`4.0`), never a patch: CI images have only the latest one.
+- Changed behaviour gets a test that fails without the change. Unit tests run on our own Minitest, in parallel: what changes the process (`trap`, constants, `ENV`) stays inside the test or in a child process.
+- Behaviour that upstream has is proven on upstream first. Never weaken a demo test or an oracle to make ours pass.
+- Update with the code: `docs/target/` when upstream's API changes, `CHANGELOG.md` `## [Unreleased]` when users notice it.
 
-## Testing rules
+## More
 
-- Unit tests are Minitest tests on our own Minitest, in parallel: keep process-wide changes (`trap`, constants, `ENV`) inside the test or in a child process.
-- Grow coverage through unit → frontends → demo apps → upstream oracles → benchmarks. Prove identical behavior on CRuby, JRuby and TruffleRuby as implementations land.
-- Demo apps are acceptance tests: Rails 8.1 and plain Ruby each have RSpec and Minitest suites, unchanged across `STACK=upstream|fast_rspec` via `gemfiles/*.gemfile`. Keep upstream green; never weaken demo tests to make fast_rspec pass.
-- Upstream suites are the compatibility specification. A failure is our defect unless documented in `docs/idea/parity-divergences.md`.
-- Test against upstream's output and with real services, not mocks of the behavior being implemented.
-
-## Design references
-
-- [Design index](docs/idea/00-seed.md) · [Architecture](docs/idea/02-architecture.md) · [Battery decisions](docs/idea/06-batteries.md)
-- [Performance](docs/idea/08-performance.md) · [Compatibility oracles](docs/idea/09-compat-oracles.md) · [Accepted divergences](docs/idea/parity-divergences.md)
-- Public API contracts: `docs/target/`. Update the relevant contract when upstream behavior changes, then implement and prove it against the oracle.
+[Design](docs/idea/00-seed.md) · [architecture](docs/idea/02-architecture.md) · [runner](docs/idea/03-runner.md) · [isolation](docs/idea/07-isolation.md) · [performance](docs/idea/08-performance.md) · [batteries](docs/idea/06-batteries.md) · [upstream's APIs](docs/target/README.md) · [divergences](docs/idea/parity-divergences.md)

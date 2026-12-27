@@ -12,6 +12,7 @@ module FastRspec
     autoload :Choice,    'fast_rspec/impact/choice'
     autoload :Lesson,    'fast_rspec/impact/lesson'
     autoload :Outline,   'fast_rspec/impact/outline'
+    autoload :Outputs,   'fast_rspec/impact/outputs'
     autoload :Pool,      'fast_rspec/impact/pool'
     autoload :Reads,     'fast_rspec/impact/reads'
     autoload :Record,    'fast_rspec/impact/record'
@@ -22,6 +23,7 @@ module FastRspec
     autoload :Snapshot,  'fast_rspec/impact/snapshot'
     autoload :Suite,     'fast_rspec/impact/suite'
     autoload :Trace,     'fast_rspec/impact/trace'
+    autoload :Tree,      'fast_rspec/impact/tree'
 
     # Why it is not to be had here, or nil if it is.
     def self.obstacle(config = FastRspec.configuration)

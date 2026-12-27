@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require 'tmpdir'
 
 class SchedulerTest < Minitest::Test
   Runner = FastRspec::Runner
@@ -79,6 +80,29 @@ class SchedulerTest < Minitest::Test
 
     assert_equal [0..9, 10..19, 20..29, 30..39, 40..49, 50..79, 80..99], ranges
     assert_equal 1, looks
+  end
+
+  # A CI job that found no log has nobody who keeps the one it leaves.
+  def test_whether_the_next_run_will_know
+    before = ENV.fetch('CI', nil)
+    known = Dir.mktmpdir do |root|
+      Dir.mkdir("#{root}/tmp")
+      nothing_yet = [nil, 'false', 'true'].map { |ci| what_the_next_run_knows(ci, root) }
+      run = scheduler([unit('a', 1)], Runner::RuntimeLog.local(root))
+      run.record(0, 1.0, Runner::Notes.new)
+      run.save
+      [*nothing_yet, what_the_next_run_knows('true', root)]
+    end
+
+    assert_equal [[true, nil], [true, nil], [false, 'tmp/fast_rspec'], [true, nil]], known
+  ensure
+    ENV['CI'] = before
+  end
+
+  def what_the_next_run_knows(in_ci, root)
+    ENV['CI'] = in_ci
+    run = scheduler([unit('a', 1)], Runner::RuntimeLog.local(root))
+    [run.remembers?, run.directory_to_keep&.delete_prefix("#{root}/")]
   end
 
   def test_a_guess_is_not_passed_off_as_knowledge

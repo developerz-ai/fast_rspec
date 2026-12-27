@@ -23,7 +23,8 @@ module SimpleCov
     # Coverage of each file as if it had been loaded and nothing in it called.
     def simulate(paths, modes = enabled_modes)
       options = { lines: modes.include?('lines'), synthesize: (modes - ['lines']).any? }
-      paths.to_h { |path| [path, SimulateCoverage.call(path, **options)] }
+      stubs = options[:lines] && !Coverage.respond_to?(:line_stub) ? StaticCoverageExtractor.line_stubs(paths) : {}
+      paths.to_h { |path| [path, SimulateCoverage.call(path, stub: stubs[path], **options)] }
     end
 
     def enabled_modes

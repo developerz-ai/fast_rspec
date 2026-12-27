@@ -25,7 +25,7 @@ module FastRspec
 
       # Its hook comes after those that load something for all workers.
       def run(driver, scheduler)
-        Runner::Hooks.on(:before_fork, :impact) { @recording.trace.settle }
+        Runner::Hooks.on(:before_fork, :impact) { @recording.settle }
         super(Driver.new(driver, @recording), Scheduler.new(scheduler, @recording))
       end
 
@@ -60,12 +60,15 @@ module FastRspec
         end
       end
 
-      # Hears what the verdict on each unit is, once it is final.
+      # Puts first what somebody who has just edited a file waits for, beside what has failed. And hears what the
+      # verdict on each unit is, once it is final.
       class Scheduler < SimpleDelegator
         def initialize(scheduler, recording)
           super(scheduler)
           @recording = recording
         end
+
+        def failed?(index) = super || @recording.near?(index)
 
         def record(index, seconds, notes)
           @recording.decide(index, passed: !notes.failed? && !notes.cut_short?)
@@ -77,7 +80,7 @@ module FastRspec
           super
         end
 
-        def clashed(index)
+        def clashed(index, *)
           @recording.distrust(index)
           super
         end

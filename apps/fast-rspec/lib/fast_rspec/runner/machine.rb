@@ -1,11 +1,12 @@
 # frozen_string_literal: true
 
-require 'etc'
-
 module FastRspec
   module Runner
     # What the machine leaves to this process. A container may be given less than there is:
     # Etc.nprocessors heeds CPU affinity but no quota, and says 64 where only 2 CPUs may be used.
+    #
+    # Etc is a gem. To load it settles its version, and a spec_helper that requires bundler/setup may want another. So
+    # it is asked only where /proc has no answer, which also saves the time that several files of ours take to load.
     class Machine
       CGROUPS = 'sys/fs/cgroup'
 
@@ -21,7 +22,18 @@ module FastRspec
       end
 
       # At least 1; part of a CPU counts as one.
-      def processors = [Etc.nprocessors, *cpu_quotas.map(&:ceil)].min.clamp(1..)
+      def processors = [cores, *cpu_quotas.map(&:ceil)].min.clamp(1..)
+
+      # Those that this process may run on. The mask may name some that are not there, as a virtual machine could be
+      # given more.
+      def cores
+        online = read('sys/devices/system/cpu/online')
+        allowed = read('proc/self/status')&.slice(/^Cpus_allowed_list:\s+(\S+)/, 1)
+        return (numbers(online) & numbers(allowed)).size if online && allowed
+
+        require 'etc'
+        Etc.nprocessors
+      end
 
       # Bytes that can be taken before the kernel kills something, or nil if nothing here says so.
       def free_memory
@@ -36,10 +48,20 @@ module FastRspec
         running.nil? || running.to_i + count <= [Process.getrlimit(:NPROC).first, *task_limits].min
       end
 
+      # How many more of them the limits allow, by a look at every process: that takes tens of milliseconds.
+      def tasks_left
+        left = (groups(nil, '') + groups('pids', 'pids')).filter_map do |dir|
+          limit = read("#{dir}/pids.max").to_i
+          limit - read("#{dir}/pids.current").to_i if limit.positive?
+        end
+        left << (Process.getrlimit(:NPROC).first - tasks_of_this_user) unless Process.uid.zero? # nothing limits root
+        left.min || UNLIMITED
+      end
+
       # Bytes of memory this process occupies, or nil.
       def own_memory
-        pages = read('proc/self/statm')&.split&.fetch(1)
-        pages.to_i * Etc.sysconf(Etc::SC_PAGESIZE) if pages
+        in_kilobytes = read('proc/self/status')&.slice(/^VmRSS:\s+(\d+)/, 1)
+        in_kilobytes.to_i * 1024 if in_kilobytes
       end
 
       # Should the memory run out, this process and those it starts are killed before others that are as large:
@@ -53,6 +75,11 @@ module FastRspec
 
       private
 
+      # Of a list such as `0-3,8`.
+      def numbers(list)
+        list.split(',').flat_map { |range| Range.new(*range.split('-').map(&:to_i).minmax).to_a }
+      end
+
       # A limit anywhere above a group holds for the group as well.
       def cpu_quotas
         unified = groups(nil, '').filter_map { |dir| read("#{dir}/cpu.max") }
@@ -63,6 +90,13 @@ module FastRspec
         (unified + legacy).filter_map do |limit|
           quota, period = limit.split.map(&:to_f)
           quota / period if quota.positive? && period&.positive?
+        end
+      end
+
+      def tasks_of_this_user
+        Dir.glob('proc/[0-9]*/status', base: @root).sum do |path|
+          status = read(path).to_s # empty for one that has just ended
+          status[/^Uid:\s+(\d+)/, 1].to_i == Process.uid ? status[/^Threads:\s+(\d+)/, 1].to_i : 0
         end
       end
 

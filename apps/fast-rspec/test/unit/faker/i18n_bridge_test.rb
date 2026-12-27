@@ -72,6 +72,30 @@ class FakerI18nBridgeTest < Minitest::Test
     RUBY
   end
 
+  # As in a test that is the first to mention Faker.
+  def test_the_words_are_read_whatever_a_test_has_stubbed
+    assert_equal %w[true true], run_with_i18n(<<~RUBY)
+      require 'i18n'
+      require 'faker'
+      [[File, %i[read binread]], [JSON, %i[parse load_file]]].each do |object, names|
+        names.each { |name| object.define_singleton_method(name) { |*, **| raise "stubbed \#{name}" } }
+      end
+      puts Faker::Name.name.is_a?(String), I18n.with_locale(:de) { Faker::Name.name }.is_a?(String)
+    RUBY
+  end
+
+  def test_i18n_loaded_after_faker_gets_the_words_whatever_a_test_has_stubbed
+    assert_equal %w[Zed true], run_with_i18n(<<~RUBY)
+      require 'faker'
+      Faker::Name.name
+      require 'i18n'
+      I18n.available_locales
+      I18n.backend.store_translations(:en, faker: { name: { suffix: ['Zed'] } })
+      File.define_singleton_method(:read) { |*, **| raise 'stubbed' }
+      puts Faker::Name.suffix, Faker::Name.name.is_a?(String)
+    RUBY
+  end
+
   def test_a_template_may_name_a_class_outside_base
     assert_equal ['stored'], run_with_i18n(<<~'RUBY')
       require 'i18n'

@@ -28,7 +28,8 @@ module FastRspec
         @root = Pathname(root).expand_path
       end
 
-      def parallel_runners = grep(PARALLEL_RUNNER)
+      # Without one of the project's own that has the name.
+      def parallel_runners = grep(PARALLEL_RUNNER).reject { |_, runner| @root.join('lib', "#{runner}.rb").file? }
 
       # [["bin/ci:2", "parallel:create", "db:create"]]
       def parallel_setups

@@ -83,7 +83,7 @@ class RSpecCoreParallelOutputTest < Minitest::Test
       2.times { |i| RSpec.describe(i.to_s) { it('a') { sleep 0.1 } } }
     RUBY
     with_specs('a_spec.rb' => spec) do |dir|
-      Dir.mkdir(tmp = File.join(dir, 'tmp'))
+      Dir.mkdir(tmp = File.join(dir, 'files')) # `tmp` would hold what the run has to report
       rspec(dir, 'a_spec.rb', env: { 'TMPDIR' => tmp, 'FAST_RSPEC_WORKERS' => '2' }, clashes: true)
 
       assert_path_exists File.join(dir, 'died')

@@ -15,6 +15,10 @@ module RSpec
       attr_reader :examples, :failed_examples, :pending_examples
 
       # @private
+      # What went wrong outside of all examples, as it was reported.
+      attr_reader :non_example_errors
+
+      # @private
       def self.check_custom_event(event)
         return unless RSPEC_NOTIFICATIONS.include?(event)
 
@@ -35,7 +39,7 @@ module RSpec
         @failed_examples = []
         @pending_examples = []
         @duration = @start = @load_time = nil
-        @non_example_exception_count = 0
+        @non_example_errors = []
         @setup_default = nil
         @setup = false
         @profiler = nil
@@ -137,7 +141,7 @@ module RSpec
       # @private
       def non_example_error(formatted)
         @configuration.world.non_example_failure = true
-        @non_example_exception_count += 1
+        @non_example_errors << formatted
         message formatted
       end
 
@@ -241,7 +245,7 @@ module RSpec
 
       def notify_summary
         notify :dump_summary, Notifications::SummaryNotification.new(
-          @duration, @examples, @failed_examples, @pending_examples, @load_time, @non_example_exception_count
+          @duration, @examples, @failed_examples, @pending_examples, @load_time, @non_example_errors.size
         )
       end
 

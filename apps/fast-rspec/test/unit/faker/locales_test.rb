@@ -49,6 +49,21 @@ class FakerLocalesTest < Minitest::Test
     refute_predicate Faker::Base.translate('faker.separator'), :frozen?
   end
 
+  # As in a test that is the first to mention Faker.
+  def test_the_words_are_read_whatever_a_test_has_stubbed
+    words = ruby(<<~RUBY)
+      require 'faker'
+      [[File, %i[read binread]], [JSON, %i[parse load_file]]].each do |object, names|
+        names.each { |name| object.define_singleton_method(name) { |*, **| raise "stubbed \#{name}" } }
+      end
+      $stdout.sync = true
+      puts Faker::Name.name, Faker::Base.with_locale(:de) { Faker::Name.name }
+      exit! true # without exit handlers, which find the stubs as well
+    RUBY
+
+    assert_equal 2, words.lines.size
+  end
+
   def test_requiring_faker_loads_neither_i18n_nor_upstream
     features = ruby("require 'faker'; Faker::Name.name; Faker::Internet.email; puts $LOADED_FEATURES")
     foreign = features.lines(chomp: true).reject { |path| path.start_with?(LIB) }.grep(/i18n|faker/)

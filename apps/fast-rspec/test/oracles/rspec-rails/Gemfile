@@ -9,10 +9,12 @@ gem 'capybara'
 # rspec-support's spec helpers require it.
 gem 'diff-lcs'
 gem 'fast_rspec', path: File.expand_path('../../..', __dir__)
-gem 'rails', '~> 8.1.0'
+# JRuby's database adapter stands still at Rails 7.2.
+gem 'activerecord-jdbcsqlite3-adapter', '>= 72.0', platforms: :jruby
+gem 'rails', RUBY_ENGINE == 'jruby' ? '~> 7.2.0' : '~> 8.1.0'
 gem 'rspec-rails', path: 'rspec-rails'
 # For `rspec/support/spec`, the helpers upstream ships for specs. Its library stays unused, behind
 # lib/compat on the load path.
 gem 'rspec-support', '~> 3.13.0'
 gem 'selenium-webdriver', require: false
-gem 'sqlite3', '~> 2.0'
+gem 'sqlite3', '~> 2.0', platforms: :ruby

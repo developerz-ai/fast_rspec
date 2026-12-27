@@ -40,9 +40,12 @@ module VCR
 
         def on_stubbed_by_vcr_request
           status = stubbed_response.status
-          status_line = "HTTP/#{stubbed_response.http_version} #{status.code} #{status.message}\r\n"
+          message = status.message
+          # What Typhoeus says for a mock without any, as a response over HTTP/2 is. With 0 there was no response.
+          message ||= status.code == 200 ? 'OK' : 'Mock Reason Phrase' unless status.code.zero?
+          status_line = "HTTP/#{stubbed_response.http_version} #{status.code} #{message}\r\n"
           response = ::Typhoeus::Response.new(
-            http_version: stubbed_response.http_version, code: status.code, status_message: status.message,
+            http_version: stubbed_response.http_version, code: status.code, status_message: message,
             body: stubbed_response.body, mock: true, **stubbed_headers(status_line),
             effective_url: stubbed_response.adapter_metadata.fetch('effective_url', request.url)
           )

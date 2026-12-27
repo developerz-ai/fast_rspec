@@ -144,6 +144,29 @@ class RSpecCoreLifecycleTest < Minitest::Test
     assert_includes run_spec(spec).err, ['String#a', 'String.b', 'String::C', 'String d', "Stringe\n#f"].inspect
   end
 
+  # Reports and `-e` go by these names.
+  def test_groups_without_a_description_leave_their_space_as_with_rspec
+    spec = <<~'RUBY'
+      RSpec.describe do
+        after { |example| warn "<#{example.full_description}>" }
+        it('a') {}
+        describe('b') { it('c') {} }
+        describe { it('d') {} }
+      end
+    RUBY
+
+    assert_equal "<a>\n< b c>\n<  d>\n", run_spec(spec).err
+  end
+
+  # So do the specs of rspec-retry, with a group in a sandbox.
+  def test_a_group_that_ran_empty_runs_the_examples_it_gets_later
+    assert_equal %w[late], log(<<~RUBY)
+      group = RSpec.describe('g')
+      group.run
+      group.example('late') { LOG << 'late' }
+    RUBY
+  end
+
   def test_derived_metadata_and_generated_descriptions
     result = run_spec(<<~RUBY, '-fd')
       RSpec.configure { |c| c.define_derived_metadata(:slow) { |meta| meta[:skip] = 'too slow' } }

@@ -86,6 +86,24 @@ module RSpec
           end
         end
 
+        # As Rails does it for its own tests, with a setting that `load_defaults` has switched on since 7.0: the query
+        # cache works as in a request, and so does all that the app hooks into its executor. Appended, which for
+        # `around` means outside of every other hook.
+        def run_in_executor(config)
+          config.hooks.register(:append, :around, :example) do |example|
+            if Configuration.executor_around_test_case?
+              ::Rails.application.executor.perform { example.run }
+            else
+              example.run
+            end
+          end
+        end
+
+        def executor_around_test_case?
+          application = ::Rails.application
+          application && application.config.active_support.executor_around_test_case
+        end
+
         # The queue adapter, sent mail, the clock and Capybara's sessions belong to the whole
         # process, so where workers are threads (JRuby, TruffleRuby) specs of a Rails app run
         # one after another. `exclusive: false` tells of groups that can take company.
@@ -125,6 +143,7 @@ module RSpec
       Configuration.exclude_from_backtrace(config)
       Configuration.add_settings(config)
       Configuration.add_example_groups(config)
+      Configuration.run_in_executor(config)
       Configuration.run_alone_on_threads(config)
       return unless FeatureCheck.has_action_mailer?
 

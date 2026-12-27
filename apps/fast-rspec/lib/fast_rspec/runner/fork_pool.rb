@@ -32,24 +32,26 @@ module FastRspec
       def kind = :fork
 
       def run(driver, scheduler)
-        begun = Clock.now
-        seconds = scheduler.total(GUESS) / size * SHARE
-        Hooks.run(:before_fork, size, seconds)
-        load_for_workers
-        prepare_heap(seconds)
+        _, prepared = Stopwatch.new.time { prepare(scheduler.total(GUESS) / size * SHARE) }
         @parents = []
         @verdicts = Verdicts.new(driver, scheduler)
-        run_all(*scheduler.divide, begun)
+        run_all(*scheduler.divide, prepared)
       end
 
       private
 
+      def prepare(seconds)
+        Hooks.run(:before_fork, size, seconds)
+        load_for_workers
+        prepare_heap(seconds)
+      end
+
       # Or each of them would do it.
       def load_for_workers = [Notes, NoTerminal, Stopwatch, Wire, Worker]
 
-      def run_all(alone, shared, begun)
+      def run_all(alone, shared, prepared)
         previous = trap('INT') { stop } # for the moments between one supervisor and the next
-        supervise(shared, Staffing.new(size, all: @all, every: @every), begun: begun)
+        supervise(shared, Staffing.new(size, all: @all, every: @every), prepared: prepared)
         # In the order of a serial run, which one worker can afford.
         supervise(alone, Staffing.new(1), alone: true) if alone.any?
         confirm

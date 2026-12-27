@@ -42,16 +42,20 @@ module RSpec
 
       def fully(args, options, source)
         require 'optparse' unless defined?(::OptionParser) # specs may have replaced $LOAD_PATH
-        parser = OptionParser.new do |parser|
+        parser(options).parse(args)
+      rescue OptionParser::InvalidOption => e
+        abort "#{e.message}#{" (defined in #{source})" if source}\n\n" \
+              'Please use --help for a listing of valid options'
+      end
+
+      # By upstream's name: ci-queue overrides it to add options of its own.
+      def parser(options)
+        OptionParser.new do |parser|
           parser.summary_width = 34
           parser.banner = BANNER
           define(parser, options)
           define_help(parser, options)
         end
-        parser.parse(args)
-      rescue OptionParser::InvalidOption => e
-        abort "#{e.message}#{" (defined in #{source})" if source}\n\n" \
-              'Please use --help for a listing of valid options'
       end
 
       def define(parser, options)

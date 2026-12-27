@@ -13,8 +13,8 @@ Bundler, Rake, pure Ruby without a C extension, RuboCop with the minitest/perfor
 `apps/fast-rspec/`. The gate is `bin/check` (lint, unit, package smoke; `bin/check full` adds oracles and demo apps): a change that does not pass it
 is not proven, whatever its description says.
 
-Everything `AGENTS.md` § Stack and status lists is implemented and checked against the upstream
-projects' own suites (`docs/compat.md`). Nothing in the tree is a placeholder.
+What is in the tree is implemented and checked against the upstream projects' own suites
+(`docs/compat.md`). Nothing is a placeholder.
 
 ## Upstream is the specification
 
@@ -101,11 +101,11 @@ it equals upstream's, including upstream's bugs, quirks, inefficiencies and unsa
 
 - `CI OK` in `.github/workflows/ci.yml` is the one required check. A job may be skipped only when
   `Changes` (`bin/changed`) reports its area untouched.
-- Demo apps gate on both stacks (`STRICT=1`). Oracles gate on their `.floor`: fewer passes than
+- The demo apps gate on upstream, on fast_rspec with four workers and in one process, with the same
+  number of tests each time (`demo/stacks.rb`). Oracles gate on their `.floor`: fewer passes than
   before fail, known failures are explained in `docs/idea/parity-divergences.md`.
-- A runner, frontend or battery change is proven by its oracle and the demo apps; `bin/check full`
-  runs all of them. For what parallel runs may change, the PR also compares the demo apps' counts at
-  `FAST_RSPEC_WORKERS=1` and `4`, which no gate does (`.github/pull_request_template.md`).
+- A runner, frontend or battery change is proven by its oracle and the demo apps, which CI runs for
+  it (`bin/changed`); `bin/check full` runs all of them.
 
 ## Never flag
 

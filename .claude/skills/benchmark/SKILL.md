@@ -1,25 +1,24 @@
 ---
 name: benchmark
-description: Measure fast_rspec performance and compare before/after a change, or against stock rspec / minitest / parallel_tests / upstream batteries. Use when a change claims or may affect speed, boot cost or allocations, or the user asks to benchmark, profile or compare.
+description: Measure fast_rspec before and after a change, or against upstream RSpec, Minitest or a battery's original gem. Use when a change claims or risks speed, boot time, memory or allocations, or somebody asks for a benchmark or profile.
 ---
 
-# Benchmark fast_rspec (before/after)
+# Benchmark
 
-Pillar 3: no claim without numbers. Numbers go in `docs/benchmarks.md`.
-
-## Tools
-| Command | Measures |
+| Question | Command |
 |---|---|
-| `bundle exec rake bench` | generated suites on upstream and on this checkout: wall clock, CPU, memory (`BENCH_RUNS=N`) |
-| `bundle exec ruby -e '…require…'` + `GC.stat(:total_allocated_objects)` | require cost / allocations |
-| `stackprof`, `memory_profiler` | where time / allocations go (parent and worker) |
+| against upstream, for `docs/benchmarks.md` | `bin/rake bench` (idle machine, some minutes). `BENCH_SUITE='1 file' BENCH_RUNS=9 bin/rake bench` for part of it |
+| before and after | the same command in two copies, see below |
+| allocations | `GC.stat(:total_allocated_objects)` around the code: exact, whatever else the machine does |
+| where the time goes | `ruby -rstackprof` or `vernier`, installed outside the bundle |
 
-Variants: `RUBY_YJIT_ENABLE=0|1` (set it: a shell may export it), `FAST_RSPEC_WORKERS=1|N`, `FAST_RSPEC_POOL=fork|thread`.
+## Before and after
 
-## Procedure
-1. Record environment: `ruby -v`, `nproc`, `uname -m`, variant flags.
-2. **Baseline** without worktrees or stash: `git archive <base-rev> | tar -x -C "$SCRATCH/base"`, `bundle install` there, run the command, save output.
-3. **Candidate**: in this checkout, identical command, save output.
-4. Repeat each side ≥ 2× if delta < 10%; overlapping error bars = "no measurable change".
-5. Correctness: `bin/check`.
-6. Report: table (benchmark, before, after, ratio, error) + environment line. Never round away regressions. Delete `$SCRATCH/base`.
+1. Two copies, so that nobody's edits get in: `git archive <base> apps/fast-rspec | tar x -C "$DIR/before"`, and the same of the commit or a copy of the files for `"$DIR/after"`. `$DIR` is a new temporary directory.
+2. Without Bundler, whose start would drown the difference: `ruby -I$GEM/lib/compat -I$GEM/lib $GEM/exe/rspec SUITE`, with `GEM=$DIR/before/apps/fast-rspec`.
+3. Take turns: before, after, before, after; at least 5 pairs, more if they overlap. Compare CPU time (`user` + `sys`) as well as wall time: on a busy machine only that is steady.
+4. Fix what varies: `--seed 1`, `FAST_RSPEC_WORKERS`, `RUBY_YJIT_ENABLE=0` (a shell may export it), and delete `tmp/fast_rspec/` or keep it for both, as the runtime log decides the plan.
+
+## Report
+
+Ruby, cores, what else was running; median and range of both; in how many pairs the new one won. Overlapping ranges mean "no measurable change": then the simpler code stays. A result that decided something, "no gain" included, gets a line in `docs/idea/08-performance.md`; what README claims stands in `docs/benchmarks.md`.

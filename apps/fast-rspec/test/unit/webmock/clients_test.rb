@@ -12,8 +12,15 @@ class WebMockClientsTest < Minitest::Test
   ORACLE_GEMS = File.expand_path("../../../../../tmp/bundle/oracle-webmock-6/lib/#{RUBY_ENGINE}/" \
                                  "#{RbConfig::CONFIG['ruby_version']}", __dir__)
 
-  # Answers with the request's X-Id header.
+  # Answers with the request's X-Id header, the lines in X-Head among its own, and what X-Trailer has after the body.
   SERVER = <<~RUBY
+    def answer(head, id)
+      lines = ['HTTP/1.1 200 OK', 'Connection: close', *head[/^X-Head: (.*)\\r$/i, 1]&.split('|')]
+      trailer = head[/^X-Trailer: (.*)\\r$/i, 1]
+      lines << (trailer ? 'Transfer-Encoding: chunked' : "Content-Length: \#{id.size}")
+      body = trailer ? "\#{id.size.to_s(16)}\\r\\n\#{id}\\r\\n0\\r\\n\#{trailer}\\r\\n\\r\\n" : id
+      "\#{lines.join("\\r\\n")}\\r\\n\\r\\n\#{body unless head.start_with?('HEAD')}"
+    end
     server = TCPServer.new('127.0.0.1', 0)
     URL = "http://127.0.0.1:\#{server.addr[1]}/"
     Thread.new do
@@ -21,8 +28,7 @@ class WebMockClientsTest < Minitest::Test
         Thread.new(server.accept) do |socket|
           head = socket.gets("\\r\\n\\r\\n")
           socket.read(head[/^Content-Length: (\\d+)/i, 1].to_i)
-          id = head[/^X-Id: (.*)\\r$/, 1].to_s
-          socket.write("HTTP/1.1 200 OK\\r\\nConnection: close\\r\\nContent-Length: \#{id.size}\\r\\n\\r\\n\#{id}")
+          socket.write(answer(head, head[/^X-Id: (.*)\\r$/i, 1].to_s))
           socket.close
         end
       end
@@ -193,6 +199,90 @@ class WebMockClientsTest < Minitest::Test
     RUBY
 
     assert_equal '{"User-Agent" => "one (two, three)", "Accept" => ["a/b", "c/d"]}', out
+  end
+
+  # Its adapter is its own, built on ours.
+  def test_httpx
+    out = run_with('httpx', <<~RUBY)
+      require 'httpx/adapters/webmock'
+      WebMock.enable!
+      #{SERVER}
+      WebMock.after_request { |signature, response| print signature.uri.host, '=', response.body, ' ' }
+      WebMock.stub_request(:post, 'a.com').with(body: { 'a' => 'b c' }).to_return(body: 'stub')
+      WebMock.stub_request(:get, 'b.com').to_timeout
+      HTTPX.post('http://a.com', form: { a: 'b c' }).to_s
+      HTTPX.get(URL, headers: { 'X-Id' => 'real' }).to_s
+      print HTTPX.get('http://b.com').error.class, ' '
+      WebMock.disable_net_connect!
+      begin
+        HTTPX.get(URL)
+      rescue WebMock::NetConnectNotAllowedError
+        print 'refused'
+      end
+    RUBY
+
+    assert_equal 'a.com=stub 127.0.0.1=real b.com= HTTPX::RequestTimeoutError refused', out
+  end
+
+  def test_a_form_a_file_and_a_stream_of_the_http_gem
+    out = run_with('http', <<~RUBY)
+      WebMock.stub_request(:post, 'a.com').with(body: { 'a' => 'b c' }).to_return(body: 'form ')
+      WebMock.stub_request(:post, 'b.com').with { |request| request.body.include?('content') }.to_return(body: 'file ')
+      WebMock.stub_request(:post, 'c.com').with(body: 'content').to_return(body: 'stream')
+      print HTTP.post('http://a.com', form: { a: 'b c' })
+      print HTTP.post('http://b.com', form: { a: HTTP::FormData::Part.new('content', filename: 'a.txt') })
+      print HTTP.post('http://c.com', body: StringIO.new('content'))
+    RUBY
+
+    assert_equal 'form file stream', out
+  end
+
+  # In this order, with two cookies as two, as WebMock 6.0.0 has them: a cassette recorded anew is the same.
+  def test_the_headers_of_a_real_response_of_excon
+    out = run_with('excon', <<~RUBY)
+      #{SERVER}
+      WebMock.after_request { |_, response| print response.headers.except('Connection') }
+      Excon.get(URL, headers: { 'X-Head' => 'Set-Cookie: a=1|Set-Cookie: b=2|X-One: 1' })
+    RUBY
+
+    assert_equal '{"X-One" => "1", "Content-Length" => "0", "Set-Cookie" => ["a=1", "b=2"]}', out
+  end
+
+  def test_the_trailers_of_a_real_response_of_curb
+    out = run_with('curb', <<~RUBY)
+      #{SERVER}
+      WebMock.after_request { |_, response| print response.status, response.headers.except('Connection') }
+      Curl::Easy.new(URL) { |easy| easy.headers = { 'X-Id' => 'body', 'X-Trailer' => 'X-End: yes' } }.perform
+    RUBY
+
+    assert_equal '[200, "OK"]{"Transfer-Encoding" => "chunked", "X-End" => "yes"}', out
+  end
+
+  def test_the_headers_of_a_real_response_of_async_http
+    out = run_with('async/http/internet', <<~RUBY)
+      #{SERVER}
+      WebMock.after_request { |_, response| print response.headers }
+      Sync do
+        client = Async::HTTP::Internet.new
+        client.get(URL, { 'X-Id' => 'body', 'X-Trailer' => 'X-End: yes' }).read
+        client.head(URL, { 'X-Id' => 'body', 'X-Head' => 'X-One: 1' }).read
+        client.close
+      end
+    RUBY
+
+    assert_equal '{"Connection" => "close", "X-End" => "yes"}' \
+                 '{"Connection" => "close", "X-One" => "1", "Content-Length" => "4"}', out
+  end
+
+  # A cassette of WebMock 6.0.0 has text as text.
+  def test_the_encoding_of_what_patron_streams
+    out = run_with('patron', <<~RUBY)
+      #{SERVER}
+      WebMock.after_request { |_, response| print response.body, response.body.encoding }
+      Patron::Session.new.stream(:get, URL, { 'X-Id' => 'text' }, &:read)
+    RUBY
+
+    assert_equal 'textUTF-8', out
   end
 
   # A client that finds no length of its own says that it sends chunks; curb looks for `Content-Length`.

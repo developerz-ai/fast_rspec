@@ -31,6 +31,19 @@ class DoctorOrphansTest < Minitest::Test
     assert_equal [false, true, false, false], found
   end
 
+  # As in discourse, whose runner began as a copy of the gem.
+  def test_a_runner_of_the_projects_own_is_no_gem
+    files = { 'lib/turbo_tests.rb' => "require_relative 'turbo_tests/runner'\n", 'lib/turbo_tests/runner.rb' => '',
+              'lib/tasks/ci.rake' => "require 'turbo_tests/runner'\n", 'bin/turbo' => "require './lib/turbo_tests'\n" }
+
+    refute_includes examine(files, named: %w[fast_rspec]).last, 'turbo_tests'
+    assert_includes examine(files.slice('lib/tasks/ci.rake', 'bin/turbo'), named: %w[fast_rspec]).last, <<~TEXT
+      To do:
+        - lib/tasks/ci.rake:1 requires turbo_tests/runner, which goes with turbo_tests: take that out too, or whatever loads the file ends in a LoadError
+        - bin/turbo:1 calls turbo_tests: rspec, minitest and rails test run on every core themselves
+    TEXT
+  end
+
   # A part of upstream's gem that ours does without.
   def test_a_file_that_only_the_replaced_gem_has_is_named
     Dir.mktmpdir do |gems|

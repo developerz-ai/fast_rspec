@@ -113,8 +113,8 @@ module FastRspec
         entitle('starting')
         Machine.new.volunteer
         answers = answer_where
-        set_up
-        @wire.send_message([:ready, answers])
+        _, seconds = @stopwatch.time { set_up }
+        @wire.send_message([:ready, answers, seconds])
         true
       rescue Unfit => e
         @wire.send_message([:unfit, e.message, e.payload])

@@ -83,7 +83,7 @@ module WebMock
       class RecordedTransfer
         def initialize(signature, _stubbed)
           @signature = signature
-          @body = +''.b
+          @body = +'' # which takes on the encoding of what is not ASCII
         end
 
         def start(_request)
@@ -98,7 +98,8 @@ module WebMock
           yield.tap do
             PatronAdapter.performed(@signature) do
               status, url, _redirects, header_data = @head
-              PatronAdapter.build_webmock_response(::Patron::Response.new(url:, status:, header_data:, body: @body))
+              head = ::Patron::Response.new(url:, status:, header_data:, body: '')
+              PatronAdapter.build_webmock_response(head, @body)
             end
           end
         end
@@ -149,9 +150,9 @@ module WebMock
           lines.join("\r\n")
         end
 
-        def build_webmock_response(patron_response)
+        def build_webmock_response(patron_response, body = patron_response.body)
           reason = patron_response.status_line[%r{\AHTTP/\S+\s+\d{3}\s*([^\r\n]+)}, 1]
-          response([patron_response.status, reason], patron_response.headers, patron_response.body)
+          response([patron_response.status, reason], patron_response.headers, body)
         end
 
         private

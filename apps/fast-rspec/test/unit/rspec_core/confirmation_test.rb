@@ -47,7 +47,7 @@ class RSpecCoreConfirmationTest < Minitest::Test
   def test_the_next_run_keeps_them_apart
     POOLS.each do |pool|
       with_specs('a_spec.rb' => SHARING, 'tmp/x' => '') do |dir|
-        first = rspec(dir, 'a_spec.rb', env: workers(pool), clashes: true)
+        first = rspec(dir, 'a_spec.rb', env: workers(pool).merge('CI' => nil), clashes: true)
         again = rspec(dir, 'a_spec.rb', env: workers(pool))
 
         assert_includes first.out, 'will run last from now on'
@@ -115,6 +115,18 @@ class RSpecCoreConfirmationTest < Minitest::Test
 
     assert_equal 0, result.status
     assert_match(/^  \S+\[2\]: worker \d died .*exit 3/, result.out)
+  end
+
+  # Without a second run the first result counts, and that is a crash.
+  def test_an_example_that_kills_its_worker_has_failed_where_nothing_runs_again
+    skip unless FORK
+
+    spec = "#{FIRST}#{groups('it(%q(a)) { exit!(3) if i == 1 && first?(1) }')}"
+    result = run_spec(spec, env: workers('fork').merge('FAST_RSPEC_CONFIRM' => '0'))
+
+    assert_equal 1, result.status
+    assert_match(/^An error occurred while running \S+\[2\].*\nworker \d died .*exit 3/, result.out)
+    assert_match(/ of the first failure had run\..*\nReproduce: .*SEQUENCE=\S*a_spec\.rb\S*2/, result.out)
   end
 
   # Every worker but one fails before it has run anything.

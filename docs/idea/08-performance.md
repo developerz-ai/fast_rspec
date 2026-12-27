@@ -49,6 +49,10 @@ Every trick ships behind a benchmark. ✅ = default on · ⚙️ = opt-in · �
 | Long units ahead of the others | ✅ | one that takes as long as all workers need for the rest; from the runtime log, unknown units by their number of tests |
 | Longest-processing-time first (LPT) | ❌ | 4 to 6% shorter in simulations with a log, but breaks suites that only pass in their own order; see [03-runner.md](03-runner.md#order-of-the-units) |
 | Split long groups | ✅ | a group or class that takes longer than total/N, by the measured time of its tests; keeps `before(:context)` groups and classes in a fixed order together |
+| The next unit before the report | ✅ | a worker that has passed a unit gets the next while the parent still reports the last; one that failed waits, as that may end the run |
+| Work for those that are ready while others are forked | ✅ | a fork takes 5 ms of CPU with 75 MB and 15 to 20 ms with 300 MB, so with 8 workers the first waited for 7 of them; measured in [benchmarks.md](../benchmarks.md#until-a-worker-has-its-first-unit) |
+| Smaller pieces of long groups | ❌ | simulated 2026-12-27, eight made-up suites, times off by 25%, 8 workers: 1.060 of the least possible with pieces of half a share, 1.051 with an eighth. RSpec and Minitest classes stay in pieces of a half, as each cut is a risk for tests that know each other |
+| A worker for the second run, started before the others are done | ❌ | it would save the start of that worker, 0.10 s of the 0.57 s that a second run takes in the Rails demo (2026-12-27, median of 7), and run `before(:suite)` beside tests that may be why the first run failed |
 | Several tiny units at a time | ✅ | up to 5 ms of work known to be short waits in the worker, which hides the parent's latency |
 | Run last-failed first | ✅ | by the runtime log or `example_status_persistence_file_path`; reported in the usual order |
 | Hire workers as the queue proves long | ✅ | the first runs alone until a unit is done or takes 30 ms; see [03-runner.md](03-runner.md#how-many-workers) |
@@ -58,6 +62,7 @@ Every trick ships behind a benchmark. ✅ = default on · ⚙️ = opt-in · �
 ### Boot
 | Trick | Status | Note |
 |---|---|---|
+| Compiled code of our files kept in a cache, as bootsnap has it | 🔬 | measured 2026-12-27 on the 114 files that RSpec loads for one example, busy machine: 67 ms to compile, 13 ms to load. Not worth a cache of bytecode in the user's directory so far |
 | Preload app once, fork after | ✅ | copy-on-write; boot paid once |
 | `Process.warmup` before fork | ✅ | if it takes less than a twentieth of a worker's expected time, else `GC.start`; measured above |
 | Eager-load app in parent (CI) / lazy (local) | ✅ | `CI=1` → eager |

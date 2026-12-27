@@ -28,16 +28,15 @@ module RSpec
       def empty? = inclusions.empty? && exclusions.empty?
 
       def prune(examples)
+        # The list itself, not a copy: a group that ran while it was empty runs the examples it gets later. The suites
+        # of RSpec's extensions, such as rspec-retry, do that.
+        return examples if examples.empty?
+
         examples = examples.reject { |example| !example.tag(:if, true) || example.tag(:unless) }
         return examples if examples.empty? || empty?
         return examples.select { |example| inclusions.include_example?(example) } if inclusions.standalone?
 
-        selection = inclusions.file_selection
-        unscoped = inclusions.without_file_scoped_rules
-        examples.select do |example|
-          selected = selection.verdict_on(example)
-          selected.nil? ? !exclusions.include_example?(example) && unscoped.include_example?(example) : selected
-        end
+        select_by_files_and_rules(examples)
       end
 
       def exclude(rules) = exclusions.add(rules)
@@ -53,6 +52,15 @@ module RSpec
       def include_with_low_priority(rules) = inclusions.add_with_low_priority(rules)
 
       private
+
+      def select_by_files_and_rules(examples)
+        selection = inclusions.file_selection
+        unscoped = inclusions.without_file_scoped_rules
+        examples.select do |example|
+          selected = selection.verdict_on(example)
+          selected.nil? ? !exclusions.include_example?(example) && unscoped.include_example?(example) : selected
+        end
+      end
 
       def add_file_scoped(key, path, values)
         by_path = inclusions.delete(key) || Hash.new { |hash, missing| hash[missing] = [] }

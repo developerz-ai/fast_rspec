@@ -4,6 +4,7 @@ module WebMock
   # `to_rack(app)`: the app answers, given the environment a server would build for the request.
   class RackResponse < Response
     def initialize(app) # rubocop:disable Lint/MissingSuper -- it has no parts until evaluated
+      require 'rack' # the app may be a lambda, and nothing else have loaded it
       @app = app
     end
 

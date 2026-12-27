@@ -11,6 +11,8 @@ module Minitest
   #     run(reporter, options)                5, whole class
   #       run(klass, name, reporter)          6, one method
   #         run_one_method(klass, name, reporter)   5, one method
+  #
+  # An override of `run` that takes any arguments is called as the bundled version would, and only so.
   class Runnable
     SIGNALS = Signal.list
 
@@ -53,7 +55,7 @@ module Minitest
       end
 
       def run_suite(reporter, options = {})
-        return run(reporter, options) if __run_accepts?(2)
+        return run(reporter, options) if __run_takes_suites?
 
         __run_methods(filter_runnable_methods(options), reporter)
       end
@@ -102,6 +104,9 @@ module Minitest
         names.select { |name| pattern === name || pattern === "#{self}##{name}" } # rubocop:disable Style/CaseEquality
       end
 
+      # What takes both forms is meant for whichever upstream's version has.
+      def __run_takes_suites? = __run_accepts?(2) && (Minitest.legacy_api? || !__run_accepts?(3))
+
       def __run_accepts?(count)
         kinds = method(:run).parameters.map(&:first).tally
         required = kinds.fetch(:req, 0)
@@ -111,7 +116,7 @@ module Minitest
       def __run_methods(names, reporter)
         return if names.empty?
 
-        entry = __run_accepts?(3) ? :run : :run_one_method
+        entry = __run_takes_suites? ? :run_one_method : :run
         current = started = nil
         @_info_handler = -> { __print_progress(reporter, current, started) }
         with_info_handler(*(reporter if Minitest.legacy_api?)) do

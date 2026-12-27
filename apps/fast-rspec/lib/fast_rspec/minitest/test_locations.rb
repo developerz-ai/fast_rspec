@@ -5,8 +5,10 @@ module Minitest
   class TestLocations
     Location = Struct.new(:klass, :name, :path, :lines) do
       def at?(wanted)
-        first, last = wanted.is_a?(Range) ? wanted.minmax : [wanted, wanted]
-        first <= lines.end && last >= lines.begin
+        return lines.cover?(wanted) unless wanted.is_a?(Range)
+
+        first, last = wanted.minmax
+        !first.nil? && first <= lines.end && last >= lines.begin # `9-5` is no line
       end
 
       def to_s = "#{path}:#{lines.begin}-#{lines.end}"
@@ -63,7 +65,10 @@ module Minitest
     def all
       @all ||= begin
         Minitest.seed ||= 42 # runnable_methods shuffles
-        Runnable.runnables.flat_map { |klass| klass.runnable_methods.map { |name| locate(klass, name) } }
+        Runnable.runnables.flat_map do |klass|
+          tests = klass.runnable_methods.map { |name| locate(klass, name) }
+          tests.sort_by { |test| [test.path, test.lines.begin, test.name] }
+        end
       end
     end
 

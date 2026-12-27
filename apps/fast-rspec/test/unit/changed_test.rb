@@ -13,12 +13,14 @@ class ChangedTest < Minitest::Test
   SCRIPT = File.expand_path('../../../../bin/changed', __dir__).freeze
   LIB = 'apps/fast-rspec/lib'
   UNIT = 'apps/fast-rspec/test/unit'
-  SUITES = %w[databases rails-8.1 rails-7.2].freeze
+  ON_SERVERS = %w[databases redis].freeze
+  SUITES = [*ON_SERVERS, 'rails-8.1', 'rails-7.2'].freeze
   IN_APPS = %w[rails-8.1 rails-7.2].freeze
   # A few of the unit tests, for what a change of something else selects by name.
   TESTS = { 'autoloads' => '', 'version' => '', 'vcr/a' => 'VCR.use_cassette', 'webmock/a' => '', 'faker/a' => 'Faker',
             'rspec_core/threads' => "require 'webmock/rspec'\nrequire_relative '../runner/support/pools'",
-            'runner/a' => '', 'check' => '# bin/check on stand-ins', 'ci' => "File.read('.github/workflows/ci.yml')" }
+            'runner/a' => '', 'check' => '# bin/check on stand-ins', 'ci' => "File.read('.github/workflows/ci.yml')",
+            'public' => "require_relative '../public/try'" }
           .transform_keys { |name| "#{UNIT}/#{name}_test.rb" }.freeze
   FOR_ANY_TEST = ["#{LIB}/fast_rspec/runner/wire.rb", "#{LIB}/fast_rspec/batteries/webmock/wiring.rb",
                   "#{LIB}/fast_rspec/batteries/new.rb", 'apps/fast-rspec/test/test_helper.rb',
@@ -38,7 +40,7 @@ class ChangedTest < Minitest::Test
   end
 
   def test_every_entry_point_of_a_gem_runs_its_oracle
-    assert_equal areas(demo: true, integration: ['databases'], oracles: %w[database_cleaner]),
+    assert_equal areas(demo: true, integration: ON_SERVERS, oracles: %w[database_cleaner]),
                  changed("#{LIB}/compat/database_cleaner-active_record.rb")
     assert_equal areas(demo: true, oracles: %w[simplecov simplecov-1]),
                  changed("#{LIB}/compat/simplecov_json_formatter.rb")
@@ -63,9 +65,9 @@ class ChangedTest < Minitest::Test
   end
 
   def test_database_changes_run_the_integration_suite_on_servers
-    assert_equal areas(demo: true, integration: ['databases'], oracles: %w[database_cleaner]),
+    assert_equal areas(demo: true, integration: ON_SERVERS, oracles: %w[database_cleaner]),
                  changed("#{LIB}/fast_rspec/batteries/database_cleaner/redis.rb")
-    assert_equal areas(integration: ['databases']), changed('apps/fast-rspec/test/integration/isolation/run')
+    assert_equal areas(integration: ON_SERVERS), changed('apps/fast-rspec/test/integration/isolation/run')
     assert_equal SUITES, changed("#{LIB}/fast_rspec/isolation/redis/worker.rb").fetch('integration')
   end
 
@@ -91,7 +93,7 @@ class ChangedTest < Minitest::Test
   end
 
   def test_unit_test_and_script_changes_skip_demos_and_oracles
-    assert_equal areas, changed('apps/fast-rspec/test/unit/version_test.rb', 'bin/check')
+    assert_equal areas, changed("#{UNIT}/version_test.rb", 'bin/check', '.github/workflows/canary.yml')
   end
 
   def test_what_no_suite_loads_runs_the_unit_tests_alone
@@ -143,13 +145,15 @@ class ChangedTest < Minitest::Test
   def test_every_ruby_runs_all_unit_tests_but_for_a_pull_request
     rubies = jobs(output_of('.', '--all'), 'units').group_by { |job| job['ruby'] }
 
-    assert_equal %w[3.2 4.0 jruby truffleruby], rubies.keys
+    assert_equal %w[3.2 3.3 3.4 4.0 jruby truffleruby], rubies.keys
     rubies.each do |ruby, given|
       parts = given.size == 1 ? [nil] : (1..given.size).map { |number| "#{number}/#{given.size}" }
 
       assert_equal parts, given.map { |job| job['part'] }, ruby
     end
-    assert_equal rubies.values.flatten, units_for("#{LIB}/fast_rspec/batteries/webmock/stub.rb", option: nil)
+    # Those in between are for a release and the canary.
+    assert_equal rubies.except('3.3', '3.4').values.flatten,
+                 units_for("#{LIB}/fast_rspec/batteries/webmock/stub.rb", option: nil)
   end
 
   def test_the_slower_rubies_run_what_names_the_change_of_a_pull_request
@@ -161,7 +165,8 @@ class ChangedTest < Minitest::Test
   def test_the_slower_rubies_run_the_tests_that_changed_and_none_for_our_scripts
     assert_equal %w[autoloads vcr/a version], slower("#{LIB}/compat/vcr.rb", "#{UNIT}/version_test.rb")
     [%w[--pull-request], nil].each do |option|
-      assert_equal :none, slower('bin/stop', 'apps/fast-rspec/test/integration/rails/run', 'README.md', option: option)
+      assert_equal :none, slower('bin/stop', 'apps/fast-rspec/test/public/try.rb', '.github/workflows/canary.yml',
+                                 'apps/fast-rspec/test/integration/rails/run', 'README.md', option: option)
     end
   end
 
@@ -177,7 +182,8 @@ class ChangedTest < Minitest::Test
   # What `bin/check fast` runs. There the tests of our scripts count as well.
   def test_the_inner_loop_runs_the_unit_tests_that_name_the_change
     { "#{LIB}/compat/vcr.rb" => %w[autoloads vcr/a], 'bin/check' => %w[check], WORKFLOW => %w[ci],
-      "#{UNIT}/new_test.rb" => %w[new], 'bin/stop' => [], 'README.md' => [] }
+      "#{UNIT}/new_test.rb" => %w[new], 'bin/stop' => [], 'README.md' => [],
+      'apps/fast-rspec/test/public/try.rb' => %w[public], '.github/workflows/release.yml' => %w[ci] }
       .each { |path, tests| assert_equal tests.map { |name| "test/unit/#{name}_test.rb" }, inner_loop(path), path }
     FOR_ANY_TEST.each { |path| assert_equal %w[all], inner_loop(path), path }
   end

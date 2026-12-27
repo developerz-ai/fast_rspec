@@ -11,11 +11,17 @@ module FastRspec
     # A group is a line, `seconds tests marks file name` between tabs; its slow tests are the
     # indented lines after it, `seconds name`. The marks are `F` if any failed and `A3` if the group
     # is to run apart from the others for 3 more runs, `A0` once it has, or else a dash.
+    #
+    # Below them is what only `fast_rspec report` has a use for, in indented lines that begin with a word: see Whole,
+    # Clashes and `first_run`. Versions before 1.2 skip these, and so does this one if it does not know the word.
     class RuntimeLog
       HEADER = '# fast_rspec: seconds, tests, F if any failed and A if it runs alone for so many more runs, ' \
-               "file, group; below it its slow tests\n"
+               "file, group; below it its slow tests, and how it was divided or clashed\n"
       GROUP = /\A(\d{1,7}\.\d+)\t([1-9]\d{0,7})\t(?:-|(?=[FA])(F)?(?:A(\d{1,3}))?)\t([^\t\0]+)\t([^\t]+)\z/
       TEST = /\A\t(\d{1,7}\.\d+)\t([^\t]+)\z/
+      WHOLE = /\A\twhole\t(\d{1,7}\.\d+)\t(\d{1,8})\z/
+      FIRST_RUN = "\tfirst run"
+      CLASHED = /\A\tclashed\t(\d{1,8})\t(\d{1,8})\t([^\t]*)\z/
       UNWRITABLE = /[\t\r\n]/
 
       # Where nobody may write there will be no log, which is fine and not worth a word every time.
@@ -25,9 +31,18 @@ module FastRspec
       # log, see Timings, and read like one.
       TIMINGS = '.fast_rspec_timings'
 
+      # The seconds and the number of tests that stayed together when a group that takes longer than a worker's share
+      # was to be divided. No tests if it came apart.
+      Whole = Struct.new(:seconds, :tests)
+
+      # How often a group has failed and then passed alone: with others beside it, and when it was kept apart from
+      # them. `failure` is a line on how it failed the last time.
+      Clashes = Struct.new(:beside, :apart, :failure)
+
       # `slow` has seconds by the test's name; `apart` is the number of runs, if any, in which the
-      # group is still to be kept apart from the others.
-      Entry = Struct.new(:seconds, :tests, :failed, :slow, :apart) do
+      # group is still to be kept apart from the others. `whole` is nil if it was never to be divided.
+      # `first_run` is for Ledger::SETUP: that run knew nothing of its groups.
+      Entry = Struct.new(:seconds, :tests, :failed, :slow, :apart, :whole, :clashes, :first_run) do
         def average = seconds / tests
 
         def marks = failed || apart ? "#{'F' if failed}#{"A#{apart}" if apart}" : '-'
@@ -38,10 +53,13 @@ module FastRspec
           rest.positive? ? [(seconds - slow.sum(&:last)) / rest, 0.0].max : average
         end
 
+        # What is the same or not, however little it may be.
+        def known = [tests, marks, slow.keys.sort, whole&.tests, clashes, first_run]
+
         # Whether knowing the other would change no plan worth mentioning. Runs then leave the
         # file as it is, and the next one hands out its units in the same order.
         def like?(other)
-          return false unless tests == other.tests && marks == other.marks && slow.keys.sort == other.slow.keys.sort
+          return false unless known == other.known
 
           (seconds - other.seconds).abs <= [seconds * 0.25, 0.01].max
         end
@@ -266,7 +284,14 @@ module FastRspec
         slow = entry.slow.reject { |test, _seconds| test.match?(UNWRITABLE) }.sort
         numbers = format("%<seconds>.4f\t%<tests>d\t", **entry.to_h)
         ["#{numbers}#{entry.marks}\t#{file}\t#{name}\n",
-         *slow.map { |test, seconds| format("\t%<seconds>.4f\t", seconds: seconds) + "#{test}\n" }].map(&:b).join
+         *slow.map { |test, seconds| format("\t%<seconds>.4f\t", seconds: seconds) + "#{test}\n" },
+         *remarks(entry)].map(&:b).join
+      end
+
+      def remarks(entry)
+        [(format("\twhole\t%<seconds>.4f\t%<tests>d\n", **entry.whole.to_h) if entry.whole),
+         ("\tclashed\t#{entry.clashes.to_a.join("\t")}\n" if entry.clashes),
+         ("#{FIRST_RUN}\n" if entry.first_run)].compact
       end
 
       # Another run that ends now has to wait, or what the first of them adds would be lost when the second
@@ -293,16 +318,25 @@ module FastRspec
         {}
       end
 
-      # Skips what it does not understand, and the slow tests below a group it did not understand.
+      # Skips what it does not understand, and what is below a group it did not understand.
       def parse(text)
         entry = nil
         text.each_line(chomp: true).with_object({}) do |line, files|
           if !line.valid_encoding? then entry = nil
-          elsif (test = line.match(TEST)) then entry&.slow&.store(test[2], test[1].to_f)
+          elsif line.start_with?("\t") then add_detail(entry, line) if entry
           else
             file, name, entry = parse_group(line)
             (files[file] ||= {})[name] = entry if entry
           end
+        end
+      end
+
+      def add_detail(entry, line)
+        if (test = line.match(TEST)) then entry.slow[test[2]] = test[1].to_f
+        elsif line == FIRST_RUN then entry.first_run = true
+        elsif (whole = line.match(WHOLE)) then entry.whole = Whole.new(whole[1].to_f, whole[2].to_i)
+        elsif (clashed = line.match(CLASHED))
+          entry.clashes = Clashes.new(clashed[1].to_i, clashed[2].to_i, clashed[3])
         end
       end
 

@@ -5,7 +5,9 @@ module FastRspec
     # What to say about a command line that would make a framework run nothing, or fail with a backtrace.
     module Mistakes
       # What people try, and what it is called here.
-      COMMANDS = { 'doctor' => 'doctor', 'timings' => 'timings', 'help' => '--help', 'version' => '--version' }.freeze
+      COMMANDS = {
+        'doctor' => 'doctor', 'timings' => 'timings', 'report' => 'report', 'help' => '--help', 'version' => '--version'
+      }.freeze
 
       # For Minitest's -n, even if there is a file by that name: `/tmp/` is a pattern and a directory.
       TEST_NAME = %r{\Atest_|#|\A/.*/\w*\z}

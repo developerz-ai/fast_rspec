@@ -1,0 +1,56 @@
+# frozen_string_literal: true
+
+require 'digest'
+require 'yaml'
+
+module PublicSuites
+  # An entry of projects.yml, where the keys are explained.
+  class Project
+    FILE = File.join(__dir__, 'projects.yml')
+    DEFAULTS = {
+      'repository' => nil, 'sha' => nil, 'copies' => nil, 'framework' => 'rspec', 'command' => nil, 'directory' => '.',
+      'suite' => nil, 'env' => {}, 'services' => [], 'changes' => [], 'setup' => [], 'after_doctor' => [],
+      'known' => {}, 'timeout' => 1800
+    }.freeze
+    # What makes a copy. The rest is about running a suite in it.
+    COPY = %w[repository sha directory changes after_doctor].freeze
+
+    def self.all(file = FILE)
+      entries = YAML.safe_load_file(file)
+      entries.map { |name, entry| new(name, entry, entries.fetch(entry.fetch('copies', name))) }
+    end
+
+    attr_reader :name
+
+    # `copied` is the entry whose copies this one uses, itself as a rule.
+    def initialize(name, entry, copied = entry)
+      unknown = entry.keys - DEFAULTS.keys
+      raise ArgumentError, "#{name}: unknown #{unknown.join(', ')}" if unknown.any?
+
+      @name = name
+      @copied = copied
+      @entry = DEFAULTS.merge(copied.slice(*COPY), entry)
+    end
+
+    %w[repository sha framework directory services changes setup after_doctor timeout].each do |key|
+      define_method(key) { @entry[key] }
+    end
+
+    def copies = @entry['copies'] || name
+
+    def suite = @entry['suite'] || directory
+
+    def env = @entry['env'].transform_values(&:to_s)
+
+    def known = @entry['known'].keys.map { |pattern| Regexp.new(pattern) }
+
+    def command = (@entry['command'] || (rspec? ? 'bundle exec rspec' : 'bundle exec rake test')).split
+
+    def rspec? = framework == 'rspec'
+
+    # Copies made from something else are of no use.
+    def fingerprint
+      Digest::SHA256.hexdigest(@copied.except('known', 'timeout', 'command', 'suite', 'setup', 'services').inspect)
+    end
+  end
+end

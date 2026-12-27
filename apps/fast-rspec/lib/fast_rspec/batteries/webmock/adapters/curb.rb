@@ -33,9 +33,9 @@ module WebMock
           replace_constant(::Curl, :Multi, OriginalCurlMulti) if MULTI
         end
 
-        # The reason phrase and headers of the last response in curl's output.
+        # The reason phrase, headers and trailers of the last response in curl's output.
         def parse_header_string(text)
-          status, *lines = text.split("\r\n\r\n").last.to_s.split("\r\n")
+          status, *lines = text[%r{.*^(HTTP/.*)}m, 1].to_s.split(/(?:\r\n)+/)
           reason = status.to_s[%r{\AHTTP/\d+(?:\.\d+)? \d{3}\s*(.*)}, 1]
           return [nil, {}] unless reason
 

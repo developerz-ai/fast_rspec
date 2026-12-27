@@ -23,11 +23,9 @@ gem 'test-unit'
 gem 'timecop'
 gem 'webrick'
 
-# The clients with a C extension, which the suite leaves out on JRuby. With Faraday 2 it loads the
-# adapters for two of them all the same; with Faraday 1, which upstream tests as well, it does not.
-if RUBY_ENGINE == 'jruby'
-  gem 'faraday', '~> 1.0'
-else
+# The clients with a C extension, which the suite leaves out on JRuby. TruffleRuby they crash. With Faraday 2 it
+# loads the adapters for two of them all the same; with Faraday 1, which upstream tests as well, it does not.
+if RUBY_ENGINE == 'ruby'
   gem 'curb', '~> 1.0.1'
   gem 'em-http-request'
   gem 'ethon', '0.15.0' # upstream: header bug in newer ethon (typhoeus#705)
@@ -36,4 +34,6 @@ else
   gem 'faraday-typhoeus'
   gem 'patron', '0.6.3'
   gem 'typhoeus', '>= 1.1.0'
+else
+  gem 'faraday', '~> 1.0'
 end

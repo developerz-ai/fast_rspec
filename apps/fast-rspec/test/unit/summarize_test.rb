@@ -42,6 +42,19 @@ class SummarizeTest < Minitest::Test
     assert_equal ["said\n", 0, ''], summarize('bin/test {}', 'said')
   end
 
+  # Those of a run that a test has started are indented, or no longer at the start of a line.
+  def test_a_command_that_succeeds_names_what_failed_at_first
+    clash = "Failed with other tests around, passed alone:\n  ATest: test_a in a_test.rb, Expected: 1\nThey share"
+
+    assert_equal <<~TEXT, summarize('bin/test {}', "#{clash}\n#{clash.gsub(/^/, '    ')}").last
+      ### Passed only when they ran again, alone
+
+      ```text
+        ATest: test_a in a_test.rb, Expected: 1
+      ```
+    TEXT
+  end
+
   def test_output_and_exit_status_stay_what_they_are_wherever_it_runs
     assert_equal [MINITEST, 3], summarize('bin/test {}', MINITEST.chomp, status: 3).first(2)
     assert_equal [MINITEST, 3, ''], summarize('bin/test {}', MINITEST.chomp, status: 3, 'GITHUB_STEP_SUMMARY' => nil)

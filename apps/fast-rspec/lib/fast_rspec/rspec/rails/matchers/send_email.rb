@@ -17,14 +17,10 @@ module RSpec
 
         def supports_block_expectations? = true
 
-        def matches?(block)
-          # By identity: Mail finds two messages with the same content equal.
-          earlier = Set.new.compare_by_identity.merge(deliveries)
-          block.call
-          @sent = deliveries.reject { |email| earlier.include?(email) }
-          @matching = @sent.count { |email| wanted?(email) }
-          @matching == 1
-        end
+        def matches?(block) = count_emails(block) == 1
+
+        # Two are not none.
+        def does_not_match?(block) = count_emails(block).zero?
 
         def description = 'send an email'
 
@@ -35,6 +31,14 @@ module RSpec
         def failure_message_when_negated = 'Expected not to send an email but it was sent.'
 
         private
+
+        def count_emails(block)
+          # By identity: Mail finds two messages with the same content equal.
+          earlier = Set.new.compare_by_identity.merge(deliveries)
+          block.call
+          @sent = deliveries.reject { |email| earlier.include?(email) }
+          @matching = @sent.count { |email| wanted?(email) }
+        end
 
         def deliveries = ::ActionMailer::Base.deliveries
 

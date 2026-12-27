@@ -38,8 +38,9 @@ Rails 8.1 and 7.2, and isolation on real PostgreSQL, MySQL, SQLite and Redis.
 
 ## JRuby and TruffleRuby
 
-2026-12-22, JRuby 10.1.3.1 and TruffleRuby 34.0.1 on x86_64-linux, each suite on upstream's library and on ours on the same
-Ruby. Some of upstream's specs fail there on upstream's own code, so only the last column is about us.
+2026-12-22 (with a star: 2026-12-27), JRuby 10.1.3.1 and TruffleRuby 34.0.1 on x86_64-linux, each suite on upstream's library
+and on ours on the same Ruby. Some of upstream's specs fail there on upstream's own code, so only the last column is about us.
+Where upstream's side did not run, our failures were compared with ours on CRuby.
 
 | Suite | Engine | Upstream: pass / fail / skip | Ours | Failing on ours only |
 |---|---|---|---|---|
@@ -52,8 +53,22 @@ Ruby. Some of upstream's specs fail there on upstream's own code, so only the la
 | rspec-core | JRuby | 2190 / 10 / 59 | 2188 / 12 / 59 | 3: they expect `--bisect` to call `Open3.popen3` there; ours calls `capture2e`, and `--bisect` works |
 | | TruffleRuby | 2182 / 10 / 67 | 2186 / 6 / 67 | 0 |
 | vcr 6.4.1 | JRuby | 1192 / 0 / 1 | 1185 / 7 / 1 | 7, the same as on CRuby |
+| | TruffleRuby* | did not run | 1186 / 7 / 1 | 7, the same as on CRuby |
 | faker 3.8.0 | JRuby | 2178 / 1 / 0 | 2177 / 2 / 0 | 1: a private helper that nothing calls |
+| | TruffleRuby* | did not run | 2178 / 1 / 0 | 1, the same |
 | database_cleaner 2.1 | JRuby | 87 / 0 / 0 | 87 / 0 / 0 | 0 |
+| | TruffleRuby* | did not run | 87 / 0 / 0 | 0 |
+| factory_bot 6.7.0 | JRuby* | 779 / 6 / 0 | 785 / 0 / 0 | 0 |
+| | TruffleRuby* | did not run | 784 / 0 / 0 | 0 |
+| webmock 3.34.0 | JRuby* | 2191 / 2 / 0 | 2179 / 14 / 0 | 14, as on CRuby what WebMock 6 changed |
+| | TruffleRuby* | did not run | 2507 / 33 / 0 | 32, the same as on CRuby. One more is TruffleRuby's own: `force_encoding('UTF-16LE')` raises for an odd number of bytes |
+| simplecov 0.22.0 | JRuby* | 380 / 8 / 0 | 357 / 33 / 0 | none that is not on CRuby's [list](idea/parity-divergences.md#the-33-failures-of-simplecov-022s-suite) |
+| | TruffleRuby* | did not run | 356 / 31 / 0 | the same |
+| simplecov 1.3.2, without the specs that start projects | JRuby* | did not run | 2239 / 728 / 0 | 2 that pass on CRuby: a `def` in a branch that is folded away, as after `if false`, counts as a method |
+| rspec-rails 8.1.0, Rails 7.2 | JRuby* | 969 / 1 / 20 | 970 / 1 / 20 | 1, on CRuby's list too: the controller class's `view_paths` |
+
+JRuby's database adapter stands still at Rails 7.2, so factory_bot and rspec-rails run with that there. The suites of webmock and vcr
+leave out clients with a C extension on both engines; they crash TruffleRuby.
 
 `RBENV_VERSION=jruby-10.1.3.1 bin/rake test:oracles ORACLE=minitest` runs a suite there, after `bin/setup` with the same
 variable. Each engine has a floor of its own, `.floor.jruby` and `.floor.truffleruby`; the monthly canary runs those that have one.
@@ -179,8 +194,9 @@ What stopped sequel and failed in sidekiq is repaired since. Both have to run ag
   `track_tests` and `production_coverage` print a warning and the suite runs on.
 - rspec-rails' cucumber features and smoke tests, which build Rails apps; the Rails integration
   suite stands in for them.
-- On JRuby the suites of webmock, factory_bot and simplecov, on TruffleRuby those of all batteries, and Rails on both. CI runs only the unit
-  suite there.
+- On JRuby and TruffleRuby the suite of webmock 6 and the specs of simplecov 1.x that start projects, on TruffleRuby all of simplecov 1.x and
+  rspec-rails' suite, and Rails on both but for rspec-rails' suite on JRuby. CI runs only the unit suite there, and the monthly canary the suites that have a floor.
+- On TruffleRuby `Coverage` counts lines only, so there is no branch and method coverage.
 - Rails on TruffleRuby. While one thread autoloads a class, others see it half-defined. So tests that are the first to
   use Active Record, at the same moment, can fail with `wrong number of arguments`, and pass when they run again. The
   same happens without fast_rspec, to plain threads with Active Record 8.1 on TruffleRuby 34.0.1. Loading everything

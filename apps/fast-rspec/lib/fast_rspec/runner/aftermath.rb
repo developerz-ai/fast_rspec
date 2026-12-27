@@ -34,7 +34,7 @@ module FastRspec
           ran = verdicts.clashes.first.ran
           ["Failed with other tests around, passed alone#{later}:",
            *verdicts.clashes.map { |clash| "  #{clash.id}: #{clash.failure}" }, REASONS,
-           *([CLASHED, yield(ran)] if ran.size > 1)]
+           *keep(verdicts.directory_to_keep), *([CLASHED, yield(ran)] if ran.size > 1)]
         end
 
         # About the first failure, the last of the units that its worker `ran`. Of one that came back when it ran
@@ -78,6 +78,14 @@ module FastRspec
         end
 
         private
+
+        # The next run would have them run last, and does not know of them.
+        def keep(directory)
+          return unless directory
+
+          "If CI keeps #{directory} from run to run, they run last from then on: " \
+            "#{Timings::GUIDE}#keep-what-a-run-has-learned"
+        end
 
         def others(count)
           return if count.zero?

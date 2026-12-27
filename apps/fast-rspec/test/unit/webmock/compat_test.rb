@@ -92,6 +92,39 @@ class WebMockCompatTest < Minitest::Test
     assert_equal [Encoding::BINARY, Encoding::UTF_8].map { |encoding| "#{encoding.inspect}\n" }.join, out
   end
 
+  # `IO.copy_stream`, by which the http gem reads a form, a file or a stream, has one string for all parts.
+  def test_a_body_that_the_http_gem_reads_into_one_string
+    out = ruby(<<~RUBY)
+      module HTTP; VERSION = '6'; Chainable = Module.new; class Client; end; end
+      require 'webmock'
+      parts = Struct.new(:io) do
+        def each(&block)
+          IO.copy_stream(io, Object.new.tap { |sink| sink.define_singleton_method(:write) { |part| block.call(part); part.bytesize } })
+        end
+      end
+      request = Struct.new(:verb, :uri, :headers, :body).new(:post, 'http://a.b/', {}, parts.new(StringIO.new('é' * 20_000)))
+      p WebMock::HttpLibAdapters::HttpRbAdapter.build_request_signature(request).body == ('é' * 20_000).b
+    RUBY
+
+    assert_equal "true\n", out
+  end
+
+  # Rack is the application's, which need not have loaded it for an app that is a lambda.
+  def test_to_rack_loads_rack
+    out = ruby(<<~RUBY)
+      require 'webmock'
+      WebMock.enable!
+      Dir.mktmpdir do |dir|
+        File.write("\#{dir}/rack.rb", "module Rack; RELEASE = '3.0'; module Utils; HTTP_STATUS_CODES = { 200 => 'OK' }; end; end")
+        $LOAD_PATH.unshift(dir)
+        WebMock.stub_request(:get, 'a.b/c').to_rack(->(env) { [200, {}, [env['PATH_INFO']]] })
+        puts Net::HTTP.get(URI('http://a.b/c'))
+      end
+    RUBY
+
+    assert_equal "/c\n", out
+  end
+
   # As webmock-twirp does for requests of its own kind.
   EXTENSION = <<~'RUBY'
     module Worded

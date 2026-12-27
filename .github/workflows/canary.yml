@@ -8,7 +8,7 @@ name: Canary
 # The developerz.ai `improve` checkup (.dz/schedules/improve.md) reads the latest run and fixes it.
 on:
   schedule:
-    - cron: '0 4 1 * *'
+    - cron: '23 4 1 * *' # on the hour GitHub was 7 and 18 hours late
   workflow_dispatch:
 
 permissions:
@@ -50,6 +50,22 @@ jobs:
         with: { ruby-version: .ruby-version, bundler-cache: true, working-directory: apps/fast-rspec }
       - run: ../../bin/summarize 'RAILS_VERSION=main apps/fast-rspec/test/integration/rails/run {}' -- env RAILS_VERSION=main test/integration/rails/run
 
+  # Suites of public gems on upstream and on this checkout, test by test: small ones that need no servers.
+  public:
+    name: Public / ${{ matrix.project }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [faraday, liquid, rack, sinatra, thor]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with: { ruby-version: .ruby-version, working-directory: apps/fast-rspec }
+      - run: ../../bin/summarize 'bin/try --runs 1 ${{ matrix.project }}' -- ../../bin/try --runs 1 ${{ matrix.project }}
+
   # Those with a floor for these engines, `.floor.jruby` and `.floor.truffleruby`.
   engines:
     name: ${{ matrix.ruby }} / ${{ matrix.suite }}
@@ -74,6 +90,34 @@ jobs:
       - run: ../../bin/summarize 'bin/rake test:oracles ORACLE=${{ matrix.suite }}' -- bundle exec rake test:oracles ORACLE=${{ matrix.suite }}
       - if: always()
         run: tail -n 200 tmp/oracles/${{ matrix.suite }}.${{ matrix.ruby }}.log
+
+  # The pinned suites of webmock and vcr with the newest HTTP clients. CI keeps the versions in its cache.
+  clients:
+    name: Clients / ${{ matrix.suite }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [webmock-6, vcr]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with: { ruby-version: .ruby-version, bundler-cache: true, working-directory: apps/fast-rspec }
+      - run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev
+      - if: matrix.suite == 'webmock-6'
+        run: |
+          docker run -d -p 127.0.0.1:80:80 -e ASPNETCORE_URLS=http://+:80 ghcr.io/aaronpowell/httpstatus:f1c763d1f33cd10566f18ec190fc853895bdbdd7
+          curl -fsS -o /dev/null --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1/200
+          echo 'HTTP_STATUS_SERVICE=http://127.0.0.1' >> "$GITHUB_ENV"
+      - run: ../../bin/summarize 'bin/rake test:oracles ORACLE=${{ matrix.suite }}' -- bundle exec rake test:oracles ORACLE=${{ matrix.suite }}
+      - if: matrix.suite == 'webmock-6'
+        run: ../../bin/summarize 'bin/test {}' -- env FAST_RSPEC_REQUIRE_CLIENTS=1 ../../bin/test test/unit/webmock/clients_test.rb
+      - if: matrix.suite == 'vcr'
+        run: ../../bin/summarize 'bin/test {}' -- env FAST_RSPEC_REQUIRE_TYPHOEUS=1 ../../bin/test test/unit/vcr/typhoeus_hook_test.rb
+      - if: always()
+        run: tail -n 200 tmp/oracles/${{ matrix.suite }}.log
 
   upstream:
     name: Next / ${{ matrix.suite }}

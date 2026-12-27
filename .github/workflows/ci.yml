@@ -95,8 +95,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 3.2, 4.0, JRuby and TruffleRuby. On a pull request the last two, which take ten times as long,
-        # run the tests that name what changed, unless every run loads it; main runs all of them.
+        # 3.2, 4.0, JRuby and TruffleRuby; for a release 3.3 and 3.4 as well. On a pull request JRuby and
+        # TruffleRuby, which take ten times as long, run the tests that name what changed, unless every run
+        # loads it; main runs all of them.
         include: ${{ fromJSON(needs.changes.outputs.units) }}
     env:
       FAST_RSPEC_PARTITION: ${{ matrix.part }}
@@ -110,8 +111,16 @@ jobs:
       # was setup-ruby's `ruby --version`, which loads next to nothing. The next one is made from a
       # test run and saves each start an eighth of its CPU time.
       - if: matrix.ruby == 'jruby'
-        run: ruby --rmcache
+        run: ruby --rmcache && mkdir -p tmp
       - run: ../../bin/summarize 'bin/test {}' -- bundle exec rake test
+      # How long the tests took: `fast_rspec timings` makes .fast_rspec_timings of all parts, by which they are
+      # divided. When and how: docs/idea/10-testing-ci.md.
+      - if: matrix.ruby == 'jruby' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: timings-${{ strategy.job-index }}
+          path: apps/fast-rspec/tmp/fast_rspec/partition-*.log
+          retention-days: 14
       - name: Package / build + smoke
         if: matrix.ruby == '4.0'
         run: ../../bin/summarize 'bin/rake smoke' -- bundle exec rake smoke
@@ -134,8 +143,7 @@ jobs:
       # A runner's first Chrome start is slow enough to time out the one JavaScript spec; load it once.
       - if: matrix.app == 'rails'
         run: google-chrome --headless --no-sandbox --dump-dom about:blank > /dev/null
-      - run: ../../bin/summarize 'cd demo/${{ matrix.app }} && STRICT=1 bin/stacks' -- env STRICT=1 bin/stacks
-        working-directory: demo/${{ matrix.app }}
+      - run: ../../bin/summarize 'demo/${{ matrix.app }}/bin/stacks' -- ../../demo/${{ matrix.app }}/bin/stacks
       - if: failure()
         run: tail -n 60 tmp/stacks/*.log
         working-directory: demo/${{ matrix.app }}
@@ -184,7 +192,7 @@ jobs:
       # VCR's Typhoeus hook is tested where the oracle's bundle has Typhoeus; missing, it fails.
       - if: matrix.suite == 'vcr'
         run: ../../bin/summarize 'bin/test {}' -- env FAST_RSPEC_REQUIRE_TYPHOEUS=1 ../../bin/test test/unit/vcr/typhoeus_hook_test.rb
-      # The same for what the oracle does not ask of curb and HTTPClient.
+      # The same for what the oracle does not ask of the clients.
       - if: matrix.suite == 'webmock-6'
         run: ../../bin/summarize 'bin/test {}' -- env FAST_RSPEC_REQUIRE_CLIENTS=1 ../../bin/test test/unit/webmock/clients_test.rb
 

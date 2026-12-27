@@ -20,6 +20,7 @@ Your commands stay the same, with every flag that they had.
 | `bundle exec fast_rspec --changed` | those that a change since the last such run can affect: see [changed.md](changed.md#--changed) |
 | `bundle exec fast_rspec doctor` | nothing: says what is left to do after adding the gem, and changes no file |
 | `bundle exec fast_rspec doctor --fix` | nothing: makes those changes that are certain, prints each one, and lists the rest |
+| `bundle exec fast_rspec report` | nothing: says what failed last, which tests clash with others, and what holds up the next run: see [report.md](report.md) |
 | `bundle exec fast_rspec timings` | writes down how long tests take, for [CI machines that share a suite](ci.md#timings) |
 
 `fast_rspec` hands on paths and options: `fast_rspec -n 4 spec/models --fail-fast`.

@@ -38,6 +38,13 @@ if (($(grep -c 'length = \|length\.to_i' "$server") != 2)); then
   exit 1
 fi
 
+# What upstream leaves out on JRuby, clients with a C extension and `fork`, TruffleRuby does not have either.
+engine="$(RUBYOPT='' ruby -e 'print RUBY_ENGINE')"
+if [[ "$engine" == truffleruby ]]; then
+  grep -rl 'unless RUBY_PLATFORM =~ /java/' "$workspace/spec" |
+    xargs sed -i.orig 's|unless RUBY_PLATFORM =~ /java/|if RUBY_ENGINE == "ruby"|'
+fi
+
 # Our own RSpec runs the examples, unless ORACLE_RSPEC=upstream asks for the installed one, which
 # tells a battery's defect from a runner's. That mode is without compat_shadow and its leak guard,
 # but neither the workspace nor the bundle has upstream's library.
@@ -66,7 +73,7 @@ cd "$workspace"
 # also puts the adapters for late-loaded clients to the test.
 clients=(-r excon -r http)
 # Upstream leaves async-http out on JRuby.
-[[ "$(RUBYOPT='' ruby -e 'print RUBY_ENGINE')" == jruby ]] || clients+=(-r async/http)
+[[ "$engine" != ruby ]] || clients+=(-r async/http)
 suite_status=0
 log="$workspace/oracle.log"
 bundle exec rspec -r ./spec/spec_helper.rb "${clients[@]}" "$@" 2>&1 | tee "$log" || suite_status=$?

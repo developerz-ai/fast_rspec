@@ -9,14 +9,16 @@ module DatabaseCleaner
 
     # PostgreSQL: a table's file is empty from a TRUNCATE until the first insert, even one that is rolled
     # back. Asking for its size is cheaper than a SELECT per table, which must all be planned. A
-    # partitioned table has no file of its own: it is used when one of its partitions is.
+    # partitioned table has no file of its own: it is used when one of its partitions is. Before PostgreSQL 17 it is
+    # an error to ask for a sequence that one may not use.
     used = <<~SQL
       WITH RECURSIVE used(oid) AS (
         SELECT oid FROM pg_class
         WHERE relkind = 'r' AND pg_relation_size(oid) > 0 AND relnamespace <> 'pg_catalog'::regnamespace
         UNION
         SELECT refobjid FROM pg_sequence JOIN pg_depend ON objid = seqrelid AND classid = 'pg_class'::regclass
-        WHERE deptype IN ('a', 'i') AND pg_sequence_last_value(seqrelid) IS NOT NULL
+        WHERE deptype IN ('a', 'i') AND CASE WHEN has_sequence_privilege(seqrelid, 'USAGE, SELECT')
+          THEN pg_sequence_last_value(seqrelid) END IS NOT NULL
         UNION
         SELECT inhparent FROM pg_inherits JOIN used ON inhrelid = used.oid
       )

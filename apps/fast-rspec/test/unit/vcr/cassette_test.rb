@@ -88,6 +88,18 @@ class VCRCassetteTest < Minitest::Test
     end
   end
 
+  # Upstream 6.4.1 inflates here once more, which raises.
+  def test_a_body_with_deflate_is_compressed_again
+    response = interaction('http://a.com/1', body: Zlib::Deflate.deflate('hi')).response
+    response.headers = { 'Content-Encoding' => ['deflate'] }
+    response.decompress
+    body = response.body.dup
+    response.recompress
+
+    assert_equal %w[hi hi deflate],
+                 [body, Zlib::Inflate.inflate(response.body), response.headers['Content-Encoding']]
+  end
+
   def test_the_answer_to_head_has_nothing_to_decompress
     response = interaction('http://a.com/1', body: '').response
     response.headers = { 'Content-Encoding' => ['gzip'] }

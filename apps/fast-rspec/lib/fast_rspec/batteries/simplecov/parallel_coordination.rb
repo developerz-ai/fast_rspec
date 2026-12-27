@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'fast_rspec/clock'
+
 module SimpleCov
   # The workers of someone else's parallel runner: one of them reports for all.
   module ParallelCoordination
@@ -45,7 +47,7 @@ module SimpleCov
       false
     end
 
-    def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    def now = FastRspec::Clock.now
 
     def warn_about_incomplete_results(seen, expected)
       return unless print_errors

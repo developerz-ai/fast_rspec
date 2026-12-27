@@ -1,0 +1,148 @@
+# frozen_string_literal: true
+
+require_relative 'support/pools'
+
+# What comes before the first unit of a worker, how many of them start, and when each gets the next one.
+class HiringTest < Minitest::Test
+  include PoolFixtures
+
+  # The hooks have to know what the run is worth to spend no more than that on it.
+  def test_the_hooks_hear_what_they_may_take
+    skip unless FORK
+
+    heard = [nil, 3.0].map do |seconds|
+      given = nil
+      FastRspec::Runner::Hooks.on(:before_fork, :pool_test) { |*args| given = args }
+      run_pool(FastRspec::Runner::ForkPool.new(2), Driver.new([1, 2, 3, 4]) { |n| n }, seconds: seconds)
+      given
+    ensure
+      FastRspec::Runner::Hooks.off(:before_fork, :pool_test)
+    end
+
+    share = FastRspec::Runner::ForkPool::SHARE
+
+    assert_equal [[2, 2 * FastRspec::Runner::ForkPool::GUESS * share], [2, 6.0 * share]], heard
+  end
+
+  # All workers wait for that, and it hardly makes them faster.
+  def test_the_heap_is_compacted_for_long_runs_only
+    skip unless FORK && Process.respond_to?(:warmup)
+
+    pool = FastRspec::Runner::ForkPool.new(2)
+    compacted = [0.001, 60].map do |seconds|
+      done = false
+      Process.stub(:warmup, -> { done = true }) { pool.__send__(:prepare_heap, seconds) }
+      done
+    end
+
+    assert_equal [false, true], compacted
+  end
+
+  def test_a_cheap_run_gets_one_worker_and_a_long_one_all
+    skip unless FORK
+
+    pool = -> { FastRspec::Runner::ForkPool.new(4, all: false) }
+
+    assert_equal(1, forks { run_pool(pool.call, Driver.new((1..50).to_a) { |n| n }, seconds: 0.0001) })
+    assert_equal(4, forks { run_pool(pool.call, Driver.new((1..8).to_a) { |n| n }, seconds: 1.0) })
+    # Nothing is known of these, until they turn out to take their time.
+    assert_operator(forks { run_pool(pool.call, Driver.new((1..12).to_a) { sleep 0.2 }) }, :>, 2)
+  end
+
+  # The one that runs what failed last time, the last unit, can do nothing else after that.
+  def test_a_worker_that_has_come_too_far_is_replaced
+    skip unless FORK
+
+    driver = Driver.new((1..16).to_a) { |n| sleep(n == 16 ? 0.01 : 0.2) && Process.pid }
+    count = forks { run_pool(FastRspec::Runner::ForkPool.new(2), driver, seconds: 0.2, failed: [16]) }
+
+    assert_equal [3, [16]], [count, shares(driver).find { |share| share.include?(16) }]
+    shares(driver).each { |share| assert_equal share.sort, share }
+  end
+
+  # Even if the units would be done before it is ready.
+  def test_the_last_worker_is_replaced_if_units_are_left
+    skip unless FORK
+
+    slow = Class.new(Driver) { def boot(id) = sleep(0.3) && super }
+    driver = slow.new([1, 2, 3, 4]) { |n| n == 4 ? exit!(1) : n }
+    run_pool(FastRspec::Runner::ForkPool.new(2), driver, seconds: 0.03, failed: [3, 4])
+
+    assert_equal [[1, 2, 3], [4]], [driver.results.keys.sort, driver.crashes.keys]
+  end
+
+  # Next time it is known what has to be saved for workers to be worth it.
+  def test_the_log_learns_how_long_it_takes_to_start_workers
+    skip unless FORK
+
+    log = FastRspec::Runner::RuntimeLog.new(nil)
+    driver = Driver.new([1, 2]) { |n| n }
+    driver.define_singleton_method(:boot) { |id| super(id) && sleep(0.2) }
+    scheduler = FastRspec::Runner::Scheduler.new(driver, log)
+    FastRspec::Runner::ForkPool.new(2).run(driver, scheduler)
+    scheduler.save
+
+    assert_includes 0.2..5.0, FastRspec::Runner::Scheduler.new(driver, log).setup
+  end
+
+  # A busy machine takes longer, and later runs would not start any workers for that.
+  def test_a_start_that_had_to_wait_for_a_cpu_was_no_longer_for_that
+    skip unless FORK
+
+    driver = Driver.new([1, 2]) { |n| n }
+    driver.define_singleton_method(:boot) { |id| super(id) && sleep(0.2) }
+    log = FastRspec::Runner::RuntimeLog.new(nil)
+    scheduler = FastRspec::Runner::Scheduler.new(driver, log)
+    watch = FastRspec::Runner::Stopwatch.new
+    waited = 0
+    watch.define_singleton_method(:waiting) { waited += 60 }
+    FastRspec::Runner::Stopwatch.stub(:new, watch) { FastRspec::Runner::ForkPool.new(2).run(driver, scheduler) }
+    scheduler.save
+
+    assert_equal 0.0, log[FastRspec::Runner::Ledger::SETUP].seconds # rubocop:disable Minitest/AssertInDelta -- to the bit
+  end
+
+  # A formatter may take a while, and the worker has nothing to wait for.
+  def test_a_worker_goes_on_while_its_result_is_reported
+    skip unless FORK
+
+    began, says_so = IO.pipe
+    in_time = nil
+    driver = Driver.new([1, 2]) { |n| n == 2 ? says_so.write('.') : n }
+    driver.define_singleton_method(:result) do |unit, *rest|
+      in_time = !began.wait_readable(10).nil? if unit == 1
+      super(unit, *rest)
+    end
+    run_pool(FastRspec::Runner::ForkPool.new(1), driver)
+
+    assert in_time
+  end
+
+  # Until the last of them has been forked, the first could have run several units.
+  def test_a_worker_that_is_ready_begins_before_the_last_is_started
+    skip unless FORK
+
+    began, says_so = IO.pipe
+    in_time = nil
+    pool = FastRspec::Runner::ForkPool.new(3)
+    pool.define_singleton_method(:start) do |id, driver|
+      in_time = !began.wait_readable(10).nil? if id == 2
+      super(id, driver).tap { |_pid, wire| wire.io.wait_readable(10) } # it is ready
+    end
+    run_pool(pool, Driver.new([1, 2, 3]) { says_so.write('.') })
+
+    assert in_time
+  end
+
+  def test_as_many_workers_as_there_is_room_for
+    skip unless FORK
+
+    pool = FastRspec::Runner::ForkPool.new(4)
+    pool.define_singleton_method(:start) { |id, driver| id < 2 ? super(id, driver) : raise(Errno::EMFILE) }
+    driver = Driver.new((1..20).to_a) { |n| n }
+    _out, err = capture_io { run_pool(pool, driver) }
+
+    assert_equal 20, driver.results.size
+    assert_equal 1, err.scan('no room for more than 2 workers').size
+  end
+end

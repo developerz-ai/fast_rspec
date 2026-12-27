@@ -55,6 +55,18 @@ class RSpecCoreFiltersTest < Minitest::Test
     assert_equal(['./a_spec.rb:2'], frames.reject { |frame| frame.start_with?(RbConfig::CONFIG['rubylibdir']) })
   end
 
+  # As ci-queue and many a spec_helper do it, by the paths of upstream's gems.
+  def test_patterns_of_a_project_find_rspecs_own_files
+    ['/gems/rspec-', 'lib/rspec/(core|expectations|matchers|mocks|support)'].each do |pattern|
+      out = run_spec(<<~RUBY).out
+        RSpec.configure { |config| config.backtrace_exclusion_patterns = [%r{#{pattern}}, %r{exe/|/bin/|ruby/}] }
+        RSpec.describe('g') { it('a') { expect(1).to eq(2) } }
+      RUBY
+
+      assert_equal ['./a_spec.rb:2'], out.scan(/^ +# (\S+:\d+):in/).flatten
+    end
+  end
+
   # Only this gem's own lib/compat is hidden, not a project's.
   def test_a_projects_lib_compat_stays_in_backtraces
     spec = "require_relative 'lib/compat/parser'\nRSpec.describe('g') { it('e') { parse } }\n"

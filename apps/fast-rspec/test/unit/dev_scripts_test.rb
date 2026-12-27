@@ -55,8 +55,8 @@ class DevScriptFixtureTest < Minitest::Test
 
   # The real scripts cd to "$(dirname "$0")/../apps/fast-rspec" — the fixture mirrors that.
   def mirror_layout(root)
-    FileUtils.mkdir_p([File.join(root, 'bin'), File.join(root, 'apps/fast-rspec'),
-                       File.join(root, 'system'), File.join(root, 'selected')])
+    FileUtils.mkdir_p(%w[bin apps/fast-rspec system selected tmp/bundle/lib].map { |dir| File.join(root, dir) })
+    File.write("#{root}/apps/fast-rspec/.ruby-version", "4.0\n")
     [File.join(root, 'system'), File.join(root, 'selected')]
   end
 
@@ -195,13 +195,17 @@ class SetupScriptTest < DevScriptFixtureTest
 end
 
 class DevAndStopScriptTest < DevScriptFixtureTest
-  def test_dev_delegates_to_the_test_task
-    with_fixture { assert_equal [0, ['system bundle exec rake test']], run_script('dev') }
+  def test_dev_leads_from_a_fresh_clone_to_a_green_suite
+    with_fixture { assert_equal [0, ['system bundle install', 'system bundle exec rake test']], run_script('dev') }
   end
 
-  def test_dev_propagates_test_failure
-    with_fixture(failure: 'exec rake test') do
-      assert_equal [37, ['system bundle exec rake test']], run_script('dev')
+  def test_dev_stops_where_something_fails
+    { 'install' => 1, 'exec rake test' => 2 }.each do |failure, commands|
+      with_fixture(failure: failure) do
+        status, log = run_script('dev')
+
+        assert_equal [37, commands], [status, log.size]
+      end
     end
   end
 
