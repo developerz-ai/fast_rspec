@@ -28,7 +28,7 @@ module RSpec
                                    'expectations on subscription only'
             end
 
-            @actual = subscription.streams
+            @actual = subscription.respond_to?(:stream_names) ? subscription.stream_names : subscription.streams
             any? ? @actual.any? : @actual.any? { |stream| values_match?(expected, stream) }
           end
 

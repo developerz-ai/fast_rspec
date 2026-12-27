@@ -74,18 +74,21 @@ module FastRspec
 
         def configured_by_user? = ParallelizeSetup.mentions?(/ActiveStorage|active_storage/)
 
+        def active? = @worker_pid == Process.pid
+
         def prepare
           @run = Isolation.token
           @belongings = Belongings.new("directories fast_rspec-#{@run}-w* stay in the storage of the tests")
         end
 
-        # Runs once the Blob model is loaded, which may well be in the middle of a test.
         def boot(id)
           return if Isolation.threads?
 
           @worker = id
+          @worker_pid = Process.pid
           @isolated = {}.compare_by_identity
           Isolation.after_exit_handlers { FileUtils.rm_rf(@isolated.values) }
+          # The Blob model may load in the middle of a test, after Rails' worker hooks run.
           ::ActiveSupport.on_load(:active_storage_blob) do
             Storage.isolate(service)
             services.singleton_class.prepend(Registry) if respond_to?(:services)

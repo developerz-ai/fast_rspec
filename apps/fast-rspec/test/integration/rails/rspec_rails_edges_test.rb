@@ -103,8 +103,28 @@ class RspecRailsEdgesTest < Minitest::Test
     RSpec.configuration.warnings = true
 
     RSpec.describe 'What the files of the test cases define on the side' do
+      rails_82_or_newer = Rails.gem_version.release >= Gem::Version.new('8.2')
+
       it 'has the connection of a channel' do
-        connection = ActionCable::Channel::ConnectionStub.new(current_user: 'Ada')
+        if rails_82_or_newer
+          expect(ActionCable::Channel.const_defined?(:ConnectionStub, false)).to be(false)
+          expect(ActionCable::Channel.const_defined?(:ChannelStub, false)).to be(false)
+          expect(ActionCable::Connection.const_defined?(:TestRequest, false)).to be(false)
+          expect(ActionCable::Connection.const_defined?(:TestConnection, false)).to be(false)
+
+          socket_class = ActionCable::Connection::TestSocket
+          socket = socket_class.new(socket_class.build_request('/cable'))
+          server = ActionCable::Connection::TestServer.new(ActionCable.server)
+          connection_class = Class.new(ActionCable::Connection::Base) { identified_by :current_user }
+          connection = connection_class.new(server, socket)
+          connection.current_user = 'Ada'
+          expect(ActionCable::Channel::ChannelExt.instance_methods).to include(:stream_names)
+        else
+          expect(ActionCable::Connection::TestRequest).to be < ActionDispatch::TestRequest
+          expect(ActionCable::Connection::TestConnection.instance_methods).to include(:request)
+          connection = ActionCable::Channel::ConnectionStub.new(current_user: 'Ada')
+          expect(ActionCable::Channel::ChannelStub.instance_methods).to include(:streams)
+        end
         expect(connection.current_user).to eq('Ada')
       end
 
@@ -113,7 +133,13 @@ class RspecRailsEdgesTest < Minitest::Test
       end
 
       it 'has the errors of a controller' do
-        expect(ActionController::InvalidAuthenticityToken.new).to be_a(ActionController::ActionControllerError)
+        if rails_82_or_newer
+          expect(ActionController.autoload?(:InvalidAuthenticityToken)).to be_nil
+          expect(ActionController::InvalidCrossOriginRequest).to be < ActionController::ActionControllerError
+          expect(ActionController::InvalidAuthenticityToken).to eq(ActionController::InvalidCrossOriginRequest)
+        else
+          expect(ActionController::InvalidAuthenticityToken.new).to be_a(ActionController::ActionControllerError)
+        end
         expect(ActionController::MissingRenderer).to be < LoadError
       end
 
@@ -123,7 +149,8 @@ class RspecRailsEdgesTest < Minitest::Test
       end
 
       it 'does not claim what this Rails lacks' do
-        expect(defined?(ActiveSupport::Testing::EventReporterAssertions).nil?).to eq(Rails.version.to_f < 8.1)
+        expect(defined?(ActiveSupport::Testing::EventReporterAssertions).nil?)
+          .to eq(Rails.gem_version.release < Gem::Version.new('8.1'))
       end
 
       it 'leaves the test cases whole' do
@@ -135,11 +162,76 @@ class RspecRailsEdgesTest < Minitest::Test
 
   def test_what_test_cases_define_on_the_side_is_there_for_specs_of_any_type
     in_rspec_app('spec/lib/names_spec.rb' => spec(NAMES_OF_TEST_CASES)) do
-      outcome = rspec
+      outcome = rspec('--order', 'defined')
 
       assert_passes(outcome)
       assert_output(outcome, /6 examples, 0 failures/)
-      refute_output(outcome, /circular/)
+      refute_output(outcome, /circular|Expected .* to define .* but it didn't/)
+    end
+  end
+
+  CABLE_SPECS = <<~'RUBY'
+    module ApplicationCable
+      class Connection < ActionCable::Connection::Base
+        identified_by :current_user
+
+        def connect
+          self.current_user = request.params.fetch('user')
+        end
+      end
+    end
+
+    class MessagesChannel < ActionCable::Channel::Base
+      def subscribed
+        stream_from "messages:#{current_user}" unless params[:quiet]
+      end
+    end
+
+    class OtherConnection < ApplicationCable::Connection; end
+
+    RSpec.describe MessagesChannel, type: :channel do
+      it 'subscribes using a stubbed identifier' do
+        stub_connection(current_user: 'Ada')
+        subscribe
+        expect(subscription).to be_confirmed
+        expect(subscription).to have_stream_from('messages:Ada')
+        expect(subscription).not_to have_stream_from('messages:Bob')
+      end
+
+      it 'can subscribe without starting streams' do
+        subscribe(quiet: true)
+        expect(subscription).not_to have_streams
+      end
+
+      if respond_to?(:tests_connection)
+        context 'with a selected connection class' do
+          tests_connection OtherConnection
+
+          it 'uses that class for the stub' do
+            stub_connection(current_user: 'Ada')
+            expect(connection).to be_a(OtherConnection)
+          end
+        end
+      end
+    end
+
+    RSpec.describe OtherConnection, type: :channel do
+      it 'infers the connection under test' do
+        connect(params: { user: 'Ada' })
+        expect(connection).to be_a(OtherConnection)
+        expect(connection.current_user).to eq('Ada')
+      end
+    end
+  RUBY
+
+  def test_typed_cable_specs_connect_subscribe_and_match_streams
+    in_rspec_app('spec/channels/messages_spec.rb' => spec(CABLE_SPECS),
+                 'config/cable.yml' => "test:\n  adapter: test\n") do
+      outcome = rspec
+      count = rails_version.release >= Gem::Version.new('8.2') ? 4 : 3
+
+      assert_passes(outcome)
+      assert_output(outcome, "#{count} examples, 0 failures")
     end
   end
 end
