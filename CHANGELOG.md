@@ -12,8 +12,9 @@
 ### Fixed
 
 - **A worker that died left a green run and not a word** with `FAST_RSPEC_CONFIRM=0` or `confirm_failures = false`: its tests ran again. Now they have failed, with the line on how it died.
+- **Workers no longer die of a segmentation fault in an old C extension**, such as liquid-c 4.0. Before a longer run the heap was compacted (`Process.warmup`), which such extensions do not survive.
 - **Checks that passed wrongly in rspec-rails:** `not_to` with `send_email`, `have_performed_job`, `have_been_performed` and `have_broadcasted_to` fails for any number, as in rspec-rails 8.1.1. Two mails used to pass for none.
-- **With threads** (JRuby, TruffleRuby, `FAST_RSPEC_POOL=thread`): `exit` in a thread that a test has started no longer ends the run with "0 examples, 0 failures" and status 0. A test that ends all other threads no longer hangs the run, and an exception from a thread with `abort_on_exception` no longer costs the results of the others.
+- **With threads** (JRuby, TruffleRuby, `FAST_RSPEC_POOL=thread`): `exit` in a thread that a test has started no longer ends the run with "0 examples, 0 failures" and status 0. A test that ends all other threads no longer hangs the run, and an exception from a thread with `abort_on_exception` no longer costs the results of those that run beside it.
 - webmock: the body of a form, a multipart form, a file or a stream sent with http.rb is recorded. It was empty, so `with(body: ..)` did not match it and vcr's cassettes lacked it: record those anew.
 - On Ruby 3.3 a run no longer hangs where a limit on processes leaves no room for the workers.
 - A gem that stands above fast_rspec in the Gemfile and requires a part of RSpec, Minitest or a battery (rspec-its, factory_trace, …) no longer ends `rails server`, `console`, `db:*` and other rake tasks in `upstream rspec-core is running this suite`. What is loaded from upstream by then stays upstream's, with the rest of that library if the bundle has it; a suite still runs on ours or is refused.

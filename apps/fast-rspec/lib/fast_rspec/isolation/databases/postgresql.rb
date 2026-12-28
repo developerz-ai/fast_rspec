@@ -42,7 +42,7 @@ module FastRspec
         # How many more sessions there can be. The second setting of those that keep some back came with PostgreSQL 16.
         ROOM = <<~SQL
           SELECT current_setting('max_connections')::int - current_setting('superuser_reserved_connections')::int
-                 - COALESCE(NULLIF(current_setting('reserved_connections', true), '')::int, 0)
+                 - COALESCE((SELECT setting::int FROM pg_settings WHERE name = 'reserved_connections'), 0)
                  - (SELECT COUNT(*) FROM pg_stat_activity WHERE datid IS NOT NULL AND pid <> pg_backend_pid())
         SQL
 

@@ -32,6 +32,9 @@ module FastRspec
         @caller = Thread.current
         @busy = false
         @raising = Thread::Queue.new
+        # What a thread that a test has started may raise in this one. The assertions of RSpec and Minitest are no
+        # StandardErrors.
+        @strays = [StandardError, SystemExit, *@driver.assertions]
         @watchman = Watchman.new(@driver, @scheduler)
         @work = ThreadWork.new(@driver, @watchman, @news) { aborted? }
       end
@@ -156,16 +159,18 @@ module FastRspec
       end
 
       # A stray exception must not cut off the report of a result, so it waits until this thread is `open_to_strays`.
-      # TruffleRuby would have an Interrupt wait as well, whatever the class.
+      # Not so that of a Timeout, which a formatter may use. TruffleRuby would have an Interrupt wait as well, whatever
+      # the class.
       def undisturbed
         return yield if RUBY_ENGINE == 'truffleruby'
 
+        require 'timeout'
         done = false
-        Thread.handle_interrupt(StandardError => :never, SystemExit => :never) do
+        Thread.handle_interrupt({ ::Timeout::Error => :immediate }.merge(@strays.to_h { |stray| [stray, :never] })) do
           yield
           done = true
         end
-      rescue StandardError, SystemExit => e
+      rescue *@strays => e
         raise unless done
 
         busy { suspect(Failure.new(e)) }
@@ -174,7 +179,7 @@ module FastRspec
       def open_to_strays(&)
         return yield if RUBY_ENGINE == 'truffleruby'
 
-        Thread.handle_interrupt(StandardError => :immediate, SystemExit => :immediate, &)
+        Thread.handle_interrupt(@strays.to_h { |stray| [stray, :immediate] }, &)
       end
 
       # The slot of a thread that was ended before it could say anything, or when it was about to.

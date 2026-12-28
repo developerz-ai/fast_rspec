@@ -4,7 +4,7 @@
 All cores by default. Same playbook as Puma's `preload_app!`:
 
 1. **Boot clean in the parent**: load app + helpers + support files, eager-load (CI), warm lazy caches (I18n, factories, faker tables).
-2. **Make memory fork-friendly**: `Process.warmup` (Ruby 3.3+: compacts, promotes) if it takes less than a twentieth of what each worker is expected to run, else one `GC.start`. The same limit holds for whatever else only spares the workers work, such as loading models and compiling factories; then close DB/Redis/HTTP sockets. What is old and dense stays shared (copy-on-write) across workers.
+2. **Make memory fork-friendly**: one `GC.start`, and no `Process.warmup`, whose compaction [crashes old C extensions](08-performance.md#runner). What else only spares the workers work, such as loading models and compiling factories, may take a twentieth of what each of them is expected to run; then close DB/Redis/HTTP sockets. What is not garbage stays shared (copy-on-write) across workers.
 3. **Fork as many workers as the work is worth**, up to the number of cores; each reconnects and takes its isolation slot.
 4. **Workers pull work** until the queue is empty; the parent only dispatches and reports.
 

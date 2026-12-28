@@ -167,6 +167,12 @@ module RSpec
         # The run ends once this example has been reported.
         def signalled = Core::Runner.handle_interrupt
 
+        # What a failed expectation raises. A suite may have those of another library, and then not load ours.
+        def assertions
+          [(::RSpec::Expectations::ExpectationNotMetError if defined?(::RSpec::Expectations::ExpectationNotMetError)),
+           (::RSpec::Mocks::MockExpectationError if defined?(::RSpec::Mocks::MockExpectationError))].compact
+        end
+
         def heeds_exit_status? = true
 
         def interrupted

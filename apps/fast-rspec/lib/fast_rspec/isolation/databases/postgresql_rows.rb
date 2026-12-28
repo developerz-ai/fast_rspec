@@ -31,8 +31,8 @@ module FastRspec
         # it is one of `tables`, and whether such rows take up more than a megabyte. The server's own VACUUM seldom
         # lets it come to that. Only the owner may ask for one.
         TO_CLEAN = <<~SQL.freeze
-          SELECT #{NAME}, relkind = 'r' AND relname NOT #{MIGRATIONS} AND NOT #{OF_EXTENSION},
-                 pg_table_size(pg_class.oid) > 1048576 AND pg_has_role(relowner, 'USAGE') #{HAVING_FILES}
+          SELECT #{NAME} AS table, relkind = 'r' AND relname NOT #{MIGRATIONS} AND NOT #{OF_EXTENSION} AS own,
+                 pg_table_size(pg_class.oid) > 1048576 AND pg_has_role(relowner, 'USAGE') AS bloated #{HAVING_FILES}
         SQL
 
         # What another session has read or changed in a transaction that is still open. The mode is that of the

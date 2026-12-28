@@ -50,6 +50,40 @@ class SequelDatabasesTest < Minitest::Test
     assert_equal([0, 0, 0], left)
   end
 
+  # A row is a hash for Sequel, which loses columns that have no name of their own. So it did not learn what to empty.
+  def test_what_one_run_leaves_is_gone_in_the_next
+    url = server('FAST_RSPEC_TEST_POSTGRES_URL')
+    runs = in_project do
+      create(url, 'frs_left_test')
+      db = Sequel.connect(sequel(url, 'frs_left_test'))
+      db.create_table(:pets) { primary_key :id }
+      Array.new(3) do
+        run_workers(workers: 2) do
+          left = db[:pets].count
+          [db.fetch('SELECT oid FROM pg_database WHERE datname = current_database()').get, left, db[:pets].insert]
+        end
+      end
+    end
+
+    assert_equal 1, runs.uniq.size, "not the same clones: #{runs}"
+    assert_equal([[0, 1]] * 2, runs.first.values.map { |_, *found| found })
+  end
+
+  def test_what_one_run_leaves_is_gone_in_the_next_on_mysql
+    url = server('FAST_RSPEC_TEST_MYSQL_URL').sub('mysql:', 'trilogy:')
+    runs = in_project do
+      require 'sequel'
+      Sequel.connect(sequel(url, 'mysql'), keep_reference: false) do |admin|
+        ['DROP DATABASE IF EXISTS frs_left_test', 'CREATE DATABASE frs_left_test'].each { |sql| admin.run(sql) }
+      end
+      db = Sequel.connect(sequel(url, 'frs_left_test'))
+      db.create_table(:pets) { primary_key :id }
+      Array.new(3) { run_workers(workers: 2) { [db[:pets].count, db[:pets].insert] } }
+    end
+
+    assert_equal([[0, 1]], runs.flat_map(&:values).uniq)
+  end
+
   # The parent asks the server at the socket whether it is the one that Sequel is connected to.
   def test_a_url_with_a_socket_leads_to_the_clone
     url = server('FAST_RSPEC_TEST_POSTGRES_URL')

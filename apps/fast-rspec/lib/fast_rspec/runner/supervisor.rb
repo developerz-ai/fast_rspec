@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require 'io/wait'
-require_relative 'room'
+require_relative 'hiring'
 require_relative 'termination'
 
 module FastRspec
@@ -10,6 +10,8 @@ module FastRspec
     # units. The unit of a worker that dies has failed like any other: Verdicts has it run once more, unless that is
     # switched off.
     class Supervisor
+      include Hiring
+
       # How often to look for workers that died without their socket closing (a process the test
       # left behind can hold it open).
       REAP_SECONDS = 0.5
@@ -28,9 +30,6 @@ module FastRspec
       # systems that cancel a job ask once and kill 5 to 10 s later.
       LAST_SECONDS = 3
 
-      # There may be no room for as many workers as wanted.
-      NO_ROOM = [Errno::EAGAIN, Errno::ENOMEM, Errno::EMFILE, Errno::ENFILE].freeze
-
       # For the units with these indexes. `start` is called with a worker id and returns [pid, wire].
       # `prepared` is the seconds that the pool took to get ready for the first worker. `alone` says that
       # nothing else runs in the meantime.
@@ -47,14 +46,14 @@ module FastRspec
         @queue = WorkQueue.new(scheduler, indexes, @limit, urgent: indexes.select { |index| scheduler.failed?(index) })
         @boot = 0.0
         @slots = {}
-        @interrupts = @started = 0
+        @interrupts = @started = @coming = 0
         @next_reap = clock + REAP_SECONDS
       end
 
       # Until all units have run, or failures have to be confirmed first. Then call it again.
       def run
         previous = trap('INT') { interrupt }
-        @staffing.in_any_case.times { |id| start_beside(id) if id < @limit } if @started.zero?
+        hire_in_any_case if @started.zero?
         hire
         listen until @slots.empty?
         raise Interrupt if @interrupts.positive?
@@ -64,61 +63,7 @@ module FastRspec
 
       private
 
-      # Starts workers as long as what is left to do is worth another one: in the place of those, too,
-      # that have come too far in the order of the units for what is left.
-      def hire
-        return if stopped? || !vacancies?
-
-        start(free_id) if useful.zero? # somebody has to
-        seconds = @queue.seconds(@staffing.pace(under_way))
-        return if seconds < @boot * (useful + 1) # they are done before it is ready
-
-        missing(seconds).times { start_beside(free_id) if vacancies? && !stopped? }
-      end
-
-      # With a large app each fork takes a while. Those that are ready need not wait for the last one.
-      def start_beside(id)
-        start(id)
-        hear(0)
-      end
-
-      # Those that are still booting will each take a unit.
-      def missing(seconds)
-        booting = @slots.each_value.count { |slot| slot.state == :booting }
-        [@staffing.wanted(seconds, @queue.tests) - @slots.size, @queue.size - booting].min.clamp(0..)
-      end
-
-      # How many workers can take whatever comes next.
-      def useful = @slots.each_value.count { |slot| useful?(slot) }
-
-      def useful?(slot) = slot.staying? && @queue.open_to?(slot.last)
-
-      # For each worker the time since it began what it is doing, and the number of tests in that.
-      def under_way
-        now = clock
-        @slots.each_value.map { |slot| [now - slot.since, tests(slot.backlog.first)] }
-      end
-
       def tests(index) = index ? @scheduler.tests(index) : 0
-
-      def vacancies? = @slots.size < @limit && !@queue.empty?
-
-      def free_id
-        taken = @slots.each_value.map(&:id)
-        (0..).find { |id| !taken.include?(id) }
-      end
-
-      def start(id)
-        Room.check
-        pid, wire = @start.call(id)
-        @started += 1
-        @slots[wire.io] = WorkerSlot.new(id, pid, wire, [], clock, [], -1, :booting)
-      rescue *NO_ROOM => e
-        raise BootError, "worker #{id} could not be started: #{e.message}" if @slots.empty?
-
-        @limit = @slots.size
-        Runner.say "no room for more than #{@limit} #{@limit == 1 ? 'worker' : 'workers'}: #{e.message}"
-      end
 
       def listen
         patience = vacancies? && @queue.guesswork? ? HIRING_SECONDS : REAP_SECONDS
@@ -171,16 +116,6 @@ module FastRspec
         @prepared = nil # the others need not wait for that
         @boot = seconds
         dispatch(slot)
-      end
-
-      # The others do its share, and no more are started: where it has failed once, it will again.
-      def excuse(slot, reason, payload)
-        slot.state = :leaving
-        @limit = @slots.each_value.count(&:staying?)
-        slot.excused = @limit.positive? || @queue.empty?
-        return @verdicts.excuse(slot.id, reason) if slot.excused
-
-        @verdicts.unfit(payload, reason, @queue.size)
       end
 
       def dispatch(slot)

@@ -13,6 +13,9 @@ require 'tmpdir'
 # then inherits the pipe, and spawn waits for the worker to end, which waits for this process: for good.
 module PoolFixtures
   class Driver
+    # As those of RSpec and Minitest.
+    class Assertion < Exception; end # rubocop:disable Lint/InheritException
+
     attr_reader :units, :results, :crashes, :farewells, :receivers, :threads, :failures
 
     def initialize(units, &work)
@@ -64,6 +67,7 @@ module PoolFixtures
     def test_on(_thread) = nil
     def stop_early = nil
     def signalled = raise(Interrupt, '')
+    def assertions = [Assertion]
     def heeds_exit_status? = true
   end
 

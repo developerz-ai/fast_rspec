@@ -158,7 +158,10 @@ module FastRspec
 
         # A connection of no pool, which somebody has made by hand, would keep PostgreSQL from copying the database. It
         # opens again by itself when it is used. One to another database stays, as it may hold a lock for the whole run.
+        # JRuby can list classes, but no other objects.
         def disconnect_loose
+          return if RUBY_ENGINE == 'jruby'
+
           copied = @configs.select { |config| Databases.engine_for(config.adapter) == Postgresql }.map(&:database)
           return if copied.empty? || !defined?(::ActiveRecord::ConnectionAdapters::PostgreSQLAdapter)
 

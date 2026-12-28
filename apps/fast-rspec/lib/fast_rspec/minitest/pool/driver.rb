@@ -103,6 +103,9 @@ module FastRspec
       # Upstream has no handler, so a test can rescue it.
       def signalled = raise(Interrupt, '')
 
+      # What a failed expectation raises.
+      def assertions = [::Minitest::Assertion]
+
       # The handler that `autorun` has registered before them comes last, and has its own.
       def heeds_exit_status? = false
 

@@ -91,6 +91,30 @@ compared one by one:
 | money, jwt, tty-prompt, hanami-utils, thor, httparty, mail | TruffleRuby | 514 to 1837 | same number of failures | same number of failures; up to 23 with `FAST_RSPEC_CONFIRM=0` |
 | gitlab | TruffleRuby | 1368 | same 7 failures | same 7 failures |
 
+## Public projects, with `bin/try`
+
+2026-12-28, candidates of 1.2.0, Ruby 4.0.10. `bin/try NAME` runs a project's suite as its own CI does, on upstream and on a copy
+that was switched as the README says. It compares each test's outcome and message, once with one worker and twice in parallel, all
+with the same seed. The commits, and what a project needs to run here, are in `apps/fast-rspec/test/public/projects.yml`.
+
+| Suite | Commit | Tests | Failing on both | Serial | Parallel |
+|---|---|---|---|---|---|
+| rubocop | `4ab736c` | 38846 | 0 | same | same |
+| fastlane | `9da0c9f` | 9709 | 0 | same but for one that fails with WebMock 6 as well; `APP_ENV=test`, [see webmock](idea/parity-divergences.md#simplecov-022-and-webmock-3) | the same |
+| sequel, core, model and plugins (Minitest) | `51afb41` | 8179 | 0 | same | same |
+| liquid (Minitest) | `7e1eba2` | 5751 | 0 | same | same |
+| grape | `644c010` | 3849 | 0 | same | same |
+| asciidoctor (Minitest) | `03279a5` | 2939 | 0 | same | same |
+| graphql-ruby (Minitest) | `9cd4cac` | 2823 | 6 to 10, by timing | same but for one by timing | the same |
+| capybara | `d9ae2d5` | 2374 | 0 | same | same |
+| puma (Minitest) | `64269db` | 1515 | 0 | same | same |
+| rouge (Minitest) | `8f70612` | 1324 | 0 | same | same |
+| rack (Minitest) | `9ea4721` | 1310 | 0 | same | same |
+| faraday | `fcbc85f` | 1244 | 0 | same | same |
+| sinatra (Minitest) | `2e3f791` | 1118 | 7 | same | same |
+| thor | `e0c1eff` | 997 | 0 | same | same, with `exclusive: true` on the files that [share a directory](#two-suites-that-share-a-directory) |
+| sidekiq (Minitest) | `db3a06e` | 783 | 1 | same but for one by timing | same |
+
 ## Other projects' suites
 
 On 2026-12-22 the RSpec suites of these projects ran on upstream and on fast_rspec, serially and on
@@ -186,7 +210,7 @@ in parallel each. "Same" leaves out tests that measure time.
 | mocha 3.1.0 | 914 | 0 | same | same |
 | minitest-reporters 1.8.0 | 33 | 0 | same | same |
 
-What stopped sequel and failed in sidekiq is repaired since. Both have to run again before their rows can say so.
+What stopped sequel and failed in sidekiq is repaired: they are [in the table of 2026-12-28](#public-projects-with-bintry).
 
 ## Not covered yet
 

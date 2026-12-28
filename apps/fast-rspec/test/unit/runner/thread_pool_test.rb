@@ -152,13 +152,25 @@ class ThreadPoolTest < Minitest::Test
 
   def test_what_a_thread_raises_does_not_cut_off_the_report_of_a_result
     skip 'would hold back an Interrupt as well' if RUBY_ENGINE == 'truffleruby'
+    [ArgumentError, Driver::Assertion].each do |error|
+      driver = Driver.new([1]) { |n| n }
+      raising = -> { stray(error) }
+      driver.define_singleton_method(:result) { |*result| raising.call && super(*result) }
+      run_pool(FastRspec::Runner::ThreadPool.new(1), driver)
+
+      assert_equal({ 1 => 1 }, driver.results)
+      assert_equal "#{error}: stray (raised by a thread, maybe another test's)", driver.crashes.fetch(nil)
+    end
+  end
+
+  # A formatter may send something over the network, say.
+  def test_a_time_limit_in_a_callback_holds
+    limited = -> { rescued(Timeout::Error) { Timeout.timeout(0.05) { sleep 5 } } }
     driver = Driver.new([1]) { |n| n }
-    raising = -> { stray(ArgumentError) }
-    driver.define_singleton_method(:result) { |*result| raising.call && super(*result) }
+    driver.define_singleton_method(:result) { |unit, _, worker| super(unit, limited.call, worker) }
     run_pool(FastRspec::Runner::ThreadPool.new(1), driver)
 
-    assert_equal({ 1 => 1 }, driver.results)
-    assert_equal "ArgumentError: stray (raised by a thread, maybe another test's)", driver.crashes.fetch(nil)
+    assert_equal({ 1 => Timeout::Error }, driver.results)
   end
 
   # Its thread is started while the calling one lets no exception through.

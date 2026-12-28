@@ -95,7 +95,8 @@ jekyll:
   sha: 97c3bdc822df9d5bea4c269b29a28de5a5e29d70
   framework: minitest
   changes:
-    # Its Rakefile needs it, and Ruby 4.0 no longer brings it along.
+    # It needs both, and Ruby 4.0 no longer brings them along.
+    - echo 'gem "ostruct"' >> Gemfile
     - sed -i -e 's/^group :rdoc, :optional => true do/group :test do/' -e '/gem "psych", "~> 4.0"/d' Gemfile
 puma:
   repository: puma/puma

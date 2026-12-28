@@ -11,10 +11,6 @@ module FastRspec
       # what it saves is memory and CPU time. Everybody waits for it.
       SHARE = 0.05
 
-      # Seconds it takes to compact and promote one object. Saves a worker up to half of the memory
-      # it has for itself, and next to no time. Measured with heaps of 50,000 to 800,000.
-      WARMUP = 0.000_000_3
-
       # What an unknown test is taken to last, in seconds, when that is all there is to go by.
       GUESS = 0.02
 
@@ -43,7 +39,10 @@ module FastRspec
       def prepare(seconds)
         Hooks.run(:before_fork, size, seconds)
         load_for_workers
-        prepare_heap(seconds)
+        # What is garbage or young when the workers are forked, each of them would have to deal with by itself,
+        # copying the pages it is on. No `Process.warmup`: it moves objects, and a C extension that has kept the
+        # address of one, as many old ones do, crashes the worker.
+        GC.start
       end
 
       # Or each of them would do it.
@@ -82,15 +81,6 @@ module FastRspec
 
       def supervisor_of(indexes, staffing, **)
         Supervisor.new(@verdicts, staffing, indexes, **) { |id| start(id, @verdicts.driver) }
-      end
-
-      # What was garbage or young when the workers were forked, each of them would have to deal with
-      # by itself, copying the pages it is on. Compacting on top of that takes long with a large
-      # heap: only if it may take these seconds.
-      def prepare_heap(seconds)
-        return GC.start if seconds < GC.stat(:heap_live_slots) * WARMUP
-
-        Process.respond_to?(:warmup) ? Process.warmup : GC.start # new in Ruby 3.3
       end
 
       # A child that kept a sibling's socket would hide that sibling's death from the parent, so

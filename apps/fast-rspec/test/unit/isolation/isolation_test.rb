@@ -163,6 +163,22 @@ class IsolationTest < Minitest::Test
     assert_equal(['[]false', ''], [out, err])
   end
 
+  # JRuby raises for `ObjectSpace.each_object` of anything but classes, and no worker could start.
+  def test_connections_of_no_pool_are_looked_for_on_every_ruby
+    code = <<~RUBY
+      require 'fast_rspec/base'
+      require 'fast_rspec/isolation'
+      module ActiveRecord; module ConnectionAdapters; NullPool = Class.new; PostgreSQLAdapter = Class.new; end; end
+      store = FastRspec::Isolation::Databases::ActiveRecordStore.allocate
+      store.instance_variable_set(:@configs, [Struct.new(:adapter, :database).new('postgresql', 'app_test')])
+      store.disconnect_loose
+      print 'looked'
+    RUBY
+    out, err, = RubyCommand.capture({ 'RUBYOPT' => nil }, '-Ilib', '-e', code)
+
+    assert_equal(['looked', ''], [out, err])
+  end
+
   def test_redis_replies_after_a_discarded_transaction_are_read_as_usual
     session = Isolation::Redis::Session.new(0)
     namespace = Isolation::Redis::Namespace.new('p:', nil)

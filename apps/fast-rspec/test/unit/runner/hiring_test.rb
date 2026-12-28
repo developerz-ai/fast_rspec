@@ -24,18 +24,16 @@ class HiringTest < Minitest::Test
     assert_equal [[2, 2 * FastRspec::Runner::ForkPool::GUESS * share], [2, 6.0 * share]], heard
   end
 
-  # All workers wait for that, and it hardly makes them faster.
-  def test_the_heap_is_compacted_for_long_runs_only
-    skip unless FORK && Process.respond_to?(:warmup)
+  # C extensions that keep the address of an object do not survive that it moves: liquid-c, for one.
+  def test_the_heap_is_collected_but_nothing_moves
+    skip unless FORK
 
-    pool = FastRspec::Runner::ForkPool.new(2)
-    compacted = [0.001, 60].map do |seconds|
-      done = false
-      Process.stub(:warmup, -> { done = true }) { pool.__send__(:prepare_heap, seconds) }
-      done
-    end
+    before = GC.stat.values_at(:major_gc_count, :compact_count)
+    run_pool(FastRspec::Runner::ForkPool.new(2), Driver.new([1, 2, 3, 4]) { |n| n }, seconds: 60)
+    after = GC.stat.values_at(:major_gc_count, :compact_count)
 
-    assert_equal [false, true], compacted
+    assert_operator after.first, :>, before.first
+    assert_equal before.last, after.last
   end
 
   def test_a_cheap_run_gets_one_worker_and_a_long_one_all
@@ -47,6 +45,18 @@ class HiringTest < Minitest::Test
     assert_equal(4, forks { run_pool(pool.call, Driver.new((1..8).to_a) { |n| n }, seconds: 1.0) })
     # Nothing is known of these, until they turn out to take their time.
     assert_operator(forks { run_pool(pool.call, Driver.new((1..12).to_a) { sleep 0.2 }) }, :>, 2)
+  end
+
+  # With a large app each fork takes a while, and by the second one the first may have said that it can run nothing.
+  def test_a_worker_that_is_unfit_at_once_costs_no_other
+    skip unless FORK
+
+    driver = Driver.new((1..8).to_a) { sleep(0.1) && Process.pid }
+    driver.define_singleton_method(:boot) { |id| id.zero? ? raise(FastRspec::Runner::Unfit.new('no', nil)) : super(id) }
+    said = with_slow_forks { capture_io { run_pool(FastRspec::Runner::ForkPool.new(4), driver) }.last }
+
+    assert_equal [8, 3], [driver.results.size, shares(driver).size]
+    assert_match(/no/, said)
   end
 
   # The one that runs what failed last time, the last unit, can do nothing else after that.
@@ -144,5 +154,14 @@ class HiringTest < Minitest::Test
 
     assert_equal 20, driver.results.size
     assert_equal 1, err.scan('no room for more than 2 workers').size
+  end
+
+  private
+
+  def with_slow_forks
+    FastRspec::Runner::Hooks.on(:each_fork, :pool_test) { sleep 0.2 }
+    yield
+  ensure
+    FastRspec::Runner::Hooks.off(:each_fork, :pool_test)
   end
 end

@@ -32,6 +32,8 @@ module FastRspec
   #                                  `call` return as soon as upstream would end the run
   #   signalled                      there, too, for a SIGINT that a test has sent to its own process:
   #                                  do what upstream does then
+  #   assertions                     the classes of what a failed expectation raises, if they are no
+  #                                  StandardErrors
   #   heeds_exit_status?             whether upstream's exit status is that of an exit handler which a
   #                                  test has registered, if it raises or calls `exit`
   #   shutdown                       in the worker, after its last unit; Marshal-able payload or nil
