@@ -28,7 +28,7 @@ module FastRspec
         def path_for(key)
           super.tap do |own|
             seed = fast_rspec_seed(own)
-            fast_rspec_copy(seed, own) if !File.exist?(own) && File.file?(seed)
+            fast_rspec_copy(seed, own) if !FileTest.exist?(own) && FileTest.file?(seed)
           end
         end
 
@@ -57,7 +57,7 @@ module FastRspec
         # have changed or deleted its copy already.
         def fast_rspec_copy(seed, own)
           @fast_rspec_lock.synchronize do
-            next if File.exist?(own) || fast_rspec_deleted?(seed)
+            next if FileTest.exist?(own) || fast_rspec_deleted?(seed)
 
             FileUtils.mkdir_p(File.dirname(own))
             temporary = "#{own}.#{Process.pid}"
