@@ -65,7 +65,7 @@ In `apps/fast-rspec/`:
 - Keep RuboCop's `TargetRubyVersion` at the gemspec's floor (3.2). Pin the Ruby series (`4.0`), never a patch: CI images have only the latest one.
 - Changed behaviour gets a test that fails without the change. Unit tests run on our own Minitest, in parallel: what changes the process (`trap`, constants, `ENV`) stays inside the test or in a child process.
 - Behaviour that upstream has is proven on upstream first. Never weaken a demo test or an oracle to make ours pass.
-- Update with the code: `docs/target/` when upstream's API changes, `CHANGELOG.md` `## [Unreleased]` when users notice it.
+- Update with the code: `docs/target/` when upstream's API changes, `docs/changelog/unreleased.md` when users notice it (`CHANGELOG.md` is the index).
 
 ## More
 

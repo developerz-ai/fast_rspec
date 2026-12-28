@@ -32,19 +32,59 @@ fast_rspec is a Ruby gem that takes the place of RSpec **and** Minitest, Rails' 
 bundle exec rspec      # the same command, now on all cores
 ```
 
+**Rails' Active Record, 11,370 tests: 269 s → 49 s. Doorkeeper's specs: 140 s → 30 s. Active Admin's: 106 s with its own parallel runner → 39 s. Not one test was changed.** ([All results](#how-fast), also those where we are not ahead)
+
 It is a drop-in replacement, rebuilt lean with the same API and with zero runtime dependencies. For Rails and plain Ruby, on CRuby, JRuby and TruffleRuby.
 
-## Is it faster?
+## How fast?
 
-<a href="docs/benchmarks.md#whole-suites-of-public-projects"><img src="docs/assets/whole-suites.svg" width="800" alt="Seconds for whole suites on 8 cores. magik: 45.7 in one process, 18.6 with fast_rspec. ruby2html: 178.5 in one process, 54.8 with four rspec at once, 33.2 with fast_rspec. better_structure_sql on SQLite: 106.0 in one process, 34.8 with its own parallel runner, 22.8 with fast_rspec. The same on PostgreSQL: 328.4 in one process, 61.6 with its own parallel runner, 67.5 with fast_rspec. wurk: 660 and 710 with its own parallel runner, 644 and 654 with fast_rspec."></a>
+<a href="docs/benchmarks.md#whole-suites-of-popular-projects"><img src="docs/assets/popular-suites.svg" width="800" alt="Seconds for whole suites on 8 cores. RuboCop: 709.0 in one process, 124.0 with test-queue, 137.8 with fast_rspec. Active Record: 268.9 in one process, 48.8 with fast_rspec. fastlane: 245.4 in one process, 67.3 with its own runner, 70.2 with fast_rspec. Active Admin: 224.3 in one process, 105.8 with turbo_tests2, 39.2 with fast_rspec. Doorkeeper: 139.9 in one process, 30.0 with fast_rspec. graphql-ruby: 123.6 in one process, 25.8 with parallel_tests, 40.3 with fast_rspec. Sequel: 33.8 in one process, 18.7 with fast_rspec. Grape: 32.5 in one process, 10.2 with fast_rspec. Liquid: 12.8 in one process, 10.7 with fast_rspec."></a>
 
-On 8 cores the first four took between a fifth and two fifths of the time that they take in one process. That is the work of the cores. Against a parallel runner that the project had already, fast_rspec was 1.5× and 1.7× as fast in two cases, a tenth behind on PostgreSQL, and about level for wurk. A first run, which does not know yet how long the tests take, can take longer.
+Against one process, these suites take between a sixth and a good half of the time on 8 cores (Liquid, over in 13 s, gains little). Against the parallel runner that a project already has: 2.7× as fast for Active Admin. About level: fastlane. Behind it: RuboCop (124 s against 138 s), graphql-ruby (26 s against 40 s), and [we say why](docs/benchmarks.md#whole-suites-of-popular-projects). A first run, which does not know yet how long the tests take, can take longer.
+
+And our own open source projects, which run on it every day:
+
+<a href="docs/benchmarks.md#our-own-public-projects"><img src="docs/assets/whole-suites.svg" width="800" alt="Seconds for whole suites on 8 cores. magik: 45.7 in one process, 18.6 with fast_rspec. ruby2html: 178.5 in one process, 54.8 with four rspec at once, 33.2 with fast_rspec. better_structure_sql on SQLite: 106.0 in one process, 34.8 with its own parallel runner, 22.8 with fast_rspec. The same on PostgreSQL: 328.4 in one process, 61.6 with its own parallel runner, 67.5 with fast_rspec. wurk: 660 and 710 with its own parallel runner, 644 and 654 with fast_rspec."></a>
+
+Where a good parallel runner is in place already, there is less to gain: on PostgreSQL better_structure_sql's own one is a tenth faster, and for wurk both are about level.
 
 How it was measured, and the script that compares the frameworks alone: [`docs/benchmarks.md`](docs/benchmarks.md).
 
+## Distilled from the best
+
+Test gems are good at their own jobs. What costs you is what lies between them: cassettes that two workers write, coverage that nobody merges, ports, databases, seeds. So this is one gem, and that is solved once.
+
+For it we went through the test libraries and parallel runners of Ruby, and those of Elixir, Python and JavaScript. We took the best idea of each, built it anew, measured it, and kept what paid:
+
+| Idea | From |
+|---|---|
+| Load the app once, fork, and let workers fetch their work | test-queue, flatware, pytest-xdist |
+| Know how long everything takes, and divide by that | parallel_tests, knapsack |
+| One report, as if the suite had run serially | turbo_tests |
+| What failed last goes first, small runs start no workers | Jest |
+| Tests that run alone, databases that belong to somebody | ExUnit, Ecto |
+| Every failure with the command that repeats it | ci-queue |
+| Run only what a change can affect | Mix, Crystalball |
+
+What we made of each, what made it fast, and what sounded right but did not pay: [**Why one gem, and what makes it fast**](docs/why.md).
+
 ## Does it behave the same?
 
-The upstream projects' own test suites are the judge. Each runs against fast_rspec at a pinned commit, and again in CI on every change that touches its part. The run of 2026-12-22, on Ruby 4.0.10:
+**The suites of popular projects** say so. Each ran on its own test stack and on fast_rspec, compared test by test, with one worker and in parallel, with nothing changed but what `fast_rspec doctor --fix` changes:
+
+| | Tests | On fast_rspec |
+|---|---|---|
+| RuboCop | 38,846 | ✅ the same |
+| fastlane | 9,709 | ✅ the same with `APP_ENV=test`, but for one that fails with WebMock 6 as well |
+| Sequel · Liquid · Grape | 8,179 · 5,751 · 3,849 | ✅ the same |
+| Asciidoctor · Doorkeeper · Capybara | 2,939 · 2,734 · 2,374 | ✅ the same |
+| Active Admin · Puma · Rouge · Rack | 1,892 · 1,515 · 1,324 · 1,310 | ✅ the same |
+| Mastodon, in parallel only | 8,006 | 2 that go by the clock differ |
+| Active Record on SQLite | 11,370 | 2 differ in parallel: they test Rails' own hook for parallel databases, whose work we do |
+
+These and a dozen others, with every difference explained and every commit named: [`docs/compat.md`](docs/compat.md#public-projects-with-bintry). `bin/try rubocop` repeats it on your machine.
+
+**The upstream projects' own suites** are the judge in CI, on every change that touches their part:
 
 | Upstream's own suite | Pass | Fail |
 |---|---|---|
@@ -56,8 +96,6 @@ The upstream projects' own test suites are the judge. Each runs against fast_rsp
 | simplecov 1.3, 0.22 | 2,610 · 357 | 730 · 33 |
 
 Each failure has [a written reason](docs/idea/parity-divergences.md). Of simplecov 1.3's 730, 627 are about parts that upstream marks private or uses only itself; all 372 examples that run a whole project pass.
-
-The RSpec suites of 22 other gems, from aruba to tty-prompt, gave the same results on both when run serially, with nothing changed but the Gemfile or gemspec. In parallel 17 of them did as they are. [`docs/compat.md`](docs/compat.md) explains the other five, and has all numbers: thor, for one, needs a mark on specs that write to a shared directory.
 
 🤖 **An AI-maintained project, maintained by [developerz.ai](https://developerz.ai).** AI agents write the code, the tests and the docs, review the pull requests and keep up with the gems it replaces. A person decides where it goes. So nothing here asks for blind trust: the upstream projects' own test suites say what is right, and CI runs them on every change that touches their part.
 
@@ -137,11 +175,13 @@ The rest is in [`CONTRIBUTING.md`](.github/CONTRIBUTING.md). The gem lives in `a
 
 ## Docs
 
+- [`docs/why.md`](docs/why.md): why one gem, whose ideas are in it, and what makes it fast
 - [`docs/migrating.md`](docs/migrating.md): moving an existing suite, and going back
 - [`docs/usage.md`](docs/usage.md): commands, parallel runs, every setting
 - [`docs/ci.md`](docs/ci.md): sharing a suite among CI machines
 - [`docs/benchmarks.md`](docs/benchmarks.md) and [`docs/compat.md`](docs/compat.md): the numbers
 - [`docs/idea/`](docs/idea/00-seed.md): design and roadmap
+- [`CHANGELOG.md`](CHANGELOG.md): what is new in each version
 - [`AGENTS.md`](AGENTS.md): conventions for contributors and AI agents
 - [`llms.txt`](llms.txt): one-file reference for coding agents
 

@@ -25,7 +25,7 @@ Rails apps and real databases. How the pieces fit, and how to run those here: [`
 
 - A test that fails without it. For behaviour that upstream has, prove it by running upstream.
 - Our own implementation. We never copy upstream's source, and never add a runtime dependency.
-- A line under `## [Unreleased]` in `CHANGELOG.md`, if users notice it.
+- A line in `docs/changelog/unreleased.md`, if users notice it.
 - Numbers from `bin/rake bench` in `docs/benchmarks.md`, if it claims to be faster.
 
 Not accepted: anything that makes users edit their spec, test or support files, new DSL or matchers,

@@ -103,7 +103,50 @@ The first run with `--changed` learns which files each group needs, in a process
 It is a price for each group, not for each test. Later runs, measured once: about 1 s if nothing has changed, and 3.4 s
 (RSpec) and 4.2 s (Minitest) for the 6 of 300 files that one changed method affects.
 
-## Whole suites of public projects
+## Whole suites of popular projects
+
+2026-12-28, fast_rspec 1.2.0, Ruby 4.0.10, YJIT off, 8 cores, 8 workers, beside little else (load 2 to 6 before each project).
+Each project at the commit named, on its own test stack and on a copy that `fast_rspec doctor --fix` has changed, in turns.
+Medians of 3 rounds (RuboCop, fastlane: 2; Active Record: 1), after one that does not count: in that one
+fast_rspec learns how long the tests take. `bin/try --time NAME` repeats it.
+What each project runs, and what it needed: `apps/fast-rspec/test/public/projects.yml`. That the results are the same:
+[compat.md](compat.md#public-projects-with-bintry).
+
+| Project | Way | Wall, median (range) | CPU |
+|---|---|---|---|
+| [RuboCop](https://github.com/rubocop/rubocop) (`4ab736c`), RSpec, 38,846 examples | one process | 709.0 s (694.3 to 723.6) | 772 s |
+|  | its own: test-queue | 124.0 s (117.6 to 130.3) | 800 s |
+|  | **fast_rspec** | 137.8 s (124.3 to 151.2) | 776 s |
+| [Active Record](https://github.com/rails/rails) (`6eac065`), Minitest, 11,370 tests on SQLite | one process | 268.9 s | 289 s |
+|  | **fast_rspec** | 48.8 s | 294 s |
+| [fastlane](https://github.com/fastlane/fastlane) (`9da0c9f`), RSpec, 9,709 examples | one process | 245.4 s (245.2 to 245.7) | 256 s |
+|  | its own runner | 67.3 s (67.0 to 67.7) | 364 s |
+|  | **fast_rspec** | 70.2 s (65.8 to 74.5) | 308 s |
+| [Active Admin](https://github.com/activeadmin/activeadmin) (`d2efb40`), RSpec, 1,892 examples | one process | 224.3 s (216.4 to 226.4) | 226 s |
+|  | its own: turbo_tests2 | 105.8 s (105.1 to 116.5) | 217 s |
+|  | **fast_rspec** | 39.2 s (35.5 to 45.2) | 241 s |
+| [Doorkeeper](https://github.com/doorkeeper-gem/doorkeeper) (`a500300`), RSpec, 2,734 examples | one process | 139.9 s (139.0 to 155.3) | 142 s |
+|  | **fast_rspec** | 30.0 s (28.9 to 32.6) | 156 s |
+| [graphql-ruby](https://github.com/rmosolgo/graphql-ruby) (`9cd4cac`), Minitest, 2,823 tests | one process | 123.6 s (113.3 to 124.2) | 143 s |
+|  | its own: parallel_tests | 25.8 s (24.2 to 27.5) | 160 s |
+|  | **fast_rspec** | 40.3 s (36.7 to 42.9) | 176 s |
+| [Sequel](https://github.com/jeremyevans/sequel) (`51afb41`), Minitest, 8,179 tests | one process | 33.8 s (33.7 to 36.2) | 25 s |
+|  | **fast_rspec** | 18.7 s (16.8 to 18.7) | 36 s |
+| [Grape](https://github.com/ruby-grape/grape) (`644c010`), RSpec, 3,849 examples | one process | 32.5 s (32.4 to 33.6) | 33 s |
+|  | **fast_rspec** | 10.2 s (9.9 to 13.5) | 45 s |
+| [Liquid](https://github.com/Shopify/liquid) (`7e1eba2`), Minitest, 5,751 tests | one process | 12.8 s (12.2 to 13.9) | 13 s |
+|  | **fast_rspec** | 10.7 s (10.3 to 13.3) | 20 s |
+
+- **Against one process** the suites that take minutes gain most. Liquid's is over in 13 s, much of which is starting Ruby six
+  times: little to gain there.
+- **Against the parallel runner that a project has already**, it depends. Active Admin's `turbo_tests2` starts eight times the
+  Rails app, which fast_rspec does once. graphql-ruby's `parallel_tests` is ahead of us: five of its groups go by the clock,
+  failed beside others once, and now run alone at the end. `fast_rspec report` says so, and that it costs 8.7 s.
+- RuboCop's runner is built on test-queue, whose workers fetch their work as ours do. It is a tenth ahead of us, and both
+  vary by more than that from one round to the next.
+- **CPU** is a little more than in one process: starting workers, and eight busy cores, each of which is slower than one alone.
+
+## Our own public projects
 
 2026-12-23, each project's own suite on its own test stack and on fast_rspec, in turns on the same machine:
 `ruby 4.0.10`, 8 cores, 8 workers. The same tests with the same results on all, compared by name. Median of 3

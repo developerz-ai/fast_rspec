@@ -89,7 +89,7 @@ Every trick ships behind a benchmark. ✅ = default on · ⚙️ = opt-in · �
 | Trick | Status | Note |
 |---|---|---|
 | `--failed` / `--next-failure` | ✅ | upstream semantics |
-| `--stale` test impact analysis (coverage map → changed files) | 🔬 | ExUnit `--stale`, Crystalball |
+| `--changed` and `--watch`: only what a change can affect | ✅ | after ExUnit's `--stale` and Crystalball, but by the content of files and the methods called; see [changed.md](../changed.md) |
 | `--partition i/n` for CI | ✅ | balanced by timings in the repository, long groups divided; `auto` takes the numbers of the CI system; see [03-runner.md](03-runner.md#partitions) |
 
 ## 🧮 Data structures & algorithms
@@ -107,7 +107,6 @@ Hot loops are the parent's dispatch loop and the result path. Pick structures fo
 | Seeding | `seed ⊕ crc32(unit id)` | O(1) | the same random numbers whichever worker runs the unit |
 | Sequence offsets (shared-DB mode only) | worker_id × 1_000_000 base | O(1) | disjoint ranges, no coordination |
 | Port allocation | base + worker_id, probe-on-bind fallback | O(1) | |
-| Test impact map (🔬) | file → bitset of covering tests | O(changed × tests/64) | fast `--stale` lookup |
 
 Rules:
 - No allocation per example in the parent's hot loop; reuse buffers.

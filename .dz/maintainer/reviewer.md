@@ -77,7 +77,7 @@ it equals upstream's, including upstream's bugs, quirks, inefficiencies and unsa
 - A "faster than" or "Nx faster" claim in `README.md` or `llms.txt` without numbers in
   `docs/benchmarks.md`.
 - Describing something as shipped that the code does not do.
-- A user-visible change without a `CHANGELOG.md` `## [Unreleased]` entry; a command or
+- A user-visible change without an entry in `docs/changelog/unreleased.md`; a command or
   behaviour change without the `AGENTS.md` / `README.md` / `docs/` update
   (`.github/pull_request_template.md`).
 - An `AGENTS.md` Commands row out of step with `bin/check` or `apps/fast-rspec/Rakefile`.
