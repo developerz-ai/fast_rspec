@@ -11,7 +11,7 @@
 #   changes           commands before the first `bundle install`, on both copies: to run on our Ruby, say. Each with its reason
 #   setup             commands before the suite, with the servers up: `bin/rails db:schema:load`
 #   after_doctor      what `fast_rspec doctor --fix` leaves to a person, on our copy only. Each line is work that a user has
-#   known             patterns of tests that differ between two runs of upstream too, with the reason
+#   known             patterns of tests that differ between two runs of upstream too, or between its versions, with the reason
 #   timeout           seconds for a run of the suite, 1800 if there are none
 ---
 # Gems, by the size of their suites
@@ -24,6 +24,8 @@ fastlane:
   env:
     # Its Sinatra apps behind `to_rack` get a Host header since WebMock 6, and refuse unknown ones in development.
     APP_ENV: test
+  known:
+    'portal_client_spec.rb\[1:2:4:1\]': "fails with WebMock 6 too: the header 'csrf_ts' is no Csrf-Ts any more"
 graphql-ruby:
   repository: rmosolgo/graphql-ruby
   sha: 9cd4cac8fbd5d6aa62e5f1e258c36063bc7a1709

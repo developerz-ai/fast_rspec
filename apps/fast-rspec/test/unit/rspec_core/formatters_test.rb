@@ -78,7 +78,8 @@ class RSpecCoreFormattersTest < Minitest::Test
 
   def run_mixed(*args, env: {})
     with_specs('spec/mixed_spec.rb' => File.read(File.join(GOLDEN, 'mixed_spec.rb'))) do |dir|
-      rspec(dir, '-r', File.join(GOLDEN, 'without_coderay.rb'), *args, env: env)
+      # In the JVM of the tests, their frames would be in the backtraces.
+      rspec(dir, '-r', File.join(GOLDEN, 'without_coderay.rb'), *args, env: env, own_process: true)
     end
   end
 

@@ -44,7 +44,7 @@ class RSpecCoreFiltersTest < Minitest::Test
   # Upstream's webmock is a gem like any other, and its frames are shown. So are those of the
   # standard library where it is not in a directory called `ruby`, as in TruffleRuby.
   def test_the_batteries_are_not_in_backtraces
-    out = run_spec(<<~RUBY).out
+    out = run_spec(<<~RUBY, own_process: true).out # or the frames of this test are in the backtrace
       require 'webmock/rspec'
       RSpec.describe('g') { it('a') { Net::HTTP.get(URI('http://a.test/')) } }
     RUBY
