@@ -36,6 +36,8 @@ bundle exec rspec      # the same command, now on all cores
 
 It is a drop-in replacement, rebuilt lean with the same API and with zero runtime dependencies. For Rails and plain Ruby, on CRuby, JRuby and TruffleRuby.
 
+✅ **Ready for production.** 15 projects of ours run their suites on it in CI, live web applications among them. [What you can rely on](#ready-for-production)
+
 ## How fast?
 
 <a href="docs/benchmarks.md#whole-suites-of-popular-projects"><img src="docs/assets/popular-suites.svg" width="800" alt="Seconds for whole suites on 8 cores. RuboCop: 709.0 in one process, 124.0 with test-queue, 137.8 with fast_rspec. Active Record: 305.1 in one process, 68.1 with fast_rspec. fastlane: 245.4 in one process, 67.3 with its own runner, 70.2 with fast_rspec. Active Admin: 224.3 in one process, 105.8 with turbo_tests2, 39.2 with fast_rspec. Discourse (serializers): 167.2 with turbo_rspec, 161.6 with fast_rspec. Doorkeeper: 139.9 in one process, 30.0 with fast_rspec. graphql-ruby: 123.6 in one process, 25.8 with parallel_tests, 40.3 with fast_rspec. Sidekiq: 37.8 in one process, 19.8 with fast_rspec. Sequel: 33.8 in one process, 18.7 with fast_rspec. Grape: 32.5 in one process, 10.2 with fast_rspec. Liquid: 12.8 in one process, 10.7 with fast_rspec."></a>
@@ -49,6 +51,19 @@ And our own open source projects, which run on it every day:
 Where a good parallel runner is in place already, there is less to gain: on PostgreSQL better_structure_sql's own one is a tenth faster, and for wurk both are about level.
 
 How it was measured, and the script that compares the frameworks alone: [`docs/benchmarks.md`](docs/benchmarks.md).
+
+## Ready for production
+
+fast_rspec belongs in your `development` and `test` groups, so none of it runs in your live app. What has to be right is its verdict, as you deploy on green. That rests on this:
+
+- **Daily use.** 15 projects of ours, live web applications among them, run their suites on it in CI with every change.
+- **Others are the judges.** CI runs the upstream projects' own suites, some 28,000 tests that pass, and a change that has fewer pass is red. On top of that come 26 suites of popular projects, more than 110,000 tests, compared one by one: [both tables](#does-it-behave-the-same).
+- **Green means that everything ran.** If a worker dies, its tests run again or count as failed. None is passed over in silence.
+- **Tested where you run it.** Ruby 3.2 to 4.0, JRuby and TruffleRuby, Rails 7.2 and 8.1, on real PostgreSQL, MySQL, MariaDB, SQLite and Redis.
+- **Releases that you can check.** CI builds, signs and publishes every version, with an attestation on rubygems.org.
+- **A way back.** No test has to change, so [going back](docs/migrating.md#going-back) is one `git revert`.
+
+Good to know before you switch: it is young, 1.0 came out on 23 December 2026. Every [known difference](docs/idea/parity-divergences.md) has its reason written down; most are in simplecov 1.3. Tests that share a file or a port may need [a hint](docs/migrating.md#tests-that-share-a-directory-or-a-port). So let it run on a branch first, and compare the number of tests with what you have now.
 
 ## Distilled from the best
 
