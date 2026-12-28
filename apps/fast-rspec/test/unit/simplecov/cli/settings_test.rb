@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require 'json'
 require_relative '../support/executable'
 
 # What the command takes from the .simplecov of a project.
@@ -52,6 +53,8 @@ class SimpleCovCLISettingsTest < Minitest::Test
       locale = { 'LC_ALL' => 'C', 'LANG' => 'C' }
 
       assert_equal ["lib/ä.rb:2\n", '', 0], simplecov_in("#{dir}/Größe", 'show', '--uncovered-only', env: locale)
+      next unless RUBY_ENGINE == 'ruby' # the others have put something else in place of an argument's `ä`
+
       assert_equal ["1  1  ä\n2  0  ö\n      ^ missed\n", '', 0],
                    simplecov_in("#{dir}/Größe", 'show', 'lib/ä.rb', env: locale)
     end
