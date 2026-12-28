@@ -125,10 +125,15 @@ The same day, in the same way, with PostgreSQL and Redis in containers. They ran
 | activerecord on SQLite (Minitest) | `6eac065` | 11370 | 0 | 2 in each of three parallel runs, none serially: they test `ActiveRecord::TestDatabases`, which does nothing in our workers |
 | activerecord on PostgreSQL 17, 1 | `6eac065` | 1922 | 1: an old `pg_dump` | 3: `ForeignTableTest` looks for the second database by the name in the configuration, which in a worker is not the one it uses |
 | mastodon | `aa68118` | 8006 | 9: ports, OpenSSL and file modes of this machine | 2 by the clock, which fail on upstream as well with a quarter of a CPU |
-| discourse, 2 | `0251c03` | 2044 | 2: libvips is too old here | 3 that read with Active Record what they have written with SQL. They fail on upstream with rspec-rails 8.1.2 too, [for the query cache](migrating.md#rspec-rails-811-and-the-rails-executor); discourse has 8.1.0 |
+| discourse, 2 | `0251c03` | 2044 | 2: libvips is too old here | none |
+| doorkeeper | `a500300` | 2734 | 0 | none, also serially; three times in parallel |
+| lobsters | `af5497b` | 1090 | 1: the build of SQLite on this machine | none, also serially; four times in parallel |
+| devise (Minitest) | `05811fb` | 878 | 0 | none, also serially; three times in parallel |
+| solidus, 3 | `1b847ce` | 853 | 0 | none |
 
 1. The files about the adapter, transactions, fixtures, the schema, the connection pool and `insert_all`.
 2. Models, serializers, mailers, helpers, multisite and integrity: 88 files, without plugins.
+3. Of its core the lib, helpers, subscribers, jobs, mailers and translations.
 
 ## Other projects' suites
 

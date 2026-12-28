@@ -172,13 +172,13 @@ class RailsIsolationTest < Minitest::Test
   def assert_storage_roots(roots)
     storage = File.realpath("#{@app}/tmp/storage")
     worker_names = roots.map do |root|
-      assert_equal File.dirname(storage), File.realpath(File.dirname(root))
+      assert_equal storage, File.realpath(File.dirname(root))
       refute_path_exists(root)
       File.basename(root)
     end
 
-    assert_equal(%w[0 1 2], worker_names.sort.map { |name| name[/\Astorage-fast_rspec-[0-9a-f]+-w([0-2])\z/, 1] })
-    assert_empty(Dir["#{storage}{-fast_rspec-*,/worker-*}"])
+    assert_equal(%w[0 1 2], worker_names.sort.map { |name| name[/\A\.fast_rspec-[0-9a-f]+-w([0-2])\z/, 1] })
+    assert_empty(Dir["#{storage}/{.fast_rspec-*,worker-*}"])
   end
 
   def test_files_of_a_worker_that_is_killed
@@ -188,7 +188,7 @@ class RailsIsolationTest < Minitest::Test
       Process.kill('KILL', Process.pid)
     RUBY
       assert_path_exists("#{@app}/tmp/killed", outcome.output)
-      assert_empty(Dir["#{@app}/tmp/storage-fast_rspec*"])
+      assert_empty(Dir["#{@app}/tmp/storage/.fast_rspec*"])
     end
   end
 
