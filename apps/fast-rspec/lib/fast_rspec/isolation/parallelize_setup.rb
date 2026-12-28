@@ -34,7 +34,7 @@ module FastRspec
 
         # From the block's first line to the line that closes it, judged by indentation.
         def block_source(path, line)
-          first, *rest = File.readlines(path).drop(line - 1)
+          first, *rest = File.readlines(path, encoding: Encoding::UTF_8).drop(line - 1)
           return first if first.match?(/(\bend|\})\s*\z/)
 
           indent = first[/\A\s*/]

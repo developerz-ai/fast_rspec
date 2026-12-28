@@ -10,7 +10,7 @@ module SimpleCov
       def last_run_path = File.join(::SimpleCov.coverage_path, '.last_run.json')
 
       def read
-        json = File.exist?(last_run_path) ? File.read(last_run_path) : ''
+        json = File.exist?(last_run_path) ? File.read(last_run_path, encoding: Encoding::UTF_8) : ''
         return if json.strip.empty?
 
         last_run = JSON.parse(json, symbolize_names: true)

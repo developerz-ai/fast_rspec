@@ -48,7 +48,7 @@ module FastRspec
 
       def ours?(path)
         file = $LOAD_PATH.resolve_feature_path(path)&.last
-        file&.start_with?(LIB) && File.read(file).scan(EXTERNAL).flatten.all? { |feature| shipped?(feature) }
+        file&.start_with?(LIB) && File.read(file, encoding: Encoding::UTF_8).scan(EXTERNAL).flatten.all? { |feature| shipped?(feature) }
       end
 
       def shipped?(feature)

@@ -31,7 +31,7 @@ module SimpleCov
         # Spares reading an old report, which can be large. File times lag milliseconds behind Time.now.
         return unless started && File.exist?(path) && File.mtime(path) > started - 1
 
-        meta = JSON.parse(File.read(path)).fetch('meta')
+        meta = JSON.parse(File.read(path, encoding: Encoding::UTF_8)).fetch('meta')
         written = Time.iso8601(meta.fetch('timestamp'))
         return if written <= started || meta['command_name'] == result.command_name
 

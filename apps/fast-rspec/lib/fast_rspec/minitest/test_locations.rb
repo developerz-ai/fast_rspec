@@ -82,7 +82,7 @@ module Minitest
       require 'ripper'
 
       source = +''
-      lines = @sources[path] ||= File.readlines(path)
+      lines = @sources[path] ||= File.readlines(path, encoding: Encoding::UTF_8)
       length = lines.drop(first - 1).find_index do |line|
         source << line
         !Ripper.new(source).tap(&:parse).error?
