@@ -223,6 +223,18 @@ If that stays green, set it in CI, too. A CI job starts without the memory of th
 
 **A file that fails only in parallel runs, with `uninitialized constant` or `undefined method`,** may need something that an earlier file loads. It then fails alone as well, with upstream too: `rspec FILE` shows it. Add the `require` to that file.
 
+### rspec-rails before 8.1.1
+
+Since then examples run in the Rails executor where the app has `executor_around_test_case` (`load_defaults` 7.0 and later), and
+with fast_rspec they always do. That switches the query cache on. A spec that waits for the database, for a lock or another
+process say, asks the same question again and again and gets the first answer:
+
+```ruby
+ActiveRecord::Base.uncached { sleep 0.1 until Import.finished.exists? }
+```
+
+`config.active_support.executor_around_test_case = false` in `config/environments/test.rb` leaves the executor out.
+
 ### Other things
 
 - **Databases.** PostgreSQL and MySQL [keep the workers' databases](usage.md#databases-that-stay) for the next run. The user in `database.yml` needs the right to make them: `CREATEDB` on PostgreSQL. If it is missing, the run says what to do. [Details](idea/07-isolation.md#sql-databases).
