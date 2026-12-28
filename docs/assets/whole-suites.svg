@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 523" width="800" height="523" role="img" aria-labelledby="title what">
-  <title id="title">How long whole test suites take, in one process, on the project's own parallel runner and on fast_rspec</title>
-  <desc id="what">The numbers are the table "Whole suites of public projects" in docs/benchmarks.md. A bar is 460 wide for the slowest way to run that suite, and the others in proportion.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 526" width="800" height="526" role="img" aria-labelledby="title what">
+  <title id="title">How long the test suites of our own public projects take, in one process, on the project's own parallel runner and on fast_rspec</title>
+  <desc id="what">The numbers are the table "Our own public projects" in docs/benchmarks.md. A bar is 460 wide for the slowest way to run that suite, and the others in proportion.</desc>
   <!-- An SVG in an <img> has no page around it to inherit from: it brings its background, so that it is readable
        even where the reader's system and GitHub are not set to the same mode. -->
   <style>
@@ -23,8 +23,8 @@
       .ours { fill: #338ced; }
     }
   </style>
-  <rect class="paper" x="0.5" y="0.5" width="799" height="522" rx="6"/>
-  <text x="24" y="32" class="title">Whole suites of public projects, 8 cores: seconds, shorter is better</text>
+  <rect class="paper" x="0.5" y="0.5" width="799" height="525" rx="6"/>
+  <text x="24" y="32" class="title">Our own open source projects, 8 cores: seconds, shorter is better</text>
   <text x="24" y="53" class="soft">Every project has a scale of its own. Compare the bars within one project.</text>
 
   <text x="24" y="84" class="name">magik<tspan class="soft" dx="8">Minitest, 465 tests</tspan></text>
@@ -32,44 +32,44 @@
   <path class="one" d="M196 94h456q4 0 4 4v4q0 4 -4 4h-456z"/>
   <text x="664" y="104" class="ink">45.7 s</text>
   <text x="186" y="123" class="us" text-anchor="end">fast_rspec</text>
-  <path class="ours" d="M196 113h183.2q4 0 4 4v4q0 4 -4 4h-183.2z"/>
-  <text x="391.2" y="123" class="us">18.6 s</text>
+  <path class="ours" d="M196 113h185.6q4 0 4 4v4q0 4 -4 4h-185.6z"/>
+  <text x="393.6" y="123" class="us">18.6 s</text>
   <text x="24" y="156" class="name">ruby2html<tspan class="soft" dx="8">RSpec, 2,244 examples</tspan></text>
   <text x="186" y="176" class="soft" text-anchor="end">one process</text>
   <path class="one" d="M196 166h456q4 0 4 4v4q0 4 -4 4h-456z"/>
   <text x="664" y="176" class="ink">178.5 s</text>
   <text x="186" y="195" class="soft" text-anchor="end">four rspec at once</text>
-  <path class="own" d="M196 185h137.2q4 0 4 4v4q0 4 -4 4h-137.2z"/>
-  <text x="345.2" y="195" class="ink">54.8 s</text>
+  <path class="own" d="M196 185h140q4 0 4 4v4q0 4 -4 4h-140z"/>
+  <text x="348" y="195" class="ink">54.8 s</text>
   <text x="186" y="214" class="us" text-anchor="end">fast_rspec</text>
-  <path class="ours" d="M196 204h81.6q4 0 4 4v4q0 4 -4 4h-81.6z"/>
-  <text x="289.6" y="214" class="us">33.2 s</text>
+  <path class="ours" d="M196 204h84.8q4 0 4 4v4q0 4 -4 4h-84.8z"/>
+  <text x="292.8" y="214" class="us">33.2 s</text>
   <text x="24" y="247" class="name">better_structure_sql<tspan class="soft" dx="8">RSpec, 1,956 examples, on SQLite</tspan></text>
   <text x="186" y="267" class="soft" text-anchor="end">one process</text>
   <path class="one" d="M196 257h456q4 0 4 4v4q0 4 -4 4h-456z"/>
   <text x="664" y="267" class="ink">106.0 s</text>
   <text x="186" y="286" class="soft" text-anchor="end">its own parallel runner</text>
-  <path class="own" d="M196 276h147q4 0 4 4v4q0 4 -4 4h-147z"/>
-  <text x="355" y="286" class="ink">34.8 s</text>
+  <path class="own" d="M196 276h149.7q4 0 4 4v4q0 4 -4 4h-149.7z"/>
+  <text x="357.7" y="286" class="ink">34.8 s</text>
   <text x="186" y="305" class="us" text-anchor="end">fast_rspec</text>
-  <path class="ours" d="M196 295h94.9q4 0 4 4v4q0 4 -4 4h-94.9z"/>
-  <text x="302.9" y="305" class="us">22.8 s</text>
+  <path class="ours" d="M196 295h98.1q4 0 4 4v4q0 4 -4 4h-98.1z"/>
+  <text x="306.1" y="305" class="us">22.8 s</text>
   <text x="24" y="338" class="name">better_structure_sql<tspan class="soft" dx="8">the same examples, on PostgreSQL</tspan><tspan class="note" dx="8">– its own runner is ahead</tspan></text>
   <text x="186" y="358" class="soft" text-anchor="end">one process</text>
   <path class="one" d="M196 348h456q4 0 4 4v4q0 4 -4 4h-456z"/>
   <text x="664" y="358" class="ink">328.4 s</text>
   <text x="186" y="377" class="soft" text-anchor="end">its own parallel runner</text>
-  <path class="own" d="M196 367h82.3q4 0 4 4v4q0 4 -4 4h-82.3z"/>
-  <text x="290.3" y="377" class="ink">61.6 s</text>
+  <path class="own" d="M196 367h85.5q4 0 4 4v4q0 4 -4 4h-85.5z"/>
+  <text x="293.5" y="377" class="ink">61.6 s</text>
   <text x="186" y="396" class="us" text-anchor="end">fast_rspec</text>
-  <path class="ours" d="M196 386h90.5q4 0 4 4v4q0 4 -4 4h-90.5z"/>
-  <text x="298.5" y="396" class="us">67.5 s</text>
+  <path class="ours" d="M196 386h93.7q4 0 4 4v4q0 4 -4 4h-93.7z"/>
+  <text x="301.7" y="396" class="us">67.5 s</text>
   <text x="24" y="429" class="name">wurk<tspan class="soft" dx="8">Minitest, 8,050 tests with coverage, 4 workers</tspan><tspan class="note" dx="8">– about equal</tspan></text>
   <text x="186" y="449" class="soft" text-anchor="end">its own parallel runner</text>
   <path class="own" d="M196 439h456q4 0 4 4v4q0 4 -4 4h-456z"/>
   <text x="664" y="449" class="ink">660 and 710 s</text>
   <text x="186" y="468" class="us" text-anchor="end">fast_rspec</text>
-  <path class="ours" d="M196 458h431.8q4 0 4 4v4q0 4 -4 4h-431.8z"/>
-  <text x="639.8" y="468" class="us">644 and 654 s</text>
-  <text x="24" y="502" class="soft">2026-12-23, medians; wurk: two rounds, the bar is their middle. How it was measured: docs/benchmarks.md</text>
+  <path class="ours" d="M196 458h432q4 0 4 4v4q0 4 -4 4h-432z"/>
+  <text x="640" y="468" class="us">644 and 654 s</text>
+  <text x="24" y="505" class="soft">2026-12-23, medians; wurk: two rounds, the bar is their middle. How it was measured: docs/benchmarks.md</text>
 </svg>

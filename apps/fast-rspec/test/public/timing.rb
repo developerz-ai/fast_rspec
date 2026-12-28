@@ -62,7 +62,8 @@ module PublicSuites
 
     # What the runner says at its end: a way that has run fewer tests is no faster for it.
     def totals(copy)
-      File.read(copy.log('timing')).scrub.scan(/\d+ (?:examples|runs|tests)\b[^\n]*/).last&.gsub(/\e\[[\d;]*m/, '')
+      plain = File.read(copy.log('timing')).scrub.gsub(/\e\[[\d;]*m/, '')
+      plain.scan(/(?<![=\d])\d+ (?:examples|runs|tests)\b[^\n]*/).last
     end
 
     # Of all processes that have ended, and that their parents have waited for.
