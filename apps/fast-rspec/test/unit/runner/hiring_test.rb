@@ -117,6 +117,33 @@ class HiringTest < Minitest::Test
     child&.close
   end
 
+  def test_shutdown_grant_drains_buffered_assignments_but_not_the_next_word
+    parent, child = UNIXSocket.pair
+    wire = FastRspec::Runner::Wire.new(child)
+    words = FastRspec::Runner::Wire
+    parent.write(".#{[1, words::LEAVE, words::STOP, words::SHUTDOWN, 2].pack('N*')}")
+    child.read(1) # Leave assignments in the IO buffer, not only in the socket.
+
+    assert_predicate wire, :shutdown_granted?
+    assert wire.told_to_leave?(0)
+    assert_equal 2, child.read(4).unpack1('N')
+  ensure
+    parent&.close
+    child&.close
+  end
+
+  def test_parent_eof_mid_word_grants_parked_worker_cleanup
+    parent, child = UNIXSocket.pair
+    wire = FastRspec::Runner::Wire.new(child)
+    parent.write([1].pack('N*').byteslice(0, 2))
+    parent.close
+
+    assert_predicate wire, :shutdown_granted?
+  ensure
+    parent&.close unless parent.closed?
+    child&.close
+  end
+
   def test_impact_recording_does_not_defer_single_unit_teardown
     require 'fast_rspec/impact'
 

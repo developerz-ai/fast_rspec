@@ -64,7 +64,8 @@ module FastRspec
       # Discard any assignments that were cut short. A LEAVE is not a teardown grant, but
       # remember it for the worker's signal handler after consuming it.
       def shutdown_granted?
-        while (index = receive(Socket::MSG_WAITALL))
+        while (bytes = @io.read(INDEX))&.bytesize == INDEX
+          index = bytes.unpack1('N')
           return true if index == SHUTDOWN
 
           @told_to_leave = true if index == LEAVE
