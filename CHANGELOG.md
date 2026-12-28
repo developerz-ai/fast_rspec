@@ -49,7 +49,8 @@
 
 ### Changed
 
-- **rspec-rails is followed up to 8.1.2, which can turn a spec red:** where the app has `executor_around_test_case` (`load_defaults` 7.0 and later), examples run in the Rails executor, as Rails' own tests and requests do. So the query cache is on. A spec that asks the database the same question until the answer changes gets the first one for ever: put `ActiveRecord::Base.uncached { … }` around it. `config.active_support.executor_around_test_case = false` in `config/environments/test.rb` has it as before.
+- rspec-rails is followed up to 8.1.2, but for one thing: examples run in the Rails executor only if the project's own configuration says `config.active_support.executor_around_test_case = true`. rspec-rails 8.1.1 does it by default, which switches the query cache on and turned specs of three applications red that had been right. See `docs/migrating.md`.
+- Active Storage: the directory of a worker is beside the storage of the tests, no longer in it, so that a suite which empties that at its end does not take the files of workers that still run. `tmp/storage` becomes `tmp/storage-fast_rspec-…`.
 - Workers begin as soon as they are ready, not when the last one has been started, and get the next tests before the last ones are reported.
 - `fast_rspec --changed` runs the tests nearest to the change first, and nothing for a Ruby file or Markdown that no test loads or reads. A new file in `test/` no longer runs all of `spec/`.
 - PostgreSQL: with hundreds of tables, workers are ready sooner in the second run and later ones.

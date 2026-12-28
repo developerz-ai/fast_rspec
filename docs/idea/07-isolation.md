@@ -7,7 +7,7 @@ Everything a worker can collide on is the worker's own, or is named here as shar
 | SQL databases | a clone per worker of every test database, across servers and engines, Sequel's shards included; a replica follows its primary | the same, reached through a connection handler per worker; Sequel databases are shared |
 | Redis | a key prefix per worker, in every database the app uses | the same |
 | Action Cable over Redis | a channel prefix per worker | shared, which the run says: one thread reads the WebSockets of all workers, so nothing tells whose a subscription is |
-| Active Storage's Disk service | a directory per worker and run; files from before the fork are copied into it when they are asked for, and stay as they are | shared: keys are random |
+| Active Storage's Disk service | a directory per worker and run, beside the root, which suites may empty at their end; files from before the fork are copied into it when they are asked for, and stay as they are | shared: keys are random |
 | `Rails.cache` and other stores on disk or memcached | a directory per worker, deleted afterwards; entries from before the fork are read where they are, until the worker deletes them; a key prefix on memcached, and another one instead of `clear` | shared |
 | Capybara | port + N, `app_host` and WebMock's `allow` along with it; `tmp/capybara/w<N>` | shared |
 | `DATABASE_URL` and the like, `PGDATABASE` | lead to the worker's own, for subprocesses and connections made by hand. Where `database.yml` adds `TEST_ENV_NUMBER` to it, it says what leads there with that (see below). `DatabaseCleaner.url_allowlist` goes by what the variable said before | unchanged: the environment is the process's |

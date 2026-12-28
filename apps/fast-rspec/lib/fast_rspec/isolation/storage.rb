@@ -78,7 +78,7 @@ module FastRspec
 
         def prepare
           @run = Isolation.token
-          @belongings = Belongings.new("directories fast_rspec-#{@run}-w* stay in the storage of the tests")
+          @belongings = Belongings.new("directories *-fast_rspec-#{@run}-w* stay beside the storage of the tests")
         end
 
         def boot(id)
@@ -100,10 +100,11 @@ module FastRspec
         # In the parent, for a worker that was killed. Where the services are only the worker has asked.
         def lost(id) = FileUtils.rm_rf(@belongings.take(id).flatten)
 
-        # The default service is also in the registry: each service moves once.
+        # The default service is also in the registry: each service moves once. To a place beside its root, as some
+        # suites empty that when they are done, and with it would go the files of workers that are not.
         def isolate(service)
           if service.respond_to?(:root=) && !@isolated.key?(service)
-            own = File.join(service.root, "fast_rspec-#{@run}-w#{@worker}")
+            own = "#{service.root.to_s.chomp('/')}-fast_rspec-#{@run}-w#{@worker}"
             FileUtils.rm_rf(own) # of the worker before it with this number, which may have been killed
             @isolated[service] = own
             @belongings.add(File.expand_path(own))

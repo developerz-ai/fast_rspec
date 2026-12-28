@@ -569,7 +569,7 @@ class DatabasesIsolationTest < Minitest::Test
 
     services.each { |default, again, _named| assert_equal(default, again) }
     services.flat_map { |default, _again, named| [default, named] }.tap do |roots|
-      assert_equal(roots, roots.grep(%r{\Atmp/(?:storage|local)/fast_rspec-\h+-w\d\z}).uniq)
+      assert_equal(roots, roots.grep(%r{\Atmp/(?:storage|local)-fast_rspec-\h+-w\d\z}).uniq)
     end
   end
 

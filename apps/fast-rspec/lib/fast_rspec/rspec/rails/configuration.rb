@@ -86,12 +86,12 @@ module RSpec
           end
         end
 
-        # As Rails does it for its own tests, with a setting that `load_defaults` has switched on since 7.0: the query
-        # cache works as in a request, and so does all that the app hooks into its executor. Appended, which for
-        # `around` means outside of every other hook.
+        # As Rails does it for its own tests: the query cache works as in a request, and so does all that the app hooks
+        # into its executor. Appended, which for `around` means outside of every other hook.
         def run_in_executor(config)
           config.hooks.register(:append, :around, :example) do |example|
             if Configuration.executor_around_test_case?
+              Configuration.nest_contexts
               ::Rails.application.executor.perform { example.run }
             else
               example.run
@@ -99,9 +99,22 @@ module RSpec
           end
         end
 
+        # What an example has set in `Current` is there again after a job or a request in it. Rails sees to that once
+        # its own test case is loaded, which here may never be.
+        def nest_contexts
+          contexts = ::ActiveSupport::ExecutionContext
+          contexts.nestable = true if contexts.respond_to?(:nestable=)
+        end
+
+        # Where the project says so itself. Upstream goes by the value alone, which `load_defaults` has switched on
+        # since 7.0. In suites from before rspec-rails 8.1.1 examples fail by that: they ask the database twice, and
+        # get the first answer again.
         def executor_around_test_case?
           application = ::Rails.application
-          application && application.config.active_support.executor_around_test_case
+          return false unless application && application.config.active_support.executor_around_test_case
+
+          @asks_for_executor = asks_for_executor?(application.root) if @asks_for_executor.nil?
+          @asks_for_executor
         end
 
         # The queue adapter, sent mail, the clock and Capybara's sessions belong to the whole
@@ -114,6 +127,12 @@ module RSpec
         end
 
         private
+
+        def asks_for_executor?(root)
+          Dir[root.join('config/{application,environments/test,initializers/**/*}.rb').to_s].any? do |file|
+            File.binread(file).match?(/^[^#\n]*\bexecutor_around_test_case\b/)
+          end
+        end
 
         # The spec types this app can have, by the module that makes them up.
         def example_groups

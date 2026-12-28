@@ -76,16 +76,33 @@ class RspecRailsEdgesTest < Minitest::Test
     end
   RUBY
 
-  # `load_defaults` has the setting switched on since 7.0.
-  def test_examples_run_in_the_executor_as_rails_tests_do
-    in_rspec_app('spec/lib/executor_spec.rb' => spec("EXPECTED = %i[run around]\n#{EXECUTOR}")) do
-      assert_output(rspec('--order', 'defined'), '3 examples, 0 failures')
+  # `load_defaults` has the setting switched on since 7.0, and nobody may have thought of the suite.
+  def test_examples_run_in_the_executor_if_the_project_says_so
+    setting = 'config.active_support.executor_around_test_case ='
+    { "# #{setting} true" => %i[around], "#{setting} false" => %i[around],
+      "#{setting} true" => %i[run around] }.each do |line, expected|
+      in_rspec_app('spec/lib/executor_spec.rb' => spec("EXPECTED = #{expected}\n#{EXECUTOR}"),
+                   'config/environments/test.rb' => "Rails.application.configure do\n#{line}\nend\n") do
+        assert_output(rspec('--order', 'defined'), '3 examples, 0 failures')
+      end
+    end
+  end
 
-      write('config/environments/test.rb',
-            'Rails.application.configure { config.active_support.executor_around_test_case = false }')
-      write('spec/lib/executor_spec.rb', spec("EXPECTED = %i[around]\n#{EXECUTOR}"))
-
-      assert_output(rspec('--order', 'defined'), '3 examples, 0 failures')
+  # A job has an execution of its own, inside of that of the example.
+  def test_what_an_example_has_set_outlives_a_job_in_it
+    current = <<~RUBY
+      class Current < ActiveSupport::CurrentAttributes; attribute :user; end
+      RSpec.describe 'Current' do
+        it 'stays' do
+          Current.user = 'Ada'
+          Rails.application.executor.wrap { expect(Current.user).to be_nil }
+          expect(Current.user).to eq('Ada')
+        end
+      end
+    RUBY
+    in_rspec_app('spec/lib/current_spec.rb' => spec(current), 'config/environments/test.rb' =>
+                 'Rails.application.configure { config.active_support.executor_around_test_case = true }') do
+      assert_output(rspec, '1 example, 0 failures')
     end
   end
 
