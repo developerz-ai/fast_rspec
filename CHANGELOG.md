@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-28
+
 ### Added
 
 - `fast_rspec --watch` stays open and runs what a change can affect whenever you save a file, beginning with the tests nearest to it. A save during a run comes first. Enter, `a`, `f` and `q` in a terminal; without one it works the same. See `docs/changed.md`.
