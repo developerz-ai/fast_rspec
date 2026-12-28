@@ -114,6 +114,21 @@ with the same seed. The commits, and what a project needs to run here, are in `a
 | sinatra (Minitest) | `2e3f791` | 1118 | 7 | same | same |
 | thor | `e0c1eff` | 997 | 0 | same | same, with `exclusive: true` on the files that [share a directory](#two-suites-that-share-a-directory) |
 | sidekiq (Minitest) | `db3a06e` | 783 | 1 | same but for one by timing | same |
+| jekyll (Minitest) | `97c3bdc` | 966 | 96: two start Node.js, which did not run in the trial's own `HOME` here, and 94 follow from a file that these leave behind | same but for the order of keys in one message | only the two fail |
+
+### Rails applications
+
+The same day, in the same way, with PostgreSQL and Redis in containers. They ran once in parallel, and serially only where it says so.
+
+| Suite | Commit | Tests | Failing on both | Different |
+|---|---|---|---|---|
+| activerecord on SQLite (Minitest) | `6eac065` | 11370 | 0 | 2 in each of three parallel runs, none serially: they test `ActiveRecord::TestDatabases`, which does nothing in our workers |
+| activerecord on PostgreSQL 17, 1 | `6eac065` | 1922 | 1: an old `pg_dump` | 3: `ForeignTableTest` looks for the second database by the name in the configuration, which in a worker is not the one it uses |
+| mastodon | `aa68118` | 8006 | 9: ports, OpenSSL and file modes of this machine | 2 by the clock, which fail on upstream as well with a quarter of a CPU |
+| discourse, 2 | `0251c03` | 2044 | 2: libvips is too old here | 3 that read with Active Record what they have written with SQL. They fail on upstream with rspec-rails 8.1.2 too, [for the query cache](migrating.md#rspec-rails-before-811); discourse has 8.1.0 |
+
+1. The files about the adapter, transactions, fixtures, the schema, the connection pool and `insert_all`.
+2. Models, serializers, mailers, helpers, multisite and integrity: 88 files, without plugins.
 
 ## Other projects' suites
 
