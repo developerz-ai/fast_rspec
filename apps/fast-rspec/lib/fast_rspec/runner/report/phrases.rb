@@ -90,7 +90,7 @@ module FastRspec
 
         def slow(slow)
           tests = ", #{count(slow[:tests], 'test')}" if slow[:tests] > 1
-          "#{seconds(slow[:seconds])}  #{place(slow)}#{tests}"
+          "#{seconds(slow[:saves])} of #{seconds(slow[:seconds])}  #{place(slow)}#{tests}"
         end
 
         # Where a name does not say it, the file as well.

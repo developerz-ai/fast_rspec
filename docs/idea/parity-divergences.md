@@ -16,10 +16,12 @@ Intentional, documented differences from upstream behavior. Every row needs a re
 | vcr | Internals its specs reach into | Different internals | The specs stub private methods | oracle: 7 failures |
 | simplecov | 0.22 and 1.x disagree on output and defaults | One implementation takes the names of both and does as 1.x does: see [below](#simplecov-022-and-webmock-3) | The bundle has no upstream simplecov whose version could tell, and a new project gets 1.x | oracle `simplecov-1`; the 33 failures of `simplecov` are [listed below](#the-33-failures-of-simplecov-022s-suite) |
 | simplecov | Bundler.require loads the gem, which reads `.simplecov`: a `SimpleCov.start` there is all that some projects have | Nothing reads the file until something requires or mentions SimpleCov, so such a project gets no report. `require 'simplecov'` in the first line of the test helper brings it back; `fast_rspec doctor` asks for it | As for Bundler.require below: what a project does not mention is not loaded | `doctor/implicit_loading_test.rb` |
-| simplecov | The `simplecov` command, `SimpleCov::Production`, `track_tests` | Not there; `track_tests` and `production_coverage` warn and the run goes on | The command and production coverage are no part of a test run; tests per line would cost every test a look at all counters | `simplecov/unusual_runs_test.rb`, `test/oracles/simplecov-1/left_out.txt` |
+| simplecov | The commands `simplecov run`, `status`, `history`, `badge`, `tests`, `affected`, `ratchet`, `dead-code`, `serve`, `watch` and `completions`, `SimpleCov::Production`, `track_tests` | Not there: such a command ends with one line and exit code 1; `track_tests` and `production_coverage` warn and the run goes on | `tests` and `affected` need `track_tests`, which would cost every test a look at all counters, and `dead-code` production coverage, which is no part of a test run. For the others there is a tool already, such as `fast_rspec --watch`, or nobody has asked | `simplecov/cli_test.rb`, `simplecov/unusual_runs_test.rb`, `test/oracles/simplecov-1/left_out.txt` |
+| simplecov | Without a `.simplecov`, `simplecov uncovered --annotate` and `simplecov show` for the whole project end with `undefined method 'root'` (1.4.0) | They answer | Nobody can rely on it | `simplecov/cli/annotations_test.rb`, `simplecov/cli/settings_test.rb` |
+| simplecov | Without a UTF-8 locale, `simplecov patch` misses files whose names are not ASCII, and `coverage` and `merge` end with a backtrace for them (1.4.0) | They are found | Reports are in UTF-8, whatever the machine is set to | `simplecov/cli/settings_test.rb` |
 | simplecov | `index.html` is a page of upstream's | A page of ours; `coverage.json` beside it is upstream's format | Zero runtime dependencies, and no copy of upstream's assets | `simplecov/lifecycle_test.rb` |
-| simplecov | Works out the branches of a file nothing loads by itself, and numbers some its own way | Has Ruby list them, with Ruby's numbers | A report merged from processes of which only some load the file must have each branch once | `simplecov/unusual_runs_test.rb`; oracle `simplecov-1`: [43 failures](#the-730-failures-of-simplecov-132s-suite) |
-| simplecov | 1.x's suite has a spec for most private methods | Those methods are not there | They are how upstream does it, not what a project meets | oracle `simplecov-1`: [627 failures](#the-730-failures-of-simplecov-132s-suite); whole files of such specs are in its `left_out.txt` |
+| simplecov | Works out the branches of a file nothing loads by itself, and numbers some its own way | Has Ruby list them, with Ruby's numbers | A report merged from processes of which only some load the file must have each branch once | `simplecov/unusual_runs_test.rb`; oracle `simplecov-1`: [43 failures](#the-924-failures-of-simplecov-132s-suite) |
+| simplecov | 1.x's suite has a spec for most private methods | Those methods are not there | They are how upstream does it, not what a project meets | oracle `simplecov-1`: [786 failures](#the-924-failures-of-simplecov-132s-suite); whole files of such specs are in its `left_out.txt` |
 | webmock | Some 160 specs ask httpstat.us | Same | It no longer answers, for upstream's own code either. With a status service in its place, as in CI, they pass | oracle |
 | webmock | 3.x and 6 disagree | As 6 does: see [below](#simplecov-022-and-webmock-3) | As for simplecov | oracles `webmock-6` and `webmock` |
 | webmock | Failure messages come from hashdiff | From a comparison of our own, with the same result. It gives up on lists that take more than 100,000 comparisons, all lists of a body together, and shows them whole or by places; hashdiff takes 12 s and more for those | Zero runtime dependencies | `webmock/matching_test.rb`; oracle `webmock-6`: 1 failure, a spec that looks at `Hashdiff` itself |
@@ -129,10 +131,11 @@ profile for who looks it up before anything has loaded it (`defaults_spec:34`).
 | `simplecov_spec:86`, `:91`, `:96` | 3 | They pretend to measure by stubbing `running`; now Ruby's `Coverage` is asked |
 | `simplecov_spec:329`, `:335` | 2 | Nothing: they call the private `start_coverage_measurement`, which only we do not have. That lines are measured, and branches where they are asked for, is in `simplecov/lifecycle_test.rb` |
 
-## The 730 failures of simplecov 1.3.2's suite
+## The 924 failures of simplecov 1.3.2's suite
 
-Its 372 examples that run a whole project all pass. Of the 2,968 others 730 fail; all of them pass on the real 1.3.2 in
-the same harness with the same seed (2026-12-22). Each failure has one reason, and the counts add up.
+Its 372 examples that run a whole project all pass. Of the 3,686 others 924 fail; all of them pass on the real 1.3.2 in
+the same harness with the same seed (2026-12-22, those about the command 2026-12-28). Each failure has one reason, and
+the counts add up.
 
 What is private was not judged by us but looked up for each method and constant that a failing example calls, stubs or
 replaces: with reflection on the real library, in the comments above its definition, and in its type signatures.
@@ -140,13 +143,13 @@ Upstream ships `sig/simplecov.rbs` as its public API and keeps `sig/internal/` f
 
 | Failures | Reason |
 |---|---|
-| 379 | The class or method is declared in `sig/internal` only: `ResultMerger` (79), `StaticCoverageExtractor` (71), parts of `SourceFile` (39), `ResultAdapter` (39), `Combine` (37), `ParallelResultMerger` (17), `UnloadedFileInjector` (16), `RunIdentity` (15) and others |
+| 538 | The class or method is declared in `sig/internal` only: what is behind the `simplecov` command (159), `ResultMerger` (79), `StaticCoverageExtractor` (71), parts of `SourceFile` (39), `ResultAdapter` (39), `Combine` (37), `ParallelResultMerger` (17), `UnloadedFileInjector` (16), `RunIdentity` (15) and others |
 | 108 | It is `private`, or a `private_constant` |
 | 80 | It is marked `@api private` |
 | 36 | It is in the public signature, but in no documentation, and is a step of upstream's own: `current_run` (8; the roadmap calls the object internal), `real_source_positions` (8), `ParallelTestsAdapter.ensure_loaded` (7) and `.env_suggests_parallel_tests?` (3), `collect_own_coverage` (4), `warn_about_start_in_dot_simplecov` (3), `load_coverage` (3) |
 | 14 | They count how often `SimpleCov.result` reads the setting `merging` |
 | 10 | They look at instance variables or stub a step in the middle: `Deprecation` (4), `ExitCodeHandling` (2), the configuration (3), `lines_of_code` without statistics (1) |
-| 52 | Parts we do not offer: `track_tests` and its context map, production coverage |
+| 87 | Parts we do not offer: `track_tests` and its context map, production coverage (52), commands of `simplecov` (35) |
 | 39 | They pretend to run on an older Ruby: 35 on where Ruby before 3.4 places branches, 4 without `Coverage.supported?`. We ask the Ruby that runs |
 | 4 | Branch numbers (3), and `A::B` for a class `B` inside of `A` where upstream says `B` (1): we give what Ruby gives for a loaded file |
 | 5 | The default filters are gone, because an example before them fails while it has them replaced. They pass without it |
@@ -158,4 +161,6 @@ real 1.3.2 and here, with the same output: worker and run ids, where a deprecati
 templates and in files that do not parse, merging runs with different criteria, a parent process that measured nothing,
 exit statuses, files that are gone. `ResultAdapter`'s spec was run with our string keys: 36 of its 42 examples pass, four
 hand it class names as strings, which Ruby's Coverage does not, and two expect less of the name of a class that breaks
-its own `to_s`. Five defects of ours came up that way and are fixed.
+its own `to_s`. Five defects of ours came up that way and are fixed. Of the `simplecov` command every option was run on
+1.4.0 and here, in some 1,650 calls. Of its 159 examples 16 only stub a private method that names a directory or file,
+and pass if ours is asked by that name.

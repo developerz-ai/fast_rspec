@@ -224,8 +224,11 @@ instead of the last, finds the workers of any runner that sets `TEST_ENV_NUMBER`
 | Strictness | `SimpleCov::ConfigurationError`, `deprecations :raise` |
 | Old names | `add_filter`, `add_group`, `track_files`, `minimum_coverage` and the rest work and print a deprecation warning |
 
-Where 0.22 and 1.x disagree we follow 1.x, see `docs/idea/parity-divergences.md`. Not offered: the `simplecov`
-command, `SimpleCov::Production`, and `track_tests`, which is accepted with a warning.
+The `simplecov` command reads `coverage/coverage.json`: `uncovered`, `report`, `coverage PATH`, `show PATH`,
+`diff BASELINE`, `patch`, `merge FILES`, `open`, `clean`, `help` and `version`.
+
+Where 0.22 and 1.x disagree we follow 1.x, see `docs/idea/parity-divergences.md`. Not offered: the other `simplecov`
+commands, `SimpleCov::Production`, and `track_tests`, which is accepted with a warning.
 
 ## 5. Sidekiq & Devise (supporting batteries seen alongside)
 

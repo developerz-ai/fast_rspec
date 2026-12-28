@@ -20,6 +20,9 @@ tar -C "$ORACLE_SRC" --exclude=./lib --exclude=./tmp -cf - . | tar -C "$workspac
 mkdir -p "$workspace/lib/minitest"
 cp -R "$FAST_RSPEC_ROOT/lib/fast_rspec" "$FAST_RSPEC_ROOT/lib/compat"/simplecov* "$workspace/lib/"
 cp "$FAST_RSPEC_ROOT/lib/compat/minitest/simplecov_plugin.rb" "$workspace/lib/minitest/"
+cp "$FAST_RSPEC_ROOT/exe/simplecov" "$workspace/exe/"
+# cli_spec.rb requires it, for a command that we do not have.
+: > "$workspace/lib/simplecov/production.rb"
 cd "$workspace"
 
 # The specs ask upstream's extractor whether its parser loaded.

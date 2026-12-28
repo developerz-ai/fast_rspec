@@ -131,7 +131,7 @@ class ReportTest < Minitest::Test
 
       assert_equal(['a_spec.rb[1:2]'], slowest.map { |slow| slow[:name] })
       assert_equal "fast_rspec './a_spec.rb[1:2]'", slowest.first[:run].delete_prefix('bundle exec ')
-      assert_match(/^  28 s  a_spec\.rb\[1:2\]$/, report(root)[1])
+      assert_match(/^  28 s of 28 s  a_spec\.rb\[1:2\]$/, report(root)[1])
     end
   end
 

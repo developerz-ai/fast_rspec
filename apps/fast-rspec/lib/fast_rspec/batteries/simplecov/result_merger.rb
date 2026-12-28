@@ -50,6 +50,9 @@ module SimpleCov
         true
       end
 
+      # A result as .resultset.json has it.
+      def printable_resultset(result) = result.to_hash.transform_values { |data| printable(data) }
+
       # Holds the file lock that other processes wait for. Nested calls just run.
       def synchronize_resultset
         return yield if LOCK.mon_owned?

@@ -152,6 +152,13 @@ spec.add_development_dependency 'fast_rspec', '~> 1.0'
 
 The Rakefile stays: `RSpec::Core::RakeTask`, `Minitest::TestTask` and `Rake::TestTask` run on ours.
 
+If rspec-core stays in the bundle, because a gem such as rspec-its needs it, `rake spec` starts upstream's `rspec`, which hands over to ours. On JRuby that costs one more start of the JVM. One line in the Rakefile saves it:
+
+```ruby
+require 'fast_rspec' # ahead of the next line
+require 'rspec/core/rake_task'
+```
+
 If CI also tests Rubies older than 3.2, put the choice into the Gemfile instead:
 
 ```ruby

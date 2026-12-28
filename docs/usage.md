@@ -4,7 +4,7 @@ Commands, how a parallel run works, every setting, and what each built-in part d
 
 - [Commands](#commands) · [Starting from nothing](#starting-from-nothing) · [Several projects in one gem directory](#several-projects-in-one-gem-directory)
 - [How a parallel run works](#how-a-parallel-run-works) · [Tests that get in each other's way](#tests-that-get-in-each-others-way) · [Debuggers](#debuggers) · [Databases that stay](#databases-that-stay)
-- [Settings](#settings) · [What is included](#what-is-included) · [Where it differs from upstream](#where-it-differs-from-upstream)
+- [Settings](#settings) · [What is included](#what-is-included) · [What the tests do not cover](#what-the-tests-do-not-cover) · [Where it differs from upstream](#where-it-differs-from-upstream)
 
 ## Commands
 
@@ -23,6 +23,7 @@ Your commands stay the same, with every flag that they had.
 | `bundle exec fast_rspec doctor --fix` | nothing: makes those changes that are certain, prints each one, and lists the rest |
 | `bundle exec fast_rspec report` | nothing: says what failed last, which tests clash with others, and what holds up the next run: see [report.md](report.md) |
 | `bundle exec fast_rspec timings` | writes down how long tests take, for [CI machines that share a suite](ci.md#timings) |
+| `bundle exec simplecov uncovered` | nothing: lists the files with the least coverage, and more: see [below](#what-the-tests-do-not-cover) |
 
 `fast_rspec` hands on paths and options: `fast_rspec -n 4 spec/models --fail-fast`.
 
@@ -50,16 +51,16 @@ With Minitest it is `include FactoryBot::Syntax::Methods` in the `ActiveSupport:
 
 ## Several projects in one gem directory
 
-fast_rspec brings commands called `rspec` and `minitest`, as the original gems do. Where projects share a gem directory, as with rbenv, asdf or a system Ruby that nobody has set up otherwise, the gem installed last has the command. In the other projects:
+fast_rspec brings commands called `rspec`, `minitest` and `simplecov`, as the original gems do. Where projects share a gem directory, as with rbenv, asdf or a system Ruby that nobody has set up otherwise, the gem installed last has the command. In the other projects:
 
 | Command | What happens |
 |---|---|
 | `bundle exec rspec` | the right RSpec runs, that of the project. Bundler may remark that it "is using a binstub that was created for a different gem" and suggest `bundle binstub`: leave it as it is |
 | `ruby test/x_test.rb`, `rake`, `irb` or a script, without `bundle exec` | the original gems, where they are installed. fast_rspec runs only for those who ask for it: with Bundler, `gem 'fast_rspec'`, `require 'fast_rspec'` or one of its commands. A Rakefile that loads `bundler/gem_tasks` needs `bundle exec rake` |
 | `rspec`, without `bundle exec` | the gem that was installed last. `gem pristine rspec-core --only-executables` gives the command back to RSpec |
-| `gem install` of a gem that has such a command: rspec-core, minitest 6, and rails where minitest is not installed yet | stops with `"minitest" from minitest conflicts with installed executable from fast_rspec`. `bundle install` does not |
+| `gem install` of a gem that has such a command: rspec-core, minitest 6, simplecov 1, and rails where minitest is not installed yet | stops with `"minitest" from minitest conflicts with installed executable from fast_rspec`. `bundle install` does not |
 
-`gem install fast_rspec` and `gem exec fast_rspec` stop in the same way where rspec-core or minitest 6 is installed, and Ruby 4.0 brings minitest 6 along. You need neither command: `bundle add` does without.
+`gem install fast_rspec` and `gem exec fast_rspec` stop in the same way where rspec-core, minitest 6 or simplecov 1 is installed, and Ruby 4.0 brings minitest 6 along. You need neither command: `bundle add` does without.
 
 **If only `gem install` is in your way**, add `--force`. It gives that one command back to the original gem and changes nothing else:
 
@@ -78,7 +79,7 @@ If fast_rspec is in the shared directory already, take it out when no project ne
 
 ```bash
 gem uninstall fast_rspec --all --executables
-gem pristine rspec-core minitest --only-executables
+gem pristine rspec-core minitest --only-executables # and simplecov, if you have it
 ```
 
 Bundler makes the same remark with spring-commands-rspec, and there, too, the right one runs. `bundle exec fast_rspec` runs the same specs without it.
@@ -190,6 +191,22 @@ end
 - **What you configured yourself wins** over every default.
 - **No default changes what a passing test does.** Nothing cleans your database, blocks requests or swaps a job queue unless the project asks for it.
 - Where webmock 3 and 6 or simplecov 0.22 and 1 disagree, ours does as the newer one. What a project notices of that: [the list](idea/parity-divergences.md#simplecov-022-and-webmock-3).
+
+## What the tests do not cover
+
+`bundle exec simplecov` answers from the last report, `coverage/coverage.json`, with the options, output and exit codes of simplecov 1's own command:
+
+| Command | Shows or does |
+|---|---|
+| `simplecov uncovered` | the files with the least coverage. `--missing` names the lines, `--criterion branch` counts branches |
+| `simplecov uncovered --annotate github` | a warning at each such line of a pull request; also for `gitlab`, `azure`, `buildkite`, `teamcity` and `rdjson` |
+| `simplecov patch --base main` | only what the branch has changed. `--minimum 90` fails below that |
+| `simplecov diff old/coverage.json` | what is better or worse than in another report. `--fail-on-drop` fails if anything is worse |
+| `simplecov report`, `coverage PATH`, `show PATH` | the totals, the numbers of one file, its source with what never ran |
+| `simplecov merge FILES` | one `.resultset.json` out of several |
+| `simplecov open`, `clean` | the report in a browser, or removes it |
+
+`simplecov help` lists all options, and most commands have `--json`. Upstream's other commands (`run`, `status`, `history`, `badge`, `tests`, `affected`, `ratchet`, `dead-code`, `serve`, `watch`, `completions`) are not there.
 
 ## Where it differs from upstream
 

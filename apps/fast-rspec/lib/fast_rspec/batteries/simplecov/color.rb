@@ -8,7 +8,7 @@ module SimpleCov
     module_function
 
     def enabled?(stream = $stderr)
-      choice = ::SimpleCov.color
+      choice = ::SimpleCov.color if ::SimpleCov.respond_to?(:color) # the command may do without the settings
       return choice if [true, false].include?(choice)
       return false if set?('NO_COLOR')
 

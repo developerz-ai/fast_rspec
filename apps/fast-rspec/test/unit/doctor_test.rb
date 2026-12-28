@@ -269,10 +269,11 @@ class DoctorTest < Minitest::Test
 
   def test_binstubs_and_commands_of_the_old_stack_are_found
     status, report = examine({ 'bin/rspec' => 'load Gem.bin_path("rspec-core", "rspec")',
+                               'bin/simplecov' => 'load Gem.bin_path("simplecov", "simplecov")',
                                '.github/workflows/ci.yml' => "steps:\n  - run: bundle exec parallel_rspec spec\n" })
 
     assert_equal 1, status
-    assert_includes report, 'bin/rspec would start the upstream gem: write `fast_rspec` in place of `rspec-core`'
+    assert_equal [%w[rspec rspec-core], %w[simplecov simplecov]], report.scan(%r{bin/(\w+) would start .+ of `(\S+)`})
     assert_includes report, '.github/workflows/ci.yml:2 calls parallel_rspec'
   end
 

@@ -18,7 +18,7 @@ module FastRspec
     PARALLEL_RUNNERS = %w[parallel_tests turbo_tests].freeze
     REPLACED = [*BUILT_IN, *PARALLEL_RUNNERS].freeze
 
-    BINSTUBS = { 'rspec' => 'rspec-core', 'minitest' => 'minitest' }.freeze
+    BINSTUBS = { 'rspec' => 'rspec-core', 'minitest' => 'minitest', 'simplecov' => 'simplecov' }.freeze
 
     HELPERS = %w[spec/{spec_helper,helper,minitest_helper}.rb test/{test_helper,helper,minitest_helper}.rb].freeze
     COVERAGE_FILES = %w[.simplecov test/test_helper.rb spec/spec_helper.rb spec/rails_helper.rb].freeze
@@ -65,7 +65,7 @@ module FastRspec
     def run(also: [])
       todo = also | things_to_do
       overview = Overview.new(@project, suite_files, @commands)
-      @out.puts(*overview.lines, *deciders, *kept_gems, *unused_gems, *two_commands, *tools.hints, '')
+      @out.puts(*overview.lines, *deciders, *kept_gems, *unused_gems, *two_commands, *second_start, *tools.hints, '')
       @out.puts(todo.empty? ? overview.next_step : ['To do:', *todo.map { |item| "  - #{item}" }])
       todo.empty? ? 0 : 1
     end
@@ -147,6 +147,14 @@ module FastRspec
 
       ['  Bundler remarks in three lines that there are two `rspec` commands, ours and rspec-core\'s. That does no ' \
        'harm, and `bundle exec fast_rspec` starts without']
+    end
+
+    def second_start
+      files = first_lines.rspec_tasks_that_start_twice
+      return [] if files.empty?
+
+      ["  the task in #{some(files)} starts Ruby twice, as upstream's `rspec` hands over to ours. On JRuby that " \
+       "takes seconds. With `require 'fast_rspec'` ahead of `require 'rspec/core/rake_task'` it starts once"]
     end
 
     def tools

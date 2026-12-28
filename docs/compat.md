@@ -29,7 +29,7 @@ WebMock's suites ran with the status service CI starts for them; without it some
 | webmock | 3.34.0 | 5647 | 38 | 0 | what WebMock 6 changed |
 | webmock | 6.0.0 | 6723 | 1 | 0 | a spec of the hashdiff gem |
 | simplecov | 0.22.0 | 357 | 33 | 0 | each of them is [accounted for](idea/parity-divergences.md#the-33-failures-of-simplecov-022s-suite); 31 fail on simplecov 1.3.2 too |
-| simplecov | 1.3.2 | 2610 | 730 | 0 | each has [a reason](idea/parity-divergences.md#the-730-failures-of-simplecov-132s-suite); 627 are about parts that upstream marks private or uses only itself. All 372 examples that run a whole project pass |
+| simplecov | 1.3.2 | 3134 | 924 | 0 | each has [a reason](idea/parity-divergences.md#the-924-failures-of-simplecov-132s-suite); 786 are about parts that upstream marks private or uses only itself. All 372 examples that run a whole project pass |
 | database_cleaner | 2.1 (`23fb7a71`) | 87 | 0 | 0 |  |
 
 Also run against fast_rspec, outside the oracle runner: the demo apps' RSpec and Minitest suites
@@ -236,7 +236,7 @@ What stopped sequel and failed in sidekiq is repaired: they are [in the table of
 
 ## Not covered yet
 
-- simplecov 1.x's `simplecov` command, `SimpleCov::Production` and per-test coverage. The settings
+- Eleven of simplecov 1.x's commands, among them `simplecov run`, `status` and `tests` ([the list](usage.md#what-the-tests-do-not-cover)), `SimpleCov::Production` and per-test coverage. The settings
   `track_tests` and `production_coverage` print a warning and the suite runs on.
 - rspec-rails' cucumber features and smoke tests, which build Rails apps; the Rails integration
   suite stands in for them.

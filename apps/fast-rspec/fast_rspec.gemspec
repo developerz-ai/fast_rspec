@@ -26,7 +26,7 @@ Gem::Specification.new do |spec|
   # README.md and CHANGELOG.md remain repo-root docs.
   spec.files = Dir['lib/**/*', 'exe/*', 'LICENSE'].select { |path| File.file?(path) }
   spec.bindir        = 'exe'
-  spec.executables   = %w[fast_rspec minitest rspec]
+  spec.executables   = %w[fast_rspec minitest rspec simplecov]
   # lib/compat holds upstream's require paths. First, so that they win over a gem of that name.
   spec.require_paths = ['lib/compat', 'lib']
 
