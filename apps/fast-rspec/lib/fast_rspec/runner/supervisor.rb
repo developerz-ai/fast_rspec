@@ -30,19 +30,254 @@ module FastRspec
       # systems that cancel a job ask once and kill 5 to 10 s later.
       LAST_SECONDS = 3
 
-      # For the units with these indexes. `start` is called with a worker id and returns [pid, wire].
+      # Early exit of the active crew. Parked workers are handled by the invocation's teardown.
+      module Dismissal
+        private
+
+        # Nobody is left unless the run ends before its time: a SIGTERM, say, or a formatter that raised.
+        # Servers started by suite hooks must not outlive the run.
+        def dismiss(handler)
+          return quiesce(handler) if @teardown
+
+          trap('INT', handler || 'DEFAULT')
+          return if @slots.empty?
+
+          tell(Wire::LEAVE)
+          deadline = clock + LAST_SECONDS
+          Clock.sleep(0.01) until @slots.each_value.all?(&:ended?) || clock > deadline
+        ensure
+          dismiss_ordinary unless @teardown
+        end
+
+        def dismiss_ordinary
+          Termination.at_once { signal('KILL') }
+          lost = @slots.each_value.reject { |slot| dismissed?(slot) }
+          lost.each { |slot| Hooks.run(:worker_lost, slot.id) }
+        end
+
+        # Cut off units before any parked process can reconnect or tear down shared resources.
+        # Do not replay example results here: a formatter may be the reason for unwinding.
+        def quiesce(handler)
+          return if @slots.empty?
+
+          trap('INT') { escape }
+          @teardown.abort!
+          tell(Wire::LEAVE)
+          quiesce_workers until @slots.empty? || @teardown.expired?
+        ensure
+          Termination.at_once { signal('KILL') }
+          @slots.each_value do |slot|
+            slot.reap
+            slot.wire.close
+            lost_worker(slot)
+          end
+          @slots.clear
+          trap('INT', handler || 'DEFAULT')
+        end
+
+        def quiesce_workers
+          ready, = IO.select(@slots.keys, nil, nil, HIRING_SECONDS)
+          ready&.each do |io|
+            slot = @slots.fetch(io)
+            type, = read_worker_message(slot)
+            case type
+            when :parked then park(slot)
+            when :left then slot.left = true
+            end
+          end
+          ended = @slots.each_value.select { |slot| slot.ended? && !slot.wire.io.wait_readable(0) }
+          ended.each do |slot|
+            retire(slot)
+            lost_worker(slot) unless slot.left
+          end
+        end
+
+        def dismissed?(slot)
+          slot.reap.success? && slot.got_through?
+        ensure
+          slot.wire.close
+        end
+
+        # The signal has them look at what is on the wire.
+        def tell(word)
+          @slots.each_value do |slot|
+            slot.wire.send_word(word)
+          rescue Wire::Closed
+            next # already gone
+          end
+          signal('INT')
+        end
+      end
+
+      private_constant :Dismissal
+      include Dismissal
+
+      # One invocation's parked processes, across all of its supervisors. Only one may run
+      # teardown at a time, including the exit handlers that run after its farewell.
+      class Teardown
+        def initialize(verdicts)
+          @verdicts = verdicts
+          @driver = verdicts.driver
+          @parked = {}
+          @ids = {}
+          @next_number = 0
+          @lost = []
+        end
+
+        # Parking hands back the database slot, not resources that a suite hook keyed by
+        # TEST_ENV_NUMBER may still hold. Keep those numbers reserved across all supervisors.
+        def start(id)
+          number = [id, @next_number].max
+          worker = yield id, number
+          @next_number = number + 1
+          worker
+        end
+
+        def park(slot)
+          track(slot)
+          @parked[slot.pid] = slot
+          tell(slot, Wire::LEAVE) if @deadline
+        end
+
+        def lost(slot)
+          track(slot)
+          @lost << slot.id
+        end
+
+        def abort!
+          return if @deadline
+
+          @deadline = clock + LAST_SECONDS
+          @parked.each_value { |slot| tell(slot, Wire::LEAVE) }
+        end
+
+        def expired? = @deadline && clock >= @deadline
+
+        def cancel!
+          @deadline = clock
+          @parked.each_value { |slot| kill(slot) }
+        end
+
+        def finish
+          trap('INT') { interrupt }
+          drain
+          raise Interrupt if @interrupted
+        ensure
+          Termination.held_back { discard_workers }
+        end
+
+        private
+
+        def drain
+          release_one until expired? || @parked.empty?
+        rescue SignalException
+          Termination.held_back do
+            abort!
+            release_one until expired? || @parked.empty?
+          end
+          raise
+        end
+
+        def track(slot) = @ids[slot.id] = true
+        def clock = Clock.now
+
+        def tell(slot, word)
+          slot.wire.send_word(word)
+        rescue Wire::Closed
+          nil
+        end
+
+        def kill(slot)
+          Process.kill('KILL', slot.pid) unless slot.status
+        rescue Errno::ESRCH
+          nil
+        end
+
+        def interrupt
+          return cancel! if @deadline
+
+          abort!
+          @verdicts.interrupted
+          @interrupted = true
+        end
+
+        def release_one
+          slot = @parked.each_value.first
+          if slot.state == :parked
+            tell(slot, Wire::SHUTDOWN)
+            slot.state = :teardown
+          end
+          await_exit(slot)
+          return if expired?
+
+          slot.wire.close
+          @parked.delete(slot.pid)
+          report_exit(slot)
+        end
+
+        def await_exit(slot)
+          until expired?
+            io = slot.wire.io
+            return if slot.ended? && (slot.left || !io.wait_readable(0))
+
+            if slot.left
+              Clock.sleep(0.01) # still wait for exit!, not just the last frame
+            elsif io.wait_readable(REAP_SECONDS) && !hear(slot)
+              return if slot.ended?
+
+              Clock.sleep(0.01)
+            end
+          end
+        end
+
+        def hear(slot)
+          type, payload = slot.wire.read_message(bounded: true) { expired? || slot.ended? }
+          case type
+          when :bye
+            slot.state = :gone
+            @driver.finished(payload, slot) unless slot.excused
+          when :left then slot.left = true
+          end
+          type
+        end
+
+        def report_exit(slot)
+          lost(slot) unless slot.left
+          return if slot.state == :gone && slot.left && slot.status.success?
+          return if slot.state == :gone && slot.status.exitstatus && !@driver.heeds_exit_status?
+
+          @driver.crashed(nil, "worker #{slot.id} died (#{slot.status}) while shutting down", slot)
+        end
+
+        def discard_workers
+          Termination.at_once { @parked.each_value { |slot| kill(slot) } }
+          @parked.each_value do |slot|
+            slot.reap
+            slot.wire.close
+            lost(slot)
+          end
+          @parked.clear
+          @lost.each { |id| Hooks.run(:worker_lost, id) }
+        ensure
+          @ids.each_key { |id| Hooks.run(:worker_slot_release, id) }
+        end
+      end
+
+      # `start` receives a worker id (and, for coordinated forks, a distinct environment-number index)
+      # and returns [pid, wire].
       # `prepared` is the seconds that the pool took to get ready for the first worker. `alone` says that
       # nothing else runs in the meantime.
-      def initialize(verdicts, staffing, indexes, prepared: nil, alone: false, &start)
+      def initialize(verdicts, staffing, indexes, prepared: nil, alone: false, teardown: nil, &start)
         @prepared = prepared
         @alone = alone
+        @teardown = teardown
         @verdicts = verdicts
         @driver = verdicts.driver
         @scheduler = scheduler = verdicts.scheduler
         @lookout = Lookout.new(@driver, scheduler)
         @staffing = staffing
         @limit = staffing.limit
-        @start = start
+        @start = teardown ? ->(id) { teardown.start(id, &start) } : start
         @queue = WorkQueue.new(scheduler, indexes, @limit, urgent: indexes.select { |index| scheduler.failed?(index) })
         @boot = 0.0
         @slots = {}
@@ -55,7 +290,7 @@ module FastRspec
         previous = trap('INT') { interrupt }
         hire_in_any_case if @started.zero?
         hire
-        listen until @slots.empty?
+        listen until @slots.empty? || @teardown&.expired?
         raise Interrupt if @interrupts.positive?
       ensure
         Termination.held_back { dismiss(previous) }
@@ -68,6 +303,8 @@ module FastRspec
       def listen
         patience = vacancies? && @queue.guesswork? ? HIRING_SECONDS : REAP_SECONDS
         hear(patience)
+        return if @teardown&.expired?
+
         reap if clock >= @next_reap
         hire
       end
@@ -75,7 +312,11 @@ module FastRspec
       # Takes in what the workers have to say, a message from each, or waits that long for one.
       def hear(patience)
         ready, = IO.select(@slots.keys, nil, nil, patience)
-        ready&.each { |io| receive(@slots.fetch(io)) }
+        ready&.each do |io|
+          break if @teardown&.expired?
+
+          receive(@slots.fetch(io))
+        end
       end
 
       # A dead worker is buried once everything it managed to send has been read.
@@ -90,14 +331,27 @@ module FastRspec
 
       def clock = Clock.now
 
+      def read_worker_message(slot)
+        slot.wire.read_message(bounded: !@teardown.nil?) { slot.ended? || @teardown&.expired? }
+      end
+
       def receive(slot)
-        type, *body = slot.wire.read_message { slot.ended? }
+        type, *body = read_worker_message(slot)
+        return if type.nil? && @teardown&.expired?
+
         case type
         when :ready then welcome(slot, *body)
         when :unfit then excuse(slot, *body)
         when :trace then @lookout.trace(slot.backlog.first, slot.place, *body)
         when :done then complete(slot, *body)
         when :lost then lose(slot, *body)
+        else receive_exit(slot, type, body)
+        end
+      end
+
+      def receive_exit(slot, type, body)
+        case type
+        when :parked then park(slot)
         when :bye
           slot.state = :gone # soon: nobody has to wait for its exit handlers but the end of the run
           @driver.finished(*body, slot) unless slot.excused # its hooks had nothing to clean up
@@ -124,7 +378,7 @@ module FastRspec
         slot.said = 0
         slot.backlog.concat(indexes)
         slot.state = slot.backlog.empty? ? :leaving : :working
-        indexes << Wire::STOP if slot.state == :leaving
+        indexes << (@teardown ? Wire::PARK : Wire::STOP) if slot.state == :leaving
         slot.wire.send_indexes(indexes) if indexes.any?
       rescue Wire::Closed
         nil # it died after its last answer; the closed socket is the next thing we read
@@ -180,45 +434,24 @@ module FastRspec
         index
       end
 
+      def park(slot)
+        return bury(slot) unless @teardown
+
+        slot.state = :parked
+        @teardown.park(slot)
+        @slots.delete(slot.wire.io)
+      end
+
+      def lost_worker(slot)
+        @teardown ? @teardown.lost(slot) : Hooks.run(:worker_lost, slot.id)
+      end
+
       def report_loss(slot, reason)
         index = finish(slot)
         @verdicts.take(Verdicts::Answer.lost(index, slot, reason, clock - slot.since))
       end
 
       def stopped? = @verdicts.ended? || @verdicts.paused? || @interrupts.positive?
-
-      # Nobody is left unless the run ends before its time: a SIGTERM, say, or a formatter that raised.
-      # Servers that `before(:suite)` has started are not to outlive it. With the handler from before an interrupt may
-      # raise: in here, so that whoever is left is killed all the same.
-      def dismiss(handler)
-        trap('INT', handler || 'DEFAULT')
-        return if @slots.empty?
-
-        tell(Wire::LEAVE)
-        deadline = clock + LAST_SECONDS
-        Clock.sleep(0.01) until @slots.each_value.all?(&:ended?) || clock > deadline
-      ensure
-        Termination.at_once { signal('KILL') }
-        lost = @slots.each_value.reject { |slot| dismissed?(slot) }
-        lost.each { |slot| Hooks.run(:worker_lost, slot.id) }
-      end
-
-      # In good order, that is. Either way nothing of it is left here.
-      def dismissed?(slot)
-        slot.reap.success? && slot.got_through?
-      ensure
-        slot.wire.close
-      end
-
-      # The signal has them look at what is on the wire.
-      def tell(word)
-        @slots.each_value do |slot|
-          slot.wire.send_word(word)
-        rescue Wire::Closed
-          next # already gone
-        end
-        signal('INT')
-      end
 
       # Waits before forgetting the slot: a worker stuck on its way out can still be interrupted.
       def retire(slot)
@@ -232,7 +465,7 @@ module FastRspec
         retire(slot)
         return check_exit(slot) if slot.state == :gone
 
-        Hooks.run(:worker_lost, slot.id)
+        lost_worker(slot)
         reason = "worker #{slot.id} died (#{slot.status})#{Aftermath.cause(slot.status)}"
         return if @interrupts > 1
         raise BootError, "#{reason} while starting" if slot.state == :booting
@@ -244,7 +477,7 @@ module FastRspec
 
       # All its tests have been reported. What then runs are handlers they have registered.
       def check_exit(slot)
-        Hooks.run(:worker_lost, slot.id) unless slot.left
+        lost_worker(slot) unless slot.left
         return if @interrupts > 1 || slot.status.success? || (slot.status.exited? && !@driver.heeds_exit_status?)
 
         @driver.crashed(nil, "an exit handler has ended worker #{slot.id} (#{slot.status})", slot)
@@ -271,10 +504,16 @@ module FastRspec
       # From a terminal it reaches them as well, but not if somebody else sent it.
       def interrupt
         @interrupts += 1
-        return signal('KILL') if @interrupts > 1
+        return escape if @interrupts > 1
 
+        @teardown&.abort!
         tell(Wire::INTERRUPT)
         @verdicts.interrupted
+      end
+
+      def escape
+        signal('KILL')
+        @teardown&.cancel!
       end
 
       def mention_stragglers

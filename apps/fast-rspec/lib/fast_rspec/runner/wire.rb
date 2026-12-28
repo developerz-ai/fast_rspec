@@ -13,12 +13,14 @@ module FastRspec
       # This end is gone: there are tests that close every file they can find.
       class Broken < Error; end
 
-      # In place of an index. A SIGINT comes with the last two: the user has interrupted the run, and leave
-      # at once, whatever is running.
+      # In place of an index. A SIGINT comes with INTERRUPT or LEAVE. PARK ends assignments;
+      # SHUTDOWN lets a parked process run its teardown and exit handlers.
       STOP = 0xFFFFFFFF
       INTERRUPT = STOP - 1
       LEAVE = STOP - 2
-      WORDS = LEAVE..STOP
+      PARK = STOP - 3
+      SHUTDOWN = STOP - 4
+      WORDS = SHUTDOWN..STOP
 
       # Seconds from one look for a word to the next.
       INTERVAL = 0.005
@@ -44,7 +46,7 @@ module FastRspec
       # For a signal handler, which may have interrupted the above. IO#write would not have it: it holds a lock.
       def send_word(word)
         @io.send([word].pack('N'), 0)
-      rescue Errno::EPIPE, Errno::ECONNRESET
+      rescue IOError, Errno::EBADF, Errno::EPIPE, Errno::ECONNRESET
         raise Closed
       end
 
@@ -53,6 +55,23 @@ module FastRspec
       def read_index
         index = receive(Socket::MSG_WAITALL | Socket::MSG_PEEK)
         index == LEAVE ? index : receive(Socket::MSG_WAITALL)
+      rescue Errno::ECONNRESET
+        nil
+      rescue IOError, Errno::EBADF
+        raise Broken
+      end
+
+      # Discard any assignments that were cut short. A LEAVE is not a teardown grant, but
+      # remember it for the worker's signal handler after consuming it.
+      def shutdown_granted?
+        while (index = receive(Socket::MSG_WAITALL))
+          return true if index == SHUTDOWN
+
+          @told_to_leave = true if index == LEAVE
+        end
+        false
+      rescue Errno::ECONNRESET
+        false
       rescue IOError, Errno::EBADF
         raise Broken
       end
@@ -70,7 +89,7 @@ module FastRspec
       end
 
       # The parent says nothing after LEAVE, but maybe something else before it.
-      def told_to_leave?(patience) = word(patience, LEAVE..LEAVE) == LEAVE
+      def told_to_leave?(patience) = @told_to_leave || word(patience, LEAVE..LEAVE) == LEAVE
 
       def send_message(message) = send_encoded(encode(message))
 
@@ -82,11 +101,11 @@ module FastRspec
       # nil when the peer is gone, whether between frames or in the middle of one. The block, if any, says whether it
       # has ended. nil as well once a signal that had Ruby raise has cut this short: nobody knows then where the next
       # frame begins.
-      def read_message(&)
+      def read_message(bounded: false, &)
         return if @reading
 
         @reading = true
-        header = @io.read(LENGTH)
+        header = bounded ? read_body(LENGTH, &) : @io.read(LENGTH)
         body = read_body(header.unpack1('Q>'), &) if header&.bytesize == LENGTH
         @reading = false
         decode(body) if body
@@ -94,7 +113,7 @@ module FastRspec
         nil
       end
 
-      def close = @io.close
+      def close = (@io.close unless @io.closed?)
 
       private
 

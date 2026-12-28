@@ -32,7 +32,7 @@ module FastRspec
       private
 
       def supervisor_of(indexes, staffing, **)
-        Supervisor.new(@verdicts, staffing, indexes, **) { |id| start(id, @verdicts.driver) }
+        build_supervisor(Supervisor, indexes, staffing, **)
       end
 
       # Has each worker report, as the last thing it sends, which files its unit needed.

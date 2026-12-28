@@ -15,31 +15,18 @@ module FastRspec
       # has to say about it.
       AHEAD = 0.5
 
-      def initialize(id, driver, wire)
+      def initialize(id, driver, wire, deferred: false)
         @id = id
         @driver = driver
         @wire = wire
+        @deferred = deferred
         @pid = Process.pid
         @parent = Process.ppid
         @stopwatch = Stopwatch.new
       end
 
       def run
-        booted = false
-        finished = catch do |tag|
-          @way_out = tag # an object of its own, as tests throw symbols
-          work if (booted = boot)
-          @leaving = true # what comes now is not to be cut off, and nothing would catch the `throw`
-        rescue SignalException # in a hook of the suite, or between two units
-          ignore_signals
-          raise if @leaving || !told_to_leave?
-
-          @leaving = true
-          false
-        end
-        return shutdown unless finished
-
-        exit false unless booted # for the parent to clean up
+        Hooks.with_deferred_shutdown(@deferred) { run_until_shutdown }
       rescue Wire::Closed
         nil # the parent is gone; nobody is left to tell
       rescue Wire::Broken
@@ -58,6 +45,29 @@ module FastRspec
 
       private
 
+      def run_until_shutdown
+        finished = run_work
+        return park if @deferred && (@fit || @booted || !finished)
+        return shutdown unless finished
+
+        exit false unless @fit # for the parent to clean up
+        say_bye
+      end
+
+      def run_work
+        catch do |tag|
+          @way_out = tag # an object of its own, as tests throw symbols
+          work if (@fit = boot)
+          leave # what comes now is not to be cut off, and nothing would catch the `throw`
+        rescue SignalException # in a hook of the suite, or between two units
+          ignore_signals
+          raise if @leaving || !told_to_leave?
+
+          @leaving = true
+          false
+        end
+      end
+
       def work
         while !@leaving && (index = @wire.read_index) && !Wire::WORDS.cover?(index)
           break if @stopping || interrupted_since? # it was given before that
@@ -66,9 +76,19 @@ module FastRspec
           serve(index)
           entitle('idle')
         end
-        leave
+      end
+
+      def say_bye
         entitle('ending')
         @wire.send_message([:bye, shutdown])
+      end
+
+      def park
+        entitle('parking')
+        Hooks.run(:worker_park, @id)
+        @wire.send_message([:parked])
+        entitle('parked')
+        say_bye if @wire.shutdown_granted?
       end
 
       # The parent's word is there before its signal. STOP does not count: units may still come before it.

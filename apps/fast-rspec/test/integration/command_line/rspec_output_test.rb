@@ -61,6 +61,58 @@ class RSpecOutputTest < Minitest::Test
     end
   end
 
+  SHARED_DIRECTORY_SPECS = {
+    'spec/spec_helper.rb' => <<~RUBY,
+      require 'fileutils'
+      require 'timeout'
+      require 'tmpdir'
+      SHARED = Dir.mktmpdir('shared-', Dir.pwd)
+      File.write(File.join(SHARED, 'data'), 'x')
+      def wait_for(path)
+        Timeout.timeout(10) { sleep(0.01) until File.exist?(path) }
+      end
+      RSpec.configure { |config| config.after(:suite) { FileUtils.rm_rf(SHARED) } }
+    RUBY
+    'spec/a_slow_spec.rb' => <<~'RUBY',
+      require_relative 'spec_helper'
+      RSpec.describe('slow') do
+        before(:context) do
+          File.write('slow-entered', Process.pid)
+          wait_for('quick-finished') if ENV['ISSUE_82_FORK']
+        end
+        8.times do |n|
+          it("reads #{n}") do
+            sleep 0.3
+            expect(File.read(File.join(SHARED, 'data'))).to eq('x')
+            FileUtils.touch("read-#{n}")
+          end
+        end
+      end
+    RUBY
+    'spec/z_quick_spec.rb' => <<~'RUBY'
+      require_relative 'spec_helper'
+      3.times do |n|
+        RSpec.describe("quick #{n}") do
+          it('finishes') do
+            wait_for('slow-entered')
+            File.write('quick-finished', Process.pid) if n == 2
+          end
+        end
+      end
+    RUBY
+  }.freeze
+
+  def test_upstream_suite_teardown_leaves_prefork_files_until_all_examples_finish
+    assert_shared_directory_run(:upstream, 'ISSUE_82_FORK' => nil)
+  end
+
+  def test_fork_suite_teardown_leaves_prefork_files_until_all_examples_finish
+    skip 'requires fork' unless Process.respond_to?(:fork)
+
+    assert_shared_directory_run(:parallel, 'FAST_RSPEC_WORKERS' => '2', 'FAST_RSPEC_POOL' => 'fork',
+                                           'FAST_RSPEC_CONFIRM' => '0', 'ISSUE_82_FORK' => '1')
+  end
+
   # Without `exit` and signals in an example, which end a parallel run in another way:
   # see docs/idea/parity-divergences.md.
   {
@@ -134,5 +186,41 @@ class RSpecOutputTest < Minitest::Test
     formatter = "class Old; def initialize(output) = @output = output; def example_passed(*) = @output.puts('p'); end\n"
 
     assert_same_as_upstream('rspec -r ./old -f Old', { 'old.rb' => formatter, 'spec/a_spec.rb' => SMALL })
+  end
+
+  private
+
+  def assert_shared_directory_run(stack, env)
+    in_project(SHARED_DIRECTORY_SPECS) do |project|
+      command = %w[rspec --order defined spec/a_slow_spec.rb spec/z_quick_spec.rb]
+      status = run_shared_directory_fixture(project, command, { **CLEAN, **STACKS.fetch(stack), **env })
+      output = File.read(File.join(project, 'output.log'))
+
+      assert_equal 0, status.exitstatus, "#{stack}: #{output}"
+      assert_includes output, '11 examples, 0 failures'
+      assert_equal Array.new(8) { |n| "read-#{n}" }, Dir.glob('read-*', base: project)
+      pids = %w[slow-entered quick-finished].map { |marker| File.read(File.join(project, marker)) }
+
+      assert_equal(stack == :upstream ? 1 : 2, pids.uniq.size)
+      assert_empty Dir.glob('shared-*', base: project)
+    end
+  end
+
+  # A file instead of pipes lets us reap the CLI even if an orphan worker still has stdout open.
+  def run_shared_directory_fixture(project, command, env)
+    redirects = { in: File::NULL, out: File.join(project, 'output.log'), err: %i[child out] }
+    pid = Process.spawn({ **env, 'HOME' => File.dirname(project) }, *command, chdir: project, pgroup: true, **redirects)
+    status = Timeout.timeout(30) { Process.wait2(pid).last }
+  ensure
+    if pid
+      kill_fixture_group(pid)
+      Process.wait(pid) unless status
+    end
+  end
+
+  def kill_fixture_group(pid)
+    Process.kill(:KILL, -pid)
+  rescue Errno::ESRCH
+    nil # a completed run has no processes left in the group
   end
 end

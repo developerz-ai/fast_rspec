@@ -56,6 +56,9 @@ module RSpec
         end
 
         # @private
+        def after_suite_hooks? = !@after_suite_hooks.empty?
+
+        # @private
         def run_after_suite_hooks
           RSpec.current_scope = :after_suite_hook
           run_suite_hooks('an `after(:suite)` hook', @after_suite_hooks)

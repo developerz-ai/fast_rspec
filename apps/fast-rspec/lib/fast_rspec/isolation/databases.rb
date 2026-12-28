@@ -70,8 +70,11 @@ module FastRspec
           return unless @active
 
           # An exit handler of a test may still use the database, and SQLite would make it again. This is there
-          # before the clones are, as the worker is told to leave if another cannot start.
-          Isolation.after_exit_handlers { @clones.release(id) } unless Isolation.threads?
+          # before the clones are, as the worker is told to leave if another cannot start. With deferred
+          # shutdown the parent releases the slot instead, since several generations may still need it.
+          unless Isolation.threads? || Runner::Hooks.deferred_shutdown?
+            Isolation.after_exit_handlers { @clones.release(id) }
+          end
           @clones.provision(id)
           @stores.each { |store| store.boot(id) }
           return if Isolation.threads?
@@ -93,6 +96,12 @@ module FastRspec
 
           @stores.each { |store| store.release(id) }
           @clones.release(id) if Isolation.threads?
+        end
+
+        # Close the managed pools without changing their database configuration. When a parked
+        # worker eventually runs its hooks, these pools can reopen on the same named clone.
+        def park(id)
+          @stores.each { |store| store.release(id) } if @active
         end
 
         # In the parent, for a worker that has died without the above.

@@ -63,11 +63,26 @@ class HiringTest < Minitest::Test
   def test_a_worker_that_has_come_too_far_is_replaced
     skip unless FORK
 
-    driver = Driver.new((1..16).to_a) { |n| sleep(n == 16 ? 0.01 : 0.2) && Process.pid }
-    count = forks { run_pool(FastRspec::Runner::ForkPool.new(2), driver, seconds: 0.2, failed: [16]) }
+    events, driver = replacement_run(deferred: false)
+    old = driver.results.fetch(16)
+    replacement = replacement_of(events, old)
 
-    assert_equal [3, [16]], [count, shares(driver).find { |share| share.include?(16) }]
+    assert_operator events.index(['shutdown', *old]), :<, events.index(['boot', *replacement])
     shares(driver).each { |share| assert_equal share.sort, share }
+  end
+
+  def test_a_replaced_worker_parks_before_its_slot_is_reused_and_shuts_down_after_the_last_unit
+    skip unless FORK
+
+    events, driver = replacement_run(deferred: true)
+    old = driver.results.fetch(16)
+    replacement = replacement_of(events, old)
+
+    assert_operator events.index(['park', *old]), :<, events.index(['boot', *replacement])
+    last_unit = events.rindex { |event| event.first == 'unit' }
+
+    assert_operator last_unit, :<, events.index(['shutdown', *old])
+    assert_equal [old, replacement].sort, driver.farewells.select { |id, _pid| id == old.first }.sort
   end
 
   # Even if the units would be done before it is ready.
@@ -157,6 +172,54 @@ class HiringTest < Minitest::Test
   end
 
   private
+
+  def replacement_run(deferred:)
+    hooks = FastRspec::Runner::Hooks
+    Dir.mktmpdir do |dir|
+      file = File.join(dir, 'events')
+      mark = lambda do |event, id|
+        File.open(file, 'a') { |io| io.syswrite("#{event} #{id} #{Process.pid}\n") }
+        [id, Process.pid]
+      end
+      hooks.on(:worker_park, :hiring) { |id| mark.call('park', id) } if deferred
+      driver = replacement_driver(file, mark, deferred)
+      Timeout.timeout(10) { run_pool(FastRspec::Runner::ForkPool.new(2), driver, seconds: 0.2, failed: [16]) }
+      [replacement_events(file), driver]
+    end
+  ensure
+    hooks.off(:worker_park, :hiring) if deferred
+  end
+
+  def replacement_events(file)
+    File.readlines(file).map do |line|
+      event, id, pid = line.split
+      [event, id.to_i, pid.to_i]
+    end
+  end
+
+  def replacement_driver(file, mark, deferred)
+    driver = Driver.new((1..16).to_a) do |n|
+      # Keep the other initial worker occupied until the replacement has booted.
+      Timeout.timeout(5) { sleep 0.01 until File.readlines(file).grep(/^boot /).size >= 3 } if n == 1
+      mark.call('unit', FastRspec::Runner.worker_id)
+    end
+    driver.define_singleton_method(:defer_fork_shutdown?) { deferred }
+    driver.define_singleton_method(:boot) { |id| super(id) && mark.call('boot', id) }
+    driver.define_singleton_method(:shutdown) { mark.call('shutdown', FastRspec::Runner.worker_id) }
+    driver
+  end
+
+  def replacement_of(events, old)
+    boots = events.select { |event| event.first == 'boot' }
+
+    assert_equal 3, boots.size
+
+    _, id, pid = boots.last
+
+    assert_equal old.first, id
+    refute_equal old.last, pid
+    [id, pid]
+  end
 
   def with_slow_forks
     FastRspec::Runner::Hooks.on(:each_fork, :pool_test) { sleep 0.2 }

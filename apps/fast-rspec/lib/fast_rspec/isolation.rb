@@ -38,8 +38,10 @@ module FastRspec
         Runner::Hooks.on(:each_fork, :isolation) { before_fork }
         Runner::Hooks.on(:worker_boot, :isolation) { |id| boot(id) }
         Runner::Hooks.on(:unit_end, :isolation) { end_unit }
+        Runner::Hooks.on(:worker_park, :isolation) { |id| park(id) }
         Runner::Hooks.on(:worker_exit, :isolation) { |id| release(id) }
         Runner::Hooks.on(:worker_lost, :isolation) { |id| lose(id) }
+        Runner::Hooks.on(:worker_slot_release, :isolation) { |id| release_slot(id) }
       end
 
       # True when workers are threads of the process that loaded the suite, false in a fork.
@@ -106,6 +108,10 @@ module FastRspec
         Redis.renew if @resources.include?(Redis)
       end
 
+      def park(id)
+        Databases.park(id) if @resources.include?(Databases)
+      end
+
       def release(id)
         @resources.each { |resource| resource.release(id) }
       ensure
@@ -115,10 +121,18 @@ module FastRspec
       # In the parent, for a worker that died. It may have cleaned up part of this itself.
       def lose(id)
         @resources.each do |resource|
+          next if resource == Databases && Runner::Hooks.deferred_shutdown?
+
           resource.lost(id) if resource.respond_to?(:lost)
         rescue StandardError => e
           debug("#{resource.name} of worker #{id} is not cleaned up: #{e.message}")
         end
+      end
+
+      def release_slot(id)
+        Databases.lost(id) if @resources.include?(Databases)
+      rescue StandardError => e
+        debug("#{Databases.name} of worker #{id} is not cleaned up: #{e.message}")
       end
     end
   end

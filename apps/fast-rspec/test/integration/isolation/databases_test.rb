@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require_relative 'helper'
+require 'stringio'
+require 'timeout'
 
 # rubocop:disable-next Metrics/ClassLength, Metrics/AbcSize, Metrics/MethodLength -- a test here is a scenario told from start to end
 class DatabasesIsolationTest < Minitest::Test
@@ -563,6 +565,65 @@ class DatabasesIsolationTest < Minitest::Test
     assert_equal([true, ['0']], [crashed, strays])
   end
 
+  # The previous failure pulls the last group ahead of the middle one. Its worker cannot go back in order.
+  SQLITE_HANDOFF_SPEC = <<~'RUBY'
+    wait_for = ->(path) { Timeout.timeout(10) { sleep(0.01) until File.exist?(path) } }
+    record = lambda do |phase|
+      id = FastRspec::Runner.worker_id
+      db = File.basename(User.connection_db_config.database)
+      File.write('phases', "#{phase} #{Process.pid} #{id} #{db} #{User.count}\n", mode: 'a')
+    end
+
+    RSpec.configure do |config|
+      config.example_status_persistence_file_path = 'status.txt'
+      config.after(:suite) { record.call('hook') }
+    end
+
+    RSpec.describe('anchor') do
+      it('stays busy until the replacement uses the database') do
+        record.call('anchor')
+        FileUtils.touch('anchor-started')
+        wait_for.call('successor-finished')
+        record.call('anchor-finished')
+      end
+    end
+
+    RSpec.describe('successor') do
+      it('starts clean and keeps its database while it works') do
+        db = User.connection_db_config.database
+        original = File.stat(db)
+        record.call('successor')
+        User.create!(name: 'successor')
+        sleep 0.1
+        raise 'the in-use database was replaced' unless File.stat(db).ino == original.ino
+        raise 'the successor lost its data' unless User.pluck(:name) == ['successor']
+
+        record.call('finished')
+        FileUtils.touch('successor-finished')
+      end
+    end
+
+    RSpec.describe('previous failure') do
+      it('leaves data that the replacement must not see') do
+        wait_for.call('anchor-started')
+        User.create!(name: 'retiring worker')
+        record.call('retiring')
+      end
+    end
+  RUBY
+
+  def test_a_parked_rspec_worker_hands_off_its_sqlite_database_until_teardown
+    phases, clones = in_project do
+      connect_sqlite
+      define_users
+      run_sqlite_handoff_spec
+      [File.readlines('phases', chomp: true).map(&:split), Dir['app_test.sqlite3_*']]
+    end
+
+    assert_sqlite_handoff(phases)
+    assert_empty clones
+  end
+
   # Two runs at once may both clear their files between tests.
   def test_each_worker_of_each_run_has_its_own_active_storage_root
     services = Array.new(2) { storage_roots_of_workers }.flat_map(&:values)
@@ -614,5 +675,40 @@ class DatabasesIsolationTest < Minitest::Test
 
     assert_equal([12, 12, 12], [1, 2, 3].map { |column| results.values.sum { |row| row[column] } })
     assert_equal(3, results.values.map(&:first).uniq.size)
+  end
+
+  private
+
+  def run_sqlite_handoff_spec
+    require 'rspec/core'
+    FastRspec.configuration.workers = 2
+    FastRspec.configuration.pool = :fork
+    File.write('handoff_spec.rb', SQLITE_HANDOFF_SPEC)
+    File.write('status.txt', <<~STATUS)
+      example_id            | status | run_time |
+      --------------------- | ------ | -------- |
+      ./handoff_spec.rb[3:1] | failed | 1 second |
+    STATUS
+    options = RSpec::Core::ConfigurationOptions.new(%w[--order defined handoff_spec.rb])
+    runner = RSpec::Core::Runner.new(options)
+    runner.parallel = true
+    output = StringIO.new
+
+    assert_equal 0, Timeout.timeout(30) { runner.run(output, output) }, output.string
+    assert_includes output.string, '3 examples, 0 failures'
+  end
+
+  def assert_sqlite_handoff(phases)
+    assert_equal %w[anchor retiring successor finished anchor-finished hook hook hook], phases.map(&:first)
+    anchor, retiring, successor, finished, _anchor_finished, *hooks = phases
+    participants = [anchor, retiring, successor].map { |row| row[1..3] }
+
+    assert_equal 3, participants.map(&:first).uniq.size
+    assert_equal retiring[2..3], successor[2..3], 'the replacement took a different database slot'
+    refute_equal anchor[3], successor[3], 'the still-active worker must have its own clone'
+    assert_equal "app_test.sqlite3_#{successor[2]}", successor[3]
+    assert_equal %w[1 0 1], [retiring, successor, finished].map(&:last)
+    assert_equal successor[1..3], finished[1..3]
+    assert_equal participants.sort, hooks.map { |row| row[1..3] }.sort, 'each original process must query its own slot'
   end
 end

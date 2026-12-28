@@ -31,7 +31,11 @@ module FastRspec
         _, prepared = Stopwatch.new.time { prepare(scheduler.total(GUESS) / size * SHARE) }
         @parents = []
         @verdicts = Verdicts.new(driver, scheduler)
-        run_all(*scheduler.divide, prepared)
+        deferred = driver.respond_to?(:defer_fork_shutdown?) && driver.defer_fork_shutdown?
+        @teardown = Supervisor::Teardown.new(@verdicts) if deferred
+        Hooks.with_deferred_shutdown(deferred) { run_all(*scheduler.divide, prepared) }
+      ensure
+        @teardown = nil
       end
 
       private
@@ -55,8 +59,15 @@ module FastRspec
         supervise(alone, Staffing.new(1), alone: true) if alone.any?
         confirm
       rescue SignalException, StandardError
+        @teardown&.abort!
         @verdicts.release
         raise
+      ensure
+        finish_teardown(previous)
+      end
+
+      def finish_teardown(previous)
+        @teardown&.finish
       ensure
         trap('INT', previous || 'DEFAULT')
       end
@@ -80,7 +91,11 @@ module FastRspec
       end
 
       def supervisor_of(indexes, staffing, **)
-        Supervisor.new(@verdicts, staffing, indexes, **) { |id| start(id, @verdicts.driver) }
+        build_supervisor(Supervisor, indexes, staffing, **)
+      end
+
+      def build_supervisor(type, indexes, staffing, **)
+        type.new(@verdicts, staffing, indexes, teardown: @teardown, **) { |id| start(id, @verdicts.driver) }
       end
 
       # A child that kept a sibling's socket would hide that sibling's death from the parent, so
@@ -105,7 +120,7 @@ module FastRspec
         wire = Wire.new(socket)
         leave_parents_handlers_alone(wire)
         streams = [$stdout, $stderr].map(&:dup)
-        Worker.new(id, driver, wire).run
+        Worker.new(id, driver, wire, deferred: !@teardown.nil?).run
       rescue Exception => e # rubocop:disable Lint/RescueException -- raised again
         @uncaught = e unless e.is_a?(SystemExit)
         raise

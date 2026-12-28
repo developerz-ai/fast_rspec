@@ -65,6 +65,9 @@ module RSpec
 
         def fail_fast? = @configuration.fail_fast ? true : false
 
+        # Optional fork-pool capability. Shutdown still runs against this process's recorder.
+        def defer_fork_shutdown? = !@threads && !@configuration.dry_run? && @configuration.after_suite_hooks?
+
         def run(replay, scheduler, pool)
           @replay = replay
           @listeners = WorkerListeners.new(@configuration)

@@ -80,9 +80,10 @@ class RSpecCoreParallelTest < Minitest::Test
   end
 
   def test_error_after_the_suite_is_reported_once
-    each_pool("RSpec.configure { |c| c.after(:suite) { raise 'late' } }\n#{groups('it(%q(a)) {}')}") do |result|
+    spec = "RSpec.configure { |c| c.after(:suite) { raise 'late' } }\n#{groups('it(%q(a)) {}')}"
+    each_pool(spec, '--error-exit-code', '9') do |result|
       assert_includes result.out, '4 examples, 0 failures, 1 error occurred outside of examples'
-      assert_equal 1, result.status
+      assert_equal 9, result.status
     end
   end
 
@@ -272,5 +273,102 @@ class RSpecCoreParallelTest < Minitest::Test
 
     assert_includes serial, 'foo false'
     assert_equal serial, run_spec(spec, '-f', 'Keys', '-r', './a_spec', env: workers('fork')).out
+  end
+end
+
+class RSpecCoreForkDrainTest < Minitest::Test
+  include RSpecCore::Command
+  include RSpecCore::Pools
+
+  DRAIN_SPEC = <<~'RUBY'
+    require 'fileutils'
+    require 'timeout'
+    Dir.mkdir('shared')
+    File.write('shared/data', 'prefork')
+    local = []
+    record = ->(*fields) { File.write('events', "#{fields.join(' ')}\n", mode: 'a') }
+    read = lambda do |phase|
+      raise 'lost the prefork data' unless File.read('shared/data') == 'prefork'
+      local << phase
+      record.call('read', Process.pid, phase)
+    end
+    wait_for = ->(path) { Timeout.timeout(10) { sleep(0.01) until File.exist?(path) } }
+
+    reporter = nil
+    RSpec.configure do |c|
+      c.before(:suite) { reporter = RSpec.configuration.reporter }
+      c.after { record.call('final') if local.last == 'confirmed' }
+      c.after(:suite) do
+        raise 'not the original reporter' unless reporter.equal?(RSpec.configuration.reporter)
+
+        File.open('in_hook', File::WRONLY | File::CREAT | File::EXCL) do
+          begin
+            record.call('begin', Process.pid, *local)
+            if File.directory?('shared')
+              sleep 0.1 # widen the check-then-remove window without serializing the hooks ourselves
+              FileUtils.remove_entry('shared')
+            end
+            record.call('end', Process.pid, *local)
+          ensure
+            File.delete('in_hook')
+          end
+        end
+      end
+    end
+
+    RSpec.describe('ordinary') do
+      it('reads') do
+        read.call('ordinary')
+        FileUtils.touch('ordinary-entered')
+        wait_for.call('attempted')
+      end
+    end
+    RSpec.describe('confirmation') do
+      it('fails only on its first read') do
+        if File.exist?('attempted')
+          read.call('confirmed')
+        else
+          wait_for.call('ordinary-entered')
+          read.call('first')
+          FileUtils.touch('attempted')
+          raise 'intentional first failure'
+        end
+      end
+    end
+    RSpec.describe('exclusive', exclusive: true) { it('reads') { read.call('exclusive') } }
+  RUBY
+
+  def test_fork_teardown_waits_for_exclusive_work_and_confirmation
+    skip unless POOLS.include?('fork')
+
+    with_specs('a_spec.rb' => DRAIN_SPEC) do |dir|
+      env = workers('fork').merge('FAST_RSPEC_WORKERS' => '2', 'FAST_RSPEC_CONFIRM' => '1')
+      result = rspec(dir, 'a_spec.rb', '--order', 'defined', env: env, clashes: true)
+
+      assert_confirmed_run(result)
+      refute_path_exists File.join(dir, 'shared')
+      assert_drained_workers(File.readlines(File.join(dir, 'events'), chomp: true).map(&:split))
+    end
+  end
+
+  private
+
+  def assert_confirmed_run(result)
+    assert_equal 0, result.status, result.out + result.err
+    assert_includes result.out, '3 examples, 0 failures'
+    assert_includes result.out + result.err, 'passed alone'
+  end
+
+  def assert_drained_workers(events)
+    reads, hooks = events.partition { |kind, *| kind == 'read' }
+
+    assert_equal %w[ordinary first exclusive confirmed], reads.map(&:last)
+    assert_equal 4, reads.map { |_, pid, _| pid }.uniq.size
+    expected_prefix = [*reads, ['final']]
+
+    assert_equal expected_prefix, events.take(expected_prefix.size), 'a hook started before the final example finished'
+    expected = reads.map { |_, *worker| [['begin', *worker], ['end', *worker]] }
+
+    assert_equal expected.sort, hooks.drop(1).each_slice(2).to_a.sort, 'hooks overlapped or lost worker-local state'
   end
 end

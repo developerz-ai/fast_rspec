@@ -1,3 +1,5 @@
 # Not released yet
 
-What users notice, one line for each change, under `## Added`, `## Fixed` or `## Changed`. A release renames this file to its version.
+## Fixed
+
+- Forked RSpec keeps shared resources available through all examples, including exclusive examples and failure confirmations, then runs worker `after(:suite)` hooks one worker at a time.
