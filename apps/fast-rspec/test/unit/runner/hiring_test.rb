@@ -96,14 +96,17 @@ class HiringTest < Minitest::Test
     assert_equal 2, driver.results.values.uniq.size
   end
 
-  def test_deferred_generations_stop_before_exhausting_processes
+  def test_deferred_confirmations_do_not_exhaust_processes
     skip unless FORK
 
     driver = Driver.new((1..30).to_a) { :failed }
     driver.define_singleton_method(:defer_fork_shutdown?) { true }
-    _out, error = capture_io { run_pool(FastRspec::Runner::ForkPool.new(2), driver) }
+    pool = FastRspec::Runner::ForkPool.new(2)
+    _out, error = capture_io { run_pool(pool, driver) }
 
-    assert_includes error, 'deferred suite teardown holds 4 workers'
+    refute_includes error, 'deferred suite teardown holds'
+    assert_equal(5, driver.units.count { |unit| pool.verdicts.confirmed?(unit) })
+    assert_equal 30, driver.results.size
   end
 
   def test_parent_eof_grants_parked_worker_cleanup

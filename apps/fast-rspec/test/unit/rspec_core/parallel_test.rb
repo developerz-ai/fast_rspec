@@ -352,6 +352,39 @@ class RSpecCoreForkDrainTest < Minitest::Test
     end
   end
 
+  MANY_CONFIRMATIONS = <<~'RUBY'
+    require 'fileutils'
+    File.write('shared', 'data')
+    RSpec.configure do |c|
+      c.before(:suite) { File.write('boots', "#{Process.pid}\n", mode: 'a') }
+      c.after(:suite) { FileUtils.rm_f('shared') }
+    end
+    8.times do |i|
+      RSpec.describe("group #{i}") do
+        it('passes on confirmation') do
+          expect(File.read('shared')).to eq('data')
+          path = "attempt-#{i}"
+          attempted = File.exist?(path)
+          File.write(path, '')
+          expect(attempted).to be true
+        end
+      end
+    end
+  RUBY
+
+  def test_many_confirmations_keep_shared_resources_and_report_every_group
+    skip unless POOLS.include?('fork')
+
+    with_specs('a_spec.rb' => MANY_CONFIRMATIONS) do |dir|
+      env = workers('fork').merge('FAST_RSPEC_WORKERS' => '2', 'FAST_RSPEC_CONFIRM' => '1')
+      result = rspec(dir, 'a_spec.rb', '--order', 'defined', env: env, clashes: true)
+
+      assert_equal 0, result.status, result.out + result.err
+      assert_includes result.out, '8 examples, 0 failures'
+      assert_confirmation_cleanup(dir)
+    end
+  end
+
   SIGNAL_SPEC = <<~'RUBY'
     require 'timeout'
     mark = ->(name) { File.write("#{name}.#{Process.pid}", '') }
@@ -414,6 +447,11 @@ class RSpecCoreForkDrainTest < Minitest::Test
   end
 
   private
+
+  def assert_confirmation_cleanup(dir)
+    assert_operator File.readlines(File.join(dir, 'boots')).size, :<=, 4
+    refute_path_exists File.join(dir, 'shared')
+  end
 
   def signal_run(signal, extra = {}, ready: 'running', twice: false)
     skip unless POOLS.include?('fork')

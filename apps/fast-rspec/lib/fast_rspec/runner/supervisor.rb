@@ -305,15 +305,52 @@ module FastRspec
         previous = trap('INT') { interrupt }
         hire_in_any_case if @started.zero?
         hire
-        listen until @slots.empty? || @teardown&.expired?
+        listen until resting? || @teardown&.expired?
         raise Interrupt if @interrupts.positive?
+
+        completed = true
       ensure
-        Termination.held_back { dismiss(previous) }
+        end_run(previous, completed)
+      end
+
+      # A confirmation crew stays booted between units. No example runs beside it, and no
+      # generation is parked per failure. Keep histories separate for saved clash reports.
+      def run_one(index, worker_id:)
+        @reusable = true
+        @worker_id = worker_id
+        @queue = WorkQueue.new(@scheduler, [index], 1)
+        @slots.transform_values!(&:dup)
+        @slots.each_value do |slot|
+          slot.history = []
+          slot.last = -1
+          dispatch(slot)
+        end
+        run
+      end
+
+      def park_confirmation
+        @reusable = false
+        @slots.each_value { |slot| dispatch(slot) }
+        run unless @slots.empty?
       end
 
       private
 
+      def resting? = @slots.empty? || (@reusable && @slots.each_value.all? { |slot| slot.state == :idle })
+
+      def end_run(previous, completed)
+        if @reusable && completed && resting?
+          trap('INT', previous || 'DEFAULT')
+        else
+          Termination.held_back { dismiss(previous) }
+        end
+      end
+
+      def idle?(slot) = @reusable && slot.backlog.empty? && !stopped?
+
       def tests(index) = index ? @scheduler.tests(index) : 0
+
+      def free_id = @worker_id || super
 
       def listen
         patience = vacancies? && @queue.guesswork? ? HIRING_SECONDS : REAP_SECONDS
@@ -392,6 +429,11 @@ module FastRspec
         slot.since = clock
         slot.said = 0
         slot.backlog.concat(indexes)
+        if idle?(slot)
+          slot.state = :idle
+          return
+        end
+
         slot.state = slot.backlog.empty? ? :leaving : :working
         indexes << (@teardown ? Wire::PARK : Wire::STOP) if slot.state == :leaving
         slot.wire.send_indexes(indexes) if indexes.any?

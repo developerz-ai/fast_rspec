@@ -30,6 +30,7 @@ module FastRspec
       def run(driver, scheduler)
         _, prepared = Stopwatch.new.time { prepare(scheduler.total(GUESS) / size * SHARE) }
         @parents = []
+        @confirmation = nil
         @verdicts = Verdicts.new(driver, scheduler)
         deferred = driver.respond_to?(:defer_fork_shutdown?) && driver.defer_fork_shutdown?
         # One live crew and one retired crew at most, including retries and exclusive work.
@@ -71,9 +72,13 @@ module FastRspec
       end
 
       def finish_teardown(previous)
-        @teardown&.finish
+        @confirmation&.park_confirmation
       ensure
-        trap('INT', previous || 'DEFAULT')
+        begin
+          @teardown&.finish
+        ensure
+          trap('INT', previous || 'DEFAULT')
+        end
       end
 
       def stop
@@ -91,7 +96,14 @@ module FastRspec
       end
 
       def confirm
-        @verdicts.run_again { |index| supervisor_of([index], Staffing.new(1), alone: true).run }
+        @verdicts.run_again do |index|
+          if @teardown
+            @confirmation ||= supervisor_of([], Staffing.new(1), alone: true)
+            @confirmation.run_one(index, worker_id: size)
+          else
+            supervisor_of([index], Staffing.new(1), alone: true).run
+          end
+        end
       end
 
       def supervisor_of(indexes, staffing, **)
