@@ -69,6 +69,7 @@ module PoolFixtures
     def signalled = raise(Interrupt, '')
     def assertions = [Assertion]
     def heeds_exit_status? = true
+    def cleans_up_last? = false
   end
 
   FORK = Process.respond_to?(:fork) && RUBY_ENGINE == 'ruby'
@@ -83,6 +84,11 @@ module PoolFixtures
     end
     pool.run(driver, FastRspec::Runner::Scheduler.new(driver, log, confirm: confirm))
     driver
+  end
+
+  # With a `shutdown` that waits until no unit runs.
+  def cleaning_up(units, &)
+    Driver.new(units, &).tap { |driver| driver.define_singleton_method(:cleans_up_last?) { true } }
   end
 
   # What each worker has run, in its order, for units that return something of their worker.

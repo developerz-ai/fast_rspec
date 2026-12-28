@@ -37,6 +37,8 @@ module FastRspec
   #   heeds_exit_status?             whether upstream's exit status is that of an exit handler which a
   #                                  test has registered, if it raises or calls `exit`
   #   shutdown                       in the worker, after its last unit; Marshal-able payload or nil
+  #   cleans_up_last?                whether `shutdown` may delete what other workers still use, so that it
+  #                                  has to wait until no unit runs. Only asked for worker processes
   #   result(unit, payload, worker)  in the parent; return :stop to dispatch nothing more
   #   crashed(unit, reason, worker)  in the parent; the unit has no payload and will not be retried.
   #                                  A nil unit means the worker died shutting down: fail the run

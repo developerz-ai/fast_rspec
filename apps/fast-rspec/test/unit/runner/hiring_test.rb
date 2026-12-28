@@ -70,6 +70,45 @@ class HiringTest < Minitest::Test
     shares(driver).each { |share| assert_equal share.sort, share }
   end
 
+  # The first runs what failed last time, the last unit, and rests. Others can still take what is left.
+  def test_a_worker_that_rests_is_not_replaced_while_others_run
+    skip unless FORK
+
+    driver = cleaning_up((1..16).to_a) { |n| sleep(n == 16 ? 0.01 : 0.1) && Process.pid }
+    count = forks { run_pool(FastRspec::Runner::ForkPool.new(2), driver, seconds: 0.1, failed: [16]) }
+
+    assert_equal [2, 16], [count, driver.results.size]
+  end
+
+  # The other one dies, and there is no process to be had for a third: only once the one that rests has gone.
+  def test_a_worker_that_rests_makes_room_if_nobody_else_can_go_on
+    skip unless FORK
+
+    driver = cleaning_up([1, 2, 3, 4]) { |n| n == 1 ? sleep(0.3) && exit!(1) : n }
+    said = with_no_room_for_fork(3) do
+      Timeout.timeout(20) do
+        run_pool(FastRspec::Runner::ForkPool.new(2), driver, seconds: 0.3, failed: [4], confirm: false)
+      end
+    end
+
+    assert_equal [[2, 3, 4], [1]], [driver.results.keys.sort, driver.crashes.keys]
+    assert_match(/no room for more than 1 worker/, said)
+  end
+
+  def test_nobody_cleans_up_before_the_last_unit_and_the_first_does_so_alone
+    skip unless FORK
+
+    Tempfile.create('log') do |log|
+      say = ->(text) { File.write(log.path, "#{text}\n", mode: 'a') }
+      driver = cleaning_up((1..9).to_a) { |n| sleep(n == 1 ? 0.6 : 0.01) && say.call('unit') }
+      driver.define_singleton_method(:shutdown) { say.call('starts') && sleep(0.1) && say.call('ends') && nil }
+      run_pool(FastRspec::Runner::ForkPool.new(3), driver)
+
+      assert_equal [*%w[unit] * 9, 'starts', 'ends', 'starts'], File.readlines(log.path, chomp: true).first(12)
+      assert_equal 3, driver.farewells.size
+    end
+  end
+
   # Even if the units would be done before it is ready.
   def test_the_last_worker_is_replaced_if_units_are_left
     skip unless FORK
@@ -157,6 +196,15 @@ class HiringTest < Minitest::Test
   end
 
   private
+
+  # What is said meanwhile.
+  def with_no_room_for_fork(number, &)
+    forks = 0
+    FastRspec::Runner::Hooks.on(:each_fork, :pool_test) { raise Errno::EAGAIN if (forks += 1) == number }
+    capture_io(&).last
+  ensure
+    FastRspec::Runner::Hooks.off(:each_fork, :pool_test)
+  end
 
   def with_slow_forks
     FastRspec::Runner::Hooks.on(:each_fork, :pool_test) { sleep 0.2 }

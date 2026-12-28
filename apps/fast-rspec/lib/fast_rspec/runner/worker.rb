@@ -118,7 +118,7 @@ module FastRspec
         true
       rescue Unfit => e
         @wire.send_message([:unfit, e.message, e.payload])
-        leave # by way of its own hooks, like one that has done its work
+        true # it leaves like one that has done its work: when it is told to, and by way of its own hooks
       rescue SignalException
         raise # what it means is not known yet
       rescue Exception => e # rubocop:disable Lint/RescueException -- reported by the parent

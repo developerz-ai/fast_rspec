@@ -97,7 +97,7 @@ end
 
 Databases, Redis keys and Capybara's port need nothing of the kind: [each worker has its own](idea/07-isolation.md).
 
-**A temporary directory that a helper makes while it loads**, and deletes in `after(:suite)`, is one for all workers. The first worker that is done deletes it while others still use it, and their tests fail with `Errno::ENOENT`. Make it in `before(:suite)`, and each worker has its own:
+**A temporary directory that a helper makes while it loads**, and deletes in `after(:suite)`, is one for all workers. They run such hooks only once no test runs any more. But a test that runs after that, as it is tagged `exclusive: true` or has failed and runs again, no longer finds the directory: `Errno::ENOENT`. Make it in `before(:suite)`, and each worker has its own:
 
 ```ruby
 RSpec.configure do |config|

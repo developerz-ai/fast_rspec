@@ -18,11 +18,11 @@ module FastRspec
       def hire
         return if stopped? || !vacancies?
 
-        start(free_id) if useful.zero? # somebody has to
+        start_or_make_room if useful.zero? # somebody has to
         seconds = @queue.seconds(@staffing.pace(under_way))
         return if seconds < @boot * (useful + 1) # they are done before it is ready
 
-        start_several(missing(seconds)) { vacancies? && !stopped? }
+        start_several(missing(seconds)) { vacancies? && room? && !stopped? }
       end
 
       # With a large app each fork takes a while. Those that are ready need not wait for the last one, and some may
@@ -40,7 +40,8 @@ module FastRspec
       # Those that are still booting will each take a unit.
       def missing(seconds)
         booting = @slots.each_value.count { |slot| slot.state == :booting }
-        [@staffing.wanted(seconds, @queue.tests) - @slots.size, @queue.size - booting].min.clamp(0..)
+        wanted = @staffing.wanted(seconds, @queue.tests) + resting.size
+        [[wanted, @limit].min - @slots.size, @queue.size - booting].min.clamp(0..)
       end
 
       # How many workers can take whatever comes next.
@@ -51,16 +52,27 @@ module FastRspec
       # For each worker the time since it began what it is doing, and the number of tests in that.
       def under_way
         now = clock
-        @slots.each_value.map { |slot| [now - slot.since, tests(slot.backlog.first)] }
+        @slots.each_value.reject(&:resting?).map { |slot| [now - slot.since, tests(slot.backlog.first)] }
       end
 
       def vacancies? = fit < @limit && !@queue.empty?
 
-      def fit = @slots.each_value.count { |slot| !slot.excused }
+      def fit = @slots.each_value.count { |slot| !slot.excused && !slot.resting? }
 
       def free_id
         taken = @slots.each_value.map(&:id)
         (0..).find { |id| !taken.include?(id) }
+      end
+
+      # There are as many ids as workers, since suites have a database or a port for each. Those that rest keep theirs.
+      def room? = @slots.each_value.count { |slot| !slot.excused } < @limit
+
+      # Only if nobody else can take what is left does one that rests have to go, though others may still run: the new
+      # one gets its id.
+      def start_or_make_room
+        return start(free_id) if room? || resting.empty?
+
+        send_home(resting.first) if @slots.each_value.none?(&:going?)
       end
 
       def start(id)
@@ -79,7 +91,7 @@ module FastRspec
       # The others do its share, those that are about to be started as well. After them there will be no more: where it
       # has failed once, it will again.
       def excuse(slot, reason, payload)
-        slot.state = :leaving
+        rest(slot)
         @limit = @slots.each_value.count(&:staying?) + @coming
         slot.excused = @limit.positive? || @queue.empty?
         return @verdicts.excuse(slot.id, reason) if slot.excused

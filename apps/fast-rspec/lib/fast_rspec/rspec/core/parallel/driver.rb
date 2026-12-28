@@ -175,6 +175,10 @@ module RSpec
 
         def heeds_exit_status? = true
 
+        # A directory that a helper makes while it loads is there once for all workers, and each has the hook that
+        # deletes it.
+        def cleans_up_last? = @configuration.after_suite_hooks?
+
         def interrupted
           @recorder.interrupt if @threads
           $stderr.puts(Core::Runner::INTERRUPT_MESSAGE) # rubocop:disable Style/StderrPuts -- see FastRspec::Runner.say

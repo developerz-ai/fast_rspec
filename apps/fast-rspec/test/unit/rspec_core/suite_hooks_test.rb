@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require 'timeout'
 require_relative 'support/command'
 require_relative 'support/pools'
 
@@ -86,5 +87,125 @@ class RSpecCoreSuiteHooksTest < Minitest::Test
     assert_equal 1, result.status
     assert_includes result.out, '4 examples, 0 failures, 1 error occurred outside of examples'
     assert_match(/2 classes or groups have not run, as the suite could not be set up .* is not empty/, result.out)
+  end
+
+  # It is made before the fork, once, and every worker has the hook that deletes it.
+  def test_a_directory_made_by_a_helper_is_there_until_the_last_example
+    helper = <<~RUBY
+      require 'fileutils'
+      Dir.mkdir('shared')
+      RSpec.configure { |c| c.after(:suite) { FileUtils.remove_entry('shared') if File.directory?('shared') } }
+    RUBY
+    slow = "RSpec.describe('slow') { 6.times { |i| it(i) { sleep 0.1; expect(Dir.exist?('shared')).to be true } } }"
+    quick = Array.new(4) { |i| "RSpec.describe('quick#{i}') { it('a') {} }" }.join("\n")
+    POOLS.each do |pool|
+      with_specs('a_spec.rb' => "#{helper}#{slow}", 'b_spec.rb' => quick) do |dir|
+        result = rspec(dir, 'a_spec.rb', 'b_spec.rb', env: workers(pool))
+
+        assert_includes result.out, "10 examples, 0 failures\n", pool
+        refute_path_exists File.join(dir, 'shared'), pool
+      end
+    end
+  end
+
+  # By the runtime log the long one goes ahead, and then its worker has come too far for the others.
+  def test_nobody_is_replaced_by_way_of_the_hooks_while_others_run
+    spec = <<~RUBY
+      require 'fileutils'
+      Dir.mkdir('shared')
+      RSpec.configure { |c| c.after(:suite) { FileUtils.rm_rf('shared') } }
+      9.times { |i| RSpec.describe("g\#{i}") { it('a') { sleep 0.2; expect(Dir.exist?('shared')).to be true } } }
+      RSpec.describe('long') { it('a') { sleep 0.8; expect(Dir.exist?('shared')).to be true } }
+    RUBY
+    with_specs('a_spec.rb' => spec) do |dir|
+      3.times do
+        result = rspec(dir, 'a_spec.rb', env: { 'FAST_RSPEC_WORKERS' => '2' })
+
+        assert_includes result.out, "10 examples, 0 failures\n"
+      end
+    end
+  end
+
+  # The other worker waits for the lock when this one has run everything.
+  def test_a_worker_that_still_starts_does_not_keep_the_hooks_of_another_waiting
+    spec = <<~RUBY
+      RSpec.configure do |c|
+        c.before(:suite) { ($lock = File.open('lock', 'w')).flock(File::LOCK_EX) }
+        c.after(:suite) { $lock.flock(File::LOCK_UN) }
+      end
+      6.times { |i| RSpec.describe("g\#{i}") { it('a') { sleep 0.05 } } }
+    RUBY
+    result = Timeout.timeout(30) { run_spec(spec, env: { 'FAST_RSPEC_WORKERS' => '2' }) }
+
+    assert_includes result.out, "6 examples, 0 failures\n"
+  end
+
+  # Each leaves its part, and the first puts them together.
+  def test_hooks_may_wait_for_those_of_the_other_workers
+    spec = <<~RUBY
+      RSpec.configure do |c|
+        c.before(:suite) { File.write("started\#{ENV['TEST_ENV_NUMBER']}", '') }
+        c.after(:suite) do
+          File.write("part\#{ENV['TEST_ENV_NUMBER']}", '')
+          sleep 0.02 until ENV['TEST_ENV_NUMBER'] == '2' || Dir['part*'].size == Dir['started*'].size
+        end
+      end
+      4.times { |i| RSpec.describe("g\#{i}") { it('a') { sleep 0.2 } } }
+    RUBY
+    result = Timeout.timeout(30) { run_spec(spec, env: { 'FAST_RSPEC_WORKERS' => '2' }) }
+
+    assert_includes result.out, "4 examples, 0 failures\n"
+  end
+
+  # Its own hooks run nevertheless, as those of a serial run do.
+  def test_a_worker_that_could_not_be_set_up_does_not_clean_up_while_others_run
+    spec = <<~RUBY
+      require 'fileutils'
+      Dir.mkdir('shared')
+      RSpec.configure do |c|
+        c.before(:suite) { raise 'port in use' if ENV['TEST_ENV_NUMBER'] == '2' }
+        c.after(:suite) { FileUtils.rm_rf('shared'); File.write('ends', "x\n", mode: 'a') }
+      end
+      6.times { |i| RSpec.describe("g\#{i}") { it('a') { sleep 0.1; expect(Dir.exist?('shared')).to be true } } }
+    RUBY
+    with_specs('a_spec.rb' => spec) do |dir|
+      result = rspec(dir, 'a_spec.rb', env: { 'FAST_RSPEC_WORKERS' => '2' })
+
+      assert_includes result.out, "6 examples, 0 failures\n"
+      assert_equal 2, File.readlines(File.join(dir, 'ends')).size
+    end
+  end
+
+  # Or most Rails apps would wait for nothing.
+  def test_our_own_hook_for_webmock_is_nothing_to_wait_for
+    waits = ->(config) { "#{config}puts RSpec.configuration.after_suite_hooks?" }
+    own, project = ["require 'webmock/rspec'\n", "RSpec.configure { |c| c.after(:suite) {} }\n"].map do |config|
+      run_spec(waits.call(config)).out.lines.first
+    end
+
+    assert_equal %W[false\n true\n], [own, project]
+  end
+
+  # As many as parallel_tests has made: a suite has a database, a port or the like for each.
+  def test_replaced_and_exclusive_workers_get_no_number_beyond_the_workers
+    spec = <<~RUBY
+      RSpec.configure do |c|
+        c.before(:suite) { File.write('numbers', "\#{ENV['TEST_ENV_NUMBER'].inspect}\n", mode: 'a') }
+        c.after(:suite) {}
+      end
+      20.times { |i| RSpec.describe("g\#{i}") { it('a') { sleep(i % 5 == 4 ? 0.4 : 0.02) } } }
+      2.times { |i| RSpec.describe("alone\#{i}", exclusive: true) { it('a') {} } }
+    RUBY
+    with_specs('a_spec.rb' => spec) do |dir|
+      2.times do
+        result = rspec(dir, 'a_spec.rb', env: workers('fork').merge('FAST_RSPEC_WORKERS' => '2'))
+
+        assert_includes result.out, '22 examples, 0 failures'
+      end
+      numbers = File.readlines(File.join(dir, 'numbers'), chomp: true)
+
+      assert_operator numbers.size, :>, 4
+      assert_equal ['""', '"2"'], numbers.uniq.sort
+    end
   end
 end

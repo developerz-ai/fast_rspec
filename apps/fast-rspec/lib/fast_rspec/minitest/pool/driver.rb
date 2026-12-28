@@ -109,6 +109,9 @@ module FastRspec
       # The handler that `autorun` has registered before them comes last, and has its own.
       def heeds_exit_status? = false
 
+      # Hooks from before the fork are the parent's to run.
+      def cleans_up_last? = false
+
       # Threads leave the hooks to the process they are in.
       def shutdown
         @beside_tests.each(&:report)

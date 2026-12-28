@@ -69,6 +69,7 @@ module IsolationHelper
     def stop_early = nil
     def assertions = []
     def heeds_exit_status? = true
+    def cleans_up_last? = false
   end
 
   # A scenario changes process-global state (connections, ENV, hooks), so it gets a process and

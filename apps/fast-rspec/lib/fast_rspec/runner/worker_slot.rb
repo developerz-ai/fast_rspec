@@ -20,10 +20,13 @@ module FastRspec
     # `backlog` is what the worker has been given and not answered yet, the unit it runs first.
     # `since` is when that one began, or the worker was started, and `said` the number of messages about
     # that. `last` is the last unit it was given, and `left` says that its exit handlers have all run.
-    # `excused` is one that could not be set up, while others were.
+    # `excused` is one that could not be set up, while others were. One whose state is `:resting` has nothing left to
+    # run, and has not been told to leave.
     WorkerSlot = Struct.new(:id, :pid, :wire, :backlog, :since, :history, :last, :state, :status, :said, :answers,
                             :left, :excused) do
-      def staying? = state != :leaving && state != :gone
+      def staying? = !resting? && !going?
+      def resting? = state == :resting
+      def going? = %i[leaving gone].include?(state)
       def ended? = reap(Process::WNOHANG)
       def place = "worker #{id} (process #{pid})"
 
