@@ -287,7 +287,7 @@ module RSpec
 
         def process_wide?(file)
           @process_wide_files.fetch(file) do
-            @process_wide_files[file] = File.file?(file) && PROCESS_WIDE.match?(File.read(file))
+            @process_wide_files[file] = File.file?(file) && PROCESS_WIDE.match?(File.read(file, encoding: Encoding::BINARY))
           end
         end
       end

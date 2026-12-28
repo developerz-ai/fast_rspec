@@ -22,7 +22,7 @@ module SimpleCov
       end
 
       def read
-        content = File.exist?(history_path) ? File.read(history_path) : ''
+        content = File.exist?(history_path) ? File.read(history_path, encoding: Encoding::UTF_8) : ''
         return [] if content.strip.empty?
 
         history = JSON.parse(content)
@@ -65,7 +65,7 @@ module SimpleCov
 
       def git(*)
         output, status = Open3.capture2e('git', '-C', ::SimpleCov.root.to_s, *)
-        output.strip if status.success?
+        output.force_encoding(Encoding::UTF_8).strip if status.success?
       rescue SystemCallError, IOError
         nil # no git here, or the suite closed $stderr, without which Ruby starts no process
       end

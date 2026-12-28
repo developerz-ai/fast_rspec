@@ -143,7 +143,7 @@ module SimpleCov
         UnloadedFiles.simulate(tracked - coverage.keys, modes)
       end
 
-      def read_file(path) = File.exist?(path) ? File.read(path) : nil
+      def read_file(path) = File.exist?(path) ? File.read(path, encoding: Encoding::UTF_8) : nil
 
       def parse_json(content)
         return {} if content.nil? || content.strip.empty?
