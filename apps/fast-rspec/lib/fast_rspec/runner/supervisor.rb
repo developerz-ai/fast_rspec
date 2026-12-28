@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'io/wait'
+require_relative 'farewell'
 require_relative 'hiring'
 require_relative 'termination'
 
@@ -11,6 +12,7 @@ module FastRspec
     # switched off.
     class Supervisor
       include Hiring
+      include Farewell
 
       # How often to look for workers that died without their socket closing (a process the test
       # left behind can hold it open).
@@ -43,9 +45,11 @@ module FastRspec
         @staffing = staffing
         @limit = staffing.limit
         @start = start
-        @queue = WorkQueue.new(scheduler, indexes, @limit, urgent: indexes.select { |index| scheduler.failed?(index) })
+        @queue = WorkQueue.new(scheduler, indexes, @limit, urgent: indexes.select { |index| scheduler.failed?(index) },
+                                                           replaced: !@driver.cleans_up_last?)
         @boot = 0.0
         @slots = {}
+        @unfit = []
         @interrupts = @started = @coming = 0
         @next_reap = clock + REAP_SECONDS
       end
@@ -53,6 +57,7 @@ module FastRspec
       # Until all units have run, or failures have to be confirmed first. Then call it again.
       def run
         previous = trap('INT') { interrupt }
+        @cleaned_up = false
         hire_in_any_case if @started.zero?
         hire
         listen until @slots.empty?
@@ -70,6 +75,7 @@ module FastRspec
         hear(patience)
         reap if clock >= @next_reap
         hire
+        send_all_home
       end
 
       # Takes in what the workers have to say, a message from each, or waits that long for one.
@@ -123,8 +129,9 @@ module FastRspec
         slot.since = clock
         slot.said = 0
         slot.backlog.concat(indexes)
-        slot.state = slot.backlog.empty? ? :leaving : :working
-        indexes << Wire::STOP if slot.state == :leaving
+        return rest(slot) if slot.backlog.empty?
+
+        slot.state = :working
         slot.wire.send_indexes(indexes) if indexes.any?
       rescue Wire::Closed
         nil # it died after its last answer; the closed socket is the next thing we read
@@ -253,7 +260,7 @@ module FastRspec
       def report_death(slot, reason)
         return report_loss(slot, reason) if slot.backlog.any?
 
-        @driver.crashed(nil, "#{reason} while shutting down", slot)
+        @driver.crashed(nil, "#{reason} #{slot.resting? ? 'before it had cleaned up' : 'while shutting down'}", slot)
       end
 
       def look_at(slot)

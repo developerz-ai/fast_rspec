@@ -45,6 +45,23 @@ class LookoutTest < Minitest::Test
     end
   RUBY
 
+  # Whoever has the lock keeps it until its process ends. One that has nothing left to run rests, with its hooks still
+  # to come, and would do so for ever.
+  def test_a_test_that_waits_for_a_worker_that_rests_goes_on
+    skip unless POOLS.include?('fork')
+
+    status, err = run_in_files('a_spec.rb', <<~RUBY, 'fork', EXECUTABLE)
+      #{HANGING}
+      RSpec.configure { |c| c.after(:suite) {} }
+      2.times do |i|
+        RSpec.describe("g\#{i}") { it('a') { ($lock = File.new('lock', 'w')).flock(File::LOCK_EX); sleep 0.1 } }
+      end
+    RUBY
+
+    assert_equal 0, status, err
+    assert_match(/has been running for/, err)
+  end
+
   def test_an_example_that_hangs_is_mentioned_and_then_traced
     POOLS.each do |pool|
       status, err = run_in_files('a_spec.rb', RSPEC, pool, EXECUTABLE)

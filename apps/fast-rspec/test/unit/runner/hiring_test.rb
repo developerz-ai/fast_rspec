@@ -70,6 +70,79 @@ class HiringTest < Minitest::Test
     shares(driver).each { |share| assert_equal share.sort, share }
   end
 
+  # A failure has sent everybody home, to be confirmed, but for one that still boots.
+  def test_a_worker_that_is_unfit_during_a_pause_does_not_end_the_run
+    skip unless FORK
+
+    with_attempts do |attempt|
+      driver = Driver.new((1..8).to_a) { |n| sleep(0.05) && n == 1 && attempt.call == 1 ? :failed : n }
+      driver.define_singleton_method(:fail_fast?) { true }
+      driver.define_singleton_method(:boot) do |id|
+        id == 1 ? sleep(0.6) && raise(FastRspec::Runner::Unfit.new('no', nil)) : super(id)
+      end
+      capture_io { run_pool(FastRspec::Runner::ForkPool.new(2), driver) }
+
+      assert_equal 8, driver.results.size
+    end
+  end
+
+  # By the runtime log the last unit takes as long as all others, so it goes first, and its worker rests. The other can
+  # still take what is left.
+  def test_a_worker_that_rests_is_not_replaced_while_others_run
+    skip unless FORK
+
+    driver = cleaning_up((1..16).to_a) { |n| sleep(n == 16 ? 0.01 : 0.1) && Process.pid }
+    count = forks { run_pool(FastRspec::Runner::ForkPool.new(2), driver, seconds: ->(n) { n == 16 ? 2 : 0.1 }) }
+
+    assert_equal [2, 16, [16]], [count, driver.results.size, shares(driver).min_by(&:size)]
+  end
+
+  # The other one dies, and there is no process to be had for a third: only once the one that rests has gone.
+  def test_a_worker_that_rests_makes_room_if_nobody_else_can_go_on
+    skip unless FORK
+
+    driver = cleaning_up([1, 2, 3, 4]) { |n| n == 1 ? sleep(0.3) && exit!(1) : n }
+    times = ->(n) { n == 4 ? 2 : 0.3 }
+    said = with_no_room_for_fork(3) do
+      Timeout.timeout(20) { run_pool(FastRspec::Runner::ForkPool.new(2), driver, seconds: times, confirm: false) }
+    end
+
+    assert_equal [[2, 3, 4], [1]], [driver.results.keys.sort, driver.crashes.keys]
+    assert_match(/no room for more than 1 worker/, said)
+  end
+
+  # Worker 0 dies, and its database cannot be set up a second time. That of worker 1, which rests, can.
+  def test_an_id_that_could_not_be_set_up_is_not_used_again
+    skip unless FORK
+
+    with_attempts do |boot|
+      driver = cleaning_up([1, 2, 3, 4]) { |n| n == 1 ? exit!(1) : FastRspec::Runner.worker_id }
+      driver.define_singleton_method(:boot) do |id|
+        raise FastRspec::Runner::Unfit.new('is not empty', nil) if id.zero? && sleep(0.3) && boot.call > 1
+
+        super(id)
+      end
+      times = ->(n) { n == 4 ? 2 : 0.3 }
+      capture_io { run_pool(FastRspec::Runner::ForkPool.new(2), driver, seconds: times, confirm: false) }
+
+      assert_equal({ 2 => 1, 3 => 1, 4 => 1 }, driver.results)
+    end
+  end
+
+  def test_nobody_cleans_up_before_the_last_unit_and_the_first_does_so_alone
+    skip unless FORK
+
+    Tempfile.create('log') do |log|
+      say = ->(text) { File.write(log.path, "#{text}\n", mode: 'a') }
+      driver = cleaning_up((1..9).to_a) { |n| sleep(n == 1 ? 0.6 : 0.01) && say.call('unit') }
+      driver.define_singleton_method(:shutdown) { say.call('starts') && sleep(0.1) && say.call('ends') && nil }
+      run_pool(FastRspec::Runner::ForkPool.new(3), driver)
+
+      assert_equal [*%w[unit] * 9, 'starts', 'ends', 'starts'], File.readlines(log.path, chomp: true).first(12)
+      assert_equal 3, driver.farewells.size
+    end
+  end
+
   # Even if the units would be done before it is ready.
   def test_the_last_worker_is_replaced_if_units_are_left
     skip unless FORK
@@ -157,6 +230,15 @@ class HiringTest < Minitest::Test
   end
 
   private
+
+  # What is said meanwhile.
+  def with_no_room_for_fork(number, &)
+    forks = 0
+    FastRspec::Runner::Hooks.on(:each_fork, :pool_test) { raise Errno::EAGAIN if (forks += 1) == number }
+    capture_io(&).last
+  ensure
+    FastRspec::Runner::Hooks.off(:each_fork, :pool_test)
+  end
 
   def with_slow_forks
     FastRspec::Runner::Hooks.on(:each_fork, :pool_test) { sleep 0.2 }

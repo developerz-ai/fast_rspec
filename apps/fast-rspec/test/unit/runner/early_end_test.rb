@@ -340,6 +340,20 @@ class EarlyEndCommandTest < Minitest::Test
     end
   end
 
+  # One has nothing left to run and waits for the other with its hooks.
+  def test_sigterm_runs_the_hooks_of_the_suite_in_a_worker_that_rests
+    skip unless POOLS.include?('fork') && RUBY_ENGINE == 'ruby'
+
+    suite = SUITE.sub('sleep 60 }', 'sleep(i.zero? ? 60 : 0) }')
+    with_specs('a_spec.rb' => suite) do |dir|
+      status, seconds = terminated(dir, 'fork')
+
+      assert_equal Signal.list['TERM'], status.termsig
+      assert_equal %w[after0 after1 exit0 exit1], Dir.children(dir).grep(/^server|^after|^exit/).sort
+      assert_operator seconds, :<, FastRspec::Runner::Supervisor::LAST_SECONDS
+    end
+  end
+
   # As upstream: it is not for the test that happens to run.
   def test_sigterm_ends_a_minitest_class_that_runs_alone_on_threads
     skip 'this Ruby ends without running an `ensure`' unless RUBY_ENGINE == 'ruby'

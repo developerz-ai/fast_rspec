@@ -54,6 +54,9 @@ module FastRspec
 
         def shutdown = [super, @report]
 
+        # There is a worker for each unit, and few of them have room at a time.
+        def cleans_up_last? = false
+
         def finished((payload, report), worker)
           @recording.add(report)
           super(payload, worker)

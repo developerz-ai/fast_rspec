@@ -9,7 +9,8 @@ module RSpec
           before: %i[@before_suite_hooks push], prepend_before: %i[@before_suite_hooks unshift],
           after: %i[@after_suite_hooks unshift], append_after: %i[@after_suite_hooks push]
         }.freeze
-        private_constant :SUITE_HOOKS
+        OURS = "#{File.expand_path('../../..', __dir__)}/".freeze
+        private_constant :SUITE_HOOKS, :OURS
 
         SUITE_HOOKS.each do |name, (list, position)|
           hook_class = name.end_with?('before') ? Hooks::BeforeHook : Hooks::AfterHook
@@ -53,6 +54,12 @@ module RSpec
         def run_before_suite_hooks
           RSpec.current_scope = :before_suite_hook
           run_suite_hooks('a `before(:suite)` hook', @before_suite_hooks, stop_on_error: true)
+        end
+
+        # Whether the project has any, that is. Ours, for WebMock, change nothing outside of their process.
+        # @private
+        def after_suite_hooks?
+          @after_suite_hooks.any? { |hook| !hook.block.source_location&.first.to_s.start_with?(OURS) }
         end
 
         # @private

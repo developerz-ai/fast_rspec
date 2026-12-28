@@ -91,7 +91,7 @@ Bundler makes the same remark with spring-commands-rspec, and there, too, the ri
 | JRuby, TruffleRuby | a thread per core; what changes the whole process (`stub_const`, `ENV`, `$stdout`) runs alone afterwards |
 
 - **Who runs what.** Workers take the next test class or example group from one shared queue.
-- **In which order.** In no process does one run before another that a serial run has before it, so what a test leaves behind does not reach those that usually come first. What failed last time goes ahead, and so does what would hold up the end, as measured in the previous run.
+- **In which order.** In no process does one run before another that a serial run has before it, so what a test leaves behind does not reach those that usually come first. What failed last time goes ahead, and so does what would hold up the end, as measured in the previous run. In an RSpec suite with an `after(:suite)` hook only the latter does.
 - **How many workers.** As many as the suite is worth, up to one per CPU that the container may use. Small runs stay in one process.
 - **What each worker has of its own.** A database (PostgreSQL, MySQL, SQLite), Redis keys, caches, uploads, a server port and a temporary directory. `TEST_ENV_NUMBER` is empty in the first, then `2`, `3` and so on. Worker threads share some of these. The whole list: [isolation](idea/07-isolation.md).
 - **What you see.** The output reads as if the suite had run serially, and a failure comes with a command that repeats what its worker ran.
