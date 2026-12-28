@@ -147,8 +147,11 @@ module FastRspec
         nil # so the parent does it once more
       end
 
+      # Without those that could not be made, in a directory that is not there say: such a one raises at any question.
       def temporary_files
-        Object.autoload?(:Tempfile) || !defined?(::Tempfile) ? [] : ObjectSpace.each_object(::Tempfile).to_a
+        return [] if Object.autoload?(:Tempfile) || !defined?(::Tempfile)
+
+        ObjectSpace.each_object(::Tempfile).select { |file| file.__getobj__ { nil } }
       end
     end
   end

@@ -23,6 +23,19 @@ class ExitHandlersTest < Minitest::Test
     end
   end
 
+  def test_a_temporary_file_that_could_not_be_made_ends_no_worker
+    skip unless FORK
+
+    driver = fork_run([1, 2]) do
+      Tempfile.new('none', '/no/such/directory')
+    rescue Errno::ENOENT
+      Tempfile.new('left').path
+    end
+
+    assert_empty driver.crashes
+    assert_empty(driver.results.values.select { |path| File.exist?(path) })
+  end
+
   # A hook may make some for the workers, after the run has begun.
   def test_temporary_files_of_the_parent_stay
     skip unless FORK
