@@ -7,7 +7,7 @@ module PublicSuites
   # uses, if it has one, and on ours. In turns, so that whatever else the machine does is shared by all. A first round
   # does not count: it is the one from which ours, and some of the others, learn how long the files take.
   class Timing
-    Sample = Struct.new(:wall, :cpu, :status)
+    Sample = Struct.new(:wall, :cpu, :totals)
 
     def initialize(project, options, base, out: $stdout)
       @project = project
@@ -34,7 +34,7 @@ module PublicSuites
         ways(upstream, ours).each do |title, (copy, command, env)|
           sample = measure(copy, command, env)
           @out.puts "  round #{round}, #{title}: #{sample.wall.round(1)} s, CPU #{sample.cpu.round} s, " \
-                    "exit status #{sample.status}"
+                    "#{sample.totals}"
           yield title, sample if round.positive?
         end
       end
@@ -48,10 +48,17 @@ module PublicSuites
     end
 
     def measure(copy, command, env)
+      FileUtils.rm_f(copy.log('timing'))
       before = cpu
       _, seconds, status = copy.run('timing', command, env)
+      used = cpu - before
       copy.restore
-      Sample.new(seconds, cpu - before, status)
+      Sample.new(seconds, used, totals(copy) || "no totals, exit status #{status}: #{copy.log('timing')}")
+    end
+
+    # What the runner says at its end: a way that has run fewer tests is no faster for it.
+    def totals(copy)
+      File.read(copy.log('timing')).scrub.scan(/\d+ (?:examples|runs|tests)\b[^\n]*/).last&.gsub(/\e\[[\d;]*m/, '')
     end
 
     # Of all processes that have ended, and that their parents have waited for.

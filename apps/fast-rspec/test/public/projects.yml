@@ -13,6 +13,7 @@
 #   after_doctor      what `fast_rspec doctor --fix` leaves to a person, on our copy only. Each line is work that a user has
 #   known             patterns of tests that differ between two runs of upstream too, or between its versions, with the reason
 #   parallel          how the project itself runs its suite in parallel, with that many %<workers>d; for `--time`
+#   parallel_setup    commands before that, on its own test stack: a database for each worker, say
 #   timeout           seconds for a run of the suite, 1800 if there are none
 ---
 # Gems, by the size of their suites
@@ -153,6 +154,9 @@ mastodon:
       && corepack enable --install-directory "$HOME/yarn/node_modules/.bin" && yarn install --immutable && yarn build:production
   setup:
     - bin/rails db:create db:schema:load
+  parallel: bin/flatware rspec -w %<workers>d
+  parallel_setup:
+    - bin/flatware fan -w %<workers>d bin/rails db:test:prepare
 discourse:
   repository: discourse/discourse
   sha: 0251c030af58829c98771eb4434427f2b7f71fde
@@ -179,6 +183,11 @@ discourse:
       && pnpm install --frozen-lockfile
   setup:
     - PATH="$HOME/pnpm/node_modules/.bin:$PATH" bin/rake db:create db:migrate
+  parallel: >-
+    env PARALLEL_TEST_PROCESSORS=%<workers>d bin/turbo_rspec spec/models spec/multisite spec/serializers spec/helpers spec/mailers
+    spec/integrity spec/initializers spec/views spec/queries spec/import_export
+  parallel_setup:
+    - bin/rake parallel:clone[%<workers>d]
 solidus-core:
   repository: solidusio/solidus
   sha: 1b847ce6b1a3a27d1402e0518bd91005f2fcb21c
