@@ -83,6 +83,10 @@ liquid:
 thor:
   repository: rails/thor
   sha: e0c1effe644a13fea2c307d1b88935908cc5eb07
+  after_doctor:
+    # These share a directory, and links in it lead to the fixtures: see docs/compat.md
+    - >-
+      sed -i -E 's/^(describe .*) do$/\1, exclusive: true do/' spec/actions_spec.rb spec/actions/*_spec.rb
   known:
     'runner_spec.rb\[1:3:4:2:2\]': needs open-uri, which other files load; run alone, the file fails on upstream too
 jekyll:

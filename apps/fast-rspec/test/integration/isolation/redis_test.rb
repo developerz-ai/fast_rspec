@@ -160,7 +160,7 @@ class RedisIsolationTest < Minitest::Test
   def test_more_workers_than_databases
     counts = with_redis do |redis|
       run_workers(workers: 17, units: 34, work: lambda { |_|
-        redis.incr('count') && sleep(0.05)
+        redis.incr('count') && all_have_begun(17)
       }) { redis.get('count').to_i }
     end
 

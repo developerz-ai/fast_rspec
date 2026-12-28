@@ -30,6 +30,9 @@ module PublicSuites
       @name = name
       @copied = copied
       @entry = DEFAULTS.merge(copied.slice(*COPY), entry)
+      # YAML makes a Hash of a line with a colon in it.
+      line = [*changes, *setup, *after_doctor].find { |command| !command.is_a?(String) }
+      raise ArgumentError, "#{name}: no command, quote it: #{line}" if line
     end
 
     %w[repository sha framework directory services changes setup after_doctor timeout].each do |key|

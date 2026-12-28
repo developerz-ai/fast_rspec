@@ -84,6 +84,12 @@ class PublicSuitesTest < Minitest::Test
     assert_equal projects.map(&:name).uniq, projects.map(&:name)
   end
 
+  def test_a_command_that_yaml_takes_for_something_else_is_a_mistake
+    error = assert_raises(ArgumentError) { PublicSuites::Project.new('a', 'setup' => [{ 'echo exclusive' => true }]) }
+
+    assert_match(/quote it/, error.message)
+  end
+
   def test_an_unknown_key_is_a_mistake
     error = assert_raises(ArgumentError) { PublicSuites::Project.new('x', { 'comand' => 'rspec' }) }
 

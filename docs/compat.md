@@ -63,7 +63,7 @@ Where upstream's side did not run, our failures were compared with ours on CRuby
 | webmock 3.34.0 | JRuby* | 2191 / 2 / 0 | 2179 / 14 / 0 | 14, as on CRuby what WebMock 6 changed |
 | | TruffleRuby* | did not run | 2507 / 33 / 0 | 32, the same as on CRuby. One more is TruffleRuby's own: `force_encoding('UTF-16LE')` raises for an odd number of bytes |
 | simplecov 0.22.0 | JRuby* | 380 / 8 / 0 | 357 / 33 / 0 | none that is not on CRuby's [list](idea/parity-divergences.md#the-33-failures-of-simplecov-022s-suite) |
-| | TruffleRuby* | did not run | 356 / 31 / 0 | the same |
+| | TruffleRuby* | did not run | 356 / 31 / 0 | the same. On TruffleRuby 40.1 one more, as there and in Ruby 4.0 `open` starts no commands |
 | simplecov 1.3.2, without the specs that start projects | JRuby* | did not run | 2239 / 728 / 0 | 2 that pass on CRuby: a `def` in a branch that is folded away, as after `if false`, counts as a method |
 | rspec-rails 8.1.0, Rails 7.2 | JRuby* | 969 / 1 / 20 | 970 / 1 / 20 | 1, on CRuby's list too: the controller class's `view_paths` |
 
