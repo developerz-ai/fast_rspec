@@ -157,6 +157,11 @@ What each project runs, and what it needed: `apps/fast-rspec/test/public/project
   which line of code each query comes from. It counts for every test of a process that has loaded the file. With `rspec` and
   with ours that is all of them, as workers are forked after loading, and with flatware, whose workers load only their own
   files, one worker's. Without the line both are about level: 177 s (85 to 192) against 144 s (122 to 190), four rounds.
+- **On JRuby a short suite gains nothing.** [Hashie](https://github.com/hashie/hashie) (`02ddf74`), RSpec, 1,430 examples, as its
+  CI runs them: `rake spec` with coverage, JRuby 10.1.3 with `--debug`, four cores, five rounds in turns, 2026-12-28. Its own
+  stack takes 137 s (102 to 161), ours 151 s (127 to 206), and ours with [one line in the Rakefile](migrating.md#a-gem-with-a-gemspec),
+  which saves a start of the JVM, 145 s (116 to 180); in CPU 406, 460 and 420 s. One spec file starts the JVM four times, one
+  after the other, and takes longer than all others together. The threads have nothing to divide there.
 - **How sure this is:** the machine is a virtual server, and its cores are not equally fast all day. In two runs of one and the same
   command, that larger part of Discourse on its own runner, the second took 2.6 times the CPU of the first. So all ways take
   turns, the range stands beside the median, and a difference that is smaller than the range says nothing.
