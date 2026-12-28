@@ -3,6 +3,7 @@
 | Version | Date | In short |
 |---|---|---|
 | [next](docs/changelog/unreleased.md) | | what is merged and not released yet |
+| [1.2.2](docs/changelog/1.2.2.md) | 2026-12-28 | Runs without a UTF-8 locale, as in a container without `LANG`: coverage, and tests on threads |
 | [1.2.1](docs/changelog/1.2.1.md) | 2026-12-28 | RSpec: `after(:suite)` waits for the last test, so it no longer deletes what other workers still use |
 | [1.2.0](docs/changelog/1.2.0.md) | 2026-12-28 | `fast_rspec --watch` and `fast_rspec report`; a worker that dies is never passed over; suites of thousands of tiny tests take about half the time; what the suites of Mastodon, Discourse, lobsters and others have shown |
 | [1.1.0](docs/changelog/1.1.0.md) | 2026-12-24 | `fast_rspec --changed` runs what your changes can affect, `--failed` what failed last |
