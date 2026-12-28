@@ -32,13 +32,13 @@ fast_rspec is a Ruby gem that takes the place of RSpec **and** Minitest, Rails' 
 bundle exec rspec      # the same command, now on all cores
 ```
 
-**Rails' Active Record, 11,370 tests: 269 s → 49 s. Doorkeeper's specs: 140 s → 30 s. Active Admin's: 106 s with its own parallel runner → 39 s. Not one test was changed.** ([All results](#how-fast), also those where we are not ahead)
+**Rails' Active Record, 11,370 tests: 305 s → 68 s. Doorkeeper's specs: 140 s → 30 s. Active Admin's: 106 s with its own parallel runner → 39 s. Not one test was changed.** ([All results](#how-fast), also those where we are not ahead)
 
 It is a drop-in replacement, rebuilt lean with the same API and with zero runtime dependencies. For Rails and plain Ruby, on CRuby, JRuby and TruffleRuby.
 
 ## How fast?
 
-<a href="docs/benchmarks.md#whole-suites-of-popular-projects"><img src="docs/assets/popular-suites.svg" width="800" alt="Seconds for whole suites on 8 cores. RuboCop: 709.0 in one process, 124.0 with test-queue, 137.8 with fast_rspec. Active Record: 268.9 in one process, 48.8 with fast_rspec. fastlane: 245.4 in one process, 67.3 with its own runner, 70.2 with fast_rspec. Active Admin: 224.3 in one process, 105.8 with turbo_tests2, 39.2 with fast_rspec. Doorkeeper: 139.9 in one process, 30.0 with fast_rspec. graphql-ruby: 123.6 in one process, 25.8 with parallel_tests, 40.3 with fast_rspec. Sequel: 33.8 in one process, 18.7 with fast_rspec. Grape: 32.5 in one process, 10.2 with fast_rspec. Liquid: 12.8 in one process, 10.7 with fast_rspec."></a>
+<a href="docs/benchmarks.md#whole-suites-of-popular-projects"><img src="docs/assets/popular-suites.svg" width="800" alt="Seconds for whole suites on 8 cores. RuboCop: 709.0 in one process, 124.0 with test-queue, 137.8 with fast_rspec. Active Record: 305.1 in one process, 68.1 with fast_rspec. fastlane: 245.4 in one process, 67.3 with its own runner, 70.2 with fast_rspec. Active Admin: 224.3 in one process, 105.8 with turbo_tests2, 39.2 with fast_rspec. Doorkeeper: 139.9 in one process, 30.0 with fast_rspec. graphql-ruby: 123.6 in one process, 25.8 with parallel_tests, 40.3 with fast_rspec. Sidekiq: 37.8 in one process, 19.8 with fast_rspec. Sequel: 33.8 in one process, 18.7 with fast_rspec. Grape: 32.5 in one process, 10.2 with fast_rspec. Liquid: 12.8 in one process, 10.7 with fast_rspec."></a>
 
 Against one process, these suites take between a sixth and a good half of the time on 8 cores (Liquid, over in 13 s, gains little). Against the parallel runner that a project already has: 2.7× as fast for Active Admin. About level: fastlane. Behind it: RuboCop (124 s against 138 s), graphql-ruby (26 s against 40 s), and [we say why](docs/benchmarks.md#whole-suites-of-popular-projects). A first run, which does not know yet how long the tests take, can take longer.
 

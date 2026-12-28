@@ -107,7 +107,7 @@ It is a price for each group, not for each test. Later runs, measured once: abou
 
 2026-12-28, fast_rspec 1.2.0, Ruby 4.0.10, YJIT off, 8 cores, 8 workers, beside little else (load 2 to 6 before each project).
 Each project at the commit named, on its own test stack and on a copy that `fast_rspec doctor --fix` has changed, in turns.
-Medians of 3 rounds (RuboCop, fastlane: 2; Active Record: 1), after one that does not count: in that one
+Medians of 3 rounds (RuboCop, fastlane: 2), after one that does not count: in that one
 fast_rspec learns how long the tests take. `bin/try --time NAME` repeats it.
 What each project runs, and what it needed: `apps/fast-rspec/test/public/projects.yml`. That the results are the same:
 [compat.md](compat.md#public-projects-with-bintry).
@@ -117,8 +117,8 @@ What each project runs, and what it needed: `apps/fast-rspec/test/public/project
 | [RuboCop](https://github.com/rubocop/rubocop) (`4ab736c`), RSpec, 38,846 examples | one process | 709.0 s (694.3 to 723.6) | 772 s |
 |  | its own: test-queue | 124.0 s (117.6 to 130.3) | 800 s |
 |  | **fast_rspec** | 137.8 s (124.3 to 151.2) | 776 s |
-| [Active Record](https://github.com/rails/rails) (`6eac065`), Minitest, 11,370 tests on SQLite | one process | 268.9 s | 289 s |
-|  | **fast_rspec** | 48.8 s | 294 s |
+| [Active Record](https://github.com/rails/rails) (`6eac065`), Minitest, 11,370 tests on SQLite | one process | 305.1 s (268.9 to 322.8) | 325 s |
+|  | **fast_rspec** | 68.1 s (48.8 to 85.2) | 380 s |
 | [fastlane](https://github.com/fastlane/fastlane) (`9da0c9f`), RSpec, 9,709 examples | one process | 245.4 s (245.2 to 245.7) | 256 s |
 |  | its own runner | 67.3 s (67.0 to 67.7) | 364 s |
 |  | **fast_rspec** | 70.2 s (65.8 to 74.5) | 308 s |
@@ -130,6 +130,8 @@ What each project runs, and what it needed: `apps/fast-rspec/test/public/project
 | [graphql-ruby](https://github.com/rmosolgo/graphql-ruby) (`9cd4cac`), Minitest, 2,823 tests | one process | 123.6 s (113.3 to 124.2) | 143 s |
 |  | its own: parallel_tests | 25.8 s (24.2 to 27.5) | 160 s |
 |  | **fast_rspec** | 40.3 s (36.7 to 42.9) | 176 s |
+| [Sidekiq](https://github.com/sidekiq/sidekiq) (`db3a06e`), Minitest, 783 tests | one process | 37.8 s (36.2 to 40.5) | 21 s |
+|  | **fast_rspec** | 19.8 s (18.3 to 20.4) | 30 s |
 | [Sequel](https://github.com/jeremyevans/sequel) (`51afb41`), Minitest, 8,179 tests | one process | 33.8 s (33.7 to 36.2) | 25 s |
 |  | **fast_rspec** | 18.7 s (16.8 to 18.7) | 36 s |
 | [Grape](https://github.com/ruby-grape/grape) (`644c010`), RSpec, 3,849 examples | one process | 32.5 s (32.4 to 33.6) | 33 s |

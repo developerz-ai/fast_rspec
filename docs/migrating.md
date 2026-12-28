@@ -97,6 +97,15 @@ end
 
 Databases, Redis keys and Capybara's port need nothing of the kind: [each worker has its own](idea/07-isolation.md).
 
+**A temporary directory that a helper makes while it loads**, and deletes in `after(:suite)`, is one for all workers. The first worker that is done deletes it while others still use it, and their tests fail with `Errno::ENOENT`. Make it in `before(:suite)`, and each worker has its own:
+
+```ruby
+RSpec.configure do |config|
+  config.before(:suite) { $work_dir = Dir.mktmpdir }
+  config.after(:suite) { FileUtils.rm_rf($work_dir) }
+end
+```
+
 You can keep `parallel_rspec` for a while. Each of its processes then runs with one worker, on our RSpec.
 
 ## From Minitest in Rails

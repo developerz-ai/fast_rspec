@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 833" width="800" height="833" role="img" aria-labelledby="title what">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 905" width="800" height="905" role="img" aria-labelledby="title what">
   <title id="title">How long the test suites of popular Ruby projects take, in one process, on the project's own parallel runner and on fast_rspec</title>
   <desc id="what">The numbers are the table "Whole suites of popular projects" in docs/benchmarks.md. A bar is 460 wide for the slowest way to run that suite, and the others in proportion.</desc>
   <!-- An SVG in an <img> has no page around it to inherit from: it brings its background, so that it is readable
@@ -23,7 +23,7 @@
       .ours { fill: #338ced; }
     }
   </style>
-  <rect class="paper" x="0.5" y="0.5" width="799" height="832" rx="6"/>
+  <rect class="paper" x="0.5" y="0.5" width="799" height="904" rx="6"/>
   <text x="24" y="32" class="title">Suites of popular Ruby projects, 8 cores: seconds, shorter is better</text>
   <text x="24" y="53" class="soft">Every project has a scale of its own. Compare the bars within one project.</text>
 
@@ -40,10 +40,10 @@
   <text x="24" y="175" class="name">Active Record<tspan class="soft" dx="8">Minitest, 11,370 tests on SQLite</tspan></text>
   <text x="186" y="195" class="soft" text-anchor="end">one process</text>
   <path class="one" d="M196 185h456q4 0 4 4v4q0 4 -4 4h-456z"/>
-  <text x="664" y="195" class="ink">268.9 s</text>
+  <text x="664" y="195" class="ink">305.1 s</text>
   <text x="186" y="214" class="us" text-anchor="end">fast_rspec</text>
-  <path class="ours" d="M196 204h82.8q4 0 4 4v4q0 4 -4 4h-82.8z"/>
-  <text x="290.8" y="214" class="us">48.8 s</text>
+  <path class="ours" d="M196 204h101.8q4 0 4 4v4q0 4 -4 4h-101.8z"/>
+  <text x="309.8" y="214" class="us">68.1 s</text>
   <text x="24" y="247" class="name">fastlane<tspan class="soft" dx="8">RSpec, 9,709 examples</tspan><tspan class="note" dx="8">– about equal</tspan></text>
   <text x="186" y="267" class="soft" text-anchor="end">one process</text>
   <path class="one" d="M196 257h456q4 0 4 4v4q0 4 -4 4h-456z"/>
@@ -81,26 +81,33 @@
   <text x="186" y="559" class="us" text-anchor="end">fast_rspec</text>
   <path class="ours" d="M196 549h148.7q4 0 4 4v4q0 4 -4 4h-148.7z"/>
   <text x="356.7" y="559" class="us">40.3 s</text>
-  <text x="24" y="592" class="name">Sequel<tspan class="soft" dx="8">Minitest, 8,179 tests</tspan></text>
+  <text x="24" y="592" class="name">Sidekiq<tspan class="soft" dx="8">Minitest, 783 tests</tspan></text>
   <text x="186" y="612" class="soft" text-anchor="end">one process</text>
   <path class="one" d="M196 602h456q4 0 4 4v4q0 4 -4 4h-456z"/>
-  <text x="664" y="612" class="ink">33.8 s</text>
+  <text x="664" y="612" class="ink">37.8 s</text>
   <text x="186" y="631" class="us" text-anchor="end">fast_rspec</text>
-  <path class="ours" d="M196 621h252.3q4 0 4 4v4q0 4 -4 4h-252.3z"/>
-  <text x="460.3" y="631" class="us">18.7 s</text>
-  <text x="24" y="664" class="name">Grape<tspan class="soft" dx="8">RSpec, 3,849 examples</tspan></text>
+  <path class="ours" d="M196 621h238.9q4 0 4 4v4q0 4 -4 4h-238.9z"/>
+  <text x="446.9" y="631" class="us">19.8 s</text>
+  <text x="24" y="664" class="name">Sequel<tspan class="soft" dx="8">Minitest, 8,179 tests</tspan></text>
   <text x="186" y="684" class="soft" text-anchor="end">one process</text>
   <path class="one" d="M196 674h456q4 0 4 4v4q0 4 -4 4h-456z"/>
-  <text x="664" y="684" class="ink">32.5 s</text>
+  <text x="664" y="684" class="ink">33.8 s</text>
   <text x="186" y="703" class="us" text-anchor="end">fast_rspec</text>
-  <path class="ours" d="M196 693h143.1q4 0 4 4v4q0 4 -4 4h-143.1z"/>
-  <text x="351.1" y="703" class="us">10.2 s</text>
-  <text x="24" y="736" class="name">Liquid<tspan class="soft" dx="8">Minitest, 5,751 tests</tspan></text>
+  <path class="ours" d="M196 693h252.3q4 0 4 4v4q0 4 -4 4h-252.3z"/>
+  <text x="460.3" y="703" class="us">18.7 s</text>
+  <text x="24" y="736" class="name">Grape<tspan class="soft" dx="8">RSpec, 3,849 examples</tspan></text>
   <text x="186" y="756" class="soft" text-anchor="end">one process</text>
   <path class="one" d="M196 746h456q4 0 4 4v4q0 4 -4 4h-456z"/>
-  <text x="664" y="756" class="ink">12.8 s</text>
+  <text x="664" y="756" class="ink">32.5 s</text>
   <text x="186" y="775" class="us" text-anchor="end">fast_rspec</text>
-  <path class="ours" d="M196 765h381.2q4 0 4 4v4q0 4 -4 4h-381.2z"/>
-  <text x="589.2" y="775" class="us">10.7 s</text>
-  <text x="24" y="812" class="soft">2026-12-28, medians. Orange: the parallel runner that the project uses itself.</text>
+  <path class="ours" d="M196 765h143.1q4 0 4 4v4q0 4 -4 4h-143.1z"/>
+  <text x="351.1" y="775" class="us">10.2 s</text>
+  <text x="24" y="808" class="name">Liquid<tspan class="soft" dx="8">Minitest, 5,751 tests</tspan></text>
+  <text x="186" y="828" class="soft" text-anchor="end">one process</text>
+  <path class="one" d="M196 818h456q4 0 4 4v4q0 4 -4 4h-456z"/>
+  <text x="664" y="828" class="ink">12.8 s</text>
+  <text x="186" y="847" class="us" text-anchor="end">fast_rspec</text>
+  <path class="ours" d="M196 837h381.2q4 0 4 4v4q0 4 -4 4h-381.2z"/>
+  <text x="589.2" y="847" class="us">10.7 s</text>
+  <text x="24" y="884" class="soft">2026-12-28, medians. Orange: the parallel runner that the project uses itself.</text>
 </svg>
