@@ -59,9 +59,11 @@ module FastRspec
 
       def fit = @slots.each_value.count { |slot| !slot.excused && !slot.resting? }
 
+      # Where the suite could not be set up once it hardly can be later: a port is in use, a database not empty.
       def free_id
         taken = @slots.each_value.map(&:id)
-        (0..).find { |id| !taken.include?(id) }
+        (0...@staffing.limit).find { |id| !taken.include?(id) && !@unfit.include?(id) } ||
+          (0..).find { |id| !taken.include?(id) }
       end
 
       # There are as many ids as workers, since suites have a database or a port for each. Those that rest keep theirs.
@@ -92,6 +94,7 @@ module FastRspec
       # has failed once, it will again.
       def excuse(slot, reason, payload)
         slot.state = :leaving
+        @unfit << slot.id
         @limit = @slots.each_value.count { |other| !other.going? } + @coming
         @limit = 1 if stopped? && @limit.zero? # if there is more to run after a pause, somebody else has to try
         slot.excused = @limit.positive? || @queue.empty?

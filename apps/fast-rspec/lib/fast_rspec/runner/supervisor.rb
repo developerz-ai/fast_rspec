@@ -49,6 +49,7 @@ module FastRspec
                                                            replaced: !@driver.cleans_up_last?)
         @boot = 0.0
         @slots = {}
+        @unfit = []
         @interrupts = @started = @coming = 0
         @next_reap = clock + REAP_SECONDS
       end

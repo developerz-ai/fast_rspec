@@ -111,6 +111,24 @@ class HiringTest < Minitest::Test
     assert_match(/no room for more than 1 worker/, said)
   end
 
+  # Worker 0 dies, and its database cannot be set up a second time. That of worker 1, which rests, can.
+  def test_an_id_that_could_not_be_set_up_is_not_used_again
+    skip unless FORK
+
+    with_attempts do |boot|
+      driver = cleaning_up([1, 2, 3, 4]) { |n| n == 1 ? exit!(1) : FastRspec::Runner.worker_id }
+      driver.define_singleton_method(:boot) do |id|
+        raise FastRspec::Runner::Unfit.new('is not empty', nil) if id.zero? && sleep(0.3) && boot.call > 1
+
+        super(id)
+      end
+      times = ->(n) { n == 4 ? 2 : 0.3 }
+      capture_io { run_pool(FastRspec::Runner::ForkPool.new(2), driver, seconds: times, confirm: false) }
+
+      assert_equal({ 2 => 1, 3 => 1, 4 => 1 }, driver.results)
+    end
+  end
+
   def test_nobody_cleans_up_before_the_last_unit_and_the_first_does_so_alone
     skip unless FORK
 
