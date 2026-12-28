@@ -49,7 +49,7 @@ The upstream projects' own test suites are the judge. Each runs against fast_rsp
 | Upstream's own suite | Pass | Fail |
 |---|---|---|
 | rspec-core, -expectations, -mocks 3.13 | 2,240 · 2,439 · 1,850 | 0 · 0 · 0 |
-| rspec-rails 8.1 | 974 | 11 |
+| rspec-rails 8.1 | 991 | 11 |
 | minitest 5.27, 6.1 | 446 · 427 | 0 · 1 |
 | factory_bot 6.7, faker 3.8, database_cleaner 2.1 | 785 · 2,178 · 87 | 0 · 1 · 0 |
 | vcr 6.4, webmock 6.0, webmock 3.34 | 1,991 · 6,723 · 5,647 | 7 · 1 · 38 |
