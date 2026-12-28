@@ -71,5 +71,5 @@
   <text x="186" y="468" class="us" text-anchor="end">fast_rspec</text>
   <path class="ours" d="M196 458h432q4 0 4 4v4q0 4 -4 4h-432z"/>
   <text x="640" y="468" class="us">644 and 654 s</text>
-  <text x="24" y="505" class="soft">2026-12-23, medians; wurk: two rounds, the bar is their middle. How it was measured: docs/benchmarks.md</text>
+  <text x="24" y="505" class="soft">2026-12-23, medians. wurk: two rounds, the bar is their middle.</text>
 </svg>
