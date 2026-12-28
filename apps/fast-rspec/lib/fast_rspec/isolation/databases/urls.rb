@@ -60,6 +60,10 @@ module FastRspec
             write(parts, *found.first) if found.one? || (found.any? && !nameless) # which may mean any of several
           end
 
+          # The same with an end that something may be added to, and the database is still the one it names.
+          # PostgreSQL's libraries take any value for this option, and the others ignore it.
+          def closed(url) = "#{url}#{url.include?('?') ? '&' : '?'}application_name="
+
           private
 
           def read(parts)

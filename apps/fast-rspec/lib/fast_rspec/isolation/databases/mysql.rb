@@ -3,6 +3,7 @@
 require 'fast_rspec/isolation/databases/mysql_definition'
 require 'fast_rspec/isolation/databases/mysql_objects'
 require 'fast_rspec/isolation/databases/mysql_outside'
+require 'fast_rspec/isolation/databases/mysql_rows'
 require 'fast_rspec/isolation/databases/server_engine'
 
 module FastRspec
@@ -14,6 +15,7 @@ module FastRspec
       # rather than made anew: only what differs is dropped and created.
       class Mysql < ServerEngine
         include MysqlOutside
+        include MysqlRows
 
         MAX_NAME = 64
         NAME_UNIT = 'characters'
@@ -51,9 +53,6 @@ module FastRspec
             session.execute('SET SESSION timestamp = DEFAULT')
           end
         end
-
-        # Rows that are quicker deleted than a table is truncated, which takes several writes to disk.
-        FEW = 1000
 
         # Tells the user of SQL that cannot be cloned now, not in every worker.
         def claim(...)
@@ -118,12 +117,19 @@ module FastRspec
           SQL
         end
 
+        # How many more sessions there can be.
+        def room(session)
+          taken = session.rows("SHOW GLOBAL STATUS LIKE 'Threads_connected'").first.last.to_i - 1
+          session.rows('SELECT @@max_connections').first.first.to_i - taken
+        end
+
         def study(session)
           @collation = collation(session, @template)
           @items = MysqlObjects.wanted(session)
           note_next_ids(session)
           @elsewhere = all_tables - with_own_rows(session)
           @copied = @seeded + used_tables(session, (all_tables & MIGRATION_TABLES) - @elsewhere)
+          @columns = @copied.to_h { |table| [table, columns_to_copy(session, table)] }
         end
 
         # Where ids go on in the clones: as in a serial run, where the template does. Without its rows they
@@ -207,17 +213,29 @@ module FastRspec
         # Returns what the clone lacks then.
         def drop_outdated(session, present, wanted)
           lasting = lasting(session, present, wanted)
-          MysqlObjects::KINDS.reverse_each { |kind| (present[kind] - lasting[kind]).each { |item| item.drop(session) } }
-          wanted.flat_map { |kind, items| items - lasting[kind] }
+          MysqlObjects::KINDS.reverse_each { |kind| others(present, lasting, kind).each { |item| item.drop(session) } }
+          MysqlObjects::KINDS.flat_map { |kind| others(wanted, lasting, kind) }
+        end
+
+        # Those whose name none that lasts has.
+        def others(items, lasting, kind)
+          names = lasting[kind].to_h { |item| [item.name, true] }
+          items[kind].reject { |item| names.key?(item.name) }
         end
 
         def lasting(session, present, wanted)
-          lasting = present.to_h { |kind, items| [kind, items & wanted[kind]] }
+          lasting = present.to_h { |kind, items| [kind, unchanged(items, wanted[kind])] }
           lasting['TABLE'].reject!(&:versioned?) # which would keep their history
           @next_ids = lasting['TABLE'].to_h { |item| [item.name, item.next_id] }
           tables = @next_ids.keys
           @used = row_counts(session, tables - @elsewhere)
           lasting.merge('TRIGGER' => lasting_triggers(present['TRIGGER'], wanted['TRIGGER'], tables))
+        end
+
+        # Compared by name, as there may be a thousand, each with a page of SQL.
+        def unchanged(present, wanted)
+          wanted = wanted.to_h { |item| [item.name, item] }
+          present.select { |item| wanted.key?(item.name) && wanted[item.name] == item }
         end
 
         # All of a table's or none, because their order counts.
@@ -236,61 +254,11 @@ module FastRspec
           end
         end
 
-        def row_counts(session, tables)
-          return {} if tables.empty?
-
-          queries = tables.map do |table|
-            some = "SELECT 1 FROM #{session.quote_name(table)} LIMIT #{FEW + 1}"
-            "SELECT #{session.quote(table)}, COUNT(*) FROM (#{some}) some_rows"
-          end
-          session.rows(queries.join(' UNION ALL ')).to_h.select { |_table, count| count.positive? }
-        end
-
         def fill(session)
           tables, @missing = @missing.partition { |item| BY_SERVER.include?(item.kind) }
           tables.each { |item| item.create(session) }
           copy_rows(session)
           @used = nil
-        end
-
-        def copy_rows(session)
-          few, many = @used.partition { |_table, count| count <= FEW }.map { |tables| tables.map(&:first) }
-          many.each do |table|
-            session.execute("TRUNCATE TABLE #{session.quote_name(table)}")
-            @next_ids[table] = 1
-          end
-          session.execute('START TRANSACTION')
-          few.each { |table| session.execute("DELETE FROM #{session.quote_name(table)}") }
-          @copied.each { |table| copy_table(session, table) }
-          session.execute('COMMIT')
-          restart(session)
-        end
-
-        # A serial run does not get back the ids that transactions used up before they were rolled back,
-        # and it would take a write to disk for every table. So one without rows may be ahead.
-        def restart(session)
-          @items['TABLE'].each do |item|
-            next if @elsewhere.include?(item.name)
-
-            present = @next_ids.fetch(item.name, item.next_id)
-            next if present == item.next_id || (present > item.next_id && !@used.key?(item.name))
-
-            session.execute("ALTER TABLE #{session.quote_name(item.name)} AUTO_INCREMENT = #{item.next_id}")
-          end
-          @items['SEQUENCE'].each do |item|
-            session.execute("ALTER SEQUENCE #{session.quote_name(item.name)} RESTART #{@sequences&.fetch(item.name)}")
-          end
-        end
-
-        def copy_table(session, table)
-          columns = session.rows(<<~SQL).flatten.map { |column| session.quote_name(column) }.join(', ')
-            SELECT column_name FROM information_schema.columns
-            WHERE table_schema = #{session.quote(@template)} AND table_name = #{session.quote(table)}
-              AND COALESCE(generation_expression, '') = '' ORDER BY ordinal_position
-          SQL
-          target = session.quote_name(table)
-          session.execute("INSERT INTO #{target} (#{columns}) " \
-                          "SELECT #{columns} FROM #{session.quote_name(@template)}.#{target}")
         end
 
         def made?(session, item)

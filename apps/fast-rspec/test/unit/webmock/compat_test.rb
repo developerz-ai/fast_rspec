@@ -103,10 +103,11 @@ class WebMockCompatTest < Minitest::Test
         end
       end
       request = Struct.new(:verb, :uri, :headers, :body).new(:post, 'http://a.b/', {}, parts.new(StringIO.new('é' * 20_000)))
-      p WebMock::HttpLibAdapters::HttpRbAdapter.build_request_signature(request).body == ('é' * 20_000).b
+      body = WebMock::HttpLibAdapters::HttpRbAdapter.build_request_signature(request).body.b
+      p body.bytesize, body == ('é' * 20_000).b
     RUBY
 
-    assert_equal "true\n", out
+    assert_equal "40000\ntrue\n", out
   end
 
   # Rack is the application's, which need not have loaded it for an app that is a lambda.

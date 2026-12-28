@@ -20,10 +20,12 @@ module FastRspec
     autoload :Storage,          'fast_rspec/isolation/storage'
 
     TMP_ROOT = 'tmp/fast_rspec'
+    # Asked before there are tests, which may stub ENV.
+    DEBUG = ENV['FAST_RSPEC_DEBUG'] == '1'
     # Workers that are threads end at the same time. If one were not counted, nothing would be prepared for those
     # that come after them.
     COUNTING = Mutex.new
-    private_constant :COUNTING
+    private_constant :COUNTING, :DEBUG
 
     class << self
       # Safe to call before the app is loaded: what there is to isolate is detected when the
@@ -74,7 +76,7 @@ module FastRspec
       end
 
       def debug(message)
-        warn("fast_rspec isolation: #{message}") if ENV['FAST_RSPEC_DEBUG'] == '1'
+        warn("fast_rspec isolation: #{message}") if DEBUG
       end
 
       private

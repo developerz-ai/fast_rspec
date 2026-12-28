@@ -161,19 +161,22 @@ class RedisDatabasesTest < Minitest::Test
     assert_equal([[[3], [3], [4], [4, 5], [4], [6], [6, 1], [2]]], results.values.uniq)
   end
 
-  # The server refuses these and goes on with the transaction.
+  # The server refuses these. Redis goes on with the transaction, Valkey since 8.1 gives it up.
   def test_a_transaction_with_commands_that_are_refused
-    results = with_redis do |redis|
-      run_workers do
-        [%w[MULTI], %w[RPUSH list a], %w[MULTI], %w[WATCH x], %w[BLPOP list 1], %w[EXEC]].map do |line|
-          command(redis, *line)
-        rescue Redis::CommandError => e
-          e.message[/nested|WATCH/]
-        end
+    alone, results = with_redis do |redis|
+      ask = lambda do
+        [%w[MULTI], %w[RPUSH list a], %w[MULTI], %w[WATCH x], %w[BLPOP list 1], %w[EXEC], %w[LRANGE list 0 -1]]
+          .map do |line|
+            command(redis, *line)
+          rescue Redis::CommandError => e
+            e.message
+          end
       end
+      [ask.call, run_workers(&ask)]
     end
 
-    assert_equal([['OK', 'QUEUED', 'nested', 'WATCH', 'QUEUED', [1, %w[list a]]]], results.values.uniq)
+    assert_equal(%w[OK QUEUED], alone.first(2))
+    assert_equal([alone], results.values.uniq)
   end
 
   # Else a command meant for it would be carried out in another one.

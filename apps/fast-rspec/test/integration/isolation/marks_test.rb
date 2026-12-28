@@ -342,6 +342,58 @@ class MarksTest < Minitest::Test
     end
   end
 
+  # The server has refused to make it, or was never asked. Were it looked for ever after, that would take every later
+  # run a connection.
+  def test_a_postgresql_copy_that_will_never_come_is_forgotten
+    noted = in_project do
+      template('postgres', 'frs_never_test')
+      User.create! # which a schema file could not
+      place = File.expand_path('locks')
+      Etc.define_singleton_method(:systmpdir) { place }
+      in_somebody_elses_session { refusal { run_workers(workers: 2) } }
+      refused = unfinished_notes
+      File.write(Dir['locks/*/*.1'].first, "+\"fast_rspec_unfinished_#{'0' * 24}\"\n", mode: 'a')
+      before = unfinished_notes
+      run_workers(workers: 2)
+      [refused, before.size, unfinished_notes]
+    end
+
+    assert_equal([[], 1, []], noted)
+  end
+
+  # Made by hand and kept: neither Active Record's pools nor the block that ran it close it. One to another database
+  # may hold a lock, which would be gone.
+  def test_a_postgresql_connection_that_belongs_to_no_pool_is_in_nobodys_way
+    runs, locks = in_project do
+      template('postgres', 'frs_loose_test')
+      User.create! # which a schema file could not
+      parameters = config.transform_keys(&:to_sym)
+      kept, locking = [{}, { database: 'postgres' }].map do |other|
+        ActiveRecord::Base.connection.class.new(parameters.merge(other)).tap { |adapter| adapter.select_value('SELECT 1') }
+      end
+      locking.execute('SELECT pg_advisory_lock(41)')
+      runs = run_workers(workers: 2) { [kept.select_value('SELECT current_database()'), current_database, User.count] }
+      [runs, locking.select_value("SELECT COUNT(*) FROM pg_locks WHERE locktype = 'advisory' AND " \
+                                  'pid = pg_backend_pid()')]
+    end
+
+    assert_equal(clones('frs_loose_test').transform_values { |name| [name, name, 1] }, runs)
+    assert_equal(1, locks)
+  end
+
+  def in_somebody_elses_session
+    connect_other(config, config['database'])
+    Other.connection.select_value('SELECT 1')
+    yield
+  ensure
+    Other.remove_connection
+  end
+
+  def unfinished_notes
+    noted, done = Dir['locks/*/*'].flat_map { |file| File.readlines(file) }.partition { |line| line.start_with?('+') }
+    noted.map { |line| line.delete_prefix('+') } - done.map { |line| line.delete_prefix('-') }
+  end
+
   def killed_while_making(engine)
     databases = FastRspec::Isolation::Databases
     maker = databases.engine_for({ 'mysql' => 'trilogy' }.fetch(engine, engine)).singleton_class

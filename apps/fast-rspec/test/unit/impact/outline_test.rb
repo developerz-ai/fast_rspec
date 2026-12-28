@@ -111,6 +111,7 @@ if FastRspec::Impact::Outline.available?
     # As on Ruby 4.1, where Prism is a part of Ruby and no gem that every bundle has. In a process of its own, as it
     # takes a constant away.
     def test_goes_by_the_prism_that_is_a_part_of_ruby
+      skip 'no other Ruby has --changed' unless RUBY_ENGINE == 'ruby'
       script = <<~RUBY
         require 'prism'
         Object.const_set(:Ruby, Module.new) unless defined?(Ruby)

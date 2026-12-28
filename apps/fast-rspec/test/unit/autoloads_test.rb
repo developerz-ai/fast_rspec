@@ -74,20 +74,26 @@ class AutoloadsTest < Minitest::Test
     RUBY
   end
 
-  def test_settles_what_the_project_leaves_for_later
-    in_project('thing.rb' => <<~RUBY, 'thing/part.rb' => <<~PART, 'thing/deep.rb' => <<~DEEP, 'a.rb' => '') do |dir|
+  LEFT_FOR_LATER = {
+    'a.rb' => '', 'thing.rb' => <<~'RUBY', 'thing/part.rb' => <<~'PART', 'thing/deep.rb' => <<~DEEP
       class Thing
-        autoload :Part, "\#{__dir__}/thing/part"
+        autoload :Part, "#{__dir__}/thing/part"
         Old = 1; deprecate_constant :Old
         def self.constants = raise
       end
     RUBY
       require 'set'
-      class Thing::Part; autoload :Deep, "\#{__dir__}/deep"; end
+      class Thing::Part; autoload :Deep, "#{__dir__}/deep"; end
     PART
       require_relative '../a'
       Thing::Part::Deep = 1
     DEEP
+  }.freeze
+
+  def test_settles_what_the_project_leaves_for_later
+    skip 'only done on TruffleRuby; JRuby warns of deprecated constants whatever is set' if RUBY_ENGINE == 'jruby'
+
+    in_project(LEFT_FOR_LATER) do |dir|
       assert_equal "[nil, nil]\n", ruby(<<~RUBY, chdir: dir)
         $stderr = $stdout
         Warning[:deprecated] = true

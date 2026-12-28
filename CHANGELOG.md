@@ -17,6 +17,13 @@
 - webmock: the body of a form, a multipart form, a file or a stream sent with http.rb is recorded. It was empty, so `with(body: ..)` did not match it and vcr's cassettes lacked it: record those anew.
 - On Ruby 3.3 a run no longer hangs where a limit on processes leaves no room for the workers.
 - A gem that stands above fast_rspec in the Gemfile and requires a part of RSpec, Minitest or a battery (rspec-its, factory_trace, …) no longer ends `rails server`, `console`, `db:*` and other rake tasks in `upstream rspec-core is running this suite`. What is loaded from upstream by then stays upstream's as a whole; a suite still runs on ours or is refused.
+- A program that a test starts finds its worker's database also where `database.yml` adds `TEST_ENV_NUMBER` to `DATABASE_URL`. It looked for `app_test_23`.
+- A database server without a connection for every worker no longer ends the run with a stack trace. Those that get one do the work, and the run says what to raise.
+- A project with a class of its own named `RedisClient`, and without the redis gem, runs. It ended with `undefined method 'register'`.
+- MySQL 9: workers start where the test database has MyISAM tables.
+- database_cleaner: truncation and deletion work on PostgreSQL 16 and older where a sequence belongs to another role.
+- PostgreSQL: a test database with hundreds of tables no longer runs out of locks, which had its copies made anew in every run. A `statement_timeout` of the app's no longer ends the making of a copy, and an Active Record connection that the suite has made by hand no longer keeps it from beginning.
+- Two notices came without a reason: that workers share a database that only one test uses, and that a C extension has a connection open when it is redis-client's with hiredis.
 - Faker in a test that stubs `File.read`, `File.binread`, `JSON.parse` or `JSON.load_file`. The first call of Faker in a process read its words through them, so such a test failed by chance, depending on the order.
 - Rails 8.2: Active Storage's own hook for workers is no longer taken for the project's.
 - rspec-rails: `file_fixture` works in classes that include `RSpec::Rails::FileFixtureSupport`, such as factories, and after a change of directory. `ActiveStorage::FixtureSet` finds the same files.
@@ -42,6 +49,8 @@
 - rspec-rails is followed up to 8.1.2: where the app has `executor_around_test_case` (`load_defaults` 7.0 and later), examples run in the Rails executor.
 - Workers begin as soon as they are ready, not when the last one has been started, and get the next tests before the last ones are reported.
 - `fast_rspec --changed` runs the tests nearest to the change first, and nothing for a Ruby file or Markdown that no test loads or reads. A new file in `test/` no longer runs all of `spec/`.
+- PostgreSQL: with hundreds of tables, workers are ready sooner in the second run and later ones.
+- The notice that workers share the keys of a Redis server (Dragonfly, users with few rights) names the setting that turns it off, `FAST_RSPEC_DISABLE=redis`.
 - webmock: stubbed responses of several MB, JSON bodies of that size and suites with many stubs take less time.
 
 ## [1.1.0] - 2026-12-24

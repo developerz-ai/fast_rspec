@@ -33,7 +33,7 @@ class RSpecCoreParallelOutputTest < Minitest::Test
 
   # tty-screen asks for the size of the terminal this way, for one.
   def test_examples_can_use_the_output_as_a_stream
-    each_pool(groups(<<~RUBY)) do |result|
+    each_pool(groups(<<~RUBY), own_process: true) do |result|
       it('a') do
         expect { $stderr.ioctl(0, 0) }.to raise_error { |error| expect(error).not_to be_a NoMethodError }
         expect($stdout.fileno).to be_an Integer

@@ -3,6 +3,7 @@
 require 'securerandom'
 require 'tmpdir'
 require 'fast_rspec/isolation'
+require_relative '../support/ruby_command'
 
 class IsolationTest < Minitest::Test
   Isolation = FastRspec::Isolation
@@ -19,6 +20,8 @@ class IsolationTest < Minitest::Test
     def rows(sql)
       case sql
       when /@@lower_case_table_names/ then [[lower_case_table_names]]
+      when /@@max_connections/ then [[151]]
+      when /Threads_connected/ then [%w[Threads_connected 1]]
       when /CONNECTION_ID/ then [[1]]
       when /default_character_set_name/ then [%w[utf8mb4 utf8mb4_bin]]
       when /\ASELECT schema_name, CASE/ then databases.to_a
@@ -144,6 +147,20 @@ class IsolationTest < Minitest::Test
       assert_equal(Isolation::Databases.clone_name("#{template}_run2", 0),
                    mysql_engine(MysqlSession.new('0', databases), template).name(0))
     end
+  end
+
+  # Nothing of a gem's is to be called on it.
+  def test_a_class_of_the_projects_own_is_no_client_of_redis
+    code = <<~RUBY
+      require 'fast_rspec/base'
+      require 'fast_rspec/isolation'
+      RedisClient = Class.new
+      module Redis; Client = Class.new; end
+      print FastRspec::Isolation::Redis.client_classes, FastRspec::Isolation::Redis.applies?
+    RUBY
+    out, err, = RubyCommand.capture({ 'RUBYOPT' => nil, 'REDIS_URL' => nil }, '-Ilib', '-e', code)
+
+    assert_equal(['[]false', ''], [out, err])
   end
 
   def test_redis_replies_after_a_discarded_transaction_are_read_as_usual

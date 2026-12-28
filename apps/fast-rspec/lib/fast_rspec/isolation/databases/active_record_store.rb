@@ -156,6 +156,19 @@ module FastRspec
           end
         end
 
+        # A connection of no pool, which somebody has made by hand, would keep PostgreSQL from copying the database. It
+        # opens again by itself when it is used. One to another database stays, as it may hold a lock for the whole run.
+        def disconnect_loose
+          copied = @configs.select { |config| Databases.engine_for(config.adapter) == Postgresql }.map(&:database)
+          return if copied.empty? || !defined?(::ActiveRecord::ConnectionAdapters::PostgreSQLAdapter)
+
+          ObjectSpace.each_object(::ActiveRecord::ConnectionAdapters::PostgreSQLAdapter) do |adapter|
+            next unless adapter.pool.is_a?(::ActiveRecord::ConnectionAdapters::NullPool) && adapter.active?
+
+            adapter.disconnect! if copied.include?(adapter.current_database)
+          end
+        end
+
         def boot(id)
           names = @clones.names(id)
           signatures = @clones.signatures(id)
@@ -168,6 +181,12 @@ module FastRspec
           # Pools hold on to these very objects and were emptied by the fork: they reconnect
           # to whatever the configuration says now.
           @configs.each { |config| config._database = names.fetch(self.class.key(config)) }
+        end
+
+        # Those of these changes to the environment with which programs that a test starts find the same databases.
+        def agree(changes, id)
+          mine = @configs.select { |config| named.include?(config) }.to_h { |config| [config.name, config.database] }
+          (@names || UserNames.new(env)).agree(changes, id, mine)
         end
 
         def release(id)

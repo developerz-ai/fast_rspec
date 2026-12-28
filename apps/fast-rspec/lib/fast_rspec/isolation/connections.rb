@@ -15,7 +15,7 @@ module FastRspec
     #
     # Those of C extensions (pg, trilogy, curl) are only descriptors here, and nothing tells when a worker
     # uses one. They are mentioned before the first fork, if they are still open once Active Record's and
-    # Sequel's have been closed.
+    # Sequel's have been closed. Not those of Redis' clients with hiredis: these connect anew in another process.
     module Connections
       # For an inherited socket, or the TLS session on top of it. Other ways to write use these, such as
       # `puts` and `<<`.
@@ -88,9 +88,25 @@ module FastRspec
 
         # By descriptor. The object that pg makes for its own does not close it, and so is none of `ours`.
         def foreign(ours)
-          (Dir.children('/dev/fd').map(&:to_i) - ours).to_h { |descriptor| [descriptor, look_at(descriptor)] }.compact
+          descriptors = Dir.children('/dev/fd').map(&:to_i) - ours
+          found = descriptors.to_h { |descriptor| [descriptor, look_at(descriptor)] }.compact
+          renewed = redis_servers if found.any?
+          found.reject { |_descriptor, (_inode, other)| other.end_with?(*renewed) }
         rescue SystemCallError
           {} # no such directory here
+        end
+
+        # How the addresses end to which such clients connect: a host may have another name there. One may have been
+        # told to share its connection with other processes. One with sentinels would have to ask them.
+        def redis_servers
+          clients = Redis.client_classes.flat_map { |client| ObjectSpace.each_object(client).to_a }.uniq
+          clients.filter_map do |client|
+            server = client.respond_to?(:config) ? client.config : client # as with the redis gem before 5
+            next if server.respond_to?(:sentinel?) && server.sentinel?
+            next if server.respond_to?(:inherit_socket) ? server.inherit_socket : server.inherit_socket?
+
+            server.path || ":#{server.port}"
+          end
         end
 
         # What tells the connection from others, its number and the other end; nil if there is none.
