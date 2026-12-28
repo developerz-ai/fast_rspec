@@ -2,12 +2,14 @@
 
 require 'test_helper'
 require_relative 'rspec_core/support/command'
+require_relative 'rspec_core/support/pools'
 require_relative 'simplecov/support/project'
 
 # In a container without LANG Ruby takes what it reads for US-ASCII. Its own source files are in UTF-8 all the same,
 # as are ours and the reports.
 class WithoutUTF8Test < Minitest::Test
   include RSpecCore::Command
+  include RSpecCore::Pools
   include CoverageProject
 
   LOCALE = { 'LC_ALL' => 'C', 'LANG' => 'C' }.freeze
@@ -20,6 +22,15 @@ class WithoutUTF8Test < Minitest::Test
 
     assert_equal 0, run.status, run.err
     assert_includes run.out, '2 examples, 0 failures'
+  end
+
+  # Before threads start, the source of the specs is searched for what gets in each other's way.
+  def test_a_file_in_another_encoding_runs_on_threads
+    spec = "# encoding: iso-8859-1\n#{groups("it('heißt „Café“') { expect('ä'.encoding.to_s).to eq 'ISO-8859-1' }")}"
+    run = run_spec(spec.delete('„“').encode('ISO-8859-1'), env: { **THREADS, 'LC_ALL' => 'C.UTF-8' })
+
+    assert_equal 0, run.status, run.err
+    assert_includes run.out, '4 examples, 0 failures'
   end
 
   # The second run reads what the first one wrote.

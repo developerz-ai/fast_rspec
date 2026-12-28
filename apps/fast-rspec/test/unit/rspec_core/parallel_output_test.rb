@@ -105,7 +105,7 @@ class RSpecCoreParallelOutputTest < Minitest::Test
   end
 
   def test_file_systems_without_nameless_files_will_do
-    without = 'Module.new { def new(path, *) = File.directory?(path) ? raise(Errno::EOPNOTSUPP) : super }'
+    without = 'Module.new { def new(path, *, **) = File.directory?(path) ? raise(Errno::EOPNOTSUPP) : super }'
 
     each_pool("File.singleton_class.prepend(#{without})\n#{groups("it('a') { puts 'kept' }")}") do |result|
       assert_equal 4, result.out.scan('kept').size, result.err
