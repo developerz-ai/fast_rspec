@@ -41,11 +41,12 @@ module SimpleCov
       end
 
       def warn_about_shared_names(names)
-        names.values.flatten.tally.each do |name, count|
-          next if count == 1
+        paths_by_name = Hash.new { |paths, name| paths[name] = [] }
+        names.each { |path, all| all.each { |name| paths_by_name[name] << path } }
+        paths_by_name.each do |name, paths|
+          next if paths.one?
 
-          paths = names.select { |_path, all| all.include?(name) }.keys
-          warn("warning — command_name #{name.inspect} appears in #{count} input files (#{paths.join(', ')}); " \
+          warn("warning — command_name #{name.inspect} appears in #{paths.size} input files (#{paths.join(', ')}); " \
                'entries will be merged')
         end
       end

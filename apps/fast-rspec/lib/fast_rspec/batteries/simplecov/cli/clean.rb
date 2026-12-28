@@ -13,6 +13,7 @@ module SimpleCov
 
       def call(_arguments)
         directory = settings.coverage_dir
+        raise Failure, "removes nothing, as #{settings.config_file} may name another directory" if settings.misread?
         raise Failure, "refusing to remove unsafe coverage directory #{directory.inspect}" if holds_project?(directory)
         return status("#{directory} doesn't exist; nothing to do") unless Dir.exist?(directory)
         return status("would remove #{directory} (#{count(directory)} entries)") if @dry_run

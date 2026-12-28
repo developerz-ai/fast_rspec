@@ -135,6 +135,13 @@ class ReportTest < Minitest::Test
     end
   end
 
+  # By how much, and how long it takes in all.
+  def test_a_group_whose_tests_take_longer_than_most
+    in_project("#{even}9.0 | 10 | - | ./a_spec.rb | 1\n") do |root|
+      assert_match(/^  8\.0 s of 9\.0 s  a_spec\.rb, 10 tests$/, report(root)[1])
+    end
+  end
+
   # Those of the last run by name, and what is left marked of runs before.
   def test_what_failed # rubocop:disable Minitest/MultipleAssertions
     in_project("1.0 | 10 | F | ./a_spec.rb | 1\n1.0 | 10 | F | x_test.rb | XTest\n") do |root|

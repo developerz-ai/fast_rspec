@@ -39,6 +39,17 @@ class SimpleCovCleanAndOpenTest < Minitest::Test
     end
   end
 
+  # It may have named another directory, and what is removed is gone.
+  def test_nothing_is_removed_if_the_settings_fail
+    in_directory(**FILES, '.simplecov' => "SimpleCov.coverage_dir 'reports'\nraise 'oh'") do |dir|
+      out, err, status = simplecov_in(dir, 'clean')
+
+      assert_equal ['', 1], [out, status]
+      assert_equal "simplecov clean: removes nothing, as #{dir}/.simplecov may name another directory\n", err.lines.last
+      assert_path_exists "#{dir}/coverage/index.html"
+    end
+  end
+
   def test_open_starts_the_program_of_the_system
     skip 'It starts another program there' unless RbConfig::CONFIG['host_os'].match?(/linux|bsd/)
 

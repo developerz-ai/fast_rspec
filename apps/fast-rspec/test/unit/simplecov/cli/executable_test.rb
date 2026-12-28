@@ -20,9 +20,11 @@ class SimpleCovExecutableTest < Minitest::Test
   def test_it_loads_little
     in_directory('list.rb' => 'at_exit { puts $LOADED_FEATURES.grep(%r{/lib/(?:fast_rspec|compat)/}) }',
                  'coverage/coverage.json' => '{"coverage":{}}') do |dir|
-      out, = RubyCommand.capture(ENVIRONMENT, '-r./list', EXECUTABLE, 'uncovered', chdir: dir)
-      files = out.lines(chomp: true).drop(1).map { |path| path[%r{/lib/(.*)}, 1] }
+      out, _, status = RubyCommand.capture(ENVIRONMENT, '-r./list', EXECUTABLE, 'uncovered', chdir: dir)
+      answer, *files = out.lines(chomp: true)
+      files.map! { |path| path[%r{/lib/(.*)}, 1] }
 
+      assert_equal ['simplecov uncovered: nothing to report', true], [answer, status.success?]
       assert_operator files.size, :<=, 15, files.join("\n")
       assert_empty files.grep_v(%r{\Afast_rspec/batteries/simplecov/})
     end

@@ -200,8 +200,8 @@ end
 |---|---|
 | `simplecov uncovered` | the files with the least coverage. `--missing` names the lines, `--criterion branch` counts branches |
 | `simplecov uncovered --annotate github` | a warning at each such line of a pull request; also for `gitlab`, `azure`, `buildkite`, `teamcity` and `rdjson` |
-| `simplecov patch --base main` | only what the branch has changed. `--minimum 90` fails below that |
-| `simplecov diff old/coverage.json` | what is better or worse than in another report. `--fail-on-drop` fails if anything is worse |
+| `simplecov patch --base origin/main` | only what the branch has changed, together with what is not committed yet. `--minimum 90` fails below that |
+| `simplecov diff old/coverage.json` | what is better or worse than in another report. `--fail-on-drop` fails if a file is worse; with `--threshold 2` only one that has lost two points or more |
 | `simplecov report`, `coverage PATH`, `show PATH` | the totals, the numbers of one file, its source with what never ran |
 | `simplecov merge FILES` | one `.resultset.json` out of several |
 | `simplecov open`, `clean` | the report in a browser, or removes it |

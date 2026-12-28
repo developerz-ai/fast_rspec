@@ -17,6 +17,9 @@ module SimpleCov
         @coverage_dir = config_file ? configured_directory(stderr) : DEFAULT_DIRECTORY
       end
 
+      # Whether the .simplecov failed, so that the reports may be elsewhere.
+      def misread? = @misread ? true : false
+
       def report = File.join(coverage_dir, 'coverage.json')
       def page = File.join(coverage_dir, 'index.html')
       def resultset = File.join(coverage_dir, '.resultset.json')
@@ -36,6 +39,7 @@ module SimpleCov
           ::SimpleCov.coverage_dir
         end
       rescue ScriptError, StandardError => e
+        @misread = true
         stderr.puts("simplecov: failed to read coverage_dir from #{config_file}: #{e.class}: #{e.message}")
         DEFAULT_DIRECTORY
       end

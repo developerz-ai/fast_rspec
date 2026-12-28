@@ -52,12 +52,13 @@ class DoctorAdviceTest < Minitest::Test
 
   # No message of a run says so.
   def test_a_rake_task_that_starts_ruby_twice_is_named
-    task = "require 'rspec/core/rake_task'\n"
+    task = "require 'rspec/core/rake_task'\nRSpec::Core::RakeTask.new\n"
     ours = "require 'fast_rspec'\n"
+    specs = { 'spec/spec_helper.rb' => ours, 'spec/a_spec.rb' => "require 'spec_helper'\n" }
     { { 'Rakefile' => task } => true, { 'Rakefile' => "#{ours}#{task}" } => false,
       { 'Rakefile' => task, 'spec/spec_helper.rb' => '' } => false,
       { 'Rakefile' => task, 'bin/rails' => '' } => false }.each do |files, named|
-      status, report = with_rspec_ahead({ 'spec/spec_helper.rb' => ours, 'spec/a_spec.rb' => '' }.merge(files))
+      status, report = with_rspec_ahead(specs.merge(files))
 
       assert_equal named, report.include?('the task in Rakefile starts Ruby twice'), report
       assert_equal 0, status if named
