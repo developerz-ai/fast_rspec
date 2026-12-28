@@ -15,8 +15,9 @@ module FastRspec
       # has to say about it.
       AHEAD = 0.5
 
-      def initialize(id, driver, wire, deferred: false)
+      def initialize(id, driver, wire, deferred: false, number: id)
         @id = id
+        @number = number
         @driver = driver
         @wire = wire
         @deferred = deferred
@@ -151,7 +152,7 @@ module FastRspec
 
       def set_up
         Runner.enter_worker(@id)
-        ENV['TEST_ENV_NUMBER'] = self.class.env_number(@id)
+        ENV['TEST_ENV_NUMBER'] = self.class.env_number(@number)
         # A suite that a test runs in a process of its own must not start as many workers again.
         ENV['FAST_RSPEC_WORKERS'] = '1'
         Hooks.run(:worker_boot, @id)

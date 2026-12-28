@@ -32,7 +32,8 @@ module FastRspec
         @parents = []
         @verdicts = Verdicts.new(driver, scheduler)
         deferred = driver.respond_to?(:defer_fork_shutdown?) && driver.defer_fork_shutdown?
-        @teardown = Supervisor::Teardown.new(@verdicts) if deferred
+        # One live crew and one retired crew at most, including retries and exclusive work.
+        @teardown = Supervisor::Teardown.new(@verdicts, limit: size * 2) if deferred
         Hooks.with_deferred_shutdown(deferred) { run_all(*scheduler.divide, prepared) }
       ensure
         @teardown = nil
@@ -58,6 +59,9 @@ module FastRspec
         # In the order of a serial run, which one worker can afford.
         supervise(alone, Staffing.new(1), alone: true) if alone.any?
         confirm
+      rescue Interrupt
+        @verdicts.release
+        raise
       rescue SignalException, StandardError
         @teardown&.abort!
         @verdicts.release
@@ -95,32 +99,36 @@ module FastRspec
       end
 
       def build_supervisor(type, indexes, staffing, **)
-        type.new(@verdicts, staffing, indexes, teardown: @teardown, **) { |id| start(id, @verdicts.driver) }
+        type.new(@verdicts, staffing, indexes, teardown: @teardown, **) do |id, number|
+          number ? start(id, @verdicts.driver, number: number) : start(id, @verdicts.driver)
+        end
       end
 
       # A child that kept a sibling's socket would hide that sibling's death from the parent, so
       # each child closes the parent ends that are open when it is forked.
-      def start(id, driver)
+      def start(id, driver, number: id)
         parent, child = UNIXSocket.pair
         @parents.reject!(&:closed?)
         @parents << parent
         Hooks.run(:each_fork)
         [$stdout, $stderr].each(&:flush)
-        pid = Process.fork { child_main(id, driver, child) }
+        pid = Process.fork do
+          @teardown ? child_main(id, driver, child, number: number) : child_main(id, driver, child)
+        end
         [pid, Wire.new(parent)]
       ensure
         child&.close
         parent&.close unless pid
       end
 
-      def child_main(id, driver, socket)
+      def child_main(id, driver, socket, number: id)
         trap('INT', 'IGNORE') # until the worker is ready for it
         NoTerminal.install($stdin) if $stdin.tty? # a file or pipe stays
         @parents.each(&:close)
         wire = Wire.new(socket)
         leave_parents_handlers_alone(wire)
         streams = [$stdout, $stderr].map(&:dup)
-        Worker.new(id, driver, wire, deferred: !@teardown.nil?).run
+        Worker.new(id, driver, wire, deferred: !@teardown.nil?, number: number).run
       rescue Exception => e # rubocop:disable Lint/RescueException -- raised again
         @uncaught = e unless e.is_a?(SystemExit)
         raise

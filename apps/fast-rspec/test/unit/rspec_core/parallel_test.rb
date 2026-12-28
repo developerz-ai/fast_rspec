@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require 'timeout'
 require_relative 'support/command'
 require_relative 'support/pools'
 
@@ -351,7 +352,111 @@ class RSpecCoreForkDrainTest < Minitest::Test
     end
   end
 
+  SIGNAL_SPEC = <<~'RUBY'
+    require 'timeout'
+    mark = ->(name) { File.write("#{name}.#{Process.pid}", '') }
+    RSpec.configure do |c|
+      c.before(:suite) { mark.call('boot') }
+      c.after(:suite) do
+        mark.call('cleanup')
+        if ENV['SLOW_CLEANUP']
+          sleep 4
+        elsif ENV['CLEANUP_BARRIER']
+          Timeout.timeout(10) { sleep 0.01 until Dir['cleanup.*'].size == 8 }
+        end
+        mark.call('down')
+      end
+    end
+    8.times do |i|
+      RSpec.describe("group #{i}") do
+        it('runs') do
+          mark.call('running')
+          Timeout.timeout(10) { sleep 0.01 until Dir['running.*'].size == 8 }
+          if ENV['LONG_EXAMPLE']
+            sleep 4
+          elsif i == 7 && !ENV['DRAIN']
+            sleep 30
+          end
+          mark.call('done')
+        end
+      end
+    end
+  RUBY
+
+  def test_sigterm_releases_parked_workers_together
+    signal_run('TERM', { 'CLEANUP_BARRIER' => '1' }) do |dir, status|
+      assert_equal Signal.list.fetch('TERM'), status.termsig
+      assert_equal 8, Dir.glob('down.*', base: dir).size
+    end
+  end
+
+  def test_first_interrupt_waits_for_long_examples
+    signal_run('INT', { 'LONG_EXAMPLE' => '1' }) do |dir, status|
+      refute_predicate status, :success?
+      counts = %w[done down].map { |kind| Dir.glob("#{kind}.*", base: dir).size }
+
+      assert_equal [8, 8], counts
+    end
+  end
+
+  def test_sigterm_during_serial_drain_releases_the_other_workers
+    signal_run('TERM', { 'DRAIN' => '1', 'CLEANUP_BARRIER' => '1' }, ready: 'cleanup') do |dir, status|
+      assert_equal Signal.list.fetch('TERM'), status.termsig
+      assert_equal 8, Dir.glob('down.*', base: dir).size
+    end
+  end
+
+  def test_second_interrupt_cancels_parked_cleanup
+    signal_run('INT', { 'SLOW_CLEANUP' => '1', 'LONG_EXAMPLE' => '1' }, ready: 'cleanup', twice: true) do |dir, status|
+      refute_predicate status, :success?
+      assert_empty Dir.glob('down.*', base: dir)
+    end
+  end
+
   private
+
+  def signal_run(signal, extra = {}, ready: 'running', twice: false)
+    skip unless POOLS.include?('fork')
+
+    with_specs('a_spec.rb' => SIGNAL_SPEC) do |dir|
+      run_signalled_fixture(dir, signal, extra, ready, twice) { |status| yield dir, status }
+    end
+  end
+
+  def run_signalled_fixture(dir, signal, extra, ready, twice)
+    env = ENVIRONMENT.merge('FAST_RSPEC_WORKERS' => '8', 'FAST_RSPEC_POOL' => 'fork', **extra)
+    redirects = { chdir: dir, pgroup: true, %i[out err] => File.join(dir, 'output') }
+    pid = Process.spawn(env, RbConfig.ruby, EXECUTABLE, 'a_spec.rb', **redirects)
+    Timeout.timeout(20) do
+      count = ready == 'running' ? 8 : 1
+      sleep 0.01 until Dir.glob("#{ready}.*", base: dir).size >= count
+      Process.kill(signal, pid)
+      if twice
+        sleep 0.1
+        Process.kill(signal, pid)
+      end
+      yield Process.wait2(pid).last
+
+      assert_no_fixture_workers(dir)
+    end
+  rescue Timeout::Error
+    flunk "fixture timed out: #{Dir.children(dir)}\n#{File.read(File.join(dir, 'output'))}"
+  ensure
+    kill_fixture(pid) if pid
+  end
+
+  def assert_no_fixture_workers(dir)
+    Dir.glob('boot.*', base: dir).each do |file|
+      pid = file.split('.').last.to_i
+      assert_raises(Errno::ESRCH) { Process.kill(0, pid) }
+    end
+  end
+
+  def kill_fixture(pid)
+    Process.kill('KILL', -pid)
+  rescue Errno::ESRCH
+    nil
+  end
 
   def assert_confirmed_run(result)
     assert_equal 0, result.status, result.out + result.err

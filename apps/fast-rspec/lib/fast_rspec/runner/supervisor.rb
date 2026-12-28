@@ -115,20 +115,27 @@ module FastRspec
       # One invocation's parked processes, across all of its supervisors. Only one may run
       # teardown at a time, including the exit handlers that run after its farewell.
       class Teardown
-        def initialize(verdicts)
+        def initialize(verdicts, limit:)
           @verdicts = verdicts
           @driver = verdicts.driver
           @parked = {}
+          @live = {}
           @ids = {}
           @next_number = 0
           @lost = []
+          @limit = limit
         end
 
         # Parking hands back the database slot, not resources that a suite hook keyed by
         # TEST_ENV_NUMBER may still hold. Keep those numbers reserved across all supervisors.
         def start(id)
+          if @live.size >= @limit
+            raise BootError, "deferred suite teardown holds #{@limit} workers; run with FAST_RSPEC_WORKERS=1"
+          end
+
           number = [id, @next_number].max
           worker = yield id, number
+          @live[worker.first] = true
           @next_number = number + 1
           worker
         end
@@ -136,11 +143,12 @@ module FastRspec
         def park(slot)
           track(slot)
           @parked[slot.pid] = slot
-          tell(slot, Wire::LEAVE) if @deadline
+          release(slot) if @deadline
         end
 
         def lost(slot)
           track(slot)
+          @live.delete(slot.pid)
           @lost << slot.id
         end
 
@@ -148,10 +156,12 @@ module FastRspec
           return if @deadline
 
           @deadline = clock + LAST_SECONDS
-          @parked.each_value { |slot| tell(slot, Wire::LEAVE) }
+          @parked.each_value { |slot| release(slot) }
         end
 
         def expired? = @deadline && clock >= @deadline
+
+        def interrupted! = @interrupted = true
 
         def cancel!
           @deadline = clock
@@ -194,25 +204,30 @@ module FastRspec
         end
 
         def interrupt
-          return cancel! if @deadline
+          return cancel! if @interrupted || @deadline
 
-          abort!
           @verdicts.interrupted
           @interrupted = true
         end
 
         def release_one
           slot = @parked.each_value.first
-          if slot.state == :parked
-            tell(slot, Wire::SHUTDOWN)
-            slot.state = :teardown
-          end
+          release(slot)
           await_exit(slot)
           return if expired?
 
           slot.wire.close
           @parked.delete(slot.pid)
+          @live.delete(slot.pid)
           report_exit(slot)
+        end
+
+        def release(slot)
+          tell(slot, Wire::LEAVE) if @deadline
+          return unless slot.state == :parked
+
+          tell(slot, Wire::SHUTDOWN)
+          slot.state = :teardown
         end
 
         def await_exit(slot)
@@ -506,7 +521,7 @@ module FastRspec
         @interrupts += 1
         return escape if @interrupts > 1
 
-        @teardown&.abort!
+        @teardown&.interrupted!
         tell(Wire::INTERRUPT)
         @verdicts.interrupted
       end

@@ -37,6 +37,9 @@ module FastRspec
 
       # Has each worker report, as the last thing it sends, which files its unit needed.
       class Driver < SimpleDelegator
+        # Recording needs a fresh process for every unit, not an invocation's parked crew.
+        def defer_fork_shutdown? = false
+
         def initialize(driver, recording)
           super(driver)
           @recording = recording

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative 'support/pools'
+require 'socket'
 
 # What comes before the first unit of a worker, how many of them start, and when each gets the next one.
 class HiringTest < Minitest::Test
@@ -85,6 +86,47 @@ class HiringTest < Minitest::Test
     assert_equal [old, replacement].sort, driver.farewells.select { |id, _pid| id == old.first }.sort
   end
 
+  def test_deferred_generations_have_distinct_environment_numbers
+    skip unless FORK
+
+    driver = Driver.new([1, :alone]) { ENV.fetch('TEST_ENV_NUMBER') }
+    driver.define_singleton_method(:defer_fork_shutdown?) { true }
+    run_pool(FastRspec::Runner::ForkPool.new(2), driver)
+
+    assert_equal 2, driver.results.values.uniq.size
+  end
+
+  def test_deferred_generations_stop_before_exhausting_processes
+    skip unless FORK
+
+    driver = Driver.new((1..30).to_a) { :failed }
+    driver.define_singleton_method(:defer_fork_shutdown?) { true }
+    _out, error = capture_io { run_pool(FastRspec::Runner::ForkPool.new(2), driver) }
+
+    assert_includes error, 'deferred suite teardown holds 4 workers'
+  end
+
+  def test_parent_eof_grants_parked_worker_cleanup
+    parent, child = UNIXSocket.pair
+    wire = FastRspec::Runner::Wire.new(child)
+    parent.close
+
+    assert_predicate wire, :shutdown_granted?
+  ensure
+    parent&.close unless parent.closed?
+    child&.close
+  end
+
+  def test_impact_recording_does_not_defer_single_unit_teardown
+    require 'fast_rspec/impact'
+
+    driver = Driver.new([]) { nil }
+    driver.define_singleton_method(:defer_fork_shutdown?) { true }
+    recording = FastRspec::Impact::Pool::Driver.new(driver, nil)
+
+    refute_predicate recording, :defer_fork_shutdown?
+  end
+
   # Even if the units would be done before it is ready.
   def test_the_last_worker_is_replaced_if_units_are_left
     skip unless FORK
@@ -150,9 +192,9 @@ class HiringTest < Minitest::Test
     began, says_so = IO.pipe
     in_time = nil
     pool = FastRspec::Runner::ForkPool.new(3)
-    pool.define_singleton_method(:start) do |id, driver|
+    pool.define_singleton_method(:start) do |id, driver, **options|
       in_time = !began.wait_readable(10).nil? if id == 2
-      super(id, driver).tap { |_pid, wire| wire.io.wait_readable(10) } # it is ready
+      super(id, driver, **options).tap { |_pid, wire| wire.io.wait_readable(10) } # it is ready
     end
     run_pool(pool, Driver.new([1, 2, 3]) { says_so.write('.') })
 
@@ -163,7 +205,7 @@ class HiringTest < Minitest::Test
     skip unless FORK
 
     pool = FastRspec::Runner::ForkPool.new(4)
-    pool.define_singleton_method(:start) { |id, driver| id < 2 ? super(id, driver) : raise(Errno::EMFILE) }
+    pool.define_singleton_method(:start) { |id, driver, **options| id < 2 ? super(id, driver, **options) : raise(Errno::EMFILE) }
     driver = Driver.new((1..20).to_a) { |n| n }
     _out, err = capture_io { run_pool(pool, driver) }
 

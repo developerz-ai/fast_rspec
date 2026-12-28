@@ -69,9 +69,9 @@ module FastRspec
 
           @told_to_leave = true if index == LEAVE
         end
-        false
+        true # EOF: the parent can no longer grant teardown, so clean up without it.
       rescue Errno::ECONNRESET
-        false
+        true
       rescue IOError, Errno::EBADF
         raise Broken
       end
