@@ -86,14 +86,15 @@ class HiringTest < Minitest::Test
     end
   end
 
-  # The first runs what failed last time, the last unit, and rests. Others can still take what is left.
+  # By the runtime log the last unit takes as long as all others, so it goes first, and its worker rests. The other can
+  # still take what is left.
   def test_a_worker_that_rests_is_not_replaced_while_others_run
     skip unless FORK
 
     driver = cleaning_up((1..16).to_a) { |n| sleep(n == 16 ? 0.01 : 0.1) && Process.pid }
-    count = forks { run_pool(FastRspec::Runner::ForkPool.new(2), driver, seconds: 0.1, failed: [16]) }
+    count = forks { run_pool(FastRspec::Runner::ForkPool.new(2), driver, seconds: ->(n) { n == 16 ? 2 : 0.1 }) }
 
-    assert_equal [2, 16], [count, driver.results.size]
+    assert_equal [2, 16, [16]], [count, driver.results.size, shares(driver).min_by(&:size)]
   end
 
   # The other one dies, and there is no process to be had for a third: only once the one that rests has gone.
@@ -101,10 +102,9 @@ class HiringTest < Minitest::Test
     skip unless FORK
 
     driver = cleaning_up([1, 2, 3, 4]) { |n| n == 1 ? sleep(0.3) && exit!(1) : n }
+    times = ->(n) { n == 4 ? 2 : 0.3 }
     said = with_no_room_for_fork(3) do
-      Timeout.timeout(20) do
-        run_pool(FastRspec::Runner::ForkPool.new(2), driver, seconds: 0.3, failed: [4], confirm: false)
-      end
+      Timeout.timeout(20) { run_pool(FastRspec::Runner::ForkPool.new(2), driver, seconds: times, confirm: false) }
     end
 
     assert_equal [[2, 3, 4], [1]], [driver.results.keys.sort, driver.crashes.keys]

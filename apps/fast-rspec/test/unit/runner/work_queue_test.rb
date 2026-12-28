@@ -11,8 +11,8 @@ class WorkQueueTest < Minitest::Test
     def tests(_index) = 1
   end
 
-  def queue(costs, workers: 2, urgent: [], setup: 0.0)
-    FastRspec::Runner::WorkQueue.new(Plan.new(costs, setup), [*costs.each_index], workers, urgent: urgent)
+  def queue(costs, workers: 2, setup: 0.0, **)
+    FastRspec::Runner::WorkQueue.new(Plan.new(costs, setup), [*costs.each_index], workers, **)
   end
 
   # What one worker gets, with or without others that could take what it leaves behind.
@@ -62,6 +62,14 @@ class WorkQueueTest < Minitest::Test
 
   def test_what_is_urgent_is_brought_forward
     assert_equal [2, 3], rounds(queue([1, 1, 1, 1], urgent: [2]))
+  end
+
+  # Only what would hold up the end is, and no sooner than it has to be.
+  def test_a_worker_that_is_not_replaced_does_not_leave_the_others_early
+    costs = [*[1] * 24, 12]
+
+    assert_equal [24], rounds(queue(costs, urgent: [24])).first(1)
+    assert_equal [*0..11, 24], rounds(queue(costs, urgent: [24], replaced: false))
   end
 
   def test_nothing_is_brought_forward_if_nobody_could_run_the_others

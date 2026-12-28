@@ -20,16 +20,17 @@ module FastRspec
       # Tests in the queue.
       attr_reader :tests
 
-      # `indexes` in ascending order, and so the urgent ones among them.
-      def initialize(scheduler, indexes, workers, urgent: [])
+      # `indexes` in ascending order, and so the urgent ones among them. Where a worker that has come too far is not
+      # `replaced`, it is of no use from then on, so nothing is urgent, and nothing long has a head start.
+      def initialize(scheduler, indexes, workers, urgent: [], replaced: true)
         @scheduler = scheduler
         @workers = workers
         @indexes = indexes.dup
-        @urgent = urgent.dup
+        @urgent = replaced ? urgent.dup : []
         @seconds = @cost = 0.0
         @tests = @unmeasured = 0
         @indexes.each { |index| count(index, 1) }
-        @long = @cost / workers * LONG
+        @long = replaced ? @cost / workers * LONG : Float::INFINITY
         @setup = scheduler.setup
         @longest = longest_first
       end

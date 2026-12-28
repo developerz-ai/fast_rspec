@@ -45,7 +45,8 @@ module FastRspec
         @staffing = staffing
         @limit = staffing.limit
         @start = start
-        @queue = WorkQueue.new(scheduler, indexes, @limit, urgent: indexes.select { |index| scheduler.failed?(index) })
+        @queue = WorkQueue.new(scheduler, indexes, @limit, urgent: indexes.select { |index| scheduler.failed?(index) },
+                                                           replaced: !@driver.cleans_up_last?)
         @boot = 0.0
         @slots = {}
         @interrupts = @started = @coming = 0
