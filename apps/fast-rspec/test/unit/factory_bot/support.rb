@@ -1,9 +1,8 @@
 # frozen_string_literal: true
 
-require 'open3'
-require 'rbconfig'
 require 'tmpdir'
 require 'fast_rspec/batteries/factory_bot'
+require_relative '../support/ruby_command'
 
 module FactoryBotTests
   User = Struct.new(:name, :email, :role, :id, :created_at, :saved) do
@@ -35,10 +34,10 @@ module FactoryBotTests
     # For what must be observed in a process of its own; returns its output.
     def ruby(script, *flags, chdir: ROOT)
       paths = %w[lib/compat lib].map { |dir| "-I#{File.join(ROOT, dir)}" }
-      output, status = Open3.capture2e(RbConfig.ruby, *paths, *flags, '-e', script, chdir: chdir)
-      raise Minitest::Assertion, output unless status.success?
+      out, err, status = RubyCommand.capture({}, *paths, *flags, '-e', script, chdir: chdir)
+      raise Minitest::Assertion, out + err unless status.success?
 
-      output.strip
+      (out + err).strip
     end
   end
 end

@@ -18,7 +18,35 @@ module FastRspec
         # The user's name for a worker's copy of a configured database; nil when it is ours to choose.
         def [](config_name, id) = (for_worker(id)[config_name] if @configured.include?(config_name))
 
+        # A program that a test starts reads the file again, which may add the number to what a variable says. Returns
+        # the changes to the environment, of the ones given, with which that ends at the worker's `databases`, here by
+        # the names of their configurations.
+        def agree(changes, id, databases)
+          return changes if changes.empty? || !mentioned?
+
+          text = File.read(file)
+          used, others = changes.partition { |variable, _| text.include?(variable) }.map(&:to_h)
+          closed = changes.merge(used.transform_values { |value| Urls.closed(value) })
+          found = [changes, others, closed].find { |candidate| leads_to?(databases, id, candidate) }
+          return found if found
+
+          Isolation.debug('a program that a test starts finds another database than the worker, as database.yml has ' \
+                          'TEST_ENV_NUMBER in it')
+          changes
+        end
+
         private
+
+        def leads_to?(databases, id, changes)
+          found = read(id, changes)
+          databases.all? { |name, database| same?(database, found[name]) }
+        rescue StandardError => e # what the file makes of it is no URL, say
+          Isolation.debug("database.yml cannot be read with other variables: #{e.message}")
+          false
+        end
+
+        # The path of a file may be written in several ways.
+        def same?(one, other) = one == other || [one, other].map { |name| SQLite.path(name) }.uniq.one?
 
         def for_worker(id) = @names[id] ||= read(id)
 
@@ -32,13 +60,14 @@ module FastRspec
 
         def rails? = defined?(::Rails.application) && ::Rails.application ? true : false
 
-        def read(id)
-          previous = ENV.fetch('TEST_ENV_NUMBER', nil)
-          ENV['TEST_ENV_NUMBER'] = Runner::Worker.env_number(id)
+        def read(id, changes = {})
+          changes = changes.merge('TEST_ENV_NUMBER' => Runner::Worker.env_number(id))
+          previous = changes.to_h { |variable, _| [variable, ENV.fetch(variable, nil)] }
+          ENV.update(changes)
           configurations = ::ActiveRecord::DatabaseConfigurations.new(raw)
           configurations.configs_for(env_name: @env_name, include_hidden: true).to_h { |c| [c.name, c.database] }
         ensure
-          ENV['TEST_ENV_NUMBER'] = previous
+          ENV.update(previous)
         end
 
         def raw

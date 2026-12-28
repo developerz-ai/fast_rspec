@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require 'open3'
 require 'fast_rspec/impact'
 
 if FastRspec::Impact::Outline.available?
@@ -78,13 +79,13 @@ if FastRspec::Impact::Outline.available?
       end
     end
 
-    def test_a_file_with_an_error_or_a_method_that_ran_early_counts_as_a_whole
-      assert_predicate Outline.new("#{MODEL}\ndef", 'a.rb'), :whole?
-      line = MODEL.lines.index { |text| text.include?('def newest') } + 1
+    # Not blocks: those in the body of a class run early in any case, and are in the outline.
+    def test_where_what_is_left_out_begins
+      lines = MODEL.lines.each_with_index.filter_map { |text, index| index + 1 if text.match?(/def |->/) }
 
-      assert_predicate Outline.new(MODEL, 'a.rb', ran: [line]), :whole?
-      # A block in the body of a class runs early in any case, and is in the outline.
-      refute_predicate Outline.new(MODEL, 'a.rb', ran: [line + 3]), :whole?
+      assert_equal lines, Outline.new(MODEL, 'a.rb').omitted.sort
+      assert_empty Outline.new(TEST, 'a_test.rb', tests: true).omitted
+      assert_nil Outline.new("#{MODEL}\ndef", 'a.rb').omitted
     end
 
     def test_tests_do_nothing_for_others
@@ -105,6 +106,26 @@ if FastRspec::Impact::Outline.available?
     def test_requires_are_told_by_the_path_they_lead_to
       assert_equal %w[rails_helper], Outline.new(SPEC, 'spec/models/a_spec.rb', tests: true).requires
       assert_equal %w[/test/test_helper], Outline.new(TEST, 'test/models/a_test.rb', tests: true).requires
+    end
+
+    # As on Ruby 4.1, where Prism is a part of Ruby and no gem that every bundle has. In a process of its own, as it
+    # takes a constant away.
+    def test_goes_by_the_prism_that_is_a_part_of_ruby
+      skip 'no other Ruby has --changed' unless RUBY_ENGINE == 'ruby'
+      script = <<~RUBY
+        require 'prism'
+        Object.const_set(:Ruby, Module.new) unless defined?(Ruby)
+        Ruby.const_set(:Prism, Object.__send__(:remove_const, :Prism)) unless defined?(Ruby::Prism)
+        $LOADED_FEATURES.reject! { |file| file.end_with?('/prism.rb') }
+        $LOAD_PATH.reject! { |directory| File.file?(File.join(directory, 'prism.rb')) }
+        require 'fast_rspec/base'
+        require 'fast_rspec/impact'
+        outline = FastRspec::Impact::Outline.new("def a\n  1\nend\n", 'a.rb')
+        print FastRspec::Impact::Outline.available?, outline.omitted
+      RUBY
+      output, = Open3.capture2e(RbConfig.ruby, "-I#{File.expand_path('../../../lib', __dir__)}", '-e', script)
+
+      assert_equal 'true[1]', output
     end
 
     private

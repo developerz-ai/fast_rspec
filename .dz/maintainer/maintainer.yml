@@ -26,7 +26,7 @@ triage:
   required_fields: [steps, expected, actual, version]
   qualify_into: [bug, feature, dupe, question]
   close_unanswered_repro_after_days: 14
-  # From AGENTS.md "Never" and the three pillars.
+  # From AGENTS.md § Non-negotiables.
   non_goals:
     - "Any change that requires users to edit their existing spec/test files, helpers or support files"
     - "A new test DSL or matcher syntax. Our RSpec/Minitest implement upstream's public API exactly"

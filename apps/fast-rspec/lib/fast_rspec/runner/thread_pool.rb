@@ -26,9 +26,8 @@ module FastRspec
 
       # Seconds on these Rubies. The next run is worth threads only if they save more than that.
       def get_ready(scheduler)
-        begun = Clock.now
-        Autoloads.settle!
-        scheduler.record_setup(Clock.now - begun)
+        _, seconds = Stopwatch.new.time { Autoloads.settle! }
+        scheduler.record_setup(seconds)
       end
 
       # As in a forked worker, for suites that tests run in a process of their own.

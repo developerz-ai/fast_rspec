@@ -55,6 +55,7 @@ module FastRspec
           moves(0) if @active && FastRspec.configuration.pool == :fork # so that it is known which servers are the same
           # Before anything is cloned: a database with connections cannot be a template.
           disconnect
+          @stores.grep(ActiveRecordStore).each(&:disconnect_loose) if @active
           @clones.create_user_named(FastRspec.configuration.workers)
           watch_exit unless @exit_watched
         ensure
@@ -73,7 +74,11 @@ module FastRspec
           Isolation.after_exit_handlers { @clones.release(id) } unless Isolation.threads?
           @clones.provision(id)
           @stores.each { |store| store.boot(id) }
-          lead_variables(moves(id)) unless Isolation.threads?
+          return if Isolation.threads?
+
+          moves = moves(id)
+          active_record = @stores.grep(ActiveRecordStore).first
+          lead_variables(active_record ? active_record.agree(moves, id) : moves)
         end
 
         # What a variable said before it was made to lead to this worker's copy. Nil if it says something else by now,

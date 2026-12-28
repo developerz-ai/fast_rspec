@@ -158,6 +158,7 @@ module FastRspec
           directory = "#{file}.fast_rspec_#{SecureRandom.hex(8)}"
           File.join(directory, File.basename(file)).tap do |inside|
             Runs.begin(identity, inside)
+            FileUtils.mkdir_p(File.dirname(file)) # `db/test<%= ENV['TEST_ENV_NUMBER'] %>/primary.sqlite3`, say
             Dir.mkdir(directory, 0o700)
           end
         end

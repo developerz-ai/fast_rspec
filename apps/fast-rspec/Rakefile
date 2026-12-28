@@ -32,7 +32,7 @@ namespace :test do
     exit Oracles::Runner.new(__dir__).run(ENV.fetch('ORACLE', nil))
   end
 
-  desc 'Demo apps: RSpec + Minitest suites on the upstream and fast_rspec stacks (STRICT=1 fails on fast_rspec too)'
+  desc 'Demo apps: their RSpec and Minitest suites on upstream and on fast_rspec, parallel and serial'
   task :apps do
     %w[../../demo/ruby ../../demo/rails].each { |dir| sh "cd #{dir} && bin/stacks" }
   end

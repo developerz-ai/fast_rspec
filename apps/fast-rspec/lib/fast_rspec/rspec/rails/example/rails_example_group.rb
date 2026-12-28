@@ -14,9 +14,15 @@ module RSpec
       include MinitestAssertionAdapter
       include FixtureSupport
       include TaggedLoggingAdapter
-      include ActiveSupport::CurrentAttributes::TestHelper
-      include ActiveSupport::ExecutionContext::TestHelper
       include ::ActiveJob::TestHelper if FeatureCheck.has_active_job?
+
+      # The executor resets them as well, and outside of the configuration's `around` hooks, which may set some.
+      included do
+        unless Configuration.executor_around_test_case?
+          include ActiveSupport::CurrentAttributes::TestHelper
+          include ActiveSupport::ExecutionContext::TestHelper
+        end
+      end
     end
   end
 end

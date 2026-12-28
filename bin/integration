@@ -2,8 +2,9 @@
 # The integration suites as CI runs them. Their servers are containers of this run, on free ports,
 # and gone when it ends, so nothing else on the machine is touched.
 #   bin/integration                every suite
-#   bin/integration databases      worker isolation on PostgreSQL, MySQL, Redis, Dragonfly and memcached
-#   bin/integration rails-8.1      or rails-7.2: the Rails integration, which needs no Docker
+#   bin/integration databases      worker isolation on PostgreSQL, MySQL and MariaDB
+#   bin/integration redis          the same on Redis, Dragonfly and memcached
+#   bin/integration rails-8.1      or rails-7.2: the Rails integration, without Docker
 #   bin/integration databases -- test/integration/isolation/clones_test.rb -n NAME
 set -euo pipefail
 bin="$(cd "$(dirname "$0")" && pwd)"
@@ -14,13 +15,19 @@ bin="$(cd "$(dirname "$0")" && pwd)"
 suites=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    databases | rails-*.*) suites+=("$1") ;;
+    databases | redis | rails-*.*) suites+=("$1") ;;
     --) shift; break ;;
-    *) echo "usage: bin/integration [databases] [rails-8.1] [rails-7.2] [-- minitest arguments]" >&2; exit 64 ;;
+    -h | --help) usage; exit ;;
+    *) usage >&2; exit 64 ;;
   esac
   shift
 done
-[ ${#suites[@]} -gt 0 ] || suites=(databases rails-8.1 rails-7.2)
+[ ${#suites[@]} -gt 0 ] || suites=(databases redis rails-8.1 rails-7.2)
+# What repeats a stage.
+again() {
+  case "$1" in sql-* | mariadb) echo "bin/integration databases" ;; redis*) echo "bin/integration redis" ;;
+    *) echo "bin/integration $1" ;; esac
+}
 
 # The host as well: another one may use the same Docker.
 label="fast_rspec.integration=$HOSTNAME:$$"
@@ -50,17 +57,22 @@ ready() {
   done
 }
 
-databases() {
-  docker info >/dev/null 2>&1 || { echo "bin/integration: databases need a running Docker — environment, not a verdict" >&2; exit 75; }
+# images IMAGE...: those that are missing, at once.
+images() {
+  local image pull pulls=()
+  docker info >/dev/null 2>&1 ||
+    { echo "bin/integration: $suite needs a running Docker — environment, not a verdict" >&2; exit 75; }
   containers=true
-  local image pulls=() pull part parts=(1 2 3) dragonfly=ghcr.io/dragonflydb/dragonfly:v1.38.0
-  [ $# -eq 0 ] || parts=(1) # a file or two are not worth dividing
-  local images=(postgres:18 mysql:8.4 redis:8 redis:6.2-alpine memcached:1.6 "$dragonfly")
-  [ $# -gt 0 ] || images+=(mariadb:11)
-  for image in "${images[@]}"; do
+  for image; do
     docker image inspect "$image" >/dev/null 2>&1 || { docker pull -q "$image" >/dev/null & pulls+=("$!"); }
   done
   for pull in ${pulls[@]+"${pulls[@]}"}; do wait "$pull"; done
+}
+
+databases() {
+  local part file parts=(1 2 3) others=(mariadb:11) sql=()
+  [ $# -eq 0 ] || parts=(1) others=() # a file or two are not worth dividing
+  images postgres:18 mysql:8.4 ${others[@]+"${others[@]}"}
   # The tests of databases take one core and look at all that is on a server, so each part has its own two.
   for part in "${parts[@]}"; do
     server "postgres-$part" 5432 postgres:18 -e POSTGRES_PASSWORD=postgres --tmpfs /var/lib/postgresql -- -c fsync=off
@@ -69,7 +81,39 @@ databases() {
   # For what leads out of a database, which is not the same there as on MySQL.
   [ $# -gt 0 ] || server mariadb 3306 mariadb:11 -e MARIADB_ROOT_PASSWORD=mysql --tmpfs /var/lib/mysql -- \
     --plugin-load-add=ha_federatedx
-  # One each for the two runs on Redis, which flush theirs.
+  for part in "${parts[@]}"; do
+    ready "postgres-$part" pg_isready -h 127.0.0.1
+    ready "mysql-$part" mysqladmin -h127.0.0.1 -uroot -pmysql ping
+  done
+  [ $# -gt 0 ] || ready mariadb mariadb-admin -h127.0.0.1 -uroot -pmysql ping
+
+  # with_databases PART STAGE [VARIABLE=VALUE] COMMAND...
+  with_databases() {
+    local postgres mysql name="$2"
+    postgres="$(address "postgres-$1" 5432)" mysql="$(address "mysql-$1" 3306)"; shift 2
+    stage "$name" env "FAST_RSPEC_TEST_POSTGRES_URL=postgres://postgres:postgres@$postgres" \
+      "FAST_RSPEC_TEST_MYSQL_URL=mysql://root:mysql@$mysql" "$@"
+  }
+  if [ $# -gt 0 ]; then
+    with_databases 1 databases test/integration/isolation/run "$@"
+    return
+  fi
+  # Each on servers of its own, so side by side.
+  for file in test/integration/isolation/*_test.rb; do
+    case "$file" in */redis*_test.rb | */cache_test.rb) ;; *) sql+=("$file") ;; esac
+  done
+  for part in "${parts[@]}"; do
+    with_databases "$part" "sql-$part" "FAST_RSPEC_PARTITION=$part/${#parts[@]}" \
+      test/integration/isolation/run "${sql[@]}"
+  done
+  stage mariadb env "FAST_RSPEC_TEST_MYSQL_URL=mysql://root:mysql@$(address mariadb 3306)" \
+    test/integration/isolation/run test/integration/isolation/outside_test.rb
+}
+
+redis() {
+  local dragonfly=ghcr.io/dragonflydb/dragonfly:v1.38.0 env
+  images redis:8 redis:6.2-alpine memcached:1.6 "$dragonfly"
+  # One each for the two runs, which flush theirs.
   server redis 6379 redis:8
   server redis-4 6379 redis:8
   # For the tests with two servers that do not know the same commands.
@@ -77,54 +121,31 @@ databases() {
   server memcached 11211 memcached:1.6
   # Its threads and memory are those of the machine otherwise.
   server dragonfly 6379 "$dragonfly" -- --proactor_threads=1 --maxmemory=256mb
-  for part in "${parts[@]}"; do
-    ready "postgres-$part" pg_isready -h 127.0.0.1
-    ready "mysql-$part" mysqladmin -h127.0.0.1 -uroot -pmysql ping
-  done
-  [ $# -gt 0 ] || ready mariadb mariadb-admin -h127.0.0.1 -uroot -pmysql ping
   ready redis redis-cli ping
   ready redis-4 redis-cli ping
   ready redis-old redis-cli ping
   ready dragonfly redis-cli ping
 
-  local env=(env "FAST_RSPEC_TEST_REDIS_URL=redis://$(address redis 6379)"
-             "FAST_RSPEC_TEST_OLD_REDIS_URL=redis://$(address redis-old 6379)"
-             "FAST_RSPEC_TEST_DRAGONFLY_URL=redis://$(address dragonfly 6379)"
-             "FAST_RSPEC_TEST_MEMCACHED_SERVER=$(address memcached 11211)")
-  # with_databases PART STAGE [VARIABLE=VALUE] COMMAND...
-  with_databases() {
-    local postgres mysql name="$2"
-    postgres="$(address "postgres-$1" 5432)" mysql="$(address "mysql-$1" 3306)"; shift 2
-    stage "$name" "${env[@]}" "FAST_RSPEC_TEST_POSTGRES_URL=postgres://postgres:postgres@$postgres" \
-      "FAST_RSPEC_TEST_MYSQL_URL=mysql://root:mysql@$mysql" "$@"
-  }
+  env=(env "FAST_RSPEC_TEST_REDIS_URL=redis://$(address redis 6379)"
+       "FAST_RSPEC_TEST_OLD_REDIS_URL=redis://$(address redis-old 6379)"
+       "FAST_RSPEC_TEST_DRAGONFLY_URL=redis://$(address dragonfly 6379)"
+       "FAST_RSPEC_TEST_MEMCACHED_SERVER=$(address memcached 11211)")
   if [ $# -gt 0 ]; then
-    with_databases 1 databases test/integration/isolation/run "$@"
-  else
-    # Each on servers of its own, so side by side.
-    local file sql=()
-    for file in test/integration/isolation/*_test.rb; do
-      case "$file" in */redis*_test.rb | */cache_test.rb) ;; *) sql+=("$file") ;; esac
-    done
-    for part in "${parts[@]}"; do
-      with_databases "$part" "sql-$part" "FAST_RSPEC_PARTITION=$part/${#parts[@]}" \
-        test/integration/isolation/run "${sql[@]}"
-    done
-    stage mariadb "${env[@]}" "FAST_RSPEC_TEST_MYSQL_URL=mysql://root:mysql@$(address mariadb 3306)" \
-      test/integration/isolation/run test/integration/isolation/outside_test.rb
-    stage redis "${env[@]}" test/integration/isolation/run test/integration/isolation/{redis*,cache}_test.rb
-    # The redis gem before 5 has no redis-client underneath, so another hook.
-    stage redis-gem-4 "${env[@]}" "FAST_RSPEC_TEST_REDIS_URL=redis://$(address redis-4 6379)" REDIS_VERSION='~> 4.8' \
-      test/integration/isolation/run test/integration/isolation/redis*_test.rb
+    stage redis "${env[@]}" test/integration/isolation/run "$@"
+    return
   fi
-  settle
+  stage redis "${env[@]}" test/integration/isolation/run test/integration/isolation/{redis*,cache}_test.rb
+  # The redis gem before 5 has no redis-client underneath, so another hook.
+  stage redis-gem-4 "${env[@]}" "FAST_RSPEC_TEST_REDIS_URL=redis://$(address redis-4 6379)" REDIS_VERSION='~> 4.8' \
+    test/integration/isolation/run test/integration/isolation/redis*_test.rb
 }
 
 for suite in "${suites[@]}"; do
   case "$suite" in
-    databases) databases "$@" ;;
+    databases | redis) "$suite" "$@" ;;
     # Uses every core itself, so one after the other.
-    *) stage "$suite" env "RAILS_VERSION=~> ${suite#rails-}.0" test/integration/rails/run "$@"; settle ;;
+    *) settle; stage "$suite" env "RAILS_VERSION=~> ${suite#rails-}.0" test/integration/rails/run "$@" ;;
   esac
 done
+settle
 verdict

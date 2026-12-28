@@ -9,6 +9,8 @@ module FastRspec
       # effect that outlives the process: configuration, a schema, or a template of anything else than a view.
       CODE = %r{\.(?:rb|rake)\z|(?:\A|/)(?:views|components)/.*(?<!\.yml|\.yaml|\.json|\.csv|\.txt|\.sql)\z}
       EVERYBODYS = %r{(?:\A|/)(?:config|db)/}
+      # What nobody can need without reading it.
+      PROSE = /\.(?:md|markdown|rdoc|adoc)\z/i
 
       # Reasons that are no file.
       FAILED = :failed
@@ -32,11 +34,20 @@ module FastRspec
       def reasons
         @reasons ||= begin
           stray = @record.groups.reject { |group| @suite.test?(group.file) }.filter_map { |group| reason(group) }.first
-          known = @record.groups.select { |group| group.options == @suite.options }.group_by(&:file)
           @suite.files.to_h do |file|
             [file, stray || (known.key?(file) ? known[file].filter_map { |group| reason(group) }.first : UNKNOWN)]
           end.compact
         end
+      end
+
+      # Of the files that have to run those that a change is most likely about: it is one to the file, or to what its
+      # tests have loaded, read or run. Nobody can tell whether it matters to the others. Empty if that is all of them.
+      def nearest
+        changed = @changed.to_set
+        near = reasons.keys.select do |file|
+          changed.include?(file) || known[file]&.any? { |group| changed.intersect?(group.own) }
+        end
+        near.size < reasons.size ? near : []
       end
 
       def anything_changed? = @changed.any?
@@ -45,6 +56,9 @@ module FastRspec
       def reason(group) = @causes[group]
 
       private
+
+      # The groups that these options have had, by file.
+      def known = @known ||= @record.groups.select { |group| group.options == @suite.options }.group_by(&:file)
 
       def cause(group) = group.passed ? @changed.find { |name| affects?(name, group) } : FAILED
 
@@ -57,14 +71,14 @@ module FastRspec
         @outside.fetch(name) { @outside[name] = affects_others?(name) }
       end
 
-      # Whether it does so to groups that ran without loading or reading it. They may well look which files there
-      # are.
+      # Whether it does so to groups that ran without loading or reading it, which may be all. They may well look which
+      # files there are.
       def affects_others?(name)
         return !@record.files.key?(name) && outline_changed?(name) if test?(name)
-        return true unless @record.files.key?(name) && @snapshot.digests.key?(name)
         return false if @suite.others?(name)
+        return true unless @record.files.key?(name) && @snapshot.digests.key?(name)
 
-        name.match?(EVERYBODYS) || !name.match?(CODE) || !@record.loaded?(name)
+        !name.match?(PROSE) && (name.match?(EVERYBODYS) || !name.match?(CODE))
       end
 
       def test?(name) = @record.files.key?(name) ? @record.tests?(name) : @suite.test?(name)
@@ -77,8 +91,8 @@ module FastRspec
           source = @snapshot.read(name)
           next @outlines[name] = true unless source || tests
 
-          before, required = @record.outlines[name] || Outline.summary('', name, tests: tests)
-          now, requires = Outline.summary(source.to_s, name, tests: tests)
+          before, _omitted, required = @record.outlines[name] || Outline.summary('', name, tests: tests)
+          now, _omitted, requires = Outline.summary(source.to_s, name, tests: tests)
           @outlines[name] = before != now || !provided?(name, (required | requires) - (required & requires))
         end
       end

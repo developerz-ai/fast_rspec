@@ -85,6 +85,104 @@ class ThreadPoolTest < Minitest::Test
     assert_equal 2, run_pool(pool, Driver.new([1, 2]) { |n| n }).results.size
   end
 
+  # Many a suite ends all threads that it finds after a test, and may meet a worker anywhere.
+  def test_a_worker_that_is_ended_while_it_waits_costs_no_unit
+    driver = Driver.new((1..6).to_a) { |n| n }
+    driver.define_singleton_method(:result) do |unit, payload, worker|
+      worker.thread.kill.join if unit == 1
+      super(unit, payload, worker)
+    end
+    run_pool(FastRspec::Runner::ThreadPool.new(2), driver)
+
+    assert_equal [(1..6).to_a, {}, []], [driver.results.keys.sort, driver.crashes, driver.failures]
+  end
+
+  def test_a_worker_that_is_ended_while_it_boots_is_replaced
+    booting = Thread::Queue.new
+    boots = 0
+    driver = Driver.new([1, 2, 3]) do |n|
+      booting.pop.kill if n == 1
+      200.times { boots < 3 && sleep(0.01) } # there has to be work left for the next one
+      n
+    end
+    driver.define_singleton_method(:boot) do |id|
+      super(id)
+      (booting << Thread.current) && sleep if (boots += 1) == 2
+    end
+    run_pool(FastRspec::Runner::ThreadPool.new(2), driver)
+
+    assert_equal [[1, 2, 3], {}, 3], [driver.results.keys.sort, driver.crashes, boots]
+  end
+
+  # One that is ended before its first line, say. Nothing tells of it but that it is gone.
+  def test_a_thread_that_vanishes_does_not_hang_the_run
+    driver = Driver.new([1, 2, 3]) { |n| n }
+    scheduler = FastRspec::Runner::Scheduler.new(driver, FastRspec::Runner::RuntimeLog.new(nil))
+    crew = FastRspec::Runner::ThreadCrew.new(1, FastRspec::Runner::Verdicts.new(driver, scheduler))
+    threads = 0
+    crew.instance_variable_get(:@work).define_singleton_method(:run) { |slot| super(slot) if (threads += 1) > 1 }
+    crew.run([0, 1, 2], [])
+
+    assert_equal [[1, 2, 3], {}, 2], [driver.results.keys, driver.crashes, threads]
+  end
+
+  def test_an_exception_for_a_worker_that_waits_is_blamed_on_the_unit_it_was_to_run
+    driver = Driver.new([1, 2]) { |n| n }
+    driver.define_singleton_method(:result) do |unit, payload, worker|
+      worker.thread.raise('late') && worker.thread.join if unit == 1
+      super(unit, payload, worker)
+    end
+    run_pool(FastRspec::Runner::ThreadPool.new(1), driver, confirm: false)
+
+    assert_equal [{ 1 => 1 }, { 2 => 'worker 0 died (RuntimeError: late)' }], [driver.results, driver.crashes]
+  end
+
+  # Ruby raises both in the main thread, where the test would have been in a serial run. On TruffleRuby that may
+  # cut off the report of another result, so there is none.
+  def test_what_a_thread_of_a_unit_raises_in_the_main_thread_reaches_that_unit
+    others = RUBY_ENGINE == 'truffleruby' ? [] : [*1..6]
+    { exits: SystemExit, raises: ArgumentError }.each do |name, error|
+      driver = Driver.new([name, *others]) { |unit| unit == name ? rescued(error) { stray(error) } : unit }
+      run_pool(FastRspec::Runner::ThreadPool.new(3), driver)
+
+      assert_equal [{}, error, 1 + others.size], [driver.crashes, driver.results[name], driver.results.size]
+      assert_includes driver.failures, [name, false]
+    end
+  end
+
+  def test_what_a_thread_raises_does_not_cut_off_the_report_of_a_result
+    skip 'would hold back an Interrupt as well' if RUBY_ENGINE == 'truffleruby'
+    [ArgumentError, Driver::Assertion].each do |error|
+      driver = Driver.new([1]) { |n| n }
+      raising = -> { stray(error) }
+      driver.define_singleton_method(:result) { |*result| raising.call && super(*result) }
+      run_pool(FastRspec::Runner::ThreadPool.new(1), driver)
+
+      assert_equal({ 1 => 1 }, driver.results)
+      assert_equal "#{error}: stray (raised by a thread, maybe another test's)", driver.crashes.fetch(nil)
+    end
+  end
+
+  # A formatter may send something over the network, say.
+  def test_a_time_limit_in_a_callback_holds
+    limited = -> { rescued(Timeout::Error) { Timeout.timeout(0.05) { sleep 5 } } }
+    driver = Driver.new([1]) { |n| n }
+    driver.define_singleton_method(:result) { |unit, _, worker| super(unit, limited.call, worker) }
+    run_pool(FastRspec::Runner::ThreadPool.new(1), driver)
+
+    assert_equal({ 1 => Timeout::Error }, driver.results)
+  end
+
+  # Its thread is started while the calling one lets no exception through.
+  def test_the_replacement_of_a_worker_can_be_interrupted
+    error = Class.new(StandardError)
+    slow = -> { rescued(error) { Timeout.timeout(0.05, error) { sleep 5 } } }
+    driver = Driver.new([1, 2]) { |n| n == 1 ? Thread.exit : slow.call }
+    run_pool(FastRspec::Runner::ThreadPool.new(1), driver, confirm: false)
+
+    assert_equal({ 2 => error }, driver.results)
+  end
+
   def test_driver_callbacks_are_not_inside_a_worker
     ids = []
     driver = Driver.new([:alone, 1, 2]) { |n| n }
@@ -190,5 +288,26 @@ class ThreadPoolTest < Minitest::Test
     driver = Driver.new([:alone]) { Thread.new { FastRspec::Runner.worker_id }.value }
 
     assert_equal({ alone: 0 }, run_pool(FastRspec::Runner::ThreadPool.new(2), driver).results)
+  end
+
+  private
+
+  # Has a thread raise this in the main one, and returns once it has.
+  def stray(error)
+    thread = Thread.new do
+      Thread.current.report_on_exception = false
+      Thread.current.abort_on_exception = true
+      raise error, 'stray'
+    end
+    sleep 0.001 while thread.alive?
+    sleep 0.05 # on JRuby it arrives after that
+    true
+  end
+
+  # The class of what the block raises, if it is this.
+  def rescued(error)
+    yield && :nothing
+  rescue error => e
+    e.class
   end
 end

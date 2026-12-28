@@ -22,12 +22,20 @@ module FastRspec
         return "Nothing left to do#{' outside of the Gemfile' if unread_gemfile.any?}." if @suite_files.any?
         return 'Nothing left to do but to write the first test.' if @project.files('spec/*_helper.rb').any?
 
+        gems = gems_with_tests
+        if gems.any?
+          return "Nothing left to do here. The tests are in #{@project.some(gems)}: run the doctor there too."
+        end
+
         rspec = @project.rails? ? 'bin/rails generate rspec:install' : "#{'bundle exec ' if gemfile?}rspec --init"
         minitest = @project.files('test/test_helper.rb').any? ? 'is there for Minitest' : 'is where Minitest begins'
         "No tests yet: `#{rspec}` sets up RSpec, test/test_helper.rb #{minitest}."
       end
 
       private
+
+      # The directories of a repository with several gems, which often have one Gemfile together.
+      def gems_with_tests = @project.files('*/{spec,test}/**/*_{spec,test}.rb').map { |file| file[%r{\A[^/]+}] }.uniq
 
       def environment
         "fast_rspec #{VERSION} on #{RUBY_ENGINE} #{RUBY_ENGINE_VERSION}: #{workers(FastRspec.configuration)}"

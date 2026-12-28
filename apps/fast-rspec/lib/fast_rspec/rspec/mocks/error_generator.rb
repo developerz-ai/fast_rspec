@@ -37,7 +37,7 @@ module RSpec
                                   backtrace_line = nil, source_id = nil)
         expected_args = argument_list_matcher.expected_args
         expected = count_message(expected_received_count, expectation_count_type) +
-                   method_call_args_description(expected_args) { expected_args.any? }
+                   method_call_args_description(expected_args) { !expected_args.empty? }
         received = count_message(actual_received_count) +
                    method_call_args_description(args) { actual_received_count.positive? && !args.empty? }
         __raise "(#{intro(:unwrapped)}).#{message}#{format_args(args)}\n    " \

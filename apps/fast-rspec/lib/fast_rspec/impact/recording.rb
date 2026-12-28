@@ -9,8 +9,10 @@ module FastRspec
       # How many workers the user wants, if they have said so.
       attr_reader :workers
 
-      def initialize(snapshot, workers: nil)
+      # `nearest` has the test files that are to go first.
+      def initialize(snapshot, workers: nil, nearest: [])
         @snapshot = snapshot
+        @nearest = nearest.to_set
         @trace = Trace.new(snapshot)
         @workers = workers
         @reports = {}
@@ -26,10 +28,18 @@ module FastRspec
         Runner.recording = self
       end
 
+      # All is loaded that the tests share. An edit from here on is none to that, so what it was is worth keeping.
+      def settle
+        @trace.settle
+        @snapshot.keep(@trace.home.keys.grep(/\.rb\z/))
+      end
+
       # These are the driver's units, and the pool is about to run them.
       def begin(driver)
         @units = driver.units.map { |unit| [driver.id(unit), driver.group(unit)] }
       end
+
+      def near?(index) = @nearest.include?(@snapshot.known(@units[index].last.file))
 
       # From a worker that has come to its end. It may be the first to have loaded a file from outside.
       def add(report)

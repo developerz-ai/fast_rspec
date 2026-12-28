@@ -83,7 +83,8 @@ module FastRspec
           Redis.mention(:shared, <<~TEXT.tr("\n", ' ').strip)
             all workers share the keys on the Redis server #{address.compact.join(':')}, so tests may disturb each other,
             and FLUSHDB, FLUSHALL and SWAPDB are refused.
-            Telling them apart takes #{missing(e.to_s)}. The server says: #{e}
+            Telling them apart takes #{missing(e.to_s)}. With FAST_RSPEC_DISABLE=redis nothing is refused and this is not
+            said: for a suite that gives each worker a Redis database of its own, or never flushes. The server says: #{e}
           TEXT
         end
 

@@ -1,8 +1,7 @@
 # frozen_string_literal: true
 
 require 'test_helper'
-require 'open3'
-require 'rbconfig'
+require_relative 'support/ruby_command'
 
 # Suites use parts of the stdlib that they never require, because the upstream gems do.
 class StdlibTest < Minitest::Test
@@ -41,9 +40,12 @@ class StdlibTest < Minitest::Test
             .map { |file| "require '#{file}'" }.join('; ')
     alone, = ruby(files, '-w')
 
-    %w[rspec/core minitest/autorun simplecov webmock vcr].each do |path|
-      assert_equal alone, ruby("require '#{path}'; #{files}; $stdout.flush; exit!(true)", '-w').first, path
+    %w[rspec/core simplecov webmock vcr].each do |path|
+      assert_equal alone, ruby("require '#{path}'; #{files}", '-w').first, path
     end
+    autorun = "require 'minitest/autorun'; #{files}; $stdout.flush; exit!(true)" # before it runs a suite
+
+    assert_equal alone, ruby(autorun, '-w', own_process: true).first
   end
 
   def test_late_methods_take_what_the_librarys_own_do
@@ -80,8 +82,9 @@ class StdlibTest < Minitest::Test
 
   private
 
-  def ruby(code, *options)
-    Open3.capture2e({ 'RUBYOPT' => nil, 'RUBYLIB' => nil },
-                    RbConfig.ruby, *options, "-I#{LIB}/compat", "-I#{LIB}", "-I#{RAKE}", '-e', code)
+  def ruby(code, *options, **)
+    out, err, status = RubyCommand.capture({ 'RUBYOPT' => nil, 'RUBYLIB' => nil },
+                                           *options, "-I#{LIB}/compat", "-I#{LIB}", "-I#{RAKE}", '-e', code, **)
+    [out + err, status]
   end
 end

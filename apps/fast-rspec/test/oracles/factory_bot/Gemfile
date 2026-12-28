@@ -10,8 +10,8 @@ gem 'rake'
 # rspec-its and simplecov (both required by spec/spec_helper.rb), and
 # activerecord + sqlite3 for the acceptance specs, mirroring upstream's own
 # Gemfile at this pin.
-gem 'activerecord'
-gem 'activerecord-jdbcsqlite3-adapter', platforms: :jruby
+gem 'activerecord', *('~> 7.2.0' if RUBY_ENGINE == 'jruby') # as the adapter needs it
+gem 'activerecord-jdbcsqlite3-adapter', '>= 72.0', platforms: :jruby
 gem 'ostruct' # required by the specs; not a default gem since Ruby 4.0
 gem 'rspec'
 gem 'rspec-its'

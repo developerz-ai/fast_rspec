@@ -19,6 +19,11 @@ for path in vcr vcr.rb webmock webmock.rb; do
   ln -s "$compat/$path" "$workspace/lib/$path"
 done
 
+# The clients with a C extension crash TruffleRuby, which the suite takes for CRuby.
+if [[ "$(RUBYOPT='' ruby -e 'print RUBY_ENGINE')" == truffleruby ]]; then
+  echo 'RUBY_INTERPRETER = :truffleruby' > "$workspace/spec/support/ruby_interpreter.rb"
+fi
+
 # Our own RSpec runs the examples, unless ORACLE_RSPEC=upstream asks for the installed one, which
 # tells a battery's defect from a runner's. That mode is without compat_shadow and its leak guard,
 # but neither the workspace nor the bundle has upstream's library.

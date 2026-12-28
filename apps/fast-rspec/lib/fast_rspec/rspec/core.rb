@@ -20,6 +20,7 @@ module RSpec
     autoload :Invocations,            'fast_rspec/rspec/core/invocations'
     autoload :ProjectInitializer,     'fast_rspec/rspec/core/project_initializer'
     autoload :MultipleExceptionError, 'fast_rspec/rspec/core/multiple_exception_error'
+    autoload :DeprecationError,       'fast_rspec/rspec/core/formatters/deprecation_formatter'
 
     # @private
     def self.path_to_executable

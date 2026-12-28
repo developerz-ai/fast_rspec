@@ -6,7 +6,7 @@ module FastRspec
     # may have specs of Minitest in spec/.
     class Suites
       SPECS = 'spec/**/*_spec.rb'
-      TESTS = 'test/**/{test_*,*_test}.rb'
+      TESTS = 'test/**/{test_*,*_test,spec_*,*_spec}.rb' # as the `minitest` command finds them
       REQUIRES_MINITEST = %r{^\s*require[ (]\s*['"]minitest(?:/|['"])}
       MENTIONS_RSPEC = %r{^[^#\n]*(?:\bRSpec\b|['"]rspec[/'"])}
 

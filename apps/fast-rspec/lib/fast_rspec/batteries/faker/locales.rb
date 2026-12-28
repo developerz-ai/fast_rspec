@@ -6,6 +6,9 @@ module FastRspec
       # Translations for apps without I18n, straight from the data files. An index knows where
       # each module of each locale is, so a lookup reads and parses only that slice. The data is
       # frozen and its strings are interned, so forked workers share what the parent loaded.
+      #
+      # Often it is a test that mentions Faker first, and it may have stubbed File.read, File.binread or
+      # JSON.parse. So the files are read by way of IO and JSON::Parser, which such stubs do not reach.
       module Locales
         class MissingTranslation < ::ArgumentError
           def initialize(locale, key) = super("Translation missing: #{locale}.#{key}")
@@ -51,6 +54,9 @@ module FastRspec
 
           def missing = MissingTranslation
 
+          # Everything in a data file, for I18n: `en` is English, `others` the rest.
+          def file(name) = parse(::IO.binread("#{__dir__}/locales/#{name}.json"))
+
           # Loads modules ahead of use, for workers to inherit.
           def preload(locale, names)
             LOCK.synchronize { names.each { |name| slice(locale.to_sym, name) } }
@@ -95,16 +101,15 @@ module FastRspec
             offset, length = index.dig(locale, name.to_sym)
             return unless offset
 
-            file = locale == :en ? 'en' : 'others'
-            parse(File.binread("#{__dir__}/locales/#{file}.json", length, offset))
+            name = locale == :en ? 'en' : 'others'
+            parse(::IO.binread("#{__dir__}/locales/#{name}.json", length, offset))
           end
 
           # locale => { module => [byte offset, byte length] }
-          def index = @index ||= parse(File.binread("#{__dir__}/locales/index.json"))
+          def index = @index ||= file('index')
 
           def parse(bytes)
-            require 'json'
-            JSON.parse(bytes.force_encoding(Encoding::UTF_8), symbolize_names: true, freeze: true)
+            ::JSON::Parser.new(bytes.force_encoding(Encoding::UTF_8), symbolize_names: true, freeze: true).parse
           end
         end
       end

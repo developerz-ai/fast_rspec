@@ -92,12 +92,12 @@ module WebMock
           if defined?(::Protocol::HTTP::Body::Head) && real.body.is_a?(::Protocol::HTTP::Body::Head)
             length = real.body&.length
           end
-          headers = group(real.headers)
-          length ? { 'content-length' => [length.to_s], **headers } : headers
+          group(real.headers).tap { |headers| headers['content-length'] ||= [length.to_s] if length }
         end
 
         def build_webmock_response(real)
-          response([real.status, status_descriptions[real.status]], real_headers(real), buffer(real))
+          body = buffer(real) # first: trailers are among the headers once it has been read
+          response([real.status, status_descriptions[real.status]], real_headers(real), body)
         end
 
         # From the raw fields: Headers#to_h parses values, which fails for some and loses others.

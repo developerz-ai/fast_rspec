@@ -1,28 +1,33 @@
 ---
 name: oracle
-description: Run, add or debug a compat oracle — an upstream gem's own test suite (rspec-core, rspec-expectations, rspec-mocks, minitest, webmock, vcr, faker, factory_bot, database_cleaner, simplecov) executed against fast_rspec. Use when implementing or changing any drop-in surface, when an oracle fails, or when bumping an oracle's pinned SHA.
+description: Run an upstream project's own test suite on fast_rspec, work through its failures, raise its floor or move its pin (rspec-core, -expectations, -mocks, -rails, minitest, webmock, vcr, faker, factory_bot, database_cleaner, simplecov). Use when an "Oracle / …" job is red, after changes to an API that upstream has, or for a new upstream release.
 ---
 
-# Compat oracles
+# Oracles
 
-Upstream's suites are the spec (`docs/idea/09-compat-oracles.md`). Divergence = we're wrong, unless listed in `docs/idea/parity-divergences.md`.
-
-## Layout
-`apps/fast-rspec/test/oracles/<gem>/` — `.sha` (pinned upstream commit), `Gemfile` overlay, `run` (script), `skip.txt` (known-failing ids, each with a reason + issue link; only shrinks).
-
-## Run
 ```bash
-bin/rake test:oracles                 # all
-bin/rake test:oracles ORACLE=minitest # one
+bin/changed HEAD                              # oracles=[…]: those that your change can break
+bin/rake test:oracles ORACLE='vcr webmock'    # some of them; without ORACLE all
+RBENV_VERSION=jruby-10.1.3.1 bin/rake test:oracles ORACLE=minitest    # after bin/setup with the same variable
 ```
-Output: pass/fail/skip counts + % → update `docs/compat.md` (only goes up).
 
-## Debug a failure
-1. Run the single upstream test under **stock** upstream to confirm it passes there.
-2. Run it under fast_rspec with `FAST_RSPEC_WORKERS=1` — serial first; parallel-only failures → `debug-parallel` skill.
-3. Read upstream source (`gem contents <gem>`) for the behavior; check `docs/target/<file>.md`; fix the doc if it was wrong.
-4. Fix our implementation (public behavior only, never copy source). Add a focused unit test in `apps/fast-rspec/test/unit/`.
-5. Remove the id from `skip.txt` if it was there.
+`apps/fast-rspec/test/oracles/<name>/` has `.sha` (the pinned commit, and its tag), `Gemfile`, `run`, `.floor` (passes; a line per part; `.floor.jruby`, `.floor.truffleruby`) and `skip.txt` (reasons why a suite cannot run; empty today). `webmock-6`, `minitest-6` and `simplecov-1` are the newer majors.
 
-## Add / bump
-New oracle: clone at a release tag, record `.sha`, write `run`, start with a full `skip.txt`, then burn it down. Bump: one PR per gem, only merged on green.
+| Verdict | Means |
+|---|---|
+| `fail`, "regressed" | fewer passes than the floor: your change broke something, or examples went missing |
+| `fail` at or above the floor | known failures, each explained in `docs/idea/parity-divergences.md`. Gates nothing |
+| `blocked` | the suite crashed, or loaded upstream's library instead of ours: always a failure |
+
+WebMock's suites need a status service that CI starts (`ci.yml`); without it some 160 fail here.
+
+## A failure
+
+1. The log: `apps/fast-rspec/tmp/oracles/<name>.log`; the checkout is next to it.
+2. Compare with upstream's library: does the example pass there? If not, it is none of ours.
+3. Repair ours by the behaviour, never from upstream's source, and add a unit test of our own.
+4. More passes: raise `.floor`, and the numbers in `docs/compat.md`.
+
+## A new upstream release
+
+Move `.sha`; run it; read what changed in the failures and in upstream's changelog; `docs/target/` first, then the code. One pull request per gem.

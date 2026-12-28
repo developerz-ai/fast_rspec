@@ -49,7 +49,7 @@ module RSpec
           end
 
           def failure_message_when_negated
-            "expected not to broadcast #{expectation}, but broadcast #{@found_count}"
+            "expected not to broadcast #{expectation('any')}, but broadcast #{@found_count}"
           end
 
           def supports_block_expectations? = true
@@ -77,11 +77,11 @@ module RSpec
             raise ArgumentError, "Broadcasting channel can't be inferred. Please, specify it with `from_channel`"
           end
 
-          def expectation
-            count = "#{message_expectation_modifier} #{@expected_number} messages to #{stream}"
-            return count if @data.nil?
+          def expectation(count = "#{message_expectation_modifier} #{@expected_number}")
+            messages = "#{count} messages to #{stream}"
+            return messages if @data.nil?
 
-            "#{count} with #{@data.is_a?(RSpec::Matchers::Composable) ? @data.description : @data.inspect}"
+            "#{messages} with #{@data.is_a?(RSpec::Matchers::Composable) ? @data.description : @data.inspect}"
           end
         end
       end

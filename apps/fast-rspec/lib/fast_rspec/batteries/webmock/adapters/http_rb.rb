@@ -58,10 +58,14 @@ module WebMock
         end
 
         def build_request_signature(request)
-          parts = request.body.enum_for(:each).to_a
           body = ''.b
-          parts.each { |part| body << part }
-          body.force_encoding(parts.first.encoding) if parts.any?
+          encoding = nil
+          # Each part is used up here: a stream or form is read into the same string over and over.
+          request.body.each do |part|
+            encoding ||= part.encoding
+            body << part.b
+          end
+          body.force_encoding(encoding) if encoding
           RequestSignature.new(request.verb, request.uri.to_s, headers: request.headers.to_h, body:)
         end
 

@@ -67,7 +67,8 @@ class ImpactRecordTest < Minitest::Test
               Record::Group.new('spec/a_spec.rb', '2', '', home, Set['app/a.rb'], false),
               Record::Group.new('spec/b_spec.rb', '', '', nil, Set[], true)]
     Record.new(files: { 'spec/a_spec.rb' => '1', 'app/a.rb' => '2', 'config/a.yml' => '' },
-               outlines: { 'spec/a_spec.rb' => ['3', ['spec_helper']] }, outputs: ['spec/examples.txt'], groups: groups)
+               outlines: { 'spec/a_spec.rb' => ['3', [4], ['spec_helper']] }, outputs: ['spec/examples.txt'],
+               groups: groups)
   end
 
   def in_file = Dir.mktmpdir { |dir| yield File.join(dir, 'changed') }

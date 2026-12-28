@@ -17,11 +17,23 @@ module RSpec
       def self.install(config)
         return unless defined?(::Capybara) || FastRspec::Detect.gem?('capybara')
 
-        require 'capybara/rspec'
-        require 'capybara/rails'
-        BROWSER_TYPES.each { |type| config.include ::Capybara::DSL, type: type }
+        load_what_there_is
+        # A suite can keep it out, by marking these files as loaded.
+        BROWSER_TYPES.each { |type| config.include ::Capybara::DSL, type: type } if defined?(::Capybara::DSL)
+        return unless defined?(::Capybara::RSpecMatchers)
+
         (BROWSER_TYPES + PAGE_TYPES).each { |type| config.include ::Capybara::RSpecMatchers, type: type }
       end
+
+      # As with rspec-rails, specs that need no pages run without what cannot load.
+      def self.load_what_there_is
+        %w[capybara/rspec capybara/rails].each do |path|
+          require path
+        rescue LoadError => e
+          FastRspec.debug { "#{path} is left out: #{e.message}" }
+        end
+      end
+      private_class_method :load_what_there_is
     end
   end
 end

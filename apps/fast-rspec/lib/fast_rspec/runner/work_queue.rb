@@ -26,7 +26,6 @@ module FastRspec
         @workers = workers
         @indexes = indexes.dup
         @urgent = urgent.dup
-        @retries = []
         @seconds = @cost = 0.0
         @tests = @unmeasured = 0
         @indexes.each { |index| count(index, 1) }
@@ -35,14 +34,13 @@ module FastRspec
         @longest = longest_first
       end
 
-      def empty? = size.zero?
-      def size = @indexes.size + @retries.size
+      def empty? = @indexes.empty?
+      def size = @indexes.size
 
       # The next unit for a worker whose last one was `last`, -1 if it has run none. Nil if it has
       # come too far for all there are. The block tells whether there is another worker for the
       # units that this one would leave behind.
       def next_after(last, &)
-        return @retries.first if last.negative? && @retries.any?
         return if @indexes.empty? || last > @indexes.last
 
         brought_forward(last, &) || first_after(last, @indexes)
@@ -53,8 +51,6 @@ module FastRspec
 
       def take(index)
         count(index, -1)
-        return if @retries.delete(index)
-
         remove(index, @indexes)
         remove(index, @urgent) if includes?(@urgent, index)
       end
@@ -65,12 +61,6 @@ module FastRspec
         indexes.each { |index| count(index, 1) }
         @indexes.concat(indexes).sort!
         @longest = longest_first
-      end
-
-      # For the first worker that has not run anything.
-      def retry(index)
-        count(index, 1)
-        @retries << index
       end
 
       # Whether it is a guess for some units how long they take.

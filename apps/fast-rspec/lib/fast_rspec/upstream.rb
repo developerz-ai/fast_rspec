@@ -19,6 +19,14 @@ module FastRspec
     # The gem behind each of our batteries.
     BATTERIES = { simplecov: 'simplecov', webmock: 'webmock', vcr: 'vcr', faker: 'faker',
                   factory_bot: 'factory_bot', database_cleaner: 'database_cleaner-core' }.freeze
+    # The gems rebuilt here, those of one library together: if one of them is upstream's, all have to be.
+    REBUILT = [
+      %w[rspec rspec-core rspec-expectations rspec-mocks rspec-support rspec-rails], %w[minitest minitest-mock],
+      %w[webmock], %w[vcr], %w[faker], %w[factory_bot factory_bot_rails],
+      %w[simplecov simplecov-html simplecov_json_formatter],
+      %w[database_cleaner database_cleaner-core database_cleaner-active_record database_cleaner-mongo
+         database_cleaner-mongoid database_cleaner-redis database_cleaner-sequel]
+    ].freeze
 
     FIRST_LINE = "`require 'fast_rspec'` the first line of"
     REMEDIES = {
@@ -38,7 +46,7 @@ module FastRspec
       def feature(gem) = gem == 'simplecov-html' ? gem : gem.tr('-', '/')
 
       # For `require 'fast_rspec'`. Half of upstream's framework and half of ours would fail in ways nobody can
-      # make sense of.
+      # make sense of, so a suite that is about to run on upstream's does not get past this.
       def replace_runner!
         asked! if respond_to?(:asked!) # what the files in lib/compat bring along
         gem = runner
@@ -49,6 +57,18 @@ module FastRspec
         start_over(gem)
         @refused = true
         raise Error, runner_message(gem, gem == 'minitest' ? way_ahead : REMEDIES.fetch(gem))
+      end
+
+      # Bundler.require goes by the order of the Gemfile. So a gem above ours, rspec-sidekiq say, may have loaded
+      # upstream's library, in a server, a console or a rake task as well, where there is no suite that has to run on
+      # ours. That library stays, and what else belongs to it is found ahead of ours.
+      def leave_what_is_loaded
+        return unless Gem.loaded_specs.key?('fast_rspec')
+
+        gems = REBUILT.select { |library| library.any? { |gem| loaded?(gem) } }.flatten
+        $LOAD_PATH.unshift(*Gem.loaded_specs.values_at(*gems).compact.flat_map(&:full_require_paths))
+        replace_late(::RSpec::Core::Runner, 'rspec-core') if upstream_rspec?
+        replace_late(::Minitest, 'minitest') if FastRspec.upstream_minitest?
       end
 
       # Upstream's framework comes first where a Rakefile, a test file or `bundle exec`, which picks
@@ -86,14 +106,26 @@ module FastRspec
 
       private
 
+      # For a file that is a suite after all: `autorun` is what it begins with. A script may call RSpec's runner itself.
+      def replace_late(framework, gem)
+        late = Module.new { define_method(:autorun) { super().tap { Upstream.replace!(gem) } } }
+        late.define_method(:run) { |*| Upstream.replace!(gem) } if gem == 'rspec-core'
+        framework.singleton_class.prepend(late)
+      end
+
       # The upstream framework that is running this suite.
       def runner
-        if defined?(::RSpec::Core::Runner) && !ours?(::RSpec::Core::Runner.instance_method(:run)) then 'rspec-core'
+        if upstream_rspec? && (rspec_command? || ::RSpec.world.example_groups.any?) then 'rspec-core'
         elsif FastRspec.upstream_minitest? && ::Minitest.class_variable_defined?(:@@installed_at_exit) &&
               ::Minitest.class_variable_get(:@@installed_at_exit)
           'minitest'
         end
       end
+
+      def upstream_rspec? = defined?(::RSpec::Core::Runner) && !ours?(::RSpec::Core::Runner.instance_method(:run))
+
+      # Upstream's, or a file that `rspec/autorun` runs.
+      def rspec_command? = File.basename($PROGRAM_NAME) == 'rspec' || ::RSpec::Core::Runner.installed_at_exit?
 
       # Whether this process is there to run tests, and has not begun to.
       def still_loading?(gem)
@@ -101,8 +133,7 @@ module FastRspec
           return !const_defined?(:TESTS_LOADED) && ::Minitest.respond_to?(:seed) && ::Minitest.seed.nil?
         end
 
-        (File.basename($PROGRAM_NAME) == 'rspec' || ::RSpec::Core::Runner.installed_at_exit?) &&
-          ::RSpec.world.example_groups.empty?
+        rspec_command? && ::RSpec.world.example_groups.empty?
       end
 
       # The command that started this process, with our program in place of upstream's.

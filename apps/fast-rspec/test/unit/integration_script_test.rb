@@ -38,8 +38,8 @@ class IntegrationScriptTest < Minitest::Test
   def test_every_suite_runs_with_servers_of_its_own
     lines, output, = integration
 
-    assert_equal ['isolation 4 ~> 4.8 redis_test.rb', 'isolation 5  outside_test.rb', # on MariaDB
-                  'isolation 5  redis_test.rb cache_test.rb',
+    assert_equal ['isolation   outside_test.rb', # on MariaDB
+                  'isolation 4 ~> 4.8 redis_test.rb', 'isolation 5  redis_test.rb cache_test.rb',
                   'part 1/3 on 101 clones_test.rb', 'part 2/3 on 102 clones_test.rb', 'part 3/3 on 103 clones_test.rb',
                   'rails ~> 7.2.0', 'rails ~> 8.1.0'],
                  lines.grep(/^(isolation|part|rails)/).sort
@@ -49,16 +49,19 @@ class IntegrationScriptTest < Minitest::Test
   def test_the_servers_go_when_a_suite_fails
     lines, output, status = integration('databases', 'FAIL' => 'clones_test.rb')
 
-    assert_equal 1, status.exitstatus
-    assert_equal REMOVED, lines.last
+    assert_equal [1, REMOVED], [status.exitstatus, lines.last]
     assert_includes output, '✗ failed: sql-1 sql-2 sql-3'
+    assert_includes output, "  again: bin/integration databases\n"
   end
 
-  def test_files_go_to_the_suite_named
-    lines, = integration('databases', '--', "#{SUITES.delete_prefix('apps/fast-rspec/')}/isolation/redis_test.rb")
+  def test_files_go_to_the_suite_named_with_its_servers_alone
+    { 'databases' => %w[mysql-1 postgres-1],
+      'redis' => %w[dragonfly memcached redis redis-4 redis-old] }.each do |suite, servers|
+      lines, = integration(suite, '--', 'test/integration/isolation/clones_test.rb')
 
-    assert_equal ['isolation 5  redis_test.rb'], lines.grep(/^(isolation|part)/)
-    assert_equal ['start mysql-1', 'start postgres-1'], lines.grep(/sql|postgres|maria/).sort
+      assert_equal(servers.map { |server| "start #{server}" }, lines.grep(/^start/).sort)
+      assert_equal 1, lines.grep(/^isolation .* clones_test.rb$/).size
+    end
   end
 
   def test_rails_needs_no_docker_and_databases_say_that_they_do
@@ -66,11 +69,14 @@ class IntegrationScriptTest < Minitest::Test
     lines, output, status = integration('databases', 'NO_DOCKER' => '1')
 
     assert_equal [[], 75], [lines, status.exitstatus]
-    assert_includes output, 'need a running Docker'
+    assert_includes output, 'databases needs a running Docker'
   end
 
   def test_an_unknown_suite_is_a_usage_error
-    assert_equal 64, integration('database').last.exitstatus
+    _lines, output, status = integration('database')
+
+    assert_equal 64, status.exitstatus
+    assert_includes output, '  bin/integration redis '
   end
 
   private
@@ -88,7 +94,8 @@ class IntegrationScriptTest < Minitest::Test
   end
 
   def fixture(root)
-    FileUtils.mkdir_p(%W[bin/support stubs #{SUITES}/isolation #{SUITES}/rails].map { |dir| File.join(root, dir) })
+    directories = %W[bin/support stubs tmp/bundle/lib #{SUITES}/isolation #{SUITES}/rails]
+    FileUtils.mkdir_p(directories.map { |dir| File.join(root, dir) })
     FileUtils.cp(File.join(BIN, 'integration'), File.join(root, 'bin'))
     FileUtils.cp(Dir[File.join(BIN, 'support/*.sh')], File.join(root, 'bin/support'))
     %w[clones redis cache].each { |name| File.write("#{root}/#{SUITES}/isolation/#{name}_test.rb", '') }

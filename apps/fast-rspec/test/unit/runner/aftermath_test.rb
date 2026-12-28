@@ -7,7 +7,7 @@ class AftermathTest < Minitest::Test
   Aftermath = FastRspec::Runner::Aftermath
   Clash = Struct.new(:id, :failure, :ran)
 
-  Verdicts = Struct.new(:clashes, :confirmed, :unconfirmed, :remembered?) do
+  Verdicts = Struct.new(:clashes, :confirmed, :unconfirmed, :remembered?, :directory_to_keep) do
     def confirmed?(unit) = confirmed.include?(unit)
   end
 
@@ -58,7 +58,17 @@ class AftermathTest < Minitest::Test
     assert_equal 'run [2, 3]', lines.last
   end
 
+  def test_what_ci_has_to_keep_for_the_next_run_to_know_of_it
+    heading, _name, _reasons, *advice = clashes([Clash.new('A', 'x', [1])], keep: 'tmp/fast_rspec')
+
+    assert_equal 'Failed with other tests around, passed alone:', heading
+    assert_equal ['If CI keeps tmp/fast_rspec from run to run, they run last from then on: ' \
+                  "#{FastRspec::Runner::Timings::GUIDE}#keep-what-a-run-has-learned"], advice
+  end
+
   private
 
-  def clashes(list, remembered: false, &) = Aftermath.clashes(Verdicts.new(list, [], 0, remembered), &)
+  def clashes(list, remembered: false, keep: nil, &)
+    Aftermath.clashes(Verdicts.new(list, [], 0, remembered, keep), &)
+  end
 end

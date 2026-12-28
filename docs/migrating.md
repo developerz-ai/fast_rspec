@@ -221,6 +221,23 @@ FAST_RSPEC_CONFIRM=0 bundle exec rspec
 
 If that stays green, set it in CI, too. A CI job starts without the memory of the last runs, so there such tests clash every time.
 
+**A file that fails only in parallel runs, with `uninitialized constant` or `undefined method`,** may need something that an earlier file loads. It then fails alone as well, with upstream too: `rspec FILE` shows it. Add the `require` to that file. On TruffleRuby it can also be an `autoload` of your own: while one thread loads the file, the others see its module without the methods. Mention the constant in the helper, so that it is loaded before there are threads.
+
+### rspec-rails 8.1.1 and the Rails executor
+
+Since 8.1.1 rspec-rails runs each example in the Rails executor where the app has `executor_around_test_case`, and `load_defaults`
+has switched that on since 7.0. So the query cache is on: a spec that asks the database twice gets the first answer again. Three
+applications whose suites ran here had specs that fail by it, up to one in 150.
+
+fast_rspec does it only if you say so, in `config/environments/test.rb`:
+
+```ruby
+config.active_support.executor_around_test_case = true
+```
+
+If your suite was written with rspec-rails 8.1.1 or later, you may want that line. A spec that waits for the database then needs
+`ActiveRecord::Base.uncached { … }` around its question.
+
 ### Other things
 
 - **Databases.** PostgreSQL and MySQL [keep the workers' databases](usage.md#databases-that-stay) for the next run. The user in `database.yml` needs the right to make them: `CREATEDB` on PostgreSQL. If it is missing, the run says what to do. [Details](idea/07-isolation.md#sql-databases).

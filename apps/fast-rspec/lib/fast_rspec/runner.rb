@@ -32,6 +32,8 @@ module FastRspec
   #                                  `call` return as soon as upstream would end the run
   #   signalled                      there, too, for a SIGINT that a test has sent to its own process:
   #                                  do what upstream does then
+  #   assertions                     the classes of what a failed expectation raises, if they are no
+  #                                  StandardErrors
   #   heeds_exit_status?             whether upstream's exit status is that of an exit handler which a
   #                                  test has registered, if it raises or calls `exit`
   #   shutdown                       in the worker, after its last unit; Marshal-able payload or nil
@@ -70,6 +72,7 @@ module FastRspec
     autoload :Aftermath,  'fast_rspec/runner/aftermath'
     autoload :Deadlocks,  'fast_rspec/runner/deadlocks'
     autoload :Estimates,  'fast_rspec/runner/estimates'
+    autoload :FailedTests, 'fast_rspec/runner/failed_tests'
     autoload :ForkPool,   'fast_rspec/runner/fork_pool'
     autoload :Headcount,  'fast_rspec/runner/headcount'
     autoload :Hooks,      'fast_rspec/runner/hooks'
@@ -80,6 +83,7 @@ module FastRspec
     autoload :NoTerminal, 'fast_rspec/runner/no_terminal'
     autoload :ParallelJob, 'fast_rspec/runner/parallel_job'
     autoload :Partition,  'fast_rspec/runner/partition'
+    autoload :Report,     'fast_rspec/runner/report'
     autoload :Room,       'fast_rspec/runner/room'
     autoload :RuntimeLog, 'fast_rspec/runner/runtime_log'
     autoload :Scheduler,  'fast_rspec/runner/scheduler'

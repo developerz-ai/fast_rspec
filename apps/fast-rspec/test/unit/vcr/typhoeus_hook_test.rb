@@ -31,6 +31,22 @@ class VCRTyphoeusHookTest < Minitest::Test
     assert_equal '[200, "gzip", "hi"]', out
   end
 
+  # As over HTTP/2. VCR 6.4.1 gives the same.
+  def test_replays_a_response_without_a_reason
+    out = run_typhoeus(<<~RUBY)
+      cassette = VCR.insert_cassette('none', record: :none, match_requests_on: [:uri])
+      [200, 404, 0].each_with_index do |code, i|
+        response = VCR::Response.new(VCR::ResponseStatus.new(code, nil), { 'A' => ['b'] }, '', '2')
+        interaction = VCR::HTTPInteraction.new(VCR::Request.new(:get, "http://a.invalid/\#{i}", nil, {}), response)
+        cassette.http_interactions.interactions << interaction
+      end
+      print 3.times.map { |i| Typhoeus.get("http://a.invalid/\#{i}").then { |r| [r.status_message, r.response_headers.lines.first] } }
+    RUBY
+
+    assert_equal '[["OK", "HTTP/2 200 OK\r\n"], ["Mock Reason Phrase", "HTTP/2 404 Mock Reason Phrase\r\n"], ' \
+                 '[nil, "HTTP/2 0 \r\n"]]', out
+  end
+
   private
 
   def run_typhoeus(code)

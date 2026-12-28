@@ -119,8 +119,8 @@ class SimpleCovLifecycleTest < Minitest::Test
   end
 
   def test_an_error_in_the_global_configuration_file_is_raised
-    in_project('home/.simplecov' => "SimpleCov.command_name 'home'\nraise ArgumentError, 'bad setting'") do |run, dir|
-      result = run.call("require 'simplecov'", 'HOME' => "#{dir}/home")
+    in_project('home/.simplecov' => "SimpleCov.command_name 'home'\nraise ArgumentError, 'bad setting'") do |_run, dir|
+      result = run_script(dir, "require 'simplecov'", { 'HOME' => "#{dir}/home" }, own_process: true)
 
       assert_match(/bad setting \(ArgumentError\)|ArgumentError: bad setting/, result.err) # CRuby | JRuby
       refute_predicate result.status, :success?
@@ -180,7 +180,7 @@ class SimpleCovLifecycleTest < Minitest::Test
 
   # Compiled for its branches and methods, not run.
   def test_a_file_nothing_loads_misses_all_its_branches_and_methods
-    skip unless RUBY_ENGINE == 'ruby'
+    skip 'measures lines only' if RUBY_ENGINE == 'truffleruby'
 
     in_project('lib/idle.rb' => "abort 'ran'\ndef idle(it) = it ? 1 : 2\n") do |run|
       result = run.call("#{START} SimpleCov.start { enable_coverage :branch, :method; cover 'lib/*.rb' }")

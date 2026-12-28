@@ -49,8 +49,8 @@ class MinitestCompatTest < Minitest::Test
     code = "require 'minitest/autorun'; puts [Minitest::VERSION, 'a'.dup.stub(:size, 7, &:size), " \
            "defined?(Minitest::Mock)].join(' '); exit!(true)"
 
-    assert_equal "6.1.0 7 constant\n", ruby("$stdout.sync = true; #{code}")
-    assert_equal "5.27.0 7 constant\n", ruby("$stdout.sync = true; #{MinitestRuns::LEGACY}; #{code}")
+    assert_equal "6.1.0 7 constant\n", ruby("$stdout.sync = true; #{code}").lines.first
+    assert_equal "5.27.0 7 constant\n", ruby("$stdout.sync = true; #{MinitestRuns::LEGACY}; #{code}").lines.first
   end
 
   # ActiveSupport asks before it loads the plugin of railties, which may not be installed.
@@ -65,8 +65,7 @@ class MinitestCompatTest < Minitest::Test
   private
 
   def ruby(code)
-    out, status = Open3.capture2(MinitestRuns::UNBUNDLED, RbConfig.ruby, *MinitestRuns::LOAD_PATH_FLAGS, '-e', code,
-                                 err: File::NULL)
+    out, _err, status = RubyCommand.capture(MinitestRuns::UNBUNDLED, *MinitestRuns::LOAD_PATH_FLAGS, '-e', code)
 
     assert_predicate status, :success?, "#{code}\n#{out}"
 

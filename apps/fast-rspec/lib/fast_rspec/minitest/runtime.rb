@@ -49,7 +49,7 @@ module Minitest
       reporter = build_reporter(options)
       finished = execute(reporter, options, pooled)
       reporter.report
-      report_aftermath(options[:io]) if pooled
+      report_aftermath(reporter, options[:io]) if pooled
 
       # A plugin may have replaced the summary, and then nothing here knows the count.
       summary = reporter.reporters.grep(SummaryReporter).first
@@ -184,12 +184,30 @@ module Minitest
       self.parallel_executor = theirs.class.new(size: config.workers, with: theirs.parallelize_with, threshold: 0)
     end
 
-    def report_aftermath(io)
+    def report_aftermath(reporter, io)
+      reporter.reporters.grep(SummaryReporter).first&.then { |summary| save_failures(summary.results) }
       lines = parallel_executor.aftermath if parallel_executor.respond_to?(:aftermath)
       return if lines.nil? || lines.empty?
 
       io.puts
       io.puts lines.join("\n")
+    end
+
+    # For `fast_rspec report`.
+    def save_failures(results)
+      failures = results.reject { |result| result.passed? || result.skipped? }.map do |result|
+        file, line = result.source_location
+        { name: "#{result.klass}##{result.name}", file: file, line: line, error: result.failure.error,
+          run: [FastRspec::Runner::Partition.relative(file_of(result) || file), '-n', result.name] }
+      end
+      FastRspec::Runner::FailedTests.save(:minitest, failures)
+    end
+
+    # That of the class, as the test may come from a module. Not every class is called after a constant.
+    def file_of(result)
+      Object.const_source_location(result.klass)&.first
+    rescue NameError
+      nil
     end
 
     def suggest_names(filter)

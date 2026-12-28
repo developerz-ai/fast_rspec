@@ -61,7 +61,7 @@ module FastRspec
               define_method(:new_client) do |parameters, *adapter| # which JDBC wants to know
                 known = !KeptConnections.booted? || Newcomers.known?(engine, parameters)
                 client = super(KeptConnections.lead(engine, parameters), *adapter)
-                Newcomers.report(parameters[KeptConnections.option(engine)]) unless known
+                Newcomers.report(engine, parameters) unless known
                 client
               end
             end

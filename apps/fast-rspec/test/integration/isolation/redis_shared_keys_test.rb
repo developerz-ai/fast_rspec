@@ -48,6 +48,7 @@ class RedisSharedKeysTest < Minitest::Test
     assert_equal(['(but not on a Redis Cluster or Dragonfly)'], results.values.uniq)
     assert_equal(['takes a server that allows SCAN, TIME and COMMAND in scripts'],
                  said.map { |line| line[/takes a .*? in scripts|takes a user with a right/] })
+    assert_match(/With FAST_RSPEC_DISABLE=redis nothing is refused/, said.first)
   end
 
   # Returns once every worker has counted, which takes the same key for all.

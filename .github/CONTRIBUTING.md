@@ -8,11 +8,14 @@ test that shows one is the most useful contribution there is.
 ## The loop
 
 ```bash
-bin/setup                             # Ruby and the bundle (inside tmp/)
-bin/test test/unit/cli_test.rb        # one file; also file:line, -n NAME, --seed N
-bin/check                             # before a pull request: what your change can break
-bin/integration databases             # after a change of the isolation: real databases, in Docker
+bin/setup                                # Ruby and the gems, which stay inside tmp/
+bin/test test/unit/cli_test.rb           # one file; also file:line, -n NAME, --seed N
+bin/check                                # before a pull request: what your change can break
+bin/rake test:oracles ORACLE=webmock     # after a change of the WebMock part: WebMock's own suite on our code
+bin/integration databases                # after a change of the isolation: real databases, in Docker
 ```
+
+`bin/check --help` lists the rest.
 
 `bin/check` reads the same map of paths to checks as CI (`bin/changed`), so green here on Ruby 4.0
 usually means green there. CI adds Ruby 3.2, JRuby, TruffleRuby, the upstream projects' own suites, sample

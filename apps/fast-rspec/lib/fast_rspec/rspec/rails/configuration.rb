@@ -86,6 +86,37 @@ module RSpec
           end
         end
 
+        # As Rails does it for its own tests: the query cache works as in a request, and so does all that the app hooks
+        # into its executor. Appended, which for `around` means outside of every other hook.
+        def run_in_executor(config)
+          config.hooks.register(:append, :around, :example) do |example|
+            if Configuration.executor_around_test_case?
+              Configuration.nest_contexts
+              ::Rails.application.executor.perform { example.run }
+            else
+              example.run
+            end
+          end
+        end
+
+        # What an example has set in `Current` is there again after a job or a request in it. Rails sees to that once
+        # its own test case is loaded, which here may never be.
+        def nest_contexts
+          contexts = ::ActiveSupport::ExecutionContext
+          contexts.nestable = true if contexts.respond_to?(:nestable=)
+        end
+
+        # Where the project says so itself. Upstream goes by the value alone, which `load_defaults` has switched on
+        # since 7.0. In suites from before rspec-rails 8.1.1 examples fail by that: they ask the database twice, and
+        # get the first answer again.
+        def executor_around_test_case?
+          application = ::Rails.application
+          return false unless application && application.config.active_support.executor_around_test_case
+
+          @asks_for_executor = asks_for_executor?(application.root) if @asks_for_executor.nil?
+          @asks_for_executor
+        end
+
         # The queue adapter, sent mail, the clock and Capybara's sessions belong to the whole
         # process, so where workers are threads (JRuby, TruffleRuby) specs of a Rails app run
         # one after another. `exclusive: false` tells of groups that can take company.
@@ -96,6 +127,12 @@ module RSpec
         end
 
         private
+
+        def asks_for_executor?(root)
+          Dir.glob('config/{application,environments/test,initializers/**/*}.rb', base: root).any? do |file|
+            File.binread(File.join(root, file)).match?(/^[^#\n]*\bexecutor_around_test_case\b/)
+          end
+        end
 
         # The spec types this app can have, by the module that makes them up.
         def example_groups
@@ -125,6 +162,7 @@ module RSpec
       Configuration.exclude_from_backtrace(config)
       Configuration.add_settings(config)
       Configuration.add_example_groups(config)
+      Configuration.run_in_executor(config)
       Configuration.run_alone_on_threads(config)
       return unless FeatureCheck.has_action_mailer?
 

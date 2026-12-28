@@ -208,8 +208,7 @@ module RSpec
           when :output then write(*details)
           when :group_started, :group_finished then enter_or_leave(unit.groups[*details], kind)
           when :example_started then @reporter.example_started(unit.examples[*details])
-          when :example_finished then example_finished(unit, *details)
-          when :uneventful_passes then uneventful_passes(unit, *details)
+          when :example_finished, :uneventful_passes, :non_example_error then __send__(kind, unit, *details)
           when :deprecation then deprecation(*details)
           when :quit then stop!
           else @reporter.public_send(kind, *details)
@@ -254,6 +253,12 @@ module RSpec
           @passed = false
           @first_failure ||= unit
           stop! if @reporter.fail_fast_limit_met?
+        end
+
+        # In a hook of the suite if there is no unit.
+        def non_example_error(unit, description)
+          @first_failure ||= unit
+          @reporter.non_example_error(description)
         end
 
         def deprecation(hash)

@@ -75,6 +75,20 @@ stacks (`demo/*/bin/stacks`).
 Reproduce: `bin/rake bench` (`BENCH_RUNS=N` samples per cell, `BENCH_SUITE=TEXT` for the suites with that
 in their title).
 
+## Until a worker has its first unit
+
+The time from the moment a worker is ready until it begins, in the Rails demo app (RSpec, 8 workers), 2026-12-27, Ruby
+4.0.10. 1.1.0 and this version in turns, 9 runs each beside other work (load 45 to 60). By the workers' own clocks,
+without the time that they waited for a CPU; median and range:
+
+| | 1.1.0 | now |
+|---|---|---|
+| Mean of the 8 workers | 0.16 s (0.02 to 0.83) | 0.07 s (0.02 to 0.21) |
+| The one that waited longest | 0.54 s (0.07 to 1.74) | 0.20 s (0.13 to 0.71) |
+
+1.1.0 forked all workers before it listened to the first. The whole run differs by less than two runs of the same version
+do on such a machine.
+
 ## What --changed costs
 
 The first run with `--changed` learns which files each group needs, in a process for each. 2026-12-24, 8 cores, Ruby

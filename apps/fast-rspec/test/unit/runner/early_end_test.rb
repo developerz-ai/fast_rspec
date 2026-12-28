@@ -103,7 +103,7 @@ class EarlyEndTest < Minitest::Test
     skip unless FORK
 
     assert_equal %w[0 1], leaving_after_sigterm(boot: ->(up) { FileUtils.touch(up) && terminate && sleep })
-    # The first unit is over, and its worker waits for another while the parent reports.
+    # The first unit is over, and its worker waits for another while the parent reports: it does with `--fail-fast`.
     assert_equal %w[0 1], leaving_after_sigterm(result: ->(worker) { Process.kill('TERM', worker) && sleep })
   end
 
@@ -225,13 +225,19 @@ class EarlyEndTest < Minitest::Test
   # Leaves a file for each of the two things that are going on.
   def busy_driver(dir, unit, boot, result)
     busy = ->(what) { FileUtils.touch(File.join(dir, "busy with #{what}")) }
-    driver = Driver.new([1, 2]) do |n|
+    driver = Driver.new(result ? [1, 2, 3] : [1, 2]) do |n|
       busy.call(n) && unit.call if n == 2 || result.nil?
       sleep 0.01 until Dir.children(dir).any?
       Process.pid
     end
     driver.define_singleton_method(:boot) { |id| super(id) && boot&.call(File.join(dir, "busy with #{id}")) }
-    driver.define_singleton_method(:result) { |_, worker, _slot| busy.call(1) && result.call(worker) if result }
+    result ? reporting(driver) { |worker| busy.call(1) && result.call(worker) } : driver
+  end
+
+  # One whose workers wait for the parent's word on their last unit.
+  def reporting(driver)
+    driver.define_singleton_method(:result) { |_, worker, _slot| yield worker }
+    driver.define_singleton_method(:fail_fast?) { true }
     driver
   end
 

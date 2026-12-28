@@ -18,6 +18,31 @@ class WebMockResponsesTest < Minitest::Test
     end
   end
 
+  # As from a server that says `Content-Length: 0`, and as WebMock 6.0.0.
+  def test_an_empty_body_comes_as_an_empty_string
+    with_webmock do
+      stub_request(:get, 'a.com')
+      stub_request(:get, 'b.com').to_return(body_chunks: ['a', '', 'b'])
+      stub_request(:get, 'c.com').to_return(body_chunks: [])
+      read = %w[a.com b.com c.com].map do |host|
+        [].tap { |parts| Net::HTTP.start(host) { |http| http.request_get('/') { |r| r.read_body { |part| parts << part } } } }
+      end
+
+      assert_equal [[''], ['a', '', 'b'], []], read
+    end
+  end
+
+  # Net::HTTP tells it from the request, whether there is a body or not.
+  def test_whether_a_response_is_to_be_unpacked
+    with_webmock do
+      stub_request(:any, 'a.com').to_return(status: 204)
+
+      assert get('http://a.com/').decode_content
+      refute get('http://a.com/', 'Accept-Encoding' => 'gzip').decode_content
+      refute Net::HTTP.new('a.com').head('/').decode_content
+    end
+  end
+
   # As WebMock 6.0.0, which gives the client a `body` in the same place.
   def test_chunks_stay_away_where_a_server_sends_no_body
     with_webmock do
@@ -29,6 +54,22 @@ class WebMockResponsesTest < Minitest::Test
       assert_equal(['', '', 'ab'], bodies)
       assert_equal(['abcd', ''], %w[a.com b.com].map { |host| get("http://#{host}/").body.to_s })
     end
+  end
+
+  # As a double that gives the chunks which it is told to, and is not made to be called without a block.
+  def test_a_response_whose_read_body_the_test_has_replaced
+    read = []
+    with_webmock do
+      stub_request(:get, 'http://a.com/').to_return(body: 'xx')
+      Net::HTTP.start('a.com') do |http|
+        http.request_get('/') do |response|
+          response.define_singleton_method(:read_body) { |&block| block.call('x') }
+          response.read_body { |chunk| read << chunk }
+        end
+      end
+    end
+
+    assert_equal %w[x], read
   end
 
   # WebMock takes a list for a body, though only curb makes something of it.
@@ -53,6 +94,15 @@ class WebMockResponsesTest < Minitest::Test
 
         assert_equal [body, body.encoding], [get('http://a.com/').body, get('http://a.com/').body.encoding]
       end
+    end
+  end
+
+  def test_a_body_that_net_http_hands_out_may_be_changed
+    with_webmock do
+      stub_request(:get, 'a.com').to_return(body: 'x' * 1000)
+      get('http://a.com/').body << 'y'
+
+      assert_equal 'x' * 1000, get('http://a.com/').body
     end
   end
 

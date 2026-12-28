@@ -1,19 +1,18 @@
 ---
 name: upgrade-deps
-description: Upgrade dev dependencies and track upstream releases of the gems we reimplement (rspec, minitest, rails, webmock, vcr, faker, factory_bot, database_cleaner, simplecov, shoulda, capybara). Use for Dependabot failures, upstream majors, or the weekly compat checkup.
+description: Update the gems that fast_rspec is developed with, or find out what a new release of RSpec, Minitest, Rails or a rebuilt gem asks of us. Use for a red Dependabot pull request, an upstream release, or a red job of the monthly canary.
 ---
 
-# Upgrade deps / track upstream
+# Dependencies and upstream
 
-fast_rspec has zero runtime deps; "upgrading" means (a) dev deps in `apps/fast-rspec/Gemfile`, (b) keeping our reimplementations matched to new upstream releases.
+The gem itself has none. `Gemfile.lock` is not in the repository: every fresh checkout and CI take the newest versions that `apps/fast-rspec/Gemfile` allows. So a red lint job without a change of ours is usually a new RuboCop.
 
-## Dev deps
-From `apps/fast-rspec/`: `bundle outdated` → `bundle update <gem>` → `bin/check`. One PR per group (rubocop*, rake*, …).
+**Our tools** (RuboCop, Rake): `rm apps/fast-rspec/Gemfile.lock && bin/setup`, then `bin/check`. New cops are on: correct the code, or switch one off in `.rubocop.yml` with the reason.
 
-## Upstream release of a gem we reimplement
-1. `gem list <gem> --remote --exact` vs the version dated in `docs/target/<file>.md`.
-2. Read the upstream CHANGELOG + diff of public API (`gem contents`, GitHub compare).
-3. Update `docs/target/<file>.md` first (new dated "As of" line).
-4. Bump the oracle pin (`apps/fast-rspec/test/oracles/<gem>/.sha`) and run it (`oracle` skill).
-5. Implement new/changed surface; one `compat` issue + PR per change.
-6. Upstream removed something users still call → keep supporting both (we serve users on both versions), like minitest 5 + 6.
+**A new release of what we replace**
+1. `gem list -re <gem>` against the pin (`apps/fast-rspec/test/oracles/<name>/.sha`) and the version in `docs/target/`.
+2. Its changelog: what changes for tests that use it? That goes into `docs/target/` first.
+3. Move the pin and run the suite (`oracle` skill). One pull request per gem.
+4. Upstream removed something: it stays with us, as projects on both versions use us, unless both cannot be had.
+
+**A red canary** (`gh run list --workflow canary.yml --limit 1`, then `gh run view ID --log-failed`): it runs Ruby head, 3.3 and 3.4, Rails' main branch, the next RSpec and Minitest, and the oracles on JRuby and TruffleRuby. Ours to repair is what a released version will do. What was removed upstream needs the test to know the version, not a shim.

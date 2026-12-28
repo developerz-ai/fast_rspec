@@ -87,14 +87,13 @@ class WorkQueueTest < Minitest::Test
     end
   end
 
-  def test_what_comes_back_goes_where_it_was_and_a_retry_to_a_new_worker
+  def test_what_comes_back_goes_where_it_was
     queue = queue([1, 1, 1, 1])
     4.times { |index| queue.take(index) }
     queue.put_back([1, 3])
-    queue.retry(2)
 
-    assert_equal [3, 3.0, 3], [queue.size, queue.seconds(0), queue.next_after(1) { true }]
-    assert_equal [[2, 3], [1]], [rounds(queue), rounds(queue)]
+    assert_equal [2, 2.0, 3], [queue.size, queue.seconds(0), queue.next_after(1) { true }]
+    assert_equal [1, 3], rounds(queue)
     assert_empty queue
   end
 end

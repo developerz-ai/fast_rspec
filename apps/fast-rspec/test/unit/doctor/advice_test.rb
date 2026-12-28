@@ -8,13 +8,16 @@ class DoctorAdviceTest < Minitest::Test
   include DoctorExamination
 
   def test_a_project_without_tests_hears_how_to_begin
-    { {} => 'No tests yet: `rspec --init` sets up RSpec, test/test_helper.rb is where Minitest begins.',
+    { { 'core/spec/models/a_spec.rb' => '', 'api/test/a_test.rb' => '' } =>
+        'Nothing left to do here. The tests are in api, core: run the doctor there too.',
+      {} => 'No tests yet: `rspec --init` sets up RSpec, test/test_helper.rb is where Minitest begins.',
       { 'Gemfile' => '' } =>
         'No tests yet: `bundle exec rspec --init` sets up RSpec, test/test_helper.rb is where Minitest begins.',
       { 'bin/rails' => '', 'test/test_helper.rb' => '' } =>
         'No tests yet: `bin/rails generate rspec:install` sets up RSpec, test/test_helper.rb is there for Minitest.',
       { 'spec/spec_helper.rb' => '' } => 'Nothing left to do but to write the first test.',
-      { 'spec/a_spec.rb' => '' } => 'Nothing left to do.' }.each do |files, words|
+      { 'spec/a_spec.rb' => '' } => 'Nothing left to do.',
+      { 'test/spec_a.rb' => '' } => 'Nothing left to do.' }.each do |files, words|
       status, report = examine(files)
 
       assert_equal 0, status

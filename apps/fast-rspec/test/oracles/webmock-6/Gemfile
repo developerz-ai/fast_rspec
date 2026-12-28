@@ -20,12 +20,15 @@ gem 'rspec-retry'
 gem 'test-unit', '>= 3.0.0'
 gem 'webrick'
 
+# Upstream has no adapter for this one, which brings its own: test/unit/webmock/clients_test.rb runs in this bundle.
+gem 'httpx'
+
 # The clients that upstream leaves out on JRuby, and the one that exists only there.
 if RUBY_ENGINE == 'jruby'
   gem 'base64' # manticore loads it, and its gemspec does not say so
   gem 'jruby-openssl'
   gem 'manticore', '>= 0.5.1'
-else
+elsif RUBY_ENGINE == 'ruby'
   gem 'async-http', '>= 0.48.0'
   gem 'curb', '>= 0.7.16'
   gem 'em-http-request', '>= 1.0.2'

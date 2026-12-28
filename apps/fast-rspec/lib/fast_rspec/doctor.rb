@@ -5,12 +5,7 @@ module FastRspec
   # replaces. It only reads, unless told to `--fix` what is certain. The exit code says whether
   # anything is left to do.
   class Doctor
-    BUILT_IN = %w[
-      rspec rspec-core rspec-expectations rspec-mocks rspec-support rspec-rails minitest minitest-mock
-      webmock vcr faker factory_bot factory_bot_rails simplecov simplecov-html simplecov_json_formatter
-      database_cleaner database_cleaner-core database_cleaner-active_record database_cleaner-mongo
-      database_cleaner-mongoid database_cleaner-redis database_cleaner-sequel
-    ].freeze
+    BUILT_IN = Upstream::REBUILT.flatten.freeze
     # Ours behaves like the version of these that is in the bundle, so a line for one has work left
     # to do: without it another gem may bring in a newer one. The number is the newest major, which
     # ours behaves like if there is none.
@@ -86,9 +81,11 @@ module FastRspec
     # Gems that Datadog CI looks for.
     def absent_for_tools = tools.absent(left)
 
-    # They load whatever Bundler put first, and still do without the gems that are to be removed.
+    # They load whatever Bundler put first, and still do without the gems that are to be removed. Generators run in a
+    # Rails app, which has what they need.
     def lost_gems
-      sources = files('{app,config,features,lib,spec,test}/**/*.rb').to_h { |file| [file, read(file)] }
+      sources = files('{app,config,features,lib,spec,test}/**/*.rb').grep_v(%r{\Alib/(?:rails/)?generators/})
+      sources = sources.to_h { |file| [file, read(file)] }
       LostGems.new(left, sources).findings
     end
 

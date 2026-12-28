@@ -74,7 +74,8 @@ class CLITest < Minitest::Test
   def test_a_word_that_is_neither_a_file_nor_a_command_is_a_usage_error
     in_project('test/a_test.rb', 'models') do
       { %w[dcotor] => 'Did you mean `fast_rspec doctor`?', %w[docter --fix] => 'Did you mean `fast_rspec doctor`?',
-        %w[tiimings a.log] => 'Did you mean `fast_rspec timings`?', %w[help] => 'Did you mean `fast_rspec --help`?',
+        %w[tiimings a.log] => 'Did you mean `fast_rspec timings`?', %w[reprot] => 'Did you mean `fast_rspec report`?',
+        %w[help] => 'Did you mean `fast_rspec --help`?',
         %w[version] => 'Did you mean `fast_rspec --version`?', %w[nothing] => '`fast_rspec --help` lists them.' }
         .each do |args, hint|
           assert_equal [64, "fast_rspec: there is no file and no command #{args.first}. #{hint}\n"], refusal(*args)
@@ -126,17 +127,27 @@ class CLITest < Minitest::Test
     end
   end
 
-  def test_failed_and_changed_are_ours_and_exclude_each_other # rubocop:disable Minitest/MultipleAssertions
+  def test_failed_changed_and_watch_are_ours_and_exclude_each_other # rubocop:disable Minitest/MultipleAssertions
     in_project('test/a_test.rb') do
       assert_equal ['--failed', %w[-e --changed]], choice('--failed', '-e', '--changed', '--failed')
       assert_equal ['--changed', %w[--seed 1]], choice('--seed', '1', '--changed')
       assert_equal [nil, %w[-- --failed]], choice('--', '--failed')
-      [%w[--failed --changed], %w[--failed --partition 1/2], %w[--failed=all]].each do |args|
+      [%w[--failed --changed], %w[--watch --failed], %w[--failed --partition 1/2], %w[--failed=all]].each do |args|
         status = nil
         _out, err = capture_io { partition(*args) { |cli| status = cli.run } }
 
         assert_equal 64, status
-        assert_match(/\Afast_rspec: .*--failed .*(not both|partition)|--failed=all: .* no value/, err)
+        assert_match(/\Afast_rspec: (only one of .*--failed.*--watch|--failed .*partition|.*=all: .* no value)/, err)
+      end
+    end
+  end
+
+  def test_changed_and_watch_need_worker_processes
+    in_project('test/a_test.rb') do
+      FastRspec.configuration.stub(:pool, :thread) do
+        %w[--changed --watch].each do |name|
+          assert_equal [64, "fast_rspec: #{name} needs worker processes, and here they are threads\n"], refusal(name)
+        end
       end
     end
   end
@@ -168,6 +179,19 @@ class CLITest < Minitest::Test
       FileUtils.touch('timings')
 
       assert_equal [[:minitest, ['timings']]], suites('timings')
+    end
+  end
+
+  # `-n` is for the forecast. `fast_rspec report -n x` would otherwise be RSpec's.
+  def test_report_is_a_command_with_a_number_of_workers
+    in_project('spec/a_spec.rb') do
+      refusals = [%w[-n 3], %w[-n x], %w[--jsno]].map { |args| refusal('report', *args) }
+
+      assert_equal [1, 64, 64], refusals.map(&:first)
+      assert_match(/nothing is known of an earlier.* takes a number of workers.*usage: /m, refusals.map(&:last).join)
+      FileUtils.touch('report')
+
+      assert_equal [[:minitest, ['report']]], suites('report')
     end
   end
 

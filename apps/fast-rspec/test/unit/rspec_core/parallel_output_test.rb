@@ -33,7 +33,7 @@ class RSpecCoreParallelOutputTest < Minitest::Test
 
   # tty-screen asks for the size of the terminal this way, for one.
   def test_examples_can_use_the_output_as_a_stream
-    each_pool(groups(<<~RUBY)) do |result|
+    each_pool(groups(<<~RUBY), own_process: true) do |result|
       it('a') do
         expect { $stderr.ioctl(0, 0) }.to raise_error { |error| expect(error).not_to be_a NoMethodError }
         expect($stdout.fileno).to be_an Integer
@@ -83,7 +83,7 @@ class RSpecCoreParallelOutputTest < Minitest::Test
       2.times { |i| RSpec.describe(i.to_s) { it('a') { sleep 0.1 } } }
     RUBY
     with_specs('a_spec.rb' => spec) do |dir|
-      Dir.mkdir(tmp = File.join(dir, 'tmp'))
+      Dir.mkdir(tmp = File.join(dir, 'files')) # `tmp` would hold what the run has to report
       rspec(dir, 'a_spec.rb', env: { 'TMPDIR' => tmp, 'FAST_RSPEC_WORKERS' => '2' }, clashes: true)
 
       assert_path_exists File.join(dir, 'died')

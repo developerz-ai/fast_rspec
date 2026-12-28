@@ -27,7 +27,7 @@ module RSpec
           \bENV\.(?:update|merge!|replace|delete(?:_if)?|store|clear|keep_if|(?:reject|select|filter)!)(?![\w?]) |
           \b(?:Dir\.chdir|FileUtils\.(?:cd|chdir)|(?:File|Process)\.umask)\b |
           (?:\$std(?:out|err)|\bSTD(?:OUT|ERR))\.reopen\b |
-          \b(?:travel(?:_to)?|freeze_time)\b | \b(?:Timecop|ClimateControl)\.
+          \b(?:travel(?:_to)?|freeze_time)\b | \b(?:Timecop|ClimateControl)\. | \bThread\.list\b
         /x
 
         # In the table that `example_status_persistence_file_path` names.
@@ -166,6 +166,12 @@ module RSpec
 
         # The run ends once this example has been reported.
         def signalled = Core::Runner.handle_interrupt
+
+        # What a failed expectation raises. A suite may have those of another library, and then not load ours.
+        def assertions
+          [(::RSpec::Expectations::ExpectationNotMetError if defined?(::RSpec::Expectations::ExpectationNotMetError)),
+           (::RSpec::Mocks::MockExpectationError if defined?(::RSpec::Mocks::MockExpectationError))].compact
+        end
 
         def heeds_exit_status? = true
 

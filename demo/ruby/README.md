@@ -5,7 +5,7 @@ A small gem-shaped library (`Shop`, stdlib only, no Rails, no ActiveSupport) wit
 | `STACK` | Test gems | Expected |
 |---|---|---|
 | `upstream` (default) | rspec 3.13, minitest 6 + minitest-mock, factory_bot, faker, webmock, vcr, simplecov | ✅ green, always |
-| `fast_rspec` | `gem 'fast_rspec', path: '../../../apps/fast-rspec'` and nothing else | ✅ green, checked in CI with `STRICT=1` |
+| `fast_rspec` | `gem 'fast_rspec', path: '../../../apps/fast-rspec'` and nothing else | ✅ green, checked in CI |
 
 This app is an acceptance test for fast_rspec. When the fast_rspec stack fails, fix fast_rspec. Never change the tests to make it pass.
 
@@ -25,8 +25,8 @@ This app is an acceptance test for fast_rspec. When the fast_rspec stack fails, 
 
 ```bash
 cd demo/ruby
-bin/stacks                         # {rspec, rake test} x {upstream, fast_rspec} → matrix
-STRICT=1 bin/stacks                # also fail on the fast_rspec stack
+bin/stacks                         # {rspec, rake test} x {upstream, fast_rspec, fast_rspec in one process}
+bin/stacks fast_rspec rspec        # one of these
 
 bundle exec rake                   # upstream: spec + test
 bundle exec rspec                  # upstream RSpec only
@@ -40,7 +40,7 @@ COVERAGE=1 bundle exec rake        # simplecov → coverage/
 - `BUNDLE_GEMFILE=gemfiles/<stack>.gemfile`. Each stack keeps its own lockfile. `bin/stacks` uses this.
 - `STACK=<stack>` with the root `Gemfile`, which evals the matching gemfile. This is handy for one-off runs. The root `Gemfile.lock` is re-resolved whenever you switch stacks, and it is gitignored.
 
-`bin/stacks` runs `bundle install --quiet` for each gemfile first, writes full logs to `tmp/stacks/<suite>-<stack>.log`, and exits non-zero only when an **upstream** run fails (any run with `STRICT=1`).
+`bin/stacks` runs `bundle install --quiet` for each gemfile first, writes full logs to `tmp/stacks/`, and fails if a run fails or if the runs of a suite had different numbers of tests.
 
 ## Suites
 

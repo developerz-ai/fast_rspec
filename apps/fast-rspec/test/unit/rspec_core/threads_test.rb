@@ -61,7 +61,7 @@ class RSpecCoreThreadsTest < Minitest::Test
   RUBY
 
   def test_what_child_processes_print
-    run = run_spec(REOPENING_SPEC, env: THREADS)
+    run = run_spec(REOPENING_SPEC, env: THREADS, own_process: true)
 
     assert_equal 0, run.status, run.out + run.err
     assert_match(/before\nafter 0\n.*before\nafter 1\n.*2 examples, 0 failures/m, run.out)

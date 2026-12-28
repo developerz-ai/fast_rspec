@@ -3,7 +3,7 @@
 require_relative 'clones_helper'
 
 # Test databases on which a run in one process is no trouble, of users who may not do everything.
-# rubocop:disable-next Metrics/AbcSize, Metrics/MethodLength -- a test here is a scenario told from start to end
+# rubocop:disable-next Metrics/AbcSize -- a test here is a scenario told from start to end
 class RightsTest < Minitest::Test
   include ClonesHelper
 
@@ -112,9 +112,8 @@ class RightsTest < Minitest::Test
 
         connection.select_rows(sql.sub('>= 110000', '>= 990000'))
       end
-      signature = lambda do
-        databases::PostgresqlSignature.of(session, ['public.schema_migrations'])
-      end
+      query = databases::PostgresqlSignature.query(session, ['public.schema_migrations'])
+      signature = -> { databases::PostgresqlSignature.of(session, query) }
       before = Array.new(2) { signature.call }
       execute("INSERT INTO schema_migrations (version) VALUES ('2')")
       migrated = signature.call

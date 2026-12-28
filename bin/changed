@@ -2,7 +2,7 @@
 # What does this change touch? The one map of paths to checks: CI and bin/check both read it.
 #   bin/changed [base]   areas changed since base (default: where this branch left origin/main,
 #                        uncommitted and untracked files included; a rename counts at both ends)
-#   bin/changed --all    every area, as for a release
+#   bin/changed --all    every area and every Ruby we support, as for a release
 #   bin/changed --pull-request [base]  the same areas, but on JRuby and TruffleRuby, which take ten times as
 #                        long, only the unit tests that name what changed; main runs all of them
 #   bin/changed --unit-tests [base]    nothing but the unit tests that name what changed, on one line, or
@@ -12,8 +12,8 @@
 #   units=[{…}]          the unit tests as a JSON list of jobs: {"ruby":"4.0"}, {"ruby":"jruby","part":"1/4"},
 #                        or {"ruby":"jruby","files":"…"} for a pull request that needs only these
 #   demo=true|false      the demo apps, or the code they run on
-#   integration=[…]      the suites of bin/integration: "databases" for worker isolation on real servers,
-#                        "rails-8.1" and "rails-7.2" for the Rails integration in sample apps
+#   integration=[…]      the suites of bin/integration: "databases" and "redis" for worker isolation on real
+#                        servers, "rails-8.1" and "rails-7.2" for the Rails integration in sample apps
 #   command_line=true|false  what `rspec` and `minitest` accept, print and exit with, compared with upstream's
 #   oracles=[{…}]        the upstream suites whose implementation changed, as a JSON list of jobs:
 #                        {"suite":"faker minitest","cache":"short"} for all that take seconds,
@@ -26,11 +26,13 @@ ALL_ORACLES="database_cleaner factory_bot faker minitest minitest-6 rspec-core r
 mode=push
 case "${1:-}" in --pull-request | --unit-tests) mode="${1#--}"; shift ;; esac
 
+rubies_between=""
 paths="$(mktemp)"
 trap 'rm -f "$paths"' EXIT
 # NUL-separated: git quotes an unusual name otherwise, and a quoted name matches no area.
 if [ "${1:-}" = --all ]; then
   printf '.github/workflows/ci.yml\0' >"$paths"
+  rubies_between='3.3 3.4'
 else
   base="${1:-$(git merge-base HEAD origin/main)}" || {
     echo "bin/changed: nothing to compare with; run: git fetch origin main:refs/remotes/origin/main" >&2
@@ -55,7 +57,7 @@ add_unit_tests_about() {
   case "$1" in
     bench/* | test/integration/*) return ;; # no unit test is about them
     # On the slower Rubies the tests of our scripts say what they say on the pinned one.
-    bin/*) if [ "$mode" != unit-tests ]; then return; fi ;;
+    bin/* | test/public/* | .github/*) if [ "$mode" != unit-tests ]; then return; fi ;;
   esac
   if [ "$mode" = push ]; then units+=" all"; return; fi
   case "$1" in
@@ -65,8 +67,10 @@ add_unit_tests_about() {
       about="${1#test/unit/}" about="${about%%/*}"
       about="^test/unit/$about/|require_relative '(\.\./)*$about/" ;;
     bin/support/*) units+=" $(tests_with 'support/(\*|[a-z]+)\.sh')"; return ;;
-    bin/* | .github/*) units+=" $(tests_with "${1//./\\.}\\b")"; return ;; # not each of them has any
+    bin/*) units+=" $(tests_with "${1//./\\.}\\b")"; return ;; # not each of them has any
+    .github/*) units+=" $(tests_with '\.github/workflows/')"; return ;;
     test/oracles/*) about=oracles ;;
+    test/public/*) about='\.\./public/' ;;
     lib/fast_rspec/batteries/*/wiring.rb | lib/fast_rspec/batteries/factory_bot/project.rb) ;;
     lib/fast_rspec/rails/* | lib/fast_rspec/rspec/rails* | lib/compat/rspec/rails* | lib/compat/rspec-rails* | \
       lib/generators/*) about='rspec[-_/]rails|generator' ;;
@@ -108,6 +112,7 @@ while IFS= read -r -d '' path; do
     demo/*) demo=true ;;
     apps/* | bin/* | Gemfile* | mise.toml) code=true ;;
     .github/workflows/ci.yml) code=true demo=true databases=true rails=true command_line=true oracles="$ALL_ORACLES" ;;
+    .github/workflows/*) code=true ;;
   esac
   case "$rel" in
     exe/* | Rakefile | *.gemspec) demo=true ;;
@@ -157,7 +162,7 @@ while IFS= read -r -d '' path; do
   case "$path" in
     # It runs them, so nothing less would show what it does now. A checkout can only look at it.
     .github/workflows/ci.yml) if [ "$mode" = unit-tests ]; then add_unit_tests_about "$path"; else units+=" all"; fi ;;
-    apps/* | bin/* | Gemfile* | mise.toml) add_unit_tests_about "$rel" ;;
+    apps/* | bin/* | .github/workflows/* | Gemfile* | mise.toml) add_unit_tests_about "$rel" ;;
   esac
 done <"$paths"
 
@@ -183,18 +188,19 @@ done
 if [ -n "$short" ]; then json=",{\"suite\":\"$short\",\"cache\":\"short\"}$json"; fi
 
 integration=()
-if $databases; then integration+=('"databases"'); fi
+if $databases; then integration+=('"databases"' '"redis"'); fi
 if $rails; then integration+=('"rails-8.1"' '"rails-7.2"'); fi
 
 # The support floor (the gemspec minimum catches a too-new API), the pinned Ruby, and the two engines nobody
-# develops on. Canary covers the Rubies in between and head. Most tests start a Ruby of their own, which takes
-# seconds of every core on the JVM and on GraalVM, so several machines share the suite. Where no unit test has to
-# do with the change, because it is one of our scripts, those two have nothing to say.
+# develops on. The Rubies in between have bugs of their own, for which a release does not wait until the monthly
+# canary. Most tests start a Ruby of their own, which takes seconds of every core on the JVM and on GraalVM, so
+# several machines share the suite. Where no unit test has to do with the change, because it is one of our scripts,
+# those two have nothing to say.
 rubies=()
-if $code; then rubies+=('{"ruby":"3.2"}' '{"ruby":"4.0"}'); fi
+if $code; then for ruby in 3.2 $rubies_between 4.0; do rubies+=("{\"ruby\":\"$ruby\"}"); done; fi
 if [ "$files" = all ]; then
-  for part in 1/4 2/4 3/4 4/4; do rubies+=("{\"ruby\":\"jruby\",\"part\":\"$part\"}"); done
-  for part in 1/2 2/2; do rubies+=("{\"ruby\":\"truffleruby\",\"part\":\"$part\"}"); done
+  for part in {1..6}/6; do rubies+=("{\"ruby\":\"jruby\",\"part\":\"$part\"}"); done
+  for part in {1..3}/3; do rubies+=("{\"ruby\":\"truffleruby\",\"part\":\"$part\"}"); done
 elif [ -n "$files" ]; then
   for ruby in jruby truffleruby; do rubies+=("{\"ruby\":\"$ruby\",\"files\":\"$files\"}"); done
 fi

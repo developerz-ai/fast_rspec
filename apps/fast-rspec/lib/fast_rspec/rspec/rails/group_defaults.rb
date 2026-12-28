@@ -15,7 +15,16 @@ module RSpec
           super
           MinitestLifecycleAdapter.add_hooks(group)
           FixtureSupport.configure(group) if RSpec.configuration.use_active_record?
-          assign(group, :file_fixture_path, RSpec.configuration.file_fixture_path)
+          assign_file_fixture_path(group, FileFixtureSupport.root)
+        end
+
+        # `ActiveStorage::FixtureSet.blob`, for fixture files, would look below test/.
+        def assign_file_fixture_path(group, path)
+          assign(group, :file_fixture_path, path)
+          return unless defined?(::ActiveStorage::FixtureSet)
+
+          blobs = ::ActiveStorage::FixtureSet
+          blobs.file_fixture_path = path unless blobs.file_fixture_path.equal?(path)
         end
 
         # The first value becomes everyone's default: settings rarely change between groups.

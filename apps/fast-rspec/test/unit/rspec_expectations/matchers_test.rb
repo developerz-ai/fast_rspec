@@ -80,6 +80,19 @@ class RSpecMatchersTest < Minitest::Test
     assert_passes { expect { ($stderr << 'b') && ($stderr = elsewhere) }.to output('b').to_stderr }
   end
 
+  def test_a_block_that_yields_the_nil_it_should_not_is_told_so
+    assert_fails("expected given block not to yield with arguments, but yielded with expected arguments\n" \
+                 "expected not: [nil]\n         got: [nil]") do
+      expect { |block| [nil].each(&block) }.not_to yield_with_args(nil)
+    end
+  end
+
+  # Upstream takes everything but a StandardError for a block that has thrown nothing, failed expectations too.
+  def test_an_error_in_a_block_that_should_not_throw_is_not_lost
+    assert_fails('no') { expect { expect(1).to eq(2), 'no' }.not_to throw_symbol(:a) }
+    assert_raises(NotImplementedError) { Example.failure { expect { raise NotImplementedError }.not_to throw_symbol } }
+  end
+
   def test_composition
     assert_passes { expect({ a: [1, 'two'] }).to match(a: [be_an(Integer), start_with('t')]) }
     assert_passes { expect(5).to((be > 3).and(be_odd)) }

@@ -157,7 +157,7 @@ module RSpec
 
         def failure_message_when_negated
           reason = if !@probe.has_block? then 'was not a block'
-                   elsif @args_matched && @expected.any?
+                   elsif @args_matched && !@expected.empty?
                      'yielded with expected arguments' \
                        "\nexpected not: #{surface_descriptions_in(@expected).inspect}\n         got: #{@actual_text}"
                    else

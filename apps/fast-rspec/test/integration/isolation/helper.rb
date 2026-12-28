@@ -67,6 +67,7 @@ module IsolationHelper
     def interrupted = nil
     def test_on(_thread) = nil
     def stop_early = nil
+    def assertions = []
     def heeds_exit_status? = true
   end
 

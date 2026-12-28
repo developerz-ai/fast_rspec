@@ -41,6 +41,12 @@ module FastRspec
 
         def configured_by_user? = ParallelizeSetup.mentions?(USER_SETUP)
 
+        # Of the gems. A project may have a class of its own by such a name.
+        def client_classes
+          [(::RedisClient if defined?(::RedisClient::BasicMiddleware)),
+           (::Redis::Client if defined?(::Redis::VERSION) && defined?(::Redis::Client))].compact
+        end
+
         def prepare
           @workers = {}.freeze
           @turns = TOPICS.to_h { |topic| [topic, turn] }
@@ -139,12 +145,7 @@ module FastRspec
 
         # The ways to reach Redis: redis-client, which the redis gem since 5, Sidekiq and others
         # are built on, and the client of the redis gem before.
-        def clients
-          found = []
-          found << Middleware if defined?(::RedisClient)
-          found << LegacyClient if defined?(::Redis::Client) && !(found.any? && ::Redis::Client < ::RedisClient)
-          found
-        end
+        def clients = client_classes.map { |client| client.respond_to?(:register) ? Middleware : LegacyClient }.uniq
 
         # A client that a worker loads by itself would know nothing of us.
         def load_clients

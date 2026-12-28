@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# one-command dev — owned by this repository's maintainers. One command; adjust as the repo grows.
+# From a fresh clone to a green suite in one step: bin/setup, then the unit tests on every core.
 set -euo pipefail
-. "$(dirname "$0")/support/limits.sh"
-. "$(dirname "$0")/support/env.sh"
-exec bundle exec rake test
+"$(dirname "$0")/setup"
+exec "$(dirname "$0")/rake" test

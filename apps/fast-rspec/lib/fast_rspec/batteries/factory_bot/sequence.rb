@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'fast_rspec/clock'
 require_relative 'counter'
 require_relative 'enumerator_cursor'
 
@@ -109,9 +110,9 @@ module FactoryBot
     end
 
     def step_to(target, timeout = nil)
-      deadline = now + timeout if timeout
+      deadline = FastRspec::Clock.now + timeout if timeout
       until @value.peek == target
-        return false if deadline && now > deadline
+        return false if deadline && FastRspec::Clock.now > deadline
 
         @value.next
       end
@@ -119,8 +120,6 @@ module FactoryBot
     rescue StopIteration
       false
     end
-
-    def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
     def not_found(value) = raise(ArgumentError, "Unable to find '#{value}' in the sequence.")
   end

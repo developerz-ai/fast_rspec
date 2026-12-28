@@ -11,26 +11,29 @@ module FastRspec
         include PostgresqlSequences
 
         MIGRATIONS = "IN ('schema_migrations', 'ar_internal_metadata', 'schema_info')"
+        OF_EXTENSION = "EXISTS (SELECT 1 FROM pg_depend WHERE classid = 'pg_class'::regclass " \
+                       "AND objid = pg_class.oid AND deptype = 'e')"
         # Without those an extension owns, whose rows are its own business.
         OF_TABLES = <<~SQL.freeze
           FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
-          WHERE relkind IN ('r', 'p') AND nspname #{USER_SCHEMA}
-            AND NOT EXISTS (
-              SELECT 1 FROM pg_depend WHERE classid = 'pg_class'::regclass AND objid = pg_class.oid AND deptype = 'e'
-            )
+          WHERE relkind IN ('r', 'p') AND nspname #{USER_SCHEMA} AND NOT #{OF_EXTENSION}
         SQL
         # Partitions count by themselves; the partitioned table has no rows of its own.
         TABLES = "SELECT #{NAME} #{OF_TABLES} AND relkind = 'r'".freeze
 
         # Not all have rows: what a test has rolled back stays in the file until a VACUUM clears it away.
-        WITH_FILES = <<~SQL.freeze
-          SELECT #{NAME} FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
+        HAVING_FILES = <<~SQL.freeze
+          FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
           WHERE relkind IN ('r', 'm') AND nspname #{USER_SCHEMA} AND pg_relation_size(pg_class.oid) > 0
         SQL
 
-        # Where such rows take up more than a megabyte. The server's own VACUUM seldom lets it come to that. Only the
-        # owner may ask for one.
-        BLOATED = "#{WITH_FILES} AND pg_table_size(pg_class.oid) > 1048576 AND pg_has_role(relowner, 'USAGE')".freeze
+        # The same with all that there is to know for emptying a clone, as the server opens every table to tell: whether
+        # it is one of `tables`, and whether such rows take up more than a megabyte. The server's own VACUUM seldom
+        # lets it come to that. Only the owner may ask for one.
+        TO_CLEAN = <<~SQL.freeze
+          SELECT #{NAME} AS table, relkind = 'r' AND relname NOT #{MIGRATIONS} AND NOT #{OF_EXTENSION} AS own,
+                 pg_table_size(pg_class.oid) > 1048576 AND pg_has_role(relowner, 'USAGE') AS bloated #{HAVING_FILES}
+        SQL
 
         # What another session has read or changed in a transaction that is still open. The mode is that of the
         # server's own VACUUM and ANALYZE, which are in nobody's way.
@@ -69,7 +72,9 @@ module FastRspec
         def table_ref(_session, table) = "ONLY #{table}"
 
         # To look for rows the server has to open a table, which for hundreds of them takes longer than all else.
-        def used_tables(session, candidates) = super(session, candidates & session.rows(WITH_FILES).flatten)
+        def used_tables(session, candidates)
+          super(session, candidates & session.rows("SELECT #{NAME} #{HAVING_FILES}").flatten)
+        end
 
         # A digest of the template's rows, or of what a clone has in their place; nil if there are none. Every row
         # tells the transaction that wrote it, in a copy as well, and later ones have higher numbers. So any change
@@ -77,11 +82,11 @@ module FastRspec
         def contents(session)
           return if @seeded.empty?
 
-          sums = @seeded.sort.map do |table|
+          sums = union(session, @seeded) do |table|
             "SELECT #{session.quote(table)}, COUNT(*)::text, SUM(xmin::text::bigint)::text " \
               "FROM #{table_ref(session, table)}"
           end
-          Digest::SHA256.hexdigest(session.rows(sums.join(' UNION ALL ')).sort.inspect)
+          Digest::SHA256.hexdigest(sums.sort.inspect)
         end
 
         # Leaves the rows that the template has; false if that takes a new copy. Most suites roll back what their
@@ -91,11 +96,13 @@ module FastRspec
           session.execute('SET row_security = off') # an error then, if there are rows that this user is not shown
           return false unless contents(session) == @contents
 
-          used = with_references(session, used_tables(session, tables(session)) - @seeded)
+          found = session.rows(TO_CLEAN).reject { |table, *| @seeded.include?(table) }
+          tables, bloated = [1, 2].map { |column| found.select { |row| row[column] }.map(&:first) }
+          used = with_references(session, with_rows(session, tables))
           return false if used.keys.intersect?(@seeded)
 
           truncate(session, used)
-          (session.rows(BLOATED).flatten - @seeded).each { |table| session.execute("VACUUM #{table}") }
+          (bloated - used.keys).each { |table| session.execute("VACUUM #{table}") }
           true
         end
 

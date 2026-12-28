@@ -20,7 +20,7 @@ WebMock's suites ran with the status service CI starts for them; without it some
 | rspec-core | 3.13.7 | 2240 | 0 | 19 |  |
 | rspec-expectations | 3.13.6 | 2439 | 0 | 17 |  |
 | rspec-mocks | 3.13.9 | 1850 | 0 | 11 |  |
-| rspec-rails | 8.1.0 | 974 | 11 | 5 | specs that stub a private method of rspec-core (10) or look at the controller class's `view_paths` (1) |
+| rspec-rails | 8.1.2 | 991 | 11 | 1 | specs that stub a private method of rspec-core (10) or look at the controller class's `view_paths` (1). Run as a project that [asks for the Rails executor](migrating.md#rspec-rails-811-and-the-rails-executor) |
 | minitest | 5.27.0 | 446 | 0 | 10 |  |
 | minitest | 6.1.0 | 427 | 1 | 4 | `must_verify` is there too: `minitest/autorun` brings our mock under 6 as well |
 | factory_bot | 6.7.0 | 785 | 0 | 0 |  |
@@ -38,8 +38,9 @@ Rails 8.1 and 7.2, and isolation on real PostgreSQL, MySQL, SQLite and Redis.
 
 ## JRuby and TruffleRuby
 
-2026-12-22, JRuby 10.1.3.1 and TruffleRuby 34.0.1 on x86_64-linux, each suite on upstream's library and on ours on the same
-Ruby. Some of upstream's specs fail there on upstream's own code, so only the last column is about us.
+2026-12-22 (with a star: 2026-12-27), JRuby 10.1.3.1 and TruffleRuby 34.0.1 on x86_64-linux, each suite on upstream's library
+and on ours on the same Ruby. Some of upstream's specs fail there on upstream's own code, so only the last column is about us.
+Where upstream's side did not run, our failures were compared with ours on CRuby.
 
 | Suite | Engine | Upstream: pass / fail / skip | Ours | Failing on ours only |
 |---|---|---|---|---|
@@ -52,8 +53,22 @@ Ruby. Some of upstream's specs fail there on upstream's own code, so only the la
 | rspec-core | JRuby | 2190 / 10 / 59 | 2188 / 12 / 59 | 3: they expect `--bisect` to call `Open3.popen3` there; ours calls `capture2e`, and `--bisect` works |
 | | TruffleRuby | 2182 / 10 / 67 | 2186 / 6 / 67 | 0 |
 | vcr 6.4.1 | JRuby | 1192 / 0 / 1 | 1185 / 7 / 1 | 7, the same as on CRuby |
+| | TruffleRuby* | did not run | 1186 / 7 / 1 | 7, the same as on CRuby |
 | faker 3.8.0 | JRuby | 2178 / 1 / 0 | 2177 / 2 / 0 | 1: a private helper that nothing calls |
+| | TruffleRuby* | did not run | 2178 / 1 / 0 | 1, the same |
 | database_cleaner 2.1 | JRuby | 87 / 0 / 0 | 87 / 0 / 0 | 0 |
+| | TruffleRuby* | did not run | 87 / 0 / 0 | 0 |
+| factory_bot 6.7.0 | JRuby* | 779 / 6 / 0 | 785 / 0 / 0 | 0 |
+| | TruffleRuby* | did not run | 784 / 0 / 0 | 0 |
+| webmock 3.34.0 | JRuby* | 2191 / 2 / 0 | 2179 / 14 / 0 | 14, as on CRuby what WebMock 6 changed |
+| | TruffleRuby* | did not run | 2507 / 33 / 0 | 32, the same as on CRuby. One more is TruffleRuby's own: `force_encoding('UTF-16LE')` raises for an odd number of bytes |
+| simplecov 0.22.0 | JRuby* | 380 / 8 / 0 | 357 / 33 / 0 | none that is not on CRuby's [list](idea/parity-divergences.md#the-33-failures-of-simplecov-022s-suite) |
+| | TruffleRuby* | did not run | 356 / 31 / 0 | the same. On TruffleRuby 40.1 one more, as there and in Ruby 4.0 `open` starts no commands |
+| simplecov 1.3.2, without the specs that start projects | JRuby* | did not run | 2239 / 728 / 0 | 2 that pass on CRuby: a `def` in a branch that is folded away, as after `if false`, counts as a method |
+| rspec-rails 8.1.0, Rails 7.2 | JRuby* | 969 / 1 / 20 | 970 / 1 / 20 | 1, on CRuby's list too: the controller class's `view_paths` |
+
+JRuby's database adapter stands still at Rails 7.2, so factory_bot and rspec-rails run with that there. The suites of webmock and vcr
+leave out clients with a C extension on both engines; they crash TruffleRuby.
 
 `RBENV_VERSION=jruby-10.1.3.1 bin/rake test:oracles ORACLE=minitest` runs a suite there, after `bin/setup` with the same
 variable. Each engine has a floor of its own, `.floor.jruby` and `.floor.truffleruby`; the monthly canary runs those that have one.
@@ -75,6 +90,50 @@ compared one by one:
 | connection_pool (Minitest) | JRuby | 87 | same | same but for one by timing, which fails on upstream |
 | money, jwt, tty-prompt, hanami-utils, thor, httparty, mail | TruffleRuby | 514 to 1837 | same number of failures | same number of failures; up to 23 with `FAST_RSPEC_CONFIRM=0` |
 | gitlab | TruffleRuby | 1368 | same 7 failures | same 7 failures |
+
+## Public projects, with `bin/try`
+
+2026-12-28, candidates of 1.2.0, Ruby 4.0.10. `bin/try NAME` runs a project's suite as its own CI does, on upstream and on a copy
+that was switched as the README says. It compares each test's outcome and message, once with one worker and twice in parallel, all
+with the same seed. The commits, and what a project needs to run here, are in `apps/fast-rspec/test/public/projects.yml`.
+
+| Suite | Commit | Tests | Failing on both | Serial | Parallel |
+|---|---|---|---|---|---|
+| rubocop | `4ab736c` | 38846 | 0 | same | same |
+| fastlane | `9da0c9f` | 9709 | 0 | same but for one that fails with WebMock 6 as well; `APP_ENV=test`, [see webmock](idea/parity-divergences.md#simplecov-022-and-webmock-3) | the same |
+| sequel, core, model and plugins (Minitest) | `51afb41` | 8179 | 0 | same | same |
+| liquid (Minitest) | `7e1eba2` | 5751 | 0 | same | same |
+| grape | `644c010` | 3849 | 0 | same | same |
+| asciidoctor (Minitest) | `03279a5` | 2939 | 0 | same | same |
+| graphql-ruby (Minitest) | `9cd4cac` | 2823 | 6 to 10, by timing | same but for one by timing | the same |
+| capybara | `d9ae2d5` | 2374 | 0 | same | same |
+| puma (Minitest) | `64269db` | 1515 | 0 | same | same |
+| rouge (Minitest) | `8f70612` | 1324 | 0 | same | same |
+| rack (Minitest) | `9ea4721` | 1310 | 0 | same | same |
+| faraday | `fcbc85f` | 1244 | 0 | same | same |
+| sinatra (Minitest) | `2e3f791` | 1118 | 7 | same | same |
+| thor | `e0c1eff` | 997 | 0 | same | same, with `exclusive: true` on the files that [share a directory](#two-suites-that-share-a-directory) |
+| sidekiq (Minitest) | `db3a06e` | 783 | 1 | same but for one by timing | same |
+| jekyll (Minitest) | `97c3bdc` | 966 | 96: two start Node.js, which did not run in the trial's own `HOME` here, and 94 follow from a file that these leave behind | same but for the order of keys in one message | only the two fail |
+
+### Rails applications
+
+The same day, in the same way, with PostgreSQL and Redis in containers. They ran once in parallel, and serially only where it says so.
+
+| Suite | Commit | Tests | Failing on both | Different |
+|---|---|---|---|---|
+| activerecord on SQLite (Minitest) | `6eac065` | 11370 | 0 | 2 in each of three parallel runs, none serially: they test `ActiveRecord::TestDatabases`, which does nothing in our workers |
+| activerecord on PostgreSQL 17, 1 | `6eac065` | 1922 | 1: an old `pg_dump` | 3: `ForeignTableTest` looks for the second database by the name in the configuration, which in a worker is not the one it uses |
+| mastodon | `aa68118` | 8006 | 9: ports, OpenSSL and file modes of this machine | 2 by the clock, which fail on upstream as well with a quarter of a CPU |
+| discourse, 2 | `0251c03` | 2044 | 2: libvips is too old here | none |
+| doorkeeper | `a500300` | 2734 | 0 | none, also serially; three times in parallel |
+| lobsters | `af5497b` | 1090 | 1: the build of SQLite on this machine | none, also serially; four times in parallel |
+| devise (Minitest) | `05811fb` | 878 | 0 | none, also serially; three times in parallel |
+| solidus, 3 | `1b847ce` | 853 | 0 | none |
+
+1. The files about the adapter, transactions, fixtures, the schema, the connection pool and `insert_all`.
+2. Models, serializers, mailers, helpers, multisite and integrity: 88 files, without plugins.
+3. Of its core the lib, helpers, subscribers, jobs, mailers and translations.
 
 ## Other projects' suites
 
@@ -171,7 +230,7 @@ in parallel each. "Same" leaves out tests that measure time.
 | mocha 3.1.0 | 914 | 0 | same | same |
 | minitest-reporters 1.8.0 | 33 | 0 | same | same |
 
-What stopped sequel and failed in sidekiq is repaired since. Both have to run again before their rows can say so.
+What stopped sequel and failed in sidekiq is repaired: they are [in the table of 2026-12-28](#public-projects-with-bintry).
 
 ## Not covered yet
 
@@ -179,8 +238,9 @@ What stopped sequel and failed in sidekiq is repaired since. Both have to run ag
   `track_tests` and `production_coverage` print a warning and the suite runs on.
 - rspec-rails' cucumber features and smoke tests, which build Rails apps; the Rails integration
   suite stands in for them.
-- On JRuby the suites of webmock, factory_bot and simplecov, on TruffleRuby those of all batteries, and Rails on both. CI runs only the unit
-  suite there.
+- On JRuby and TruffleRuby the suite of webmock 6 and the specs of simplecov 1.x that start projects, on TruffleRuby all of simplecov 1.x and
+  rspec-rails' suite, and Rails on both but for rspec-rails' suite on JRuby. CI runs only the unit suite there, and the monthly canary the suites that have a floor.
+- On TruffleRuby `Coverage` counts lines only, so there is no branch and method coverage.
 - Rails on TruffleRuby. While one thread autoloads a class, others see it half-defined. So tests that are the first to
   use Active Record, at the same moment, can fail with `wrong number of arguments`, and pass when they run again. The
   same happens without fast_rspec, to plain threads with Active Record 8.1 on TruffleRuby 34.0.1. Loading everything

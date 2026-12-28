@@ -5,8 +5,11 @@ module RSpec
     # Hides the lines of a backtrace that belong to the test framework, Ruby and launchers.
     class BacktraceFormatter
       LAUNCHERS = %w[/lib\d*/ruby/ bin/ exe/rspec exe/fast_rspec /lib/bundler/ /exe/bundle:].freeze
+      LIB = File.expand_path('../../..', __dir__)
       # This gem's own files only: a project may have a lib/compat/ of its own.
-      OWN_CODE = %r{#{Regexp.escape(File.expand_path('../../..', __dir__))}/(?:compat|fast_rspec)/}
+      OWN_CODE = %r{#{Regexp.escape(LIB)}/(?:compat|fast_rspec)/}
+      # What upstream has in a gem for each part. The runner does the work of rspec-core.
+      OWN_RSPEC = %r{#{Regexp.escape(LIB)}/(?:(?:compat|fast_rspec)/rspec/([a-z]+)|fast_rspec/runner)}
 
       attr_accessor :exclusion_patterns, :inclusion_patterns
       attr_writer :full_backtrace
@@ -41,10 +44,24 @@ module RSpec
       end
 
       def exclude?(line)
-        !@full_backtrace && matches?(exclusion_patterns, line) && !matches?(inclusion_patterns, line)
+        !@full_backtrace && excluded_by_pattern?(line) && !matches?(inclusion_patterns, line)
       end
 
       private
+
+      # Projects that set patterns of their own name RSpec's files as upstream does, by gem or by path.
+      def excluded_by_pattern?(line)
+        matches?(exclusion_patterns, line) ||
+          (OWN_RSPEC.match?(line) && matches?(exclusion_patterns, with_upstreams_path(line)))
+      end
+
+      def with_upstreams_path(line)
+        line.sub(OWN_RSPEC) do
+          part = Regexp.last_match(1) || 'core'
+          gem_name = "rspec-#{part == 'matchers' ? 'expectations' : part}-#{Version::STRING}"
+          "#{File.expand_path('../../..', LIB)}/gems/#{gem_name}/lib/rspec/#{part}"
+        end
+      end
 
       def default_exclusion
         launchers = LAUNCHERS.map { |source| Regexp.new(source) }

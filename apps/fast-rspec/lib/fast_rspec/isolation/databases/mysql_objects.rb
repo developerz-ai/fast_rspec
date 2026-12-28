@@ -48,20 +48,20 @@ module FastRspec
         # Where ids go on. That is no part of what a table is.
         NEXT_ID = /^(\) ENGINE=\w+) AUTO_INCREMENT=(\d+)/
 
+        TRANSACTIONAL = /^\) ENGINE=(?:InnoDB|ROCKSDB|TokuDB|ndbcluster)\b/
+
         CHARACTER_SET = /('(?:[^'\\]|\\.|'')*'|`(?:[^`]|``)*`)| CHARACTER SET \w+(?= COLLATE \w)/m
 
         # Of a trigger, `table` and `event` are what fires it. `next_id` is where the ids of a table go on.
         Item = Struct.new(:kind, :name, :sql, :settings, :table, :event, :next_id) do
-          def ==(other) = traits == other.traits
-          alias_method :eql?, :==
-          def hash = traits.hash
+          def ==(other)
+            %i[kind name settings table event].all? { |trait| self[trait] == other[trait] } &&
+              (sql == other.sql || (kind == 'TABLE' && plain_sql == other.plain_sql))
+          end
 
           # MySQL mentions the character set of a column that was given a collation, but not of one that
           # has it from its table. In a copy every column was given it. Names and strings stay as they are.
-          def traits
-            text = kind == 'TABLE' ? sql.gsub(CHARACTER_SET) { Regexp.last_match(1) } : sql
-            [kind, name, text, settings, table, event]
-          end
+          def plain_sql = sql.gsub(CHARACTER_SET) { Regexp.last_match(1) }
 
           def modes = settings['sql_mode'].to_s
 
@@ -78,6 +78,10 @@ module FastRspec
           def drop(session) = session.execute("DROP #{kind} #{session.quote_name(name)}")
 
           def hand_over(account) = sql.sub!(DEFINER) { "#{Regexp.last_match(1)}DEFINER=#{account}" }
+
+          # Others, such as MyISAM's, may not be written to in a transaction where the server insists on GTID, as
+          # MySQL 9.5 does by default.
+          def transactional? = sql.match?(TRANSACTIONAL)
 
           # MariaDB's, which remember every row they had.
           def versioned? = sql.include?('WITH SYSTEM VERSIONING')

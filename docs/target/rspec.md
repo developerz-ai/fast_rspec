@@ -1,6 +1,6 @@
 # Compat target: RSpec
 
-As of 2026-10, rspec 3.13.x (rspec-core 3.13.7, rspec-expectations 3.13.6, rspec-mocks 3.13.9, rspec-support 3.13.8), rspec-rails 8.0.4.
+As of 2026-10, rspec 3.13.x (rspec-core 3.13.7, rspec-expectations 3.13.6, rspec-mocks 3.13.9, rspec-support 3.13.8), rspec-rails 8.1.2 (read at 8.0.4, then the changes up to 2026-12-24).
 Source paths below are relative to each gem's root (`gem contents rspec-core`). `core/` = `rspec-core-3.13.7/lib/rspec/core/`.
 
 **Rule:** every public surface listed here behaves byte-identically under `fast_rspec` vs stock `rspec`, except where a row in §7 says "documented divergence". We drive `RSpec::Core::Runner` / `Configuration` / `World` / `Reporter`; we never reimplement them.
@@ -137,7 +137,7 @@ Merged left→right, **later wins** (`organize_options`, :44–57). `:libs`/`:re
 | `threadsafe` (default true; `let` memo Mutex, memoized_helpers.rb:142) | thread pool needs it true |
 | `start_time` (`$_rspec_core_load_started_at`) | load_time in summary = parent's |
 | `bisect_runner` (`:fork`/`:shell`) | §7 |
-| `full_backtrace=`, `backtrace_exclusion_patterns`, `backtrace_inclusion_patterns`, `filter_gems_from_backtrace`, `full_cause_backtrace` | apply in worker before serialization |
+| `full_backtrace=`, `backtrace_exclusion_patterns`, `backtrace_inclusion_patterns`, `filter_gems_from_backtrace`, `full_cause_backtrace` | apply in worker before serialization. A pattern finds our files also by the path that they have in upstream's gems (`/gems/rspec-core-3.13.7/lib/rspec/core/`) |
 
 ### 2.2 Rest (names only; must keep working, no runner impact)
 
@@ -200,6 +200,7 @@ Reporter also keeps `examples`, `failed_examples`, `pending_examples`, `@non_exa
 - `setup_default` (:126): adds default formatter (`progress`) if none, `DeprecationFormatter`, `FallbackMessageFormatter` if nobody handles `:message`, `ProfileFormatter` if profiling and nobody handles `:dump_profile`. Lazy, on first `notify`.
 - Built-in: `ProgressFormatter`, `DocumentationFormatter`, `HtmlFormatter`, `JsonFormatter`, `FailureListFormatter`, `BisectDRbFormatter`, `BaseTextFormatter` (summary, failure list, rerun cmds).
 - Third-party formatters to keep working unmodified: `rspec_junit_formatter`, `fuubar`, `rspec-instafail`, Knapsack/`turbo_tests` JSON rows, CI annotators.
+- Private parts that ci-queue extends and that keep upstream's names for it: `Parser#parser(options)`, `Example#start(reporter)`, `#finish(reporter)` and `@metadata`, `Runner#setup(err, out)`, `#run_specs(groups)`.
 
 ### 3.6 Serializing results to the parent
 
@@ -292,6 +293,9 @@ Target: **C**. One IPC message per file (AGENTS), not per example — means prog
 | rake | `rake spec` (default task, prereq `spec:prepare` → `test:prepare`), `spec:<dir>` per `spec/*` dir, `spec:statsetup` (Rails < 8) | `lib/rspec/rails/tasks/rspec.rake` |
 | matchers | `be_a_new be_new_record be_valid have_http_status redirect_to render_template/have_rendered route_to be_routable have_enqueued_job/enqueue_job have_performed_job have_been_enqueued have_been_performed have_enqueued_mail/enqueue_mail have_broadcasted_to/broadcast_to have_stream_from have_streams send_email receive_inbound_email match_array` (relation) | `lib/rspec/rails/matchers/*` |
 | no parallel awareness | rspec-rails has no `parallelize` equivalent; nothing in lib references `fork`/parallel | — |
+| executor (8.1.1) | with `config.active_support.executor_around_test_case` (`load_defaults` 7.0 and later) every example of the suite, Rails or not, runs in `Rails.application.executor.perform`, outside of all other `around` hooks; the groups then have no `CurrentAttributes::TestHelper` and `ExecutionContext::TestHelper`, so what a `config.around` sets in `Current` is there in the example | `configuration.rb`, `example/rails_example_group.rb` |
+| negated matchers (8.1.1) | `not_to` with `have_performed_job`, `have_been_performed`, `have_broadcasted_to` and `send_email` means none at all; the message says `any jobs`, `any messages` | `matchers/active_job.rb`, `action_cable/have_broadcasted_to.rb`, `send_email.rb` |
+| paths (8.1.1, 8.1.2) | `file_fixture_path` is made absolute against the working directory, `ActiveStorage::FixtureSet` gets the same; `extra_params` of a view spec become path parameters, which URL helpers fall back on | `file_fixture_support.rb`, `view_spec_methods.rb` |
 
 ---
 

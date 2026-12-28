@@ -13,6 +13,11 @@ module FastRspec
           FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
           WHERE CASE relkind WHEN 'S' THEN has_sequence_privilege(pg_class.oid, 'SELECT') END AND nspname #{USER_SCHEMA}
         SQL
+        # Where all are. Before PostgreSQL 18 that takes a query of each, which it has to plan.
+        AT_ONCE = <<~SQL.freeze
+          SELECT name, last_value::text, is_called::text
+          FROM (SELECT pg_class.oid, #{NAME} AS name #{OF_SEQUENCES}) sequences, pg_get_sequence_data(oid)
+        SQL
         # Where those start that a column owns, which takes its ids from there.
         STARTS = <<~SQL.freeze
           SELECT #{NAME}, (pg_sequence_parameters(pg_class.oid)).start_value::text #{OF_SEQUENCES}
@@ -24,10 +29,13 @@ module FastRspec
 
         # By name of the sequence, where it is and whether it has given that number.
         def counters(session)
-          queries = session.rows("SELECT #{NAME} #{OF_SEQUENCES}").flatten.map do |name|
+          (@version >= 180_000 ? session.rows(AT_ONCE) : ask_each(session)).to_h { |name, *state| [name, state] }
+        end
+
+        def ask_each(session)
+          union(session, session.rows("SELECT #{NAME} #{OF_SEQUENCES}").flatten) do |name|
             "SELECT #{session.quote(name)}, last_value::text, is_called::text FROM #{name}"
           end
-          queries.empty? ? {} : session.rows(queries.join(' UNION ALL ')).to_h { |name, *state| [name, state] }
         end
 
         # As above, where they start over, as in the databases that Rails makes.
@@ -38,10 +46,7 @@ module FastRspec
         def restart(session)
           present = counters(session)
           moved = @counters.reject { |name, state| present.fetch(name, state) == state }
-          return if moved.empty?
-
-          session.rows(moved.map { |name, state| "SELECT setval(#{session.quote(name)}, #{state.join(', ')})" }
-                            .join(' UNION ALL '))
+          union(session, moved.to_a) { |name, state| "SELECT setval(#{session.quote(name)}, #{state.join(', ')})" }
         end
       end
     end

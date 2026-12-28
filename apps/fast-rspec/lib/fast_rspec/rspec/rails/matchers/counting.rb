@@ -17,6 +17,12 @@ module RSpec
 
         NAMED_COUNTS.each_key { |name| define_method(name) { exactly(name) } }
 
+        # `not_to` means none at all, whatever count the message mentions.
+        def does_not_match?(actual)
+          at_least(1)
+          !matches?(actual)
+        end
+
         def message_expectation_modifier = @count_relation.to_s.tr('_', ' ')
 
         private

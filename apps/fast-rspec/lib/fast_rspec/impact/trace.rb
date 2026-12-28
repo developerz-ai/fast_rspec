@@ -14,8 +14,10 @@ module FastRspec
         @home = {}
       end
 
-      # Whatever Ruby compiles, or takes from a cache of compiled code: files, templates, strings with a path.
+      # Whatever Ruby compiles, or takes from a cache of compiled code: files, templates, strings with a path. What a
+      # Gemfile or gemspec has loaded, as the version of the project, is there already.
       def start
+        $LOADED_FEATURES.filter_map { |path| @snapshot.known(path) }.each { |name| @home[name] = { nil => true } }
         @compiled = TracePoint.new(:script_compiled) { |event| watch(event.instruction_sequence) }
         @compiled.enable
         Reads.follow(self)

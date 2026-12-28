@@ -26,6 +26,10 @@ module FastRspec
         UNFINISHED = 'unfinished'
         COPY_FILES_ABOVE = 100 * 1024 * 1024 # bytes; measured, see docs/benchmarks.md
 
+        # What this user has other sessions do. Without `track_activities` that is `disabled`.
+        BUSY_WITH = "SELECT state, query FROM pg_stat_activity WHERE usename = current_user AND state <> 'idle' " \
+                    'AND pid <> pg_backend_pid()'
+
         # What no TRUNCATE gets rid of: rows of materialized views, and large objects. Every REFRESH writes the
         # view's entry again, and a copy has the template's with its transaction.
         REMAINS = "SELECT oid::text, xmin::text FROM pg_class WHERE relkind = 'm' " \
@@ -33,6 +37,13 @@ module FastRspec
         VIEWS = <<~SQL.freeze
           SELECT #{NAME} FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
           WHERE relkind = 'm' AND relispopulated AND has_table_privilege(pg_class.oid, 'SELECT') AND nspname #{USER_SCHEMA} ORDER BY pg_class.oid
+        SQL
+
+        # How many more sessions there can be. The second setting of those that keep some back came with PostgreSQL 16.
+        ROOM = <<~SQL
+          SELECT current_setting('max_connections')::int - current_setting('superuser_reserved_connections')::int
+                 - COALESCE((SELECT setting::int FROM pg_settings WHERE name = 'reserved_connections'), 0)
+                 - (SELECT COUNT(*) FROM pg_stat_activity WHERE datid IS NOT NULL AND pid <> pg_backend_pid())
         SQL
 
         class << self
@@ -66,10 +77,10 @@ module FastRspec
 
         private
 
-        # The empty search path makes PostgreSQL print every name in full, whatever the settings.
+        # The empty search path makes PostgreSQL print every name in full, whatever the settings. A limit that is right
+        # for the app's queries may be too short for the copy of a database.
         def settle(session)
-          session.execute("SET lock_timeout = '#{PATIENCE}s'")
-          session.execute("SET search_path = ''")
+          session.execute("SET lock_timeout = '#{PATIENCE}s'; SET statement_timeout = 0; SET search_path = ''")
         end
 
         # By name of the database; nil for one without a mark of its own. One that belongs to a role whose
@@ -89,8 +100,12 @@ module FastRspec
 
         def made_for?(id, mark) = mark.to_s.lines(chomp: true)[1] == "database #{id} of #{@cluster}"
 
+        def room(session) = session.rows(ROOM).first.first.to_i
+
         def study(session)
           @role = session.rows('SELECT current_user').first.first
+          @version = self.class.version(session)
+          @signature_query = signature_query(session)
           @signature = signature(session)
           @contents = contents(session)
           @counters = counters(session)
@@ -98,9 +113,12 @@ module FastRspec
           @remains = session.rows(REMAINS)
         end
 
-        def signature(session)
-          PostgresqlSignature.of(session, session.rows("#{TABLES} AND relname #{MIGRATIONS}").flatten)
+        def signature_query(session)
+          PostgresqlSignature.query(session, session.rows("#{TABLES} AND relname #{MIGRATIONS}").flatten)
         end
+
+        # An error if one of the migrations' tables is gone.
+        def signature(session, query = @signature_query) = PostgresqlSignature.of(session, query)
 
         # The rows count as well where the template has some. A copy whose rows are deleted before each run needs
         # no word of them, nor does one that the user has named, which is used as it is.
@@ -108,31 +126,33 @@ module FastRspec
           self.class.sign(session, database, label(name), @signature, state, *@contents)
         end
 
-        def current?(name, _id) = session(name) { |session| unchanged?(session, name) }
+        def current?(name, _id) = usable?(name) { |session| unchanged?(session, *state(session, name)) }
 
         # What the template was like, what the copy is, and what rows it has.
         def state(session, name) = own_mark(session, name).lines(chomp: true).drop(2)
 
-        def unchanged?(session, name)
-          template, copy = state(session, name)
-          template == @signature && copy == signature(session)
-        end
+        def unchanged?(session, template, copy, *) = template == @signature && copy == signature(session)
 
         # Another worker of this run may have made it. If nobody has, there is nothing to connect to.
         def reset(name)
-          session(name) do |session|
-            next false unless [nil, state(session, name)[2]].include?(@contents)
-            next false unless unchanged?(session, name) && session.rows(REMAINS) == @remains
+          usable?(name) do |session|
+            state = state(session, name)
+            next false unless [nil, state[2]].include?(@contents)
+            next false unless unchanged?(session, *state) && session.rows(REMAINS) == @remains
             next false if session.rows(IN_USE).any? || !purge(session)
 
             restart(session)
             true
           end
+        end
+
+        def usable?(name, &)
+          session(name, &)
         rescue Error
           raise
         rescue StandardError => e
-          # A new one waits for no other session, and minds neither a trigger that forbids to empty its
-          # table nor one that belongs to another role.
+          # A new one waits for no other session, lacks no table, and minds neither a trigger that forbids to empty
+          # its table nor one that belongs to another role.
           Isolation.debug("#{name} is made anew: #{e.message.lines.first.chomp}")
           false
         end
@@ -159,14 +179,18 @@ module FastRspec
 
         def alter(&) = see_through { session(MAINTENANCE, &) }
 
-        # Those that are not there may yet come. A name alone proves nothing: without a sign of ours the database
-        # is somebody else's, and stays.
+        # Those that are not there may yet come if the server is still at it, which has to be asked first. A name alone
+        # proves nothing: without a sign of ours the database is somebody else's, and stays.
         def clear(names)
           alter do |session|
-            marks(session).slice(*names).each do |name, mark|
-              drop(session, name) if mark
+            busy = session.rows(BUSY_WITH)
+            there = marks(session)
+            names.reject! do |name|
+              next if !there.key?(name) && busy.any? { |state, sql| state == 'disabled' || sql.include?(name) }
+
+              drop(session, name) if there[name]
               Runs.finish(identity, name)
-              names.delete(name)
+              true
             end
           end
         rescue StandardError => e
@@ -175,7 +199,7 @@ module FastRspec
 
         # A killed worker's session may still be on it. PostgreSQL 13 and later can end it in the same go.
         def drop(session, name)
-          if self.class.version(session) >= 130_000
+          if @version >= 130_000
             force = ' WITH (FORCE)'
           else
             session.rows('SELECT pg_terminate_backend(pid) FROM pg_stat_activity ' \
@@ -209,7 +233,7 @@ module FastRspec
         def obstacle_to_clone(session, name, error)
           if error.message.match?(BUSY)
             return 'another session is connected to it. Close it (psql, a database browser, a server running in the ' \
-                   'test environment)'
+                   'test environment, one that the suite has opened with the pg gem)'
           end
           raise error unless error.message.match?(FORBIDDEN)
 
@@ -270,7 +294,7 @@ module FastRspec
         # PostgreSQL 15 copies block by block through its log by default. That is quicker for a
         # schema with little data, but a big template is better copied as files.
         def copy_strategy(session)
-          return if self.class.version(session) < 150_000
+          return if @version < 150_000
 
           size = session.rows("SELECT pg_database_size(#{session.quote(@template)})").first.first
           ' STRATEGY FILE_COPY' if size > COPY_FILES_ABOVE
@@ -293,7 +317,8 @@ module FastRspec
 
           session(unfinished) do |session|
             restart(session)
-            sign(session, unfinished, name, signature(session))
+            # It may lack one of the migrations' tables.
+            sign(session, unfinished, name, signature(session, signature_query(session)))
           end
         end
 

@@ -58,7 +58,7 @@ module RSpec
 
         # One line on the first failure that did not come back, if any.
         def cleared
-          failure = @first.failures.keys.find { |key| !failures.key?(key) }
+          failure = @first.failures.keys.find { |key| !came_back?(key) }
           return unless failure
 
           failure.is_a?(Integer) ? describe(failure) : FastRspec::Runner::Aftermath.line(failure)
@@ -70,6 +70,14 @@ module RSpec
         end
 
         private
+
+        # An error outside of examples is known by its text alone, which may name an object, a time or other callers
+        # in each run. So as many of them as before are the same ones.
+        def came_back?(key)
+          return true if failures.key?(key)
+
+          key.is_a?(String) && failures.keys.grep(String).size >= @first.failures.keys.grep(String).size
+        end
 
         def describe(index)
           error = @first.failures[index]

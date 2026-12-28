@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative '../runner/termination'
+
 module FastRspec
   module Impact
     # What `--changed` does around the run of one framework's suite.
@@ -14,15 +16,15 @@ module FastRspec
       def initialize(suite, log: Runner::RuntimeLog.local)
         @suite = suite
         @log = log
-        @path, @others = [suite.framework, *(%i[rspec minitest] - [suite.framework])].map do |framework|
-          log.beside("changed-#{framework}")
+        @path, @others = [suite.framework, *(Record::FRAMEWORKS - [suite.framework])].map do |framework|
+          Record.path(framework, log)
         end
       end
 
       # Returns the arguments to start the suite with, or nil if none of its tests has to run.
       def prepare
         @record = load_record
-        @snapshot = Snapshot.new(Dir.pwd, outside: outside)
+        @snapshot = Snapshot.new(Tree.of_project(@record.files.keys))
         @selection = Selection.new(@record, @snapshot, @suite)
         Runner.say("--changed: #{summary}")
         return if @selection.reasons.empty? && !other_classes?
@@ -43,16 +45,6 @@ module FastRspec
         @suite.arguments
       end
 
-      # Gems that are part of the project, a Gemfile.lock elsewhere, and what else the tests have loaded.
-      def outside
-        root = File.realpath(Dir.pwd)
-        gems = Gem.loaded_specs.each_value.map(&:full_gem_path).reject { |path| Snapshot.of_a_gem?(path) }
-        lock = "#{ENV.fetch('BUNDLE_GEMFILE', nil)}.lock"
-        loaded = @record.files.keys.select { |name| name.start_with?('/') }
-        [*gems, lock, *loaded].select { |path| File.exist?(path) }.map { |path| File.realpath(path) }.uniq
-                              .reject { |path| "#{path}/".start_with?("#{root}/") }
-      end
-
       # Whether classes may turn up in these files that are filed under others: nobody has asked for those, so they are
       # not among the reasons.
       def other_classes? = !@suite.by_file? && !@suite.whole? && @selection.anything_changed?
@@ -61,20 +53,31 @@ module FastRspec
 
       def record
         config = FastRspec.configuration
-        @recording = Recording.new(@snapshot, workers: (config.workers if config.workers_forced?))
+        @recording = Recording.new(@snapshot, workers: (config.workers if config.workers_forced?),
+                                              nearest: @selection.nearest)
         # With one the tests would run in this very process, where there is nothing to learn. So it is two that are
         # asked for, and still one that there is at a time.
         config.workers = [config.workers, 2].max
         pid = Process.pid
         # What is registered first runs last.
-        at_exit { finish($!) if Process.pid == pid } # rubocop:disable Style/SpecialGlobalVars -- needs no library
+        at_exit do
+          error = $! # rubocop:disable Style/SpecialGlobalVars -- needs no library
+          Runner::Termination.held_back { finish if worth_knowing?(error) } if Process.pid == pid
+        end
         @recording.start
       end
 
-      def finish(error)
-        status = error.is_a?(SystemExit) ? error.status : error && 1
-        # Something else than a test is wrong, which has to come up again.
-        return if status && !CLEAN.include?(status) && !@recording.failures?
+      # Not if something else than a test is wrong, which has to come up again. A signal is no such thing.
+      def worth_knowing?(error)
+        case error
+        when nil then true
+        when SignalException then @recording.began?
+        when SystemExit then CLEAN.include?(error.status) || @recording.failures?
+        else @recording.failures?
+        end
+      end
+
+      def finish
         return Runner.say(NOTHING_LEARNED) unless @recording.began?
         return Runner.say(NO_PLACE) unless @path
 

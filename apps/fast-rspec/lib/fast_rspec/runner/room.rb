@@ -24,8 +24,11 @@ module FastRspec
         end
 
         # How many of so many processes or threads can be started. A thread for which there is no room raises at once.
-        # None of them is left when this returns, but for those that Ruby keeps.
+        # None of them is left when this returns, but for those that Ruby keeps. Ruby 3.3 would not get that far: after
+        # a thread that the system refuses, the whole process stands still. There the tasks are counted instead.
         def count(wanted)
+          return Machine.new.tasks_left.clamp(0, wanted) if RUBY_VERSION.start_with?('3.3.')
+
           in_vain = kept
           room = start(wanted + in_vain) - in_vain
           return room if room == wanted || in_vain.zero?

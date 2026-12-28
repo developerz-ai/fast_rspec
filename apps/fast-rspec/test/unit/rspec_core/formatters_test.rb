@@ -27,6 +27,15 @@ class RSpecCoreFormattersTest < Minitest::Test
     assert_equal 1, run_spec(spec, '-fd', '--out', 'doc.txt', '-fp').out.scan('Shared Example Group: "x"').size
   end
 
+  def test_a_skip_after_a_failure_reads_as_with_rspec
+    spec = "RSpec.describe('g') { it('a') { raise 'b' }\nafter { skip 'reason' } }"
+
+    assert_includes run_spec(spec).out, <<-TEXT
+     1.2) Failure/Error: after { skip 'reason' } }
+            RSpec::Core::Pending::SkipDeclaredInExample
+    TEXT
+  end
+
   def test_dots_take_a_color_that_is_configured_while_they_are_printed
     spec = <<~RUBY
       RSpec.configuration.color_mode = :on
@@ -69,7 +78,8 @@ class RSpecCoreFormattersTest < Minitest::Test
 
   def run_mixed(*args, env: {})
     with_specs('spec/mixed_spec.rb' => File.read(File.join(GOLDEN, 'mixed_spec.rb'))) do |dir|
-      rspec(dir, '-r', File.join(GOLDEN, 'without_coderay.rb'), *args, env: env)
+      # In the JVM of the tests, their frames would be in the backtraces.
+      rspec(dir, '-r', File.join(GOLDEN, 'without_coderay.rb'), *args, env: env, own_process: true)
     end
   end
 

@@ -1,11 +1,22 @@
 #!/usr/bin/env bash
-# The one command before a PR. Runs what your change can break, stages side by side, on the
-# active Ruby; CI adds the other Rubies.
-#   bin/check        lint + unit; plus package smoke when code changed
-#   bin/check fast   lint + the unit tests that name what changed, or all if every run loads it (inner loop);
-#                    since the last commit alone: bin/check fast HEAD
-#   bin/check full   whatever changed; adds every oracle, the demo apps, the command lines compared
-#                    with upstream's and the integration suites (those on databases need Docker)
+# The one command before a pull request. Runs what your change can break, stages side by side; CI adds the other Rubies.
+#   bin/check               lint, the unit tests and the package, or lint alone if no code changed
+#   bin/check fast [SINCE]  lint and the unit tests that name what changed since origin/main, or all of them if
+#                           every run loads it. `bin/check fast HEAD`: only what is not committed yet
+#   bin/check full          everything, whatever changed: adds oracles, apps, command-line and integration (Docker)
+#   bin/check STAGE         lint, scripts, public-tree, unit, smoke, oracles, apps, command-line,
+#                           command-line-minitest-5 or integration alone
+#   bin/check lint FILE...  RuboCop on these files alone
+#
+# And the rest:
+#   bin/setup                               Ruby and the gems, once per clone. bin/dev also runs the unit tests
+#   bin/test FILE[:LINE] [-n NAME]          unit tests: the inner loop
+#   bin/rake test:oracles ORACLE=webmock    one upstream suite, or several: ORACLE='vcr faker'
+#   bin/integration databases               or redis, rails-8.1, rails-7.2
+#   demo/ruby/bin/stacks                    the demo apps on upstream and on ours; also demo/rails/bin/stacks
+#   bin/changed HEAD                        the suites that a change can break
+#   bin/rake bench                          against upstream; on an idle machine
+#   bin/stop                                clears up after runs that were killed
 set -euo pipefail
 bin="$(cd "$(dirname "$0")" && pwd)"
 . "$bin/support/limits.sh"
@@ -16,40 +27,63 @@ trap 'exit 130' INT TERM
 
 command -v bundle >/dev/null || { echo "bin/check: bundler missing — environment, not a verdict" >&2; exit 75; }
 
-mode="${1:-changed}" areas="" tests=""
-case "$mode" in
-  changed) areas="$("$bin/changed")" ;;
-  # All of them where there is nothing to compare with, which it says itself.
-  fast) tests="$("$bin/changed" --unit-tests ${2:+"$2"})" || tests=all ;;
-  full) areas="$("$bin/changed" --all)" ;;
-  *) echo "usage: bin/check [fast [since]|full]" >&2; exit 64 ;;
-esac
-touches() { [[ $'\n'"$areas"$'\n' == *$'\n'"$1=true"$'\n'* ]]; }
-if touches code; then tests=all; fi
-if [ "$mode" = fast ] && [ "$tests" != all ]; then
-  files=$(find test/unit -name '*_test.rb' | wc -l)
-  echo "unit: $(($(wc -w <<<"$tests"))) of $((files)) test files name what changed; bin/check runs all"
-fi
+again() { echo "bin/check $1${files[*]:+ ${files[*]}}"; } # only lint has files
 
-stage lint bundle exec rubocop --parallel
-stage scripts "$bin/check-scripts"
-stage public-tree "$bin/check-public-tree"
-case "$tests" in
-  '') ;;
-  all) stage unit bundle exec rake test ;;
-  *) stage unit env "UNIT_TESTS=$tests" bundle exec rake test ;;
+start() {
+  case "$1" in
+    lint)
+      if [ ${#files[@]} -gt 0 ]; then stage lint bundle exec rubocop --force-exclusion "${files[@]}"
+      else stage lint bundle exec rubocop --parallel; fi ;;
+    scripts) stage scripts "$bin/check-scripts" ;;
+    public-tree) stage public-tree "$bin/check-public-tree" ;;
+    unit)
+      if [ "$tests" = all ]; then stage unit bundle exec rake test
+      else stage unit env "UNIT_TESTS=$tests" bundle exec rake test; fi ;;
+    smoke) stage smoke bundle exec rake smoke ;;
+    oracles) stage oracles bundle exec rake test:oracles ;;
+    apps) stage apps bundle exec rake test:apps ;;
+    command-line) stage command-line test/integration/command_line/run ;;
+    command-line-minitest-5)
+      stage command-line-minitest-5 env MINITEST_VERSION=5.27.0 \
+        test/integration/command_line/run test/integration/command_line/minitest_test.rb ;;
+    integration) stage integration "$bin/integration" ;;
+    *) usage >&2; exit 64 ;;
+  esac
+}
+
+mode="${1:-changed}" tests=all files=()
+lint=(lint scripts public-tree) stages=() large=()
+case "$mode" in
+  changed)
+    areas="$("$bin/changed")"
+    stages=("${lint[@]}")
+    case "$areas" in *code=true*) stages+=(unit smoke) ;; esac ;;
+  fast)
+    # All of them where there is nothing to compare with, which it says itself.
+    tests="$("$bin/changed" --unit-tests ${2:+"$2"})" || tests=all
+    stages=("${lint[@]}")
+    [ -z "$tests" ] || stages+=(unit)
+    if [ "$tests" != all ]; then
+      count=$(find test/unit -name '*_test.rb' | wc -l)
+      echo "unit: $(($(wc -w <<<"$tests"))) of $((count)) test files name what changed; bin/check runs all"
+    fi ;;
+  full)
+    stages=("${lint[@]}" unit smoke)
+    large=(oracles apps command-line command-line-minitest-5 integration) ;;
+  -h | --help) usage; exit ;;
+  lint)
+    stages=(lint); shift
+    for file; do
+      file="${file#apps/fast-rspec/}"
+      [ -e "$file" ] || { echo "bin/check: no $file in apps/fast-rspec" >&2; exit 66; }
+      files+=("$file")
+    done ;;
+  *) stages=("$mode") ;;
 esac
-if touches code; then stage smoke bundle exec rake smoke; fi
+
+for name in "${stages[@]}"; do start "$name"; done
 settle
 # These use every core themselves, so they run one after the other.
-if [ "$mode" = full ]; then
-  stage oracles bundle exec rake test:oracles; settle
-  stage apps env STRICT=1 bundle exec rake test:apps; settle
-  stage command-line test/integration/command_line/run; settle
-  stage command-line-minitest-5 env MINITEST_VERSION=5.27.0 \
-    test/integration/command_line/run test/integration/command_line/minitest_test.rb
-  settle
-  stage integration "$bin/integration"; settle
-fi
+for name in ${large[@]+"${large[@]}"}; do start "$name"; settle; done
 
 verdict

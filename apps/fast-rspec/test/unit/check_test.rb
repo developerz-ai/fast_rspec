@@ -19,18 +19,15 @@ class CheckTest < Minitest::Test
   CODE = [*FAST, 'exec rake smoke'].freeze
   COMMAND_LINE = 'command_line/run'
   MINITEST5 = 'command_line/run test/integration/command_line/minitest_test.rb'
-  # Without STRICT, a failure of fast_rspec is only shown.
-  APPS = 'STRICT=1 exec rake test:apps'
-  EXTRAS = ['exec rake test:oracles', APPS, COMMAND_LINE, MINITEST5, 'integration'].freeze
+  EXTRAS = ['exec rake test:oracles', 'exec rake test:apps', COMMAND_LINE, MINITEST5, 'integration'].freeze
   STAGE_NAMES = { 'exec rubocop --parallel' => 'lint', 'scripts' => 'scripts', 'public-tree' => 'public-tree',
                   'exec rake test' => 'unit', 'exec rake smoke' => 'smoke',
-                  'exec rake test:oracles' => 'oracles', APPS => 'apps',
+                  'exec rake test:oracles' => 'oracles', 'exec rake test:apps' => 'apps',
                   COMMAND_LINE => 'command-line', MINITEST5 => 'command-line-minitest-5',
                   'integration' => 'integration' }.freeze
   TALLY = '1 runs, 0 skips'
   CHANGED = <<~SH
     case "${1-}" in
-      --all) echo code=true ;;
       --unit-tests) echo "$CHECK_UNIT_TESTS${2:+ since $2}"; [ "$CHECK_UNIT_TESTS" != unknown ] ;;
       *) echo "code=$CHECK_CODE" ;;
     esac
@@ -72,11 +69,23 @@ class CheckTest < Minitest::Test
       assert_equal [(CODE + EXTRAS).sort, 1], [commands.sort, status.exitstatus]
       assert_includes output, "✗ failed: #{failing.map { |command| STAGE_NAMES.fetch(command) }.join(' ')}\n"
       failing.each do |command|
-        again = "again, in apps.fast-rspec: .*#{command.sub(/.*exec /, '')}"
-
-        assert_match(/^    output of #{command}\n    #{TALLY}\n  #{again}$/, output)
+        assert_includes output, "    output of #{command}\n    #{TALLY}\n  again: bin/check #{STAGE_NAMES[command]}\n"
       end
     end
+  end
+
+  # What repeats a stage that failed.
+  def test_each_stage_runs_alone_by_its_name
+    STAGE_NAMES.each { |command, name| assert_green [command], run_check(name, code: false) }
+  end
+
+  def test_lint_takes_files_as_seen_from_the_gem_or_the_repository
+    assert_green ['exec rubocop --force-exclusion test/unit/a_test.rb test/unit/b_test.rb'],
+                 run_check('lint', 'test/unit/a_test.rb', 'apps/fast-rspec/test/unit/b_test.rb')
+    commands, output, status = run_check('lint', 'test/unit/missing_test.rb')
+
+    assert_equal [[], 66], [commands, status.exitstatus]
+    assert_includes output, 'no test/unit/missing_test.rb in apps/fast-rspec'
   end
 
   # Skipped tests must not hide behind a tick.
@@ -112,11 +121,19 @@ class CheckTest < Minitest::Test
     end
   end
 
-  def test_unknown_mode_is_a_usage_error
-    commands, _output, status = run_check('ful')
+  def test_unknown_mode_is_a_usage_error_that_shows_the_commands
+    commands, output, status = run_check('ful')
 
-    assert_equal [], commands
-    assert_equal 64, status.exitstatus
+    assert_equal [[], 64], [commands, status.exitstatus]
+    assert_equal output, run_check('--help')[1]
+    assert_match(/^  bin.setup .*\n(?:  .*\n)*  bin.stop .*\n\z/, output)
+  end
+
+  # A fresh clone, where Bundler would answer with a page of backtrace.
+  def test_without_gems_it_says_what_to_do
+    commands, output, status = run_check { |root| FileUtils.rm_r("#{root}/tmp/bundle") }
+
+    assert_equal [[], "check: the gems are missing. Run bin/setup first\n", 75], [commands, output, status.exitstatus]
   end
 
   private
@@ -142,6 +159,7 @@ class CheckTest < Minitest::Test
   def run_check(*, code: true, unit_tests: 'all', failing: [], slow: '')
     Dir.mktmpdir('check-test-') do |root|
       fixture(root)
+      yield root if block_given?
       env = environment(root, 'CHECK_CODE' => code.to_s, 'CHECK_UNIT_TESTS' => unit_tests,
                               'CHECK_FAIL' => failing.join('|'), 'CHECK_SLOW' => slow)
       log = env.fetch('CHECK_LOG')
@@ -157,7 +175,8 @@ class CheckTest < Minitest::Test
   end
 
   def fixture(root)
-    directories = %w[bin/support stubs apps/fast-rspec/test/integration/command_line apps/fast-rspec/test/unit]
+    directories = %w[bin/support stubs tmp/bundle/lib apps/fast-rspec/test/integration/command_line
+                     apps/fast-rspec/test/unit]
     FileUtils.mkdir_p(directories.map { |dir| File.join(root, dir) })
     FileUtils.touch(%w[a b c].map { |name| "#{root}/apps/fast-rspec/test/unit/#{name}_test.rb" })
     FileUtils.cp(File.join(BIN, 'check'), File.join(root, 'bin'))
@@ -168,7 +187,7 @@ class CheckTest < Minitest::Test
       [ "$command" != "$CHECK_SLOW" ] || { echo "    a_test.rb:1:in 'block'"; sleep 2; }
       case "|$CHECK_FAIL|" in *"|$command|"*) exit 1 ;; esac
     SH
-    script(root, 'stubs/bundle', "command=\"${STRICT:+STRICT=$STRICT }${UNIT_TESTS:+$UNIT_TESTS }$*\"\n#{logged}")
+    script(root, 'stubs/bundle', "command=\"${UNIT_TESTS:+$UNIT_TESTS }$*\"\n#{logged}")
     script(root, 'apps/fast-rspec/test/integration/command_line/run',
            "command=\"command_line/run${1:+ $1}\"\n#{logged}")
     { 'check-public-tree' => 'public-tree', 'check-scripts' => 'scripts', 'integration' => 'integration' }

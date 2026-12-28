@@ -17,8 +17,9 @@ module RSpec
         klass.class_eval do
           def extra_params=(params)
             @extra_params = params
-            request.path = ViewPathBuilder.new(::Rails.application.routes)
-                                          .path_for(params.merge(request.path_parameters))
+            # URL helpers of the view take from these what they are not given.
+            request.path_parameters = params.merge(request.path_parameters)
+            request.path = ViewPathBuilder.new(::Rails.application.routes).path_for(request.path_parameters)
           end
 
           # A frozen copy: changing it in place would leave the path behind.

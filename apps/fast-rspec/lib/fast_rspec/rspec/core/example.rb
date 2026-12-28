@@ -30,6 +30,15 @@ module RSpec
         build_metadata_now_or_later
       end
 
+      # What gems put before this class (ci-queue does) may read `@metadata`, which upstream always has.
+      def self.prepend(*)
+        @prepended_to = true
+        super
+      end
+
+      # @private
+      def self.prepended_to? = @prepended_to ||= false
+
       # Built on first use: most examples run without anyone looking at theirs.
       def metadata
         @metadata ||= add_generated_description(build_metadata)
@@ -59,7 +68,9 @@ module RSpec
           Metadata::RESERVED_KEYS.include?(key)
       end
 
-      def execution_result = @execution_result ||= ExecutionResult.new
+      # In the metadata, as upstream has it, once that is built: whoever runs an example again puts a new one there.
+      def execution_result = @metadata ? @metadata[:execution_result] : @execution_result ||= ExecutionResult.new
+
       def file_path = metadata[:file_path]
       def full_description = metadata[:full_description]
       def pending = tag(:pending)
@@ -172,7 +183,8 @@ module RSpec
       # Derived metadata has to be applied as configured now, and without a block the caller
       # is the only source of the location.
       def build_metadata_now_or_later
-        if @example_block.nil? || @user_metadata.key?(:caller) || RSpec.configuration.derived_metadata_for?(self)
+        if @example_block.nil? || @user_metadata.key?(:caller) || Example.prepended_to? ||
+           RSpec.configuration.derived_metadata_for?(self)
           @metadata = build_metadata
           RSpec.configuration.apply_derived_metadata_to(@metadata)
         else

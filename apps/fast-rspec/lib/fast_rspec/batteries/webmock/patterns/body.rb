@@ -47,7 +47,9 @@ module WebMock
       return true if matches_everything?
 
       actual = parse(body, content_type)
-      @pattern.is_a?(Matchers::HashArgumentMatcher) ? @pattern == actual : same?(@pattern, actual, content_type)
+      return @pattern == actual if @pattern.is_a?(Matchers::HashArgumentMatcher)
+
+      same?(@pattern, actual, form: Util::ContentType.url_encoded?(content_type))
     end
 
     # Its fields are not parsed, so only the raw bytes can be compared.
@@ -94,24 +96,24 @@ module WebMock
       Util::QueryMapper.query_to_values(body, notation: Config.instance.query_values_notation)
     end
 
-    def same?(expected, actual, content_type)
-      case [expected, actual]
-      in [Hash, Hash] then same_hash?(expected, actual, content_type)
-      in [Array, Array] then same_array?(expected, actual, content_type)
+    # Of a large body this looks at every value, so it makes nothing on the way.
+    def same?(expected, actual, form:)
+      if Hash === expected && Hash === actual then same_hash?(expected, actual, form:)
+      elsif Array === expected && Array === actual then same_array?(expected, actual, form:)
       else
-        expected = Util::ValuesStringifier.stringify_values(expected) if Util::ContentType.url_encoded?(content_type)
+        expected = Util::ValuesStringifier.stringify_values(expected) if form
         expected === actual # rubocop:disable Style/CaseEquality -- Regexps and matchers too
       end
     end
 
-    def same_hash?(expected, actual, content_type)
+    def same_hash?(expected, actual, form:)
       actual.size == expected.size &&
-        expected.all? { |key, value| actual.key?(key) && same?(value, actual[key], content_type) }
+        expected.all? { |key, value| actual.key?(key) && same?(value, actual[key], form:) }
     end
 
-    def same_array?(expected, actual, content_type)
+    def same_array?(expected, actual, form:)
       actual.size == expected.size &&
-        expected.zip(actual).all? { |value, element| same?(value, element, content_type) }
+        expected.each_with_index.all? { |value, index| same?(value, actual[index], form:) }
     end
   end
 end

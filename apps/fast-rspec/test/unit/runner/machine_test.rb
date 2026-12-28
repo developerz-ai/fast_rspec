@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require 'etc'
 require 'fileutils'
 require 'tmpdir'
 
@@ -25,6 +26,28 @@ class MachineTest < Minitest::Test
     unlimited = { 'proc/self/cgroup' => "0::/user\n", 'sys/fs/cgroup/user/cpu.max' => "max 100000\n" }
 
     assert_equal [Etc.nprocessors], [processors({}), processors(unlimited)].uniq
+  end
+
+  # The mask of a virtual machine names every CPU that it could be given.
+  def test_cores_are_those_that_are_there_and_allowed
+    lists = [%w[0-3 0-127], %w[0-7 2], %w[0-1,4-7 1,5-6], %w[0 0]]
+    cores = lists.map do |online, allowed|
+      machine({ 'sys/devices/system/cpu/online' => "#{online}\n",
+                'proc/self/status' => "Name:\truby\nCpus_allowed:\tff\nCpus_allowed_list:\t#{allowed}\n" }, &:cores)
+    end
+
+    assert_equal [4, 1, 3, 1], cores
+    assert_equal Etc.nprocessors, FastRspec::Runner::Machine.new.cores
+  end
+
+  # A spec_helper that requires bundler/setup may want another version of a gem than Ruby's own.
+  def test_a_look_at_the_machine_loads_no_gem
+    skip 'Etc is a gem on CRuby, Linux does without' unless RUBY_ENGINE == 'ruby' && File.exist?('/proc/self/status')
+
+    code = 'machine = FastRspec::Runner::Machine.new; machine.processors; machine.own_memory; p defined?(Etc)'
+    out = IO.popen([RbConfig.ruby, "-I#{FastRspec::LIB}", '-rfast_rspec/base', '-e', code], &:read)
+
+    assert_equal "nil\n", out
   end
 
   # Whatever has the least to give on the way up decides, and part of a CPU counts as one.

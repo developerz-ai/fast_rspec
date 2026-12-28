@@ -18,8 +18,10 @@ Your commands stay the same, with every flag that they had.
 | `bundle exec fast_rspec` | RSpec, Minitest or both, whichever the project has |
 | `bundle exec fast_rspec --failed` | the test classes and top-level groups that failed when they last ran, until they pass: see [changed.md](changed.md#--failed) |
 | `bundle exec fast_rspec --changed` | those that a change since the last such run can affect: see [changed.md](changed.md#--changed) |
+| `bundle exec fast_rspec --watch` | stays, and does that whenever a file has been saved: see [changed.md](changed.md#--watch) |
 | `bundle exec fast_rspec doctor` | nothing: says what is left to do after adding the gem, and changes no file |
 | `bundle exec fast_rspec doctor --fix` | nothing: makes those changes that are certain, prints each one, and lists the rest |
+| `bundle exec fast_rspec report` | nothing: says what failed last, which tests clash with others, and what holds up the next run: see [report.md](report.md) |
 | `bundle exec fast_rspec timings` | writes down how long tests take, for [CI machines that share a suite](ci.md#timings) |
 
 `fast_rspec` hands on paths and options: `fast_rspec -n 4 spec/models --fail-fast`.
@@ -119,7 +121,7 @@ Test files that share a directory, a port or a service are green on upstream, wh
 
 The lasting cure is a directory or port for each test, or with RSpec `exclusive: true`. Examples of both: [migrating.md](migrating.md#tests-that-share-a-directory-or-a-port).
 
-Once your suite has no such tests, `FAST_RSPEC_CONFIRM=0` makes CI stricter: the first failure counts, and files that have failed beside others before are not kept apart.
+Once your suite has no such tests, `FAST_RSPEC_CONFIRM=0` makes CI stricter: the first failure counts, a worker that dies is one, and files that have failed beside others before are not kept apart.
 
 Where a failure had to do with tests before it or beside it, the run ends with a command that repeats what that worker had run, after `Reproduce:`. Where it came back alone there is none: RSpec's own `rspec ./spec/x_spec.rb:12` is all you need.
 

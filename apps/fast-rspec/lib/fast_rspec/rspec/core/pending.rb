@@ -11,8 +11,9 @@ module RSpec
       class SkipDeclaredInExample < StandardError
         attr_reader :argument
 
+        # Where a hook skips after a failure, the report shows the class name as the message, as upstream's does.
         def initialize(argument)
-          super(argument.to_s)
+          super()
           @argument = argument
         end
       end

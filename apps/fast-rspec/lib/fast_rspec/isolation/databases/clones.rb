@@ -44,7 +44,10 @@ module FastRspec
         def share = engines.each(&:share)
 
         # In the worker: clean copies of the templates.
-        def provision(id) = @lock.synchronize { make(engines.reject { |engine| engine.user_name(id) }, id) }
+        def provision(id)
+          engines.each { |engine| engine.admit(id) } unless Isolation.threads?
+          @lock.synchronize { make(engines.reject { |engine| engine.user_name(id) }, id) }
+        end
 
         # The names of a worker's databases, by key.
         def names(id) = @names[id] ||= @engines.transform_values { |engine| engine.name(id) }

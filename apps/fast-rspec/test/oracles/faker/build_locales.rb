@@ -10,9 +10,9 @@ require 'yaml'
 #   ruby test/oracles/faker/build_locales.rb     # rewrites lib/fast_rspec/batteries/faker/locales
 #
 # en.json holds English, about half of the data, and others.json every other locale, with one
-# module per line. I18n reads both files as they are. Our own reader
-# (lib/fast_rspec/batteries/faker/locales.rb) parses only the modules it is asked for; index.json
-# tells it the bytes they occupy. The same checkout always gives the same bytes.
+# module per line. Our reader (lib/fast_rspec/batteries/faker/locales.rb) parses only the modules it
+# is asked for; index.json tells it the bytes they occupy. I18n loads en.rb and others.rb, which ask
+# our reader for everything. The same checkout always gives the same bytes.
 class LocaleBuilder
   ROOT = File.expand_path('../../..', __dir__)
   SOURCE = File.join(ROOT, 'tmp/oracles/faker')
@@ -31,6 +31,7 @@ class LocaleBuilder
     FileUtils.mkdir_p(@target)
     index = write_data('en.json', locales.slice('en')).merge(write_data('others.json', locales.except('en')))
     write('index.json', "{\n#{lines(index)}\n}\n")
+    %w[en others].each { |name| write("#{name}.rb", for_i18n(name)) }
     write('LICENSE', license)
     # A checkout that converts line endings would move the offsets.
     write('.gitattributes', "*.json -text linguist-generated\n")
@@ -87,6 +88,14 @@ class LocaleBuilder
   end
 
   def lines(entries) = entries.map { |key, value| "#{key.to_json}:#{JSON.generate(value)}" }.join(",\n")
+
+  def for_i18n(name)
+    <<~RUBY
+      # frozen_string_literal: true
+
+      FastRspec::Batteries::Faker::Locales.file('#{name}')
+    RUBY
+  end
 
   def license
     <<~TEXT

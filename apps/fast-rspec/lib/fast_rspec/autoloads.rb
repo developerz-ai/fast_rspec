@@ -18,7 +18,9 @@ module FastRspec
     STDLIB = %i[Delegator Etc FileUtils OptionParser SimpleDelegator StringIO Tempfile].freeze
     RUBY_DIRS = RbConfig::CONFIG.values_at('rubylibdir', 'rubyarchdir').freeze
     # Threads never get to these if nothing has loaded them by now.
-    NOT_FOR_THREADS = %w[fast_rspec/cli fast_rspec/doctor fast_rspec/isolation fast_rspec/wiring/registry].freeze
+    NOT_FOR_THREADS = %w[
+      fast_rspec/cli fast_rspec/doctor fast_rspec/isolation fast_rspec/runner/report fast_rspec/wiring/registry
+    ].freeze
     EXTERNAL = /^\s*require ['"]([^'"]+)['"]/
     NAME = Module.instance_method(:name) # some of ours define a `name` of their own
 

@@ -277,6 +277,8 @@ class ClonesTest < Minitest::Test
       ["CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'; " \
        'CREATE TRIGGER t BEFORE INSERT ON users FOR EACH ROW EXECUTE PROCEDURE f()',
        'ALTER TABLE users DISABLE TRIGGER t', "SELECT tgenabled FROM pg_trigger WHERE tgname = 't'"],
+      [nil, "ALTER TABLE users ALTER name SET DEFAULT 'x'", 'SELECT COUNT(*) FROM pg_attrdef'],
+      [nil, 'ALTER TABLE posts ALTER user_id SET NOT NULL', 'SELECT COUNT(*) FROM pg_attribute WHERE attnotnull'],
       [nil, "INSERT INTO schema_migrations VALUES ('2')", 'SELECT MAX(version) FROM schema_migrations'],
       [nil, "COMMENT ON TABLE users IS 'people'", "SELECT obj_description('users'::regclass)"],
       [nil, 'ALTER SEQUENCE users_id_seq INCREMENT BY 5', 'SELECT MAX(seqincrement) FROM pg_sequence'],
@@ -344,7 +346,8 @@ class ClonesTest < Minitest::Test
       CHANGES['postgres'].flat_map do |before, change, _|
         [before, change].compact.map do |sql|
           change(ActiveRecord::Base.connection, sql)
-          databases::PostgresqlSignature.of(session, ['schema_migrations'])
+          signature = databases::PostgresqlSignature
+          signature.of(session, signature.query(session, ['schema_migrations']))
         end
       end
     end
@@ -447,6 +450,29 @@ class ClonesTest < Minitest::Test
 
       refute_match(/workers share/, err)
     end
+  end
+
+  # On a server where no worker has a copy, so that nothing tells what had been there. A name of their own for each.
+  def test_a_database_that_a_test_makes_on_another_server_is_not_mentioned
+    there = mysql(nil)
+    _out, err = capture_subprocess_io do
+      in_project do
+        template('postgres', 'frs_makes_elsewhere_test')
+        Object.const_set(:Other, Class.new(ActiveRecord::Base) { def self.name = 'Other' })
+        make = lambda do |unit|
+          Other.establish_connection(there)
+          Other.connection.recreate_database(name = "frs_made_elsewhere_#{unit}")
+          2.times do
+            Other.establish_connection(there.merge('database' => name))
+            Other.connection.select_value('SELECT 1')
+          end
+          Other.connection.drop_database(name)
+        end
+        run_workers(workers: 2, units: 2, work: ->(unit) { all_have_begun(2) && make.call(unit) })
+      end
+    end
+
+    refute_match(/workers share/, err)
   end
 
   # Of libpq: neither database.yml nor a URL says it.

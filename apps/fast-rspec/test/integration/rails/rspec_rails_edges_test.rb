@@ -52,49 +52,88 @@ class RspecRailsEdgesTest < Minitest::Test
     end
   end
 
-  MESSAGES = <<~RUBY
-    RSpec.describe 'Messages', type: :request do
-      it('a') { expect(Post.create!(title: 'A')).to be_new_record }
-      it('b') { expect(response).to have_http_status(200) }
-      it('c') { expect(response).to have_http_status(:ok) }
-      it('d') { expect(response).to have_http_status(:success) }
-      it('e') { expect(1).to have_http_status(:success) }
+  EXECUTOR = <<~RUBY
+    class Current < ActiveSupport::CurrentAttributes; attribute :user; end
+    EVENTS = []
+    Rails.application.executor.to_run { EVENTS << :run }
+    Rails.application.executor.to_complete { EVENTS << :complete }
+
+    RSpec.configure do |config|
+      config.around do |example|
+        EVENTS << :around
+        Current.user = 'Ada'
+        example.run
+      end
+    end
+
+    RSpec.describe('An executor', order: :defined) do
+      it('encloses the hooks of the configuration') { expect(EVENTS).to eq(EXPECTED) }
+      it('comes again for each example') { expect(EVENTS.count(:run)).to eq(EXPECTED.count(:run) * 2) }
+    end
+
+    RSpec.describe('Current attributes', type: :request) do
+      it('keep what such a hook has set') { expect(Current.user).to eq(EXPECTED.include?(:run) ? 'Ada' : nil) }
     end
   RUBY
 
-  # Not what one would expect of the first four, but what upstream says.
-  def test_messages_are_those_of_upstream
-    in_rspec_app('spec/requests/messages_spec.rb' => spec(MESSAGES)) do
-      assert_equal(['expected nil to be a new record, but was persisted',
-                    'expected the response to have status code 200 but it was nil',
-                    'expected the response to have status code :ok (200) but it was',
-                    'expected the response to have a success status code (2xx) but it was',
-                    'expected a response object, but an instance of Integer was received'],
-                   rspec('--order', 'defined').output.scan(/^ +(expected (?:nil|the|a) .*)/).flatten.map(&:strip))
+  # `load_defaults` has the setting switched on since 7.0, and nobody may have thought of the suite.
+  def test_examples_run_in_the_executor_if_the_project_says_so
+    setting = 'config.active_support.executor_around_test_case ='
+    { "# #{setting} true" => %i[around], "#{setting} false" => %i[around],
+      "#{setting} true" => %i[run around] }.each do |line, expected|
+      in_rspec_app('spec/lib/executor_spec.rb' => spec("EXPECTED = #{expected}\n#{EXECUTOR}"),
+                   'config/environments/test.rb' => "Rails.application.configure do\n#{line}\nend\n") do
+        assert_output(rspec('--order', 'defined'), '3 examples, 0 failures')
+      end
     end
   end
 
-  # As upstream, `with(nil)` and `with(false)` are no `with`. Unlike upstream, the mails are found.
-  ARGUMENTS = <<~RUBY
-    class NoteJob < ActiveJob::Base; def perform(*) = nil; end
-    class NoteMailer < ActionMailer::Base
-      def note(*) = mail(to: 'a@example.com', from: 'b@example.com', subject: 'Note', body: '')
+  # A job has an execution of its own, inside of that of the example. Rails 8.1 can nest them, and does so once its
+  # test case is loaded: in an app where nothing needs that, nobody has switched it on.
+  def test_what_an_example_has_set_outlives_a_job_in_it
+    skip if rails_version < Gem::Version.new('8.1')
+
+    current = <<~RUBY
+      class Current < ActiveSupport::CurrentAttributes; attribute :user; end
+      ActiveSupport::ExecutionContext.nestable = false
+      RSpec.describe 'Current' do
+        it 'stays' do
+          Current.user = 'Ada'
+          Rails.application.executor.wrap { expect(Current.user).to be_nil }
+          expect(Current.user).to eq('Ada')
+        end
+      end
+    RUBY
+    in_rspec_app('spec/lib/current_spec.rb' => spec(current), 'config/environments/test.rb' =>
+                 'Rails.application.configure { config.active_support.executor_around_test_case = true }') do
+      assert_output(rspec, '1 example, 0 failures')
     end
+  end
 
-    RSpec.describe 'arguments' do
-      before { ActiveJob::Base.queue_adapter = :test }
+  PATHS = <<~RUBY
+    RSpec.describe 'posts/index', type: :view do
+      it 'knows the extra parameters in its links' do
+        controller.extra_params = { id: 7 }
+        render inline: '<%= url_for(action: :show, only_path: true) %>'
+        expect(rendered).to eq('/posts/7')
+      end
 
-      it('nil') { expect { NoteJob.perform_later(1) }.to have_enqueued_job.with(nil) }
-      it('false') { expect { NoteMailer.note(1).deliver_later }.to have_enqueued_mail(NoteMailer, :note).with(false) }
-      it('nil and more') { expect { NoteJob.perform_later(1) }.not_to have_enqueued_job.with(nil, 1) }
-      it('no method') { expect { NoteMailer.note(1).deliver_later }.to have_enqueued_mail(NoteMailer).with(1) }
-      it('bang') { expect { NoteMailer.note(1).deliver_later! }.to have_enqueued_mail(NoteMailer, :note).with(1) }
+      it 'finds files from any directory, and so do the fixtures of Active Storage' do
+        Dir.chdir('/') { expect(file_fixture('a.txt').read).to eq('text') }
+        expect(ActiveStorage::FixtureSet.file_fixture_path).to eq(file_fixture_path)
+      end
+
+      it 'gives them to a class that makes factories, too' do
+        factory = Class.new { include RSpec::Rails::FileFixtureSupport }.new
+        expect(factory.file_fixture('a.txt')).to eq(file_fixture('a.txt'))
+      end
     end
   RUBY
 
-  def test_arguments_of_jobs_and_mails
-    in_rspec_app('spec/jobs/arguments_spec.rb' => spec(ARGUMENTS)) do
-      assert_output(rspec, '5 examples, 0 failures')
+  def test_paths_of_views_and_of_file_fixtures
+    in_rspec_app('spec/views/posts/index.html.erb_spec.rb' => spec(PATHS), 'spec/fixtures/files/a.txt' => 'text',
+                 'config/routes.rb' => 'Rails.application.routes.draw { resources :posts }') do
+      assert_output(rspec, '3 examples, 0 failures')
     end
   end
 

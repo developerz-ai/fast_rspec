@@ -68,6 +68,15 @@ class DoctorImplicitLoadingTest < Minitest::Test
     end
   end
 
+  def test_what_a_generator_requires_is_there_in_the_app_that_runs_it
+    bundle = { named: %w[fast_rspec], needs: { 'fast_rspec' => [] } }
+    { 'lib/generators/a/b_generator.rb' => false, 'lib/a.rb' => true }.each do |file, told|
+      report = examine({ file => "require 'active_support'\n" }, **bundle).last
+
+      assert_equal told, report.include?("add `gem 'activesupport'` to the Gemfile: #{file} requires it")
+    end
+  end
+
   private
 
   def report_on(files, others = {})

@@ -37,15 +37,13 @@ class DeadlocksTest < Minitest::Test
   end
 
   # Workers boot one at a time, in any order. It is the second that waits, for the first has to run the definer.
-  def test_a_worker_that_deadlocks_while_it_boots_has_not_booted
+  def test_a_worker_that_deadlocks_while_it_boots_is_replaced
     overlapping(:InBoot) do |definer, autoloader|
       driver = Driver.new(%i[definer other]) { |unit| unit == :definer ? definer.call : unit }
       driver.define_singleton_method(:boot) { |id| threads.empty? ? super(id) : autoloader.call }
-      error = Timeout.timeout(60) do
-        assert_raised(FastRspec::Runner::BootError) { run_pool(FastRspec::Runner::ThreadPool.new(2), driver) }
-      end
+      Timeout.timeout(60) { run_pool(FastRspec::Runner::ThreadPool.new(2), driver) }
 
-      assert_match(/\Aworker [01] failed to start: ThreadError: deadlock/, error.message)
+      assert_equal [{ definer: :defined, other: :other }, {}], [driver.results, driver.crashes]
     end
   end
 

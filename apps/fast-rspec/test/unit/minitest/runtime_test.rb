@@ -107,6 +107,20 @@ class MinitestRuntimeTest < Minitest::Test
     end
   end
 
+  # As gems have it that support both versions: 5 calls it for the class, 6 for each test.
+  def test_an_entry_point_with_any_arguments_is_called_once
+    code = <<~RUBY
+      class Any < Minitest::Test
+        def self.run(*args) = (puts "any \#{args.size}"; super)
+        def test_one = pass
+        def test_two = pass
+      end
+    RUBY
+
+    assert_equal ['any 3', 'any 3'], MinitestRuns.suite(code).out.scan(/any \d/)
+    assert_equal ['any 2'], MinitestRuns.suite(code, legacy: true).out.scan(/any \d/)
+  end
+
   # What ActiveSupport 7.2 (run_one_method) and 8.1 (new.run) do in their own workers.
   def test_a_single_method_can_be_run_by_hand
     code = <<~RUBY

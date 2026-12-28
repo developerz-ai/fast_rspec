@@ -113,7 +113,7 @@ module Rspec
 
       def numeric_attributes = attributes.select { |attribute| NUMERIC_TYPES.include?(attribute.type) }
 
-      def show_helper(resource = file_name) = "#{singular_route_name}_url(#{resource})"
+      def show_helper(resource = file_name, type: :url) = super
 
       def unprocessable_status = Rack::RELEASE < '3.1' ? ':unprocessable_entity' : ':unprocessable_content'
     end

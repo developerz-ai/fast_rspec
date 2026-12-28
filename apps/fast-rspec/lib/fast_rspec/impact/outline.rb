@@ -22,36 +22,36 @@ module FastRspec
       # What a test class inherits from, or is called. One without a superclass is there already, and everybody's.
       TEST_CLASS = /(?:Test|TestCase|Spec)\z/
 
-      # Ruby has Prism since 3.3. Without it every change is one to the whole file.
+      # Without Prism every change is one to the whole file. Not loaded here, as a run that finds nothing to do has no
+      # use for it, and takes a quarter less without.
       def self.available?
-        require 'prism'
+        defined?(::Ruby::Prism) || $LOAD_PATH.resolve_feature_path('prism') || require('prism')
         true
       rescue LoadError
         false
       end
 
-      # The digest, and what a test file requires.
-      def self.summary(source, name, tests:) = new(source, name, tests: tests).then { |own| [own.digest, own.requires] }
+      # What a Record keeps: the digest and the two below.
+      def self.summary(source, name, tests:)
+        new(source, name, tests: tests).then { |outline| [outline.digest, outline.omitted, outline.requires] }
+      end
+
+      # The lines at which the methods and lambdas begin whose bodies are left out. Nil if the file is not valid.
+      attr_reader :omitted
 
       # Features, and the paths of files that are required by their place. What the file requires counts for others
       # only if no other does so.
       attr_reader :requires
 
-      # `ran` has the lines of the methods and blocks that ran while the suite was loaded.
-      def initialize(source, name, tests: false, ran: [])
+      def initialize(source, name, tests: false)
         @name = name
         @tests = tests
-        @ran = ran
         @requires = []
         @result = Prism.parse(source)
         @comments = @result.comments.map { |comment| range(comment) }
-        @whole = @result.failure?
-        @text = @whole ? source : text
+        @omitted = [] unless @result.failure?
+        @text = @omitted ? text : source
       end
-
-      # Whether any change counts: the file is not valid, or one of its methods has run so early that whatever was
-      # loaded then may depend on what is in there.
-      def whole? = @whole
 
       def digest = Digest::SHA256.hexdigest(@text)[0, 32]
 
@@ -141,7 +141,7 @@ module FastRspec
       def bodies(node, heredocs)
         case node
         when Prism::DefNode, Prism::LambdaNode
-          @whole = true if @ran.include?(node.location.start_line)
+          @omitted << node.location.start_line
           return (node.parameters ? bodies(node.parameters, heredocs) : []) << body(node)
         when Prism::StringNode, Prism::XStringNode
           heredocs << node.content_loc.slice if heredoc?(node)

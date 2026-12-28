@@ -86,11 +86,16 @@ module WebMock
       headers = self.headers
       headers = nil if headers && headers.empty?
       # Two streams of the same bytes are different ones to a `with` block.
-      [method, Util::URI.strip_default_port_from_uri_string(uri.to_s), body.is_a?(String) ? body.b : body, headers,
+      [method, uri_without_default_port, body.is_a?(String) ? body.b : body, headers,
        boundary_generated ? true : false, serialized? ? @body.object_id : nil]
     end
 
     private
+
+    # Asked for several times per request; ours remembers it.
+    def uri_without_default_port
+      uri.is_a?(Util::URI) ? uri.normalized_string : Util::URI.strip_default_port_from_uri_string(uri.to_s)
+    end
 
     # Uploaded files would fill the screen.
     def readable_body

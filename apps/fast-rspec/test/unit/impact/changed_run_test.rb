@@ -150,6 +150,20 @@ class ChangedRunTest < Minitest::Test
     end
   end
 
+  # A Gemfile may do so, by way of a gemspec that asks for the version. A README is there to be read.
+  def test_what_was_loaded_before_the_suite_or_never
+    lib = { 'lib/version.rb' => "V = 1\n", 'lib/unused.rb' => '', 'README.md' => '' }
+    in_project(PROJECT, SPECS, lib) do
+      changed(before: 'lib/version')
+      %w[lib/unused.rb README.md].each { |file| File.write(file, 'x') }
+
+      assert_equal 'none of 2 test files, as nothing has changed that they need', changed(before: 'lib/version').first
+      edit('lib/version.rb', '1', '2')
+
+      assert_equal 'all 2 test files: lib/version.rb changed', changed(before: 'lib/version').first
+    end
+  end
+
   # A temporary project has nothing in the user's cache either.
   def test_without_a_place_for_a_record
     in_project(PROJECT.except('tmp/.keep'), SPECS) do
@@ -161,13 +175,41 @@ class ChangedRunTest < Minitest::Test
     end
   end
 
-  # Which version of the file each test has seen, nobody knows.
-  def test_an_edit_while_the_tests_run
-    edits = "File.write('lib/label.rb', File.read('lib/label.rb').sub(\"'a'\", \"'a'.dup\"))"
-    in_project(PROJECT, SPECS.merge('spec/edit_spec.rb' => "RSpec.describe('e') { it { #{edits} } }\n")) do
+  # All have to run, and in this order the one that is about it would be the last.
+  def test_what_is_nearest_to_the_change_runs_first
+    specs = %w[a b c d e f].to_h do |name|
+      code = name == 'f' ? 'Label.new.text' : 'true'
+      code += "; File.write('tmp/order', '#{name}', mode: 'a')"
+      ["spec/#{name}_spec.rb", "require 'spec_helper'\nRSpec.describe('x') { it { #{code} } }\n"]
+    end
+    in_project(PROJECT, SPECS.slice('spec/spec_helper.rb'), specs) do
       changed
+      edit('lib/label.rb', 'class Label', "class Label\n  A = 1")
+      File.delete('tmp/order')
 
-      assert_equal 'all 3 test files: lib/label.rb changed', changed.first
+      assert_equal 'all 6 test files: lib/label.rb changed', changed('-n', '2', '--order', 'defined').first
+      assert_includes File.read('tmp/order')[0, 2], 'f'
+    end
+  end
+
+  # As by --watch, which has something newer to run.
+  def test_a_run_that_is_told_to_end_keeps_what_has_passed
+    ending = "main = Process.pid\nat_exit { Process.kill('TERM', main) && sleep if Process.pid == main }\n"
+    in_project(PROJECT, SPECS, 'spec/spec_helper.rb' => SPECS['spec/spec_helper.rb'] + ending) do
+      assert_equal ['all 2 test files, as nothing is known here yet', 2], changed.first(2)
+      assert_equal 'none of 2 test files, as nothing has changed that they need', changed.first
+    end
+  end
+
+  # Which version of the file its own tests have seen, nobody knows. The others share what was loaded before.
+  def test_an_edit_while_the_tests_run
+    { "= 'a'" => ["= 'a'.dup", '2 of 3'], 'Label' => ["Label\n  X = 1", 'all 3'] }.each do |before, (after, files)|
+      edits = "File.write('lib/label.rb', File.read('lib/label.rb').sub(#{before.inspect}, #{after.inspect}))"
+      in_project(PROJECT, SPECS.merge('spec/edit_spec.rb' => "RSpec.describe('e') { it { #{edits} } }\n")) do
+        changed
+
+        assert_equal "#{files} test files: lib/label.rb changed", changed.first
+      end
     end
   end
 
@@ -194,6 +236,17 @@ class ChangedRunTest < Minitest::Test
     end
   end
 
+  # Two groups that want the same file for a while, as each has a worker to itself.
+  def test_what_passed_only_alone_is_named
+    clash = "it('a') { File.open('x', File::CREAT | File::EXCL).close; sleep 0.5; File.delete('x') }"
+    in_project('spec/a_spec.rb' => "2.times { |i| RSpec.describe(i.to_s) { #{clash} } }\n", 'tmp/.keep' => '') do
+      out, status = run_command('--changed', env: { 'FAST_RSPEC_WORKERS' => '2' })
+
+      assert_equal [true, '2 examples, 0 failures'], [status.success?, out[/^\d+ examples.*/]], out
+      assert_match(/^Failed with other tests around, passed alone.*\n  \S+\[[12]\]: [01] a: Errno::EEXIST/, out)
+    end
+  end
+
   def test_where_it_is_not_to_be_had
     in_project(PROJECT, SPECS) do
       [[{ 'FAST_RSPEC_POOL' => 'thread' }, []], [{}, ['--partition', '1/2']], [{ 'FAST_RSPEC_PARTITION' => '1/2' }, []],
@@ -210,15 +263,16 @@ class ChangedRunTest < Minitest::Test
   private
 
   # What it says about its choice, the number of tests that ran, and whether all is well.
-  def changed(*)
-    out, status = run_command('--changed', *)
+  def changed(*, before: nil)
+    out, status = run_command('--changed', *, before: before)
     [out[/--changed: (.*)$/, 1], out[/^(\d+) (?:examples?|runs),/, 1].to_i, status.success?]
   end
 
-  def run_command(*, env: {})
+  # `before` is a file for Ruby to load first.
+  def run_command(*, env: {}, before: nil)
     env = { 'FAST_RSPEC_WORKERS' => nil, 'FAST_RSPEC_POOL' => nil, 'FAST_RSPEC_PARTITION' => nil,
             'SPEC_OPTS' => nil }.merge(env)
-    Open3.capture2e(env, RbConfig.ruby, EXE, *)
+    Open3.capture2e(env, RbConfig.ruby, *("-r./#{before}" if before), EXE, *)
   end
 
   def edit(file, before, after)

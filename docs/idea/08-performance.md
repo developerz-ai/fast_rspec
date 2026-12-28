@@ -11,7 +11,7 @@ Claim nothing without numbers in `docs/benchmarks.md`.
 | As many workers as the work is worth, none for tiny runs | a suite is never noticeably slower than serially, and `rspec file:line` stays as fast as stock (agents' inner loop) |
 | One message per unit | IPC cost independent of example count |
 | What failed runs again alone, five in a row at most | A real failure costs its group once more and one new worker, see [03-runner.md](03-runner.md#a-failure-runs-again-alone) |
-| GC before fork | Measured 2026-12-22 (Ruby 4.0.10, 4 workers, busy machine, median of 3). Heap of 800,000 objects, 50 ms of work per worker: without any GC the workers used 1.19 s CPU and 60 MB private memory each; one `GC.start` (95 ms) made that 0.22 s and 7 MB, `Process.warmup` (274 ms) 0.18 s and 4 MB, three `GC.start` with `GC.compact` on top (705 ms) no better. With 1 s of work per worker `warmup` saved 0.5 s CPU over `GC.start`. So: always one or the other, `warmup` if each worker will run for 5 times what it costs (about 0.3 µs per object) |
+| GC before fork | Measured 2026-12-22 (Ruby 4.0.10, 4 workers, busy machine, median of 3). Heap of 800,000 objects, 50 ms of work per worker: without any GC the workers used 1.19 s CPU and 60 MB private memory each; one `GC.start` (95 ms) made that 0.22 s and 7 MB, `Process.warmup` (274 ms) 0.18 s and 4 MB, three `GC.start` with `GC.compact` on top (705 ms) no better. With 1 s of work per worker `warmup` saved 0.5 s CPU over `GC.start`. **`warmup` is out since 2026-12-28**: it compacts the heap, and an extension that keeps an object in a C variable without telling Ruby then has a wrong address. Jekyll's suite, with liquid-c 4.0.1, lost workers to `SIGSEGV` in both parallel runs; `Process.warmup` and one more parse crash without fast_rspec as well. So: one `GC.start` |
 | YJIT in workers: left to the user | Measured 2026-12-22 (Ruby 4.0.10, busy machine). Each worker compiles for itself: enabled at boot, a suite of 3 s CPU took 10 s (liquid, 1,094 tests, 8 workers), one of 58 s took 78 s (RuboCop's layout cops, 8 workers). A single process with 92 s of the same kind of work took 76 s. It pays from about half a minute of CPU per worker, at the price of memory in each. `RUBY_YJIT_ENABLE=1` turns it on for parent and workers; Rails apps decide with `config.yjit` |
 | GC in workers: Ruby's defaults | Measured 2026-12-21 (Ruby 4.0.10, forked worker, ~600k-object parent heap, 200 units, median of 3, busy machine): deferring major GCs to unit boundaries changed CPU by < 2% (noise) and raised private memory from 46 to 158 MB; disabling GC inside units halved private memory (19 MB) at +3% CPU but lets one long unit grow without bound. Neither earns its complexity |
 | GC while spec files load: Ruby's defaults | Measured 2026-12-22 (Ruby 4.0.10, 1 worker, 25 pairs of runs, busy machine), median difference with GC off while loading: 10,000 trivial examples in one file −0.03 s of 0.83 s CPU (faster in 17 of 25 pairs) and +1 MB; 10,000 in 100 files −0.06 s of 1.24 s (16 of 25) and +2 MB; 6,000 fuller examples −0.01 s of 2.19 s (13 of 25, so nothing) and +3 MB. Too little for a heap without a bound while an app loads |
@@ -49,6 +49,10 @@ Every trick ships behind a benchmark. ✅ = default on · ⚙️ = opt-in · �
 | Long units ahead of the others | ✅ | one that takes as long as all workers need for the rest; from the runtime log, unknown units by their number of tests |
 | Longest-processing-time first (LPT) | ❌ | 4 to 6% shorter in simulations with a log, but breaks suites that only pass in their own order; see [03-runner.md](03-runner.md#order-of-the-units) |
 | Split long groups | ✅ | a group or class that takes longer than total/N, by the measured time of its tests; keeps `before(:context)` groups and classes in a fixed order together |
+| The next unit before the report | ✅ | a worker that has passed a unit gets the next while the parent still reports the last; one that failed waits, as that may end the run |
+| Work for those that are ready while others are forked | ✅ | a fork takes 5 ms of CPU with 75 MB and 15 to 20 ms with 300 MB, so with 8 workers the first waited for 7 of them; measured in [benchmarks.md](../benchmarks.md#until-a-worker-has-its-first-unit) |
+| Smaller pieces of long groups | ❌ | simulated 2026-12-27, eight made-up suites, times off by 25%, 8 workers: 1.060 of the least possible with pieces of half a share, 1.051 with an eighth. RSpec and Minitest classes stay in pieces of a half, as each cut is a risk for tests that know each other |
+| A worker for the second run, started before the others are done | ❌ | it would save the start of that worker, 0.10 s of the 0.57 s that a second run takes in the Rails demo (2026-12-27, median of 7), and run `before(:suite)` beside tests that may be why the first run failed |
 | Several tiny units at a time | ✅ | up to 5 ms of work known to be short waits in the worker, which hides the parent's latency |
 | Run last-failed first | ✅ | by the runtime log or `example_status_persistence_file_path`; reported in the usual order |
 | Hire workers as the queue proves long | ✅ | the first runs alone until a unit is done or takes 30 ms; see [03-runner.md](03-runner.md#how-many-workers) |
@@ -58,8 +62,9 @@ Every trick ships behind a benchmark. ✅ = default on · ⚙️ = opt-in · �
 ### Boot
 | Trick | Status | Note |
 |---|---|---|
+| Compiled code of our files kept in a cache, as bootsnap has it | 🔬 | measured 2026-12-27 on the 114 files that RSpec loads for one example, busy machine: 67 ms to compile, 13 ms to load. Not worth a cache of bytecode in the user's directory so far |
 | Preload app once, fork after | ✅ | copy-on-write; boot paid once |
-| `Process.warmup` before fork | ✅ | if it takes less than a twentieth of a worker's expected time, else `GC.start`; measured above |
+| `GC.start` before fork | ✅ | not `Process.warmup`, see above |
 | Eager-load app in parent (CI) / lazy (local) | ✅ | `CI=1` → eager |
 | bootsnap honored | ✅ | |
 | Warm lazy upstream caches before fork | ✅ | `I18n.backend.eager_load!` (Faker), FactoryBot definitions, Capybara drivers |

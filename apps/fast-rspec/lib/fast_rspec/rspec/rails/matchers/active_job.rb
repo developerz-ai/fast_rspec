@@ -49,7 +49,7 @@ module RSpec
             "expected to #{self.class::ACTION} #{expectation}#{"\nQueued jobs:#{others.join}" if others.any?}"
           end
 
-          def failure_message_when_negated = "expected not to #{self.class::ACTION} #{expectation}"
+          def failure_message_when_negated = "expected not to #{self.class::ACTION} #{expectation('any')}"
 
           def supports_block_expectations? = true
 
@@ -151,8 +151,8 @@ module RSpec
             job[:args]
           end
 
-          def expectation
-            parts = ["#{message_expectation_modifier} #{@expected_number} jobs"]
+          def expectation(count = "#{message_expectation_modifier} #{@expected_number}")
+            parts = ["#{count} jobs"]
             parts << "with #{@args}" if @args.any?
             parts << "on queue #{@queue}" if @queue
             parts << "at #{@at.inspect}" if @at
@@ -173,17 +173,7 @@ module RSpec
           def adapter = ::ActiveJob::Base.queue_adapter
         end
 
-        # `not_to` means none at all, whatever count the message mentions.
-        module NoneWhenNegated
-          def does_not_match?(actual)
-            at_least(1)
-            !matches?(actual)
-          end
-        end
-
         class HaveEnqueuedJob < Base
-          include NoneWhenNegated
-
           ACTION = 'enqueue'
 
           def matches?(block)
@@ -199,8 +189,6 @@ module RSpec
         end
 
         class HaveBeenEnqueued < Base
-          include NoneWhenNegated
-
           ACTION = 'enqueue'
 
           def matches?(job)

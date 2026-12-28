@@ -7,7 +7,8 @@ module FastRspec
       # has, our locale files join its load path and I18n decides what wins.
       module I18nBridge
         LOCK = Mutex.new
-        private_constant :LOCK
+        DATA = %w[en others].freeze
+        private_constant :LOCK, :DATA
 
         class << self
           def attached? = @attached || (loaded? && attach_before_loaded_files)
@@ -55,7 +56,8 @@ module FastRspec
 
           private
 
-          def files = %w[en others].map { |name| "#{__dir__}/locales/#{name}.json" }
+          # They get the words from Locales. The JSON files themselves I18n would read with File.read.
+          def files = DATA.map { |name| "#{__dir__}/locales/#{name}.rb" }
 
           # ActiveSupport registers an autoload for I18n; the app has it only once that ran.
           def loaded?
@@ -75,10 +77,9 @@ module FastRspec
           end
 
           def load_under_live(backend)
-            require 'json'
             live = backend.respond_to?(:translations) ? backend.translations : {}
-            files.each do |file|
-              JSON.parse(File.read(file, encoding: Encoding::UTF_8), symbolize_names: true).each do |locale, data|
+            DATA.each do |name|
+              Locales.file(name).each do |locale, data|
                 backend.store_translations(locale, under(data, (live[locale] if live.key?(locale))))
               end
             end

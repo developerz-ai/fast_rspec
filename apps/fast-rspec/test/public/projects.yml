@@ -1,0 +1,257 @@
+# Public projects whose suites `bin/try` runs on upstream and on this checkout.
+#
+#   repository, sha   on GitHub, and the commit
+#   framework         rspec (the default) or minitest
+#   command           `bundle exec rspec` or `bundle exec rake test` if there is none. Without seed and formatter
+#   directory         where the Gemfile is, if not at the top
+#   suite             where the suite is, if not there
+#   copies            another entry, whose copies serve this suite as well: it has no repository and sha of its own
+#   services          servers of its own, in containers: postgres, pgvector, mysql, redis, memcached. Their ports are %{postgres} … in env
+#   env               for every command
+#   changes           commands before the first `bundle install`, on both copies: to run on our Ruby, say. Each with its reason
+#   setup             commands before the suite, with the servers up: `bin/rails db:schema:load`
+#   after_doctor      what `fast_rspec doctor --fix` leaves to a person, on our copy only. Each line is work that a user has
+#   known             patterns of tests that differ between two runs of upstream too, or between its versions, with the reason
+#   parallel          how the project itself runs its suite in parallel, with that many %<workers>d; for `--time`
+#   parallel_setup    commands before that, on its own test stack: a database for each worker, say
+#   timeout           seconds for a run of the suite, 1800 if there are none
+---
+# Gems, by the size of their suites
+rubocop:
+  repository: rubocop/rubocop
+  sha: 4ab736c824edd358212733350ec5beaafe7370ed
+  # test-queue
+  parallel: env TEST_QUEUE_WORKERS=%<workers>d bundle exec rake spec
+fastlane:
+  repository: fastlane/fastlane
+  sha: 9da0c9fff1c8a05edf1c75d8ba3d88bbc69c8525
+  parallel: env FASTLANE_SPEC_WORKERS=%<workers>d bundle exec rake test_parallel
+  env:
+    # Its Sinatra apps behind `to_rack` get a Host header since WebMock 6, and refuse unknown ones in development.
+    APP_ENV: test
+  known:
+    'portal_client_spec.rb\[1:2:4:1\]': "fails with WebMock 6 too: the header 'csrf_ts' is no Csrf-Ts any more"
+graphql-ruby:
+  repository: rmosolgo/graphql-ruby
+  sha: 9cd4cac8fbd5d6aa62e5f1e258c36063bc7a1709
+  framework: minitest
+  command: bundle exec rake test:serial
+  # parallel_tests
+  parallel: env PARALLEL_TEST_PROCESSORS=%<workers>d bundle exec rake test:parallel
+  known:
+    Dataloader: measures how long things take side by side
+    validate_timeout: gives up after some milliseconds, by the clock
+sequel:
+  repository: jeremyevans/sequel
+  sha: 51afb41d8b61056cba25046cbdc483e8c34b03c7
+  framework: minitest
+  changes:
+    # It has no Gemfile but the one of its CI.
+    - mv .ci.gemfile Gemfile && git add Gemfile
+  command: bundle exec rake spec_core spec_model spec_plugin
+grape:
+  repository: ruby-grape/grape
+  sha: 644c010e8e75e6752c0be00965451e1a741766ca
+  # Its CI runs these with Gemfiles of their own.
+  command: bundle exec rspec --exclude-pattern spec/integration/**/*_spec.rb
+asciidoctor:
+  repository: asciidoctor/asciidoctor
+  sha: 03279a5c2e8682bd1775fa820e4533c79e753c39
+  framework: minitest
+rack:
+  repository: rack/rack
+  sha: 9ea4721aa55ca62e02f2083ffa1e3a1a2cea730e
+  framework: minitest
+  command: bundle exec rake test:regular
+capybara:
+  repository: teamcapybara/capybara
+  sha: d9ae2d5b49aa0849205a86d2ac104cc4126e42c5
+  command: bundle exec rspec spec/dsl_spec.rb spec/result_spec.rb spec/rack_test_spec.rb spec/server_spec.rb spec/minitest_spec.rb
+rouge:
+  repository: rouge-ruby/rouge
+  sha: 8f70612b0020b4f313abfea620f1bc0b2b4389f2
+  framework: minitest
+  command: bundle exec rake check:specs
+faraday:
+  repository: lostisland/faraday
+  sha: fcbc85fa9a648f45e2440386a68cb2aab55cc119
+  # The rest asks a server called httpbin.
+  command: bundle exec rspec --exclude-pattern spec/integration/**/*_spec.rb
+sinatra:
+  repository: sinatra/sinatra
+  sha: 2e3f79139154b8bfdaad7ad516f35dcb0e70446a
+  framework: minitest
+  known:
+    _strings_in_(ascii|unicode)_templates_per_default: rake shuffles the files, and in some orders nobody defines them
+    IntegrationTest#test_with_.*streams: measures time
+liquid:
+  repository: Shopify/liquid
+  sha: 7e1eba28cd217cb92b4024b8b2e715775a88997a
+  framework: minitest
+thor:
+  repository: rails/thor
+  sha: e0c1effe644a13fea2c307d1b88935908cc5eb07
+  after_doctor:
+    # These share a directory, and links in it lead to the fixtures: see docs/compat.md
+    - >-
+      sed -i -E 's/^(describe .*) do$/\1, exclusive: true do/' spec/actions_spec.rb spec/actions/*_spec.rb
+  known:
+    'runner_spec.rb\[1:3:4:2:2\]': needs open-uri, which other files load; run alone, the file fails on upstream too
+jekyll:
+  repository: jekyll/jekyll
+  sha: 97c3bdc822df9d5bea4c269b29a28de5a5e29d70
+  framework: minitest
+  changes:
+    # It needs both, and Ruby 4.0 no longer brings them along.
+    - echo 'gem "ostruct"' >> Gemfile
+    - sed -i -e 's/^group :rdoc, :optional => true do/group :test do/' -e '/gem "psych", "~> 4.0"/d' Gemfile
+puma:
+  repository: puma/puma
+  sha: 64269dba53b3844e18198839f87bd2ed14cfbf31
+  framework: minitest
+sidekiq:
+  repository: sidekiq/sidekiq
+  sha: db3a06ee152973b885abeac2c5d8045e3d12c58c
+  framework: minitest
+  changes:
+    # The mirror it names answers with errors at times.
+    - sed -i 's|gem.coop|rubygems.org|' Gemfile
+  services: [redis]
+  env:
+    REDIS_URL: redis://127.0.0.1:%{redis}/0
+  known:
+    'keeps #inspect output manageable': counts the characters of a text with the name of the directory in it
+    can display queues: expects a latency to a tenth of a second
+
+# Rails applications and engines
+mastodon:
+  repository: mastodon/mastodon
+  sha: aa681189f3ef03f319cdb8674c3bdb623f6da4f1
+  # Some 8000 tests, up to a second each
+  timeout: 10800
+  services: [postgres, redis]
+  env:
+    RAILS_ENV: test
+    DB_HOST: 127.0.0.1
+    DB_PORT: '%{postgres}'
+    DB_USER: postgres
+    REDIS_HOST: localhost
+    REDIS_PORT: '%{redis}'
+    # As in its CI
+    CAS_ENABLED: 'true'
+    OIDC_ENABLED: 'true'
+    OIDC_SCOPE: read
+    SAML_ENABLED: 'true'
+  changes:
+    # The headers of libidn, where the machine has none
+    - >-
+      [ -e /usr/include/idna.h ] || { mkdir -p "$HOME/idn" && cd "$HOME/idn" && apt-get download libidn-dev && dpkg -x libidn-dev_*.deb .
+      && ln -sf /usr/lib/x86_64-linux-gnu/libidn.so.12 usr/lib/x86_64-linux-gnu/libidn.so && cd - && bundle config set --local build.idn-ruby
+      "--with-idn-include=$HOME/idn/usr/include --with-idn-lib=$HOME/idn/usr/lib/x86_64-linux-gnu"; }
+    # The pages that the request specs look at name the files of a build
+    - >-
+      npm install --silent --prefix "$HOME/yarn" corepack && export PATH="$HOME/yarn/node_modules/.bin:$PATH" COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+      && corepack enable --install-directory "$HOME/yarn/node_modules/.bin" && yarn install --immutable && yarn build:production
+  setup:
+    - bin/rails db:create db:schema:load
+  parallel: bin/flatware rspec -w %<workers>d
+  parallel_setup:
+    - bin/flatware fan -w %<workers>d bin/rails db:test:prepare
+discourse:
+  repository: discourse/discourse
+  sha: 0251c030af58829c98771eb4434427f2b7f71fde
+  # A fifth of its files, about a second for each test. The system specs need a browser and a build of the frontend
+  command: >-
+    bundle exec rspec spec/models spec/multisite spec/serializers spec/helpers spec/mailers spec/integrity spec/initializers spec/views
+    spec/queries spec/import_export
+  timeout: 10800
+  services: [pgvector, redis]
+  env:
+    RAILS_ENV: test
+    LOAD_PLUGINS: 0
+    PGHOST: 127.0.0.1
+    PGPORT: '%{pgvector}'
+    PGUSER: postgres
+    DISCOURSE_REDIS_HOST: localhost
+    DISCOURSE_REDIS_PORT: '%{redis}'
+  changes:
+    # It does not start with a libvips older than 8.18, which few machines have. The specs about images fail then, on both
+    - git rm -q config/initializers/003-discourse-vips.rb
+    # Themes and plugins are compiled with it
+    - >-
+      npm install --silent --prefix "$HOME/pnpm" pnpm@12.29.0 && export PATH="$HOME/pnpm/node_modules/.bin:$PATH"
+      && pnpm install --frozen-lockfile
+  setup:
+    - PATH="$HOME/pnpm/node_modules/.bin:$PATH" bin/rake db:create db:migrate
+  parallel: >-
+    env PARALLEL_TEST_PROCESSORS=%<workers>d bin/turbo_rspec spec/models spec/multisite spec/serializers spec/helpers spec/mailers
+    spec/integrity spec/initializers spec/views spec/queries spec/import_export
+  parallel_setup:
+    - bin/rake parallel:clone[%<workers>d]
+solidus-core:
+  repository: solidusio/solidus
+  sha: 1b847ce6b1a3a27d1402e0518bd91005f2fcb21c
+  suite: core
+  setup:
+    - bundle exec rake db:reset
+solidus-api:
+  copies: solidus-core
+  suite: api
+  setup:
+    - bundle exec rake db:reset
+rails-activerecord:
+  repository: rails/rails
+  sha: 6eac06581bf1b0a70053352ea42611d0dfc006c6
+  framework: minitest
+  suite: activerecord
+  command: bundle exec rake test:sqlite3
+devise:
+  repository: heartcombo/devise
+  sha: 05811fb8366edd08874111d0f6fb44543e1c91ef
+  framework: minitest
+  env: {BUNDLE_WITHOUT: mongoid}
+doorkeeper:
+  repository: doorkeeper-gem/doorkeeper
+  sha: a500300ac186e4a6bfb503f39df481099e110565
+lobsters:
+  repository: lobsters/lobsters
+  sha: af5497b5caad2f5a601737e382b692d389a8d10f
+  env: {RAILS_ENV: test}
+  # As its CI does it
+  changes:
+    - cp config/database.yml.sample config/database.yml && cp .github/workflows/check/* config/
+  setup:
+    # Its suite leaves rows behind, on which loading the schema again fails
+    - bin/rails db:drop db:schema:load db:migrate
+  parallel: bundle exec turbo_tests -n %<workers>d
+  parallel_setup:
+    - bin/rails parallel:load_schema[%<workers>d]
+activeadmin:
+  repository: activeadmin/activeadmin
+  sha: d2efb408a28ab4929a9356a836c2827b4fa2842a
+  # The system specs need a browser
+  command: bundle exec rspec --exclude-pattern spec/system/**/*_spec.rb
+  setup:
+    - bundle exec rake setup
+solidus-promotions:
+  copies: solidus-core
+  suite: promotions
+  setup:
+    - bundle exec rake db:reset
+solidus-backend:
+  copies: solidus-core
+  suite: backend
+  # The features need a browser
+  command: bundle exec rspec --exclude-pattern spec/features/**/*_spec.rb
+  setup:
+    - bundle exec rake db:reset
+paper_trail:
+  repository: paper-trail-gem/paper_trail
+  sha: d54d86e11e6e28e2476d8213b056f27239836815
+  changes:
+    # Its suite runs on one of Appraisal's Gemfiles only, and looks at the name
+    - >-
+      sed 's#"../"#"."#' gemfiles/rails_8.1.gemfile > Gemfile
+      && sed -i 's/^unless ENV\["BUNDLE_GEMFILE"\].*/if false/' spec/spec_helper.rb
+  setup:
+    - bundle exec rake prepare

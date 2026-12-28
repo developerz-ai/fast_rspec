@@ -28,7 +28,7 @@ module FastRspec
         def path_for(key)
           super.tap do |own|
             seed = fast_rspec_seed(own)
-            fast_rspec_copy(seed, own) if !File.exist?(own) && File.file?(seed)
+            fast_rspec_copy(seed, own) if !FileTest.exist?(own) && FileTest.file?(seed)
           end
         end
 
@@ -57,7 +57,7 @@ module FastRspec
         # have changed or deleted its copy already.
         def fast_rspec_copy(seed, own)
           @fast_rspec_lock.synchronize do
-            next if File.exist?(own) || fast_rspec_deleted?(seed)
+            next if FileTest.exist?(own) || fast_rspec_deleted?(seed)
 
             FileUtils.mkdir_p(File.dirname(own))
             temporary = "#{own}.#{Process.pid}"
@@ -78,7 +78,7 @@ module FastRspec
 
         def prepare
           @run = Isolation.token
-          @belongings = Belongings.new("directories fast_rspec-#{@run}-w* stay in the storage of the tests")
+          @belongings = Belongings.new("directories .fast_rspec-#{@run}-w* stay in the storage of the tests")
         end
 
         def boot(id)
@@ -100,10 +100,11 @@ module FastRspec
         # In the parent, for a worker that was killed. Where the services are only the worker has asked.
         def lost(id) = FileUtils.rm_rf(@belongings.take(id).flatten)
 
-        # The default service is also in the registry: each service moves once.
+        # The default service is also in the registry: each service moves once. The dot is for suites that delete
+        # `tmp/storage/*` when they are done, and with it would delete the files of workers that are not.
         def isolate(service)
           if service.respond_to?(:root=) && !@isolated.key?(service)
-            own = File.join(service.root, "fast_rspec-#{@run}-w#{@worker}")
+            own = File.join(service.root, ".fast_rspec-#{@run}-w#{@worker}")
             FileUtils.rm_rf(own) # of the worker before it with this number, which may have been killed
             @isolated[service] = own
             @belongings.add(File.expand_path(own))

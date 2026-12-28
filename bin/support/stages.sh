@@ -1,8 +1,9 @@
 # shellcheck shell=bash
 # Sourced by the bin/ scripts that run several commands side by side: `stage NAME COMMAND...` starts
-# one in the background, `settle` waits for all of them and shows the output of those that failed.
+# one in the background, `settle` waits for all of them and shows the output of those that failed. The script
+# has a function `again` that prints the command for a stage by its name.
 logs="$(mktemp -d)"
-names=() pids=() commands=() failed=() reporter=
+names=() pids=() failed=() reporter=
 # Seconds that stages have to clean up when the script is told to stop, and half of it for their own stages.
 grace="${STAGES_GRACE:-20}"
 export STAGES_GRACE=$((grace / 2))
@@ -17,7 +18,7 @@ in_a_group() {
 
 stage() {
   local name="$1"; shift
-  names+=("$name") commands+=("$*")
+  names+=("$name")
   in_a_group run_stage "$name" "$@"
   pids+=("$pid")
 }
@@ -76,14 +77,14 @@ settle() {
     else
       failed+=("$name")
       echo "✗ $name ($(<"$logs/$name.seconds")s)"; sed 's/^/    /' "$logs/$name"
-      echo "  again, in apps/fast-rspec: ${commands[$i]}"
+      echo "  again: $(again "$name")"
     fi
   done
   # With the `sleep` it is in, which would otherwise hold on to our output for up to a minute. Not by TERM: a process
   # that has just been started still has the traps of this script, and would clean up in its place.
   kill -KILL -- "-$reporter" 2>/dev/null || true
   wait "$reporter" 2>/dev/null || true
-  names=() pids=() commands=() reporter=
+  names=() pids=() reporter=
 }
 
 verdict() {

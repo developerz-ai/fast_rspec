@@ -11,10 +11,6 @@ module FastRspec
       # what it saves is memory and CPU time. Everybody waits for it.
       SHARE = 0.05
 
-      # Seconds it takes to compact and promote one object. Saves a worker up to half of the memory
-      # it has for itself, and next to no time. Measured with heaps of 50,000 to 800,000.
-      WARMUP = 0.000_000_3
-
       # What an unknown test is taken to last, in seconds, when that is all there is to go by.
       GUESS = 0.02
 
@@ -32,24 +28,29 @@ module FastRspec
       def kind = :fork
 
       def run(driver, scheduler)
-        begun = Clock.now
-        seconds = scheduler.total(GUESS) / size * SHARE
-        Hooks.run(:before_fork, size, seconds)
-        load_for_workers
-        prepare_heap(seconds)
+        _, prepared = Stopwatch.new.time { prepare(scheduler.total(GUESS) / size * SHARE) }
         @parents = []
         @verdicts = Verdicts.new(driver, scheduler)
-        run_all(*scheduler.divide, begun)
+        run_all(*scheduler.divide, prepared)
       end
 
       private
 
+      def prepare(seconds)
+        Hooks.run(:before_fork, size, seconds)
+        load_for_workers
+        # What is garbage or young when the workers are forked, each of them would have to deal with by itself,
+        # copying the pages it is on. No `Process.warmup`: it moves objects, and a C extension that has kept the
+        # address of one, as many old ones do, crashes the worker.
+        GC.start
+      end
+
       # Or each of them would do it.
       def load_for_workers = [Notes, NoTerminal, Stopwatch, Wire, Worker]
 
-      def run_all(alone, shared, begun)
+      def run_all(alone, shared, prepared)
         previous = trap('INT') { stop } # for the moments between one supervisor and the next
-        supervise(shared, Staffing.new(size, all: @all, every: @every), begun: begun)
+        supervise(shared, Staffing.new(size, all: @all, every: @every), prepared: prepared)
         # In the order of a serial run, which one worker can afford.
         supervise(alone, Staffing.new(1), alone: true) if alone.any?
         confirm
@@ -80,15 +81,6 @@ module FastRspec
 
       def supervisor_of(indexes, staffing, **)
         Supervisor.new(@verdicts, staffing, indexes, **) { |id| start(id, @verdicts.driver) }
-      end
-
-      # What was garbage or young when the workers were forked, each of them would have to deal with
-      # by itself, copying the pages it is on. Compacting on top of that takes long with a large
-      # heap: only if it may take these seconds.
-      def prepare_heap(seconds)
-        return GC.start if seconds < GC.stat(:heap_live_slots) * WARMUP
-
-        Process.respond_to?(:warmup) ? Process.warmup : GC.start # new in Ruby 3.3
       end
 
       # A child that kept a sibling's socket would hide that sibling's death from the parent, so
@@ -155,8 +147,11 @@ module FastRspec
         nil # so the parent does it once more
       end
 
+      # Without those that could not be made, in a directory that is not there say: such a one raises at any question.
       def temporary_files
-        Object.autoload?(:Tempfile) || !defined?(::Tempfile) ? [] : ObjectSpace.each_object(::Tempfile).to_a
+        return [] if Object.autoload?(:Tempfile) || !defined?(::Tempfile)
+
+        ObjectSpace.each_object(::Tempfile).select { |file| file.__getobj__ { nil } }
       end
     end
   end

@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Install everything the gate needs on a bare box: the C toolchain, Ruby (mise) and the bundle.
+# Once per clone, and again when bin/ says that gems are missing. The gems stay in tmp/bundle.
+#   RBENV_VERSION=jruby-10.1.3.1 bin/setup    for another Ruby that rbenv has
 set -euo pipefail
 . "$(dirname "$0")/support/env.sh"
+case "${1:-}" in -h | --help) usage; exit ;; esac
 
 # RuboCop's json and racc are built from source, and a bare Ubuntu box has no compiler. Elsewhere it
 # is up to you: Xcode's command line tools on macOS, gcc and make on other Linuxes.
@@ -36,4 +39,8 @@ if [ -z "${CI:-}" ] && ! git config core.hooksPath >/dev/null; then
 fi
 
 echo
-echo '✓ ready: bin/test [files] for the inner loop, bin/check before a pull request'
+echo '✓ ready: bin/test FILE for the inner loop, bin/check before a pull request, bin/check --help for the rest'
+# rbenv knows no series, and .ruby-version names one.
+case "${RBENV_VERSION:-}" in
+  "$(<.ruby-version)".*) echo "  A plain \`bundle exec\` needs RBENV_VERSION=$RBENV_VERSION in front; what is in bin/ does not" ;;
+esac

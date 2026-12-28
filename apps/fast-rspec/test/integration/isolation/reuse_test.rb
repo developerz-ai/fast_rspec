@@ -41,6 +41,43 @@ class ReuseTest < Minitest::Test
     assert_equal([[1, 1]] * 2, ids)
   end
 
+  # Every worker does before its first test. What the parent has found out is not asked again.
+  def test_a_clone_is_used_again_after_a_few_questions
+    asked = in_project do
+      template('postgres', 'frs_asked_test')
+      run_workers(workers: 2)
+      ActiveSupport::Notifications.subscribe('sql.active_record') do |*, event|
+        id = FastRspec::Runner.worker_id
+        File.write("asked#{id}", "#{event[:sql].tr("\n", ' ')}\n", mode: 'a') if id && event[:name] != 'SCHEMA'
+      end
+      run_workers(workers: 2)
+      [0, 1].map { |id| File.readlines("asked#{id}") }
+    end
+
+    asked.each do |statements|
+      assert_operator(statements.size, :<=, 12, statements.join)
+      assert_equal(1, statements.grep(/FROM pg_attribute/).size)
+      assert_empty(statements.grep(/string_agg/))
+    end
+  end
+
+  # A copy may take longer than any query of the app is to take.
+  def test_no_limit_of_the_apps_ends_what_makes_a_clone
+    limits = in_project do
+      template('postgres', 'frs_limited_test')
+      connect(ActiveRecord::Base.connection_db_config.configuration_hash
+                                .merge(variables: { statement_timeout: '5min' }).stringify_keys)
+      databases = FastRspec::Isolation::Databases
+      connector = databases::ActiveRecordStore::Connector.new(ActiveRecord::Base.connection_db_config, nil)
+      show = 'SHOW statement_timeout'
+      [value(show), databases::Postgresql.new(connector, 'frs_limited_test').send(:session, 'postgres') do |session|
+        session.rows(show).first.first
+      end]
+    end
+
+    assert_equal(%w[5min 0], limits)
+  end
+
   # After a migration, say. The second run of what failed has the number of a worker that has gone.
   def test_a_clone_that_was_made_in_this_run_will_do_for_a_second_run
     seen = in_project do

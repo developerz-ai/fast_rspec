@@ -57,6 +57,9 @@ module FastRspec
           end
         end
 
+        # Raises in a worker for which there is no room.
+        def admit(_id) = nil
+
         # Whether the clones would be used again, but have names that no later run will ask for. Copies of
         # files are made for every run anyway.
         def unlisted? = false

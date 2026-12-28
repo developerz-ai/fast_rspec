@@ -36,6 +36,7 @@ module FactoryBotTests
       FactoryBot.sequence_setting_timeout = 0.05
 
       raised(ArgumentError) { FactoryBot.set_sequence(:code, 'zzzzzzzz') }
+      Process.stub(:clock_gettime, 0) { raised(ArgumentError) { FactoryBot.set_sequence(:code, 'zzzzzzzz') } }
 
       assert_equal 'b', FactoryBot.generate(:code)
     ensure

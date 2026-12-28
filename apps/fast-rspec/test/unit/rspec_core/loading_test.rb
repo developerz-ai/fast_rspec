@@ -31,6 +31,17 @@ class RSpecCoreLoadingTest < Minitest::Test
     assert_predicate status, :success?
   end
 
+  # Nothing has loaded the formatter that raises it while spec files are read.
+  def test_a_spec_file_can_name_the_error_for_deprecations
+    result = run_spec(<<~RUBY)
+      ERROR = RSpec::Core::DeprecationError
+      RSpec.configure(&:raise_errors_for_deprecations!)
+      RSpec.describe('g') { it('a') { expect { RSpec.deprecate('b') }.to raise_error(ERROR) } }
+    RUBY
+
+    assert_equal 0, result.status, result.out
+  end
+
   def test_loading_does_not_pull_in_slow_libraries
     script = "require 'rspec/core'; puts $LOADED_FEATURES.grep(%r{/(erb|optparse|pp|socket|tempfile|json)\\.rb})"
     out, = Open3.capture2e({ 'RUBYOPT' => nil }, RbConfig.ruby, "-I#{LIB}/compat", "-I#{LIB}", '-e', script)

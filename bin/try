@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# The suites of public projects, on their own test stack and on this checkout, compared test by test.
+#   bin/try                    lists the projects
+#   bin/try rubocop [thor …]   upstream, then ours with one worker, then three times in parallel
+#   bin/try --runs 1 rubocop   as many times in parallel; also --workers N, --seed N, --fresh (new copies)
+#   bin/try --only parallel rubocop   on ours only, against what upstream gave the last time
+#   bin/try --time rubocop     how long it takes in one process, with the project's own parallel runner and on ours, in turns
+# TRY_GEM=DIR takes the gem from a snapshot (git archive HEAD apps/fast-rspec) instead of this checkout.
+# The projects are in apps/fast-rspec/test/public/projects.yml, their copies and logs in tmp/try.
+# It runs their code: without your environment and home directory, but as your user.
+set -euo pipefail
+. "$(dirname "$0")/support/limits.sh"
+. "$(dirname "$0")/support/env.sh"
+unset BUNDLE_PATH BUNDLE_GEMFILE RUBYOPT
+exec ruby test/public/try.rb "$@"

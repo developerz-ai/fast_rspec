@@ -12,6 +12,12 @@ module FastRspec
         # Seconds to wait for a lock. A killed worker's session is gone sooner; a database browser
         # may keep a transaction open for days.
         PATIENCE = 5
+        # What they answer when all connections are taken, or those that a user may have.
+        FULL = /too many connections|too many clients|connection slots are reserved|max_user_connections/i
+        MORE_ROOM = 'raise its max_connections, or set FAST_RSPEC_WORKERS to fewer.'
+        # Tables that one query asks. PostgreSQL has room for some 6,400 locks, for all sessions together, and a
+        # query takes one for each table and each of its indexes.
+        AT_A_TIME = 50
 
         def prepare
           session(@template) do |session|
@@ -19,9 +25,18 @@ module FastRspec
             @template = place
             @identity = [self.class.name, *self.class.server_id(session), @template]
             @marks = marks(session)
+            @room = room(session)
             @seeded = @rows ? used_tables(session, tables(session)) : []
             study(session)
           end
+        end
+
+        # A worker for which the server has no connection could only fail its tests, or those of others.
+        def admit(id)
+          return if id < @room || id.zero?
+
+          raise Runner::Unfit.new("The server of #{@template} has room for #{[@room, 0].max} more connections, and " \
+                                  "every worker needs one: #{MORE_ROOM}", nil)
         end
 
         # Of tables that belong to the app.
@@ -122,9 +137,12 @@ module FastRspec
         end
 
         def explained(error, name)
+          said = error.message.lines.first.to_s.chomp
+          return Runner::Unfit.new("#{said}. Every worker needs a connection: #{MORE_ROOM}", nil) if said.match?(FULL)
+
           reason = reason_for(error.message, name) or return error
 
-          Error.new("#{reason}\n  #{error.message.lines.first.chomp}")
+          Error.new("#{reason}\n  #{said}")
         end
 
         def reason_for(message, name)
@@ -141,15 +159,19 @@ module FastRspec
             'Tests that can share a database need no copies: FAST_RSPEC_DISABLE=databases.'
         end
 
-        def used_tables(session, candidates)
-          return [] if candidates.empty?
+        def used_tables(session, candidates) = with_rows(session, candidates)
 
-          # MySQL before 8.0 wants a FROM ahead of WHERE.
-          queries = candidates.map do |table|
+        # MySQL before 8.0 wants a FROM ahead of WHERE.
+        def with_rows(session, candidates)
+          union(session, candidates) do |table|
             "SELECT #{session.quote(table)} FROM (SELECT 1 AS one) source " \
               "WHERE EXISTS (SELECT 1 FROM #{table_ref(session, table)})"
-          end
-          session.rows(queries.join(' UNION ALL ')).flatten
+          end.flatten
+        end
+
+        # The rows of a query for each of these, some at a time.
+        def union(session, names, &query)
+          names.each_slice(AT_A_TIME).flat_map { |some| session.rows(some.map(&query).join(' UNION ALL ')) }
         end
       end
     end

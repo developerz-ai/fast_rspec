@@ -258,6 +258,27 @@ class MysqlDatabasesTest < Minitest::Test
     assert_equal([[0, 1]], counts.flat_map(&:values).uniq)
   end
 
+  # The default since MySQL 9.5. Tables of another engine may then have no part in a transaction.
+  def test_tables_without_transactions_on_a_server_that_insists_on_gtid
+    counts = in_project do
+      create_database(mysql('frs_gtid_test'))
+      define_users
+      next if ActiveRecord::Base.connection.select_value('SELECT VERSION()').include?('MariaDB')
+
+      execute('CREATE TABLE notes (id BIGINT AUTO_INCREMENT PRIMARY KEY) ENGINE = MyISAM',
+              'INSERT INTO notes VALUES (1)', 'INSERT INTO users (id) VALUES (1)')
+      note = Object.const_set(:Note, Class.new(ActiveRecord::Base))
+      before = ActiveRecord::Base.connection.select_value('SELECT @@GLOBAL.enforce_gtid_consistency')
+      execute('SET GLOBAL enforce_gtid_consistency = ON')
+      Array.new(2) { run_workers(workers: 2) { [User.count, note.count, note.create!.id] } }
+    ensure
+      execute("SET GLOBAL enforce_gtid_consistency = '#{before}'") if before
+    end
+    skip 'MariaDB has another kind of GTID' unless counts
+
+    assert_equal([[1, 1, 2]], counts.flat_map(&:values).uniq)
+  end
+
   def test_mariadb_sequences_and_versioned_tables
     results = in_project do
       create_database(mysql('frs_maria_test'))

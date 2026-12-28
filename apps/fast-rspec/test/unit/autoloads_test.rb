@@ -76,8 +76,9 @@ class AutoloadsTest < Minitest::Test
 
   private
 
-  def ruby(code)
-    out, err, status = Open3.capture3(RbConfig.ruby, '-I', "#{LIB}/compat", '-I', LIB, '-rfast_rspec/base', '-e', code)
+  def ruby(code, **)
+    options = ['-I', "#{LIB}/compat", '-I', LIB, '-rfast_rspec/base', '-e', code]
+    out, err, status = Open3.capture3(RbConfig.ruby, *options, **)
 
     assert_predicate status, :success?, err
     out

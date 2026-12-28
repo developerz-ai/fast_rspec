@@ -118,7 +118,10 @@ module RSpec
 
       def run(err, out)
         setup(err, out)
-        return @configuration.reporter.exit_early(exit_code) if RSpec.world.wants_to_quit
+        if RSpec.world.wants_to_quit
+          save_failures
+          return @configuration.reporter.exit_early(exit_code)
+        end
 
         status = run_specs(partitioned(@world.ordered_example_groups))
         persist_example_statuses
@@ -148,6 +151,7 @@ module RSpec
           run_groups(example_groups, reporter)
         end
         print_aftermath if parallel?
+        save_failures
 
         exit_code(passed)
       end
@@ -218,6 +222,19 @@ module RSpec
       def bisecting?
         !Formatters.autoload?(:BaseBisectFormatter) &&
           @configuration.formatters.any?(Formatters::BaseBisectFormatter)
+      end
+
+      # For `fast_rspec report`.
+      def save_failures
+        return if !@parallel || @configuration.dry_run?
+
+        reporter = @configuration.reporter
+        failures = reporter.failed_examples.map do |example|
+          { name: example.full_description, file: example.file_path, line: example.metadata[:line_number],
+            error: example.exception, run: [example.id] }
+        end
+        failures.concat(reporter.non_example_errors.map { |error| { error: error } })
+        FastRspec::Runner::FailedTests.save(:rspec, failures)
       end
 
       # Only between lines meant for people, never in the output of, say, the JSON formatter. That a

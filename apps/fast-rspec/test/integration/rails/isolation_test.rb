@@ -50,16 +50,30 @@ class RailsIsolationTest < Minitest::Test
 
   # Files that rows in the template belong to were there before the workers.
   def test_files_stored_before_there_are_workers
-    with_storage_workers("ActiveStorage::Blob.service.upload('early', StringIO.new('seed'))", <<~RUBY) do
+    with_storage_workers(<<~SEED, <<~RUBY) do
+      require 'minitest/mock'
+      ActiveStorage::Blob.service.upload('early', StringIO.new('seed'))
+    SEED
       service.upload('own', StringIO.new(self.class.name))
       sleep 0.3
       assert_equal ['seed', self.class.name], [service.download('early'), service.download('own')]
       FileUtils.rm_rf(service.root)
       sleep 0.3
-      assert_equal 'seed', service.download('early')
+      File.stub(:exist?, true) { assert_equal 'seed', service.download('early') }
     RUBY
       assert_equal 'seed', read('tmp/storage/ea/rl/early')
     end
+  end
+
+  # As some suites do when they are done, which other workers are not.
+  def test_whoever_empties_the_storage_leaves_the_files_of_other_workers
+    with_storage_workers("FileUtils.mkdir_p('tmp/storage')", <<~RUBY) { nil }
+      service.upload('own', StringIO.new('mine'))
+      sleep 0.3
+      FileUtils.rm_rf(Dir['tmp/storage/*'])
+      sleep 0.3
+      assert_equal 'mine', service.download('own')
+    RUBY
   end
 
   # What a test does to them is over with the test, or at least with the run: the rows stay.
@@ -163,8 +177,8 @@ class RailsIsolationTest < Minitest::Test
       File.basename(root)
     end
 
-    assert_equal(%w[0 1 2], worker_names.sort.map { |name| name[/\Afast_rspec-[0-9a-f]+-w([0-2])\z/, 1] })
-    assert_empty(Dir["#{storage}/{fast_rspec-*,worker-*}"])
+    assert_equal(%w[0 1 2], worker_names.sort.map { |name| name[/\A\.fast_rspec-[0-9a-f]+-w([0-2])\z/, 1] })
+    assert_empty(Dir["#{storage}/{.fast_rspec-*,worker-*}"])
   end
 
   def test_files_of_a_worker_that_is_killed
@@ -174,7 +188,7 @@ class RailsIsolationTest < Minitest::Test
       Process.kill('KILL', Process.pid)
     RUBY
       assert_path_exists("#{@app}/tmp/killed", outcome.output)
-      assert_empty(Dir["#{@app}/tmp/storage/fast_rspec*"])
+      assert_empty(Dir["#{@app}/tmp/storage/.fast_rspec*"])
     end
   end
 

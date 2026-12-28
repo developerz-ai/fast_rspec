@@ -15,11 +15,14 @@ module FastRspec
              fast_rspec doctor [--fix]   what a run would use here, and what is left of the old stack;
                                          --fix changes what is certain, from the Gemfile on
              fast_rspec timings [LOGS]   write .fast_rspec_timings, by which machines divide a suite
+             fast_rspec report [-n N]    what earlier runs have taught: what failed, what clashes with other tests,
+                                         what holds up the next run. `--json` for tools, `--github` for a CI step
 
         -n, --workers N   worker count (1 = serial; default: every core)
         --failed          run only the test classes and top-level groups that failed when they last ran
         --changed         run only the test files that a change since the last such run can affect.
                           The first one runs them all, to learn which files each of them needs
+        --watch           stay, and run --changed whenever a file has been saved
         --partition I/N   run only part I of N, for a suite that N machines share; `auto` on CI
                           systems that number parallel jobs
         -v, --version     print the version
@@ -34,7 +37,7 @@ module FastRspec
     LOCATION = /(:\d+)+\z|\[[\d:,]+\]\z/
 
     WORKER_FLAGS = %w[-n --workers].freeze
-    CHOICES = %w[--failed --changed].freeze
+    CHOICES = %w[--failed --changed --watch].freeze
 
     # RSpec's and Minitest's options whose value is the next argument: that is no path, even
     # when a file of that name exists.
@@ -57,7 +60,8 @@ module FastRspec
       return print("fast_rspec #{VERSION}\n") if options.intersect?(%w[-v --version])
 
       return doctor if @args - ['--fix'] == ['doctor'] && !File.exist?('doctor')
-      return Runner::Timings.new(out: @out).update(@args.drop(1)) if @args.first == 'timings' && !File.exist?('timings')
+      return Runner::Timings.new(out: @out).update(@args.drop(1)) if command?('timings')
+      return report if command?('report')
 
       problem = extract_options
       problem ? bad_usage(problem) : run_tests
@@ -81,7 +85,11 @@ module FastRspec
       suites = suites_to_run
       return usage_error if suites.empty?
 
-      @choice == '--failed' ? run_failed(suites) : run_suites(suites)
+      case @choice
+      when '--failed' then run_failed(suites)
+      when '--watch' then watch
+      else run_suites(suites)
+      end
     end
 
     def run_suites(suites) = suites.size == 1 ? start(suites.first) : run_all(suites)
@@ -94,6 +102,11 @@ module FastRspec
 
       ENV[Runner::Partition::VARIABLE] = Runner::Partition::FAILED
       run_suites(suites)
+    end
+
+    def watch
+      require_relative 'watch'
+      Watch.new(@args).start
     end
 
     def with_files((framework, args))
@@ -130,6 +143,15 @@ module FastRspec
     def doctor
       Environment.new.review
       Doctor.start(fix: @args.size > 1, out: @out)
+    end
+
+    # Unless there is a file to run by that name.
+    def command?(name) = @args.first == name && !File.exist?(name)
+
+    # `-n` asks how long a run with so many workers would take.
+    def report
+      problem = extract_workers || Environment.new.review
+      problem ? bad_usage(problem) : Runner::Report.new(out: @out).run(@args.drop(1))
     end
 
     # Our own. Returns what is wrong with the command line, if anything. The environment has its turn once it has what
@@ -182,14 +204,14 @@ module FastRspec
       places = places_of_options.select { |place| @args[place].start_with?(/(?:#{CHOICES.join('|')})(?:=|\z)/) }
       choices = @args.values_at(*places).uniq
       places.reverse_each { |place| @args.delete_at(place) }
-      return "either #{CHOICES.join(' or ')}, not both" if choices.size > 1
+      return "only one of #{CHOICES.join(', ')} at a time" if choices.size > 1
       return "#{choices.first}: this option takes no value" if choices.first&.include?('=')
       return unless (@choice = choices.first)
 
       require_relative 'impact'
       return "#{@choice} and a partition do not go together: #{TOGETHER}" if ENV.key?(Runner::Partition::VARIABLE)
 
-      "--changed #{Impact.obstacle}" if @choice == '--changed' && Impact.obstacle
+      "#{@choice} #{Impact.obstacle}" if @choice != '--failed' && Impact.obstacle
     end
 
     TOGETHER = 'the machines would not agree on which tests there are to divide'

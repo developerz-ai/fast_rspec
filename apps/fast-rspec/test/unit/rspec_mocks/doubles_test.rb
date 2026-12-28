@@ -28,6 +28,12 @@ class RSpecDoublesTest < Minitest::Test
     end
   end
 
+  def test_a_missing_call_names_the_arguments_even_if_they_are_all_nil
+    assert_fails("(Double \"d\").go(nil)\n    expected: 1 time with arguments: (nil)\n    received: 0 times") do
+      expect(double('d')).to receive(:go).with(nil)
+    end
+  end
+
   def test_arguments
     assert_fails("#<Double \"d\"> received :go with unexpected arguments\n  expected: (1)\n       got: (2)") do
       subject = double('d')

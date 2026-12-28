@@ -1,23 +1,26 @@
 ---
 name: new-battery
-description: Add or extend a rebuilt battery (our lean implementation of an upstream gem's public API — webmock, vcr, faker, factory_bot, database_cleaner, simplecov) or a wiring for an upstream gem we don't rebuild (shoulda, capybara, devise, sidekiq). Use when implementing a battery, adding API surface to one, or wiring a new third-party gem.
+description: Add a gem to fast_rspec, or more of its API — rebuilt as a battery (webmock, vcr, faker, factory_bot, database_cleaner, simplecov) or wired while it stays upstream's (shoulda, capybara, devise). Use when a method, option or require path of such a gem is missing, or for a new third-party gem.
 ---
 
-# New battery / wiring
+# Battery or wiring
 
-First decide: **rebuild or wire?** Use the verdict table in `docs/idea/06-batteries.md`. Rebuild only when upstream taxes every run or every test and the surface is bounded.
+`docs/idea/06-batteries.md` has the verdict per gem and its reason. Rebuild only what costs every run or every test on upstream and has a bounded API; wire everything else. A new gem starts with that decision and a row there.
 
-## Rebuilt battery (`apps/fast-rspec/lib/fast_rspec/batteries/<name>/`)
-1. Spec: `docs/target/<file>.md` covers the public API. Missing → write that section first from upstream source (`gem contents <gem>`).
-2. Constant + require paths: upstream constant (`WebMock`, `Faker`, …); shim every upstream require path in `apps/fast-rspec/lib/compat/`.
-3. Lazy: nothing loads until `applies?`; sub-features autoload.
-4. Wiring: `applies?` (pure detect) · `configured_by_user?` (detect user calls, not state) · idempotent `install!`.
-5. Parallel: per-worker isolation for anything it writes/shares (`docs/idea/07-isolation.md`); thread-safe under the thread pool.
-6. Oracle: `apps/fast-rspec/test/oracles/<gem>/` (see `oracle` skill); target ≥ 90% before removing the upstream fallback.
-7. Bench: require cost + hot path vs upstream (`benchmark` skill); numbers in `docs/benchmarks.md`.
-8. Docs: README battery table, `AGENTS.md` if layout changed, CHANGELOG.
+## More of a battery's API
 
-## Wiring (`apps/fast-rspec/lib/fast_rspec/wiring/<name>.rb`)
-Upstream gem stays in the user's Gemfile (never in our gemspec). Detect → configure the way an expert would (per-worker ports/browsers/DBs, known upstream bug fixes) → step aside if the user configured it.
+1. What does upstream do? Its section in `docs/target/`; missing there, write it first, from running upstream. Never copy its source.
+2. `lib/fast_rspec/batteries/<name>/`, under upstream's constant. Every require path of upstream's is a file in `lib/compat/`.
+3. A unit test in `test/unit/<name>/`, then the gem's own suite: `bin/rake test:oracles ORACLE=<name>`. The floor rises with the passes (`oracle` skill).
+4. A difference that stays: a row in `docs/idea/parity-divergences.md`.
 
-Never copy upstream source. Never add a runtime dependency.
+## A new battery, also
+
+- `<name>/wiring.rb`: `applies?` only looks, `configured_by_user?` goes by the project's own calls and not by state that upstream's library sets itself, `install!` can run twice.
+- Nothing loads before a test needs it: `test/unit/autoloads_test.rb`.
+- State per worker, in threads as well; files that workers share are written whole and under a lock (`docs/idea/07-isolation.md`).
+- An oracle with a floor, an entry in `ALL_ORACLES` of `bin/changed`, the name in `FAST_RSPEC_DISABLE`, a row in `README.md` and `docs/usage.md`.
+
+## A wiring
+
+`lib/fast_rspec/wiring/<name>.rb`: the gem stays in the user's Gemfile and never gets into our gemspec. Set it up as an expert would, for each worker, and step aside where the project has done it. Its test runs in a real app: `test/integration/rails/wiring_test.rb`.

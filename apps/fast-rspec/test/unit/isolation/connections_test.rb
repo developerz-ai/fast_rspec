@@ -87,6 +87,33 @@ class IsolationConnectionsTest < Minitest::Test
     end
   end
 
+  # As redis-client does. With hiredis there is only a descriptor to see.
+  REDIS = <<~RUBY
+    SOCKET.autoclose = false
+    class RedisClient
+      BasicMiddleware = Class.new
+      Config = Struct.new(:port, :inherit_socket, :sentinel?) do
+        def path = nil
+        def port = sentinel? ? raise('This would ask the sentinels') : self[:port]
+      end
+      attr_reader :config
+      def self.register(_) = nil
+      def initialize(*config) = @config = Config.new(*config)
+    end
+  RUBY
+
+  def test_connections_of_clients_that_connect_anew_in_another_process_are_not_mentioned
+    with_server do |port|
+      { 'PORT, false' => 0, 'PORT, true' => 1, '1, false' => 1, 'PORT, false, true' => 1 }.each do |config, times|
+        client = "#{PLAIN}#{REDIS}CLIENT_OF_REDIS = RedisClient.new(#{config})\n"
+        result = run_against(port, false, client, ASKING.sub('40', '0'))
+
+        assert_includes result.out, '3 examples, 0 failures'
+        assert_equal times, result.err.scan('fast_rspec: a C extension').size, config
+      end
+    end
+  end
+
   # What only the parent uses, as a reporter does, is no worker's business.
   def test_a_connection_of_the_parents_is_not_mentioned
     with_servers do |port, tls|

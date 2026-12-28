@@ -47,6 +47,7 @@ module FastRspec
         $LOAD_PATH.delete(path)
         $LOAD_PATH.unshift(path)
       end
+      Upstream.leave_what_is_loaded
     end
   end
 end

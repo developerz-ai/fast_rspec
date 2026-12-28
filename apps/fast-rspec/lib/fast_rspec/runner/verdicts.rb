@@ -75,6 +75,9 @@ module FastRspec
       # Whether the runtime log will keep the clashing units apart next time.
       def remembered? = @scheduler.remembers?
 
+      # The directory without which it will not, though it could. Else nil.
+      def directory_to_keep = @scheduler.directory_to_keep
+
       # `final` says that the unit ran as it would in a serial run, or already alone.
       def take(answer, final: false)
         @begun_units = true
@@ -98,9 +101,11 @@ module FastRspec
         mention_excused
       end
 
-      # No worker could be set up, or none that is left for so many units.
+      # No worker could be set up, or none that is left for so many units. Without a `payload` the suite had no part in
+      # it, a server without a connection for any of them say, so there is nothing for the driver to report.
       def unfit(payload, reason, count)
         raise BootError, Aftermath.not_set_up(reason, count, again: !@again.nil?) if @begun_units
+        raise BootError, "no worker could be started. #{reason}" unless payload
 
         @excused.clear
         @ended = true
@@ -178,7 +183,7 @@ module FastRspec
       def clash(first, failure)
         forgive
         @clashes << Clash.new(first.index, @driver.id(unit(first)), failure, first.worker, first.position)
-        @scheduler.clashed(first.index)
+        @scheduler.clashed(first.index, failure)
       end
 
       def mention_excused

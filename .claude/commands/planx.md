@@ -1,48 +1,27 @@
 ---
-description: Write a concise, self-contained plan to docs/plans/<YYYY>/<MM>/<DD>/<1NN>-<slug>/ for another AI to execute
-argument-hint: [the feature or change you want planned]
-allowed-tools: Write, Read, Glob, Grep, Agent, Bash
+description: Write a plan for a change of fast_rspec that another agent can carry out without asking
+argument-hint: <the change to plan>
 ---
 
 # /planx
 
-Plan only — no code outside the plan dir. The executor should need nothing but the plan and the files it cites.
-
-## Goal
 $ARGUMENTS
 
-## Steps
+Plan only: write nothing outside the plan's directory, `docs/plans/<YYYY>/<MM>/<DD>/<NNN>-<slug>/` (from 101, the next free number that day).
 
-1. **Resolve path.** `date +%Y`, `+%m`, `+%d`. `Glob docs/plans/<YYYY>/<MM>/<DD>/1*` → next `1NN` (else `101`). Slug: kebab-case, ≤5 words.
-2. **Explore.** Explore agent (very thorough): affected layers (see `AGENTS.md`), upstream surface in `docs/target/*.md`, existing code `file:line`, oracles + demo apps that prove it, engines affected. No worktrees.
-3. **Write files.** Always `overview.md` + one `<NN>-<aspect>.md` per PR-sized slice. Never one big `plan.md`.
+1. **Explore** until the plan can cite `file:line`: the code and its callers (`ulsp`), upstream's behaviour (`docs/target/`, or run it), the suites that prove it (`bin/changed` maps paths to them), what `docs/idea/` has decided already.
+2. **`overview.md`**: Goal (two lines) · Context · Slices in order · Done when (commands and their expected result) · Risks and open questions.
+3. **`<NN>-<aspect>.md`** for each slice, the size of one pull request: Files to change · Steps · Tests, with the one that fails first · What must stay as upstream has it · Done when. Slices that run at the same time share no file.
+4. **`status.yml`**, the only place for progress:
 
-   `overview.md`: `## Goal` (1–2 lines) · `## Context` (layers, target docs, pillars at risk) · `## Plan files (execute in order)` · `## Done when` (bin/check green, oracles green, engines green, bench delta recorded) · `## Risks / open questions`.
+   ```yaml
+   plan: 101-<slug>
+   status: not_started # in_progress, blocked, complete, superseded
+   slices:
+     - { file: 01-<aspect>.md, status: not_started }
+   last_updated: <YYYY-MM-DD>
+   ```
 
-   Each slice: `## Files to change` · `## Steps` · `## Tests` (unit + oracle + demo app) · `## Compat` (which upstream surface; what must stay identical) · `## Perf` (expected effect, how measured) · `## Done when`.
+Cite instead of repeating. A guess is called one. A slice that would break a non-negotiable of `AGENTS.md` is a risk to name, not a step.
 
-4. **`status.yml`:**
-```yaml
-plan: <1NN>-<slug>
-title: <title>
-status: not_started   # not_started | in_progress | blocked | complete | superseded
-owner: <git config user.name>
-percent: 0
-slices:
-  - file: 01-<aspect>.md
-    status: not_started
-evidence: []
-last_updated: <YYYY-MM-DD>
-```
-
-## Rules
-- House style: rule first, fragments, tables, no meta-framing. Reference, don't restate.
-- No checkboxes; `status.yml` is the only tracker.
-- Parallel slices = disjoint file sets, one checkout, never worktrees.
-- Every slice preserves the three pillars; a slice that can't → stop and flag in Risks.
-
-## Output
-```
-✓ docs/plans/<YYYY>/<MM>/<DD>/<1NN>-<slug>/overview.md + 0N slices + status.yml
-Next: /feature docs/plans/.../overview.md
-```
+Report the path of `overview.md`, the slices in a line each, and the open questions.
