@@ -5,6 +5,7 @@ require 'optparse'
 require_relative 'copy'
 require_relative 'project'
 require_relative 'results'
+require_relative 'timing'
 
 module PublicSuites
   # One project: its suite on upstream's test stack, on ours with one worker, and on ours in parallel, with one seed.
@@ -149,6 +150,7 @@ module PublicSuites
         parser.on('--seed N', Integer, 'for all runs (1)')
         parser.on('--only KIND', %w[serial parallel], 'on ours only, against the last run on upstream')
         parser.on('--fresh', 'with new copies')
+        parser.on('--time', 'how long they take, in turns, and nothing about results; on an idle machine')
       end
     end
 
@@ -162,6 +164,8 @@ module PublicSuites
     # Whether it is the same. One that cannot run says nothing about the others.
     def self.try(project, options)
       puts "#{project.name} (#{project.repository} #{project.sha[0, 7]})"
+      return Timing.new(project, options, File.join(Trial::BASE, project.copies)).call if options[:time]
+
       Trial.new(project, options).call
     rescue Unusable => e
       puts "  not run: #{e.message}"

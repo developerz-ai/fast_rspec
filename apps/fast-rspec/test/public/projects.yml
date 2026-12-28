@@ -12,15 +12,19 @@
 #   setup             commands before the suite, with the servers up: `bin/rails db:schema:load`
 #   after_doctor      what `fast_rspec doctor --fix` leaves to a person, on our copy only. Each line is work that a user has
 #   known             patterns of tests that differ between two runs of upstream too, or between its versions, with the reason
+#   parallel          how the project itself runs its suite in parallel, with that many %<workers>d; for `--time`
 #   timeout           seconds for a run of the suite, 1800 if there are none
 ---
 # Gems, by the size of their suites
 rubocop:
   repository: rubocop/rubocop
   sha: 4ab736c824edd358212733350ec5beaafe7370ed
+  # test-queue
+  parallel: env TEST_QUEUE_WORKERS=%<workers>d bundle exec rake spec
 fastlane:
   repository: fastlane/fastlane
   sha: 9da0c9fff1c8a05edf1c75d8ba3d88bbc69c8525
+  parallel: env FASTLANE_SPEC_WORKERS=%<workers>d bundle exec rake test_parallel
   env:
     # Its Sinatra apps behind `to_rack` get a Host header since WebMock 6, and refuse unknown ones in development.
     APP_ENV: test
@@ -31,6 +35,8 @@ graphql-ruby:
   sha: 9cd4cac8fbd5d6aa62e5f1e258c36063bc7a1709
   framework: minitest
   command: bundle exec rake test:serial
+  # parallel_tests
+  parallel: env PARALLEL_TEST_PROCESSORS=%<workers>d bundle exec rake test:parallel
   known:
     Dataloader: measures how long things take side by side
     validate_timeout: gives up after some milliseconds, by the clock
@@ -206,7 +212,8 @@ lobsters:
   changes:
     - cp config/database.yml.sample config/database.yml && cp .github/workflows/check/* config/
   setup:
-    - bin/rails db:schema:load db:migrate
+    # Its suite leaves rows behind, on which loading the schema again fails
+    - bin/rails db:drop db:schema:load db:migrate
 activeadmin:
   repository: activeadmin/activeadmin
   sha: d2efb408a28ab4929a9356a836c2827b4fa2842a
@@ -214,3 +221,25 @@ activeadmin:
   command: bundle exec rspec --exclude-pattern spec/system/**/*_spec.rb
   setup:
     - bundle exec rake setup
+solidus-promotions:
+  copies: solidus-core
+  suite: promotions
+  setup:
+    - bundle exec rake db:reset
+solidus-backend:
+  copies: solidus-core
+  suite: backend
+  # The features need a browser
+  command: bundle exec rspec --exclude-pattern spec/features/**/*_spec.rb
+  setup:
+    - bundle exec rake db:reset
+paper_trail:
+  repository: paper-trail-gem/paper_trail
+  sha: d54d86e11e6e28e2476d8213b056f27239836815
+  changes:
+    # Its suite runs on one of Appraisal's Gemfiles only, and looks at the name
+    - >-
+      sed 's#"../"#"."#' gemfiles/rails_8.1.gemfile > Gemfile
+      && sed -i 's/^unless ENV\["BUNDLE_GEMFILE"\].*/if false/' spec/spec_helper.rb
+  setup:
+    - bundle exec rake prepare

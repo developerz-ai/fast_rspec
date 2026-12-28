@@ -90,6 +90,13 @@ class PublicSuitesTest < Minitest::Test
     assert_match(/quote it/, error.message)
   end
 
+  def test_how_a_project_runs_its_suite_in_parallel_itself
+    entry = { 'parallel' => 'env WORKERS=%<workers>d rake' }
+
+    assert_equal %w[env WORKERS=8 rake], PublicSuites::Project.new('a', entry).parallel(8)
+    assert_nil PublicSuites::Project.new('a', {}).parallel(8)
+  end
+
   def test_an_unknown_key_is_a_mistake
     error = assert_raises(ArgumentError) { PublicSuites::Project.new('x', { 'comand' => 'rspec' }) }
 

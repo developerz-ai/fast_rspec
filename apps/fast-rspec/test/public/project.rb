@@ -10,7 +10,7 @@ module PublicSuites
     DEFAULTS = {
       'repository' => nil, 'sha' => nil, 'copies' => nil, 'framework' => 'rspec', 'command' => nil, 'directory' => '.',
       'suite' => nil, 'env' => {}, 'services' => [], 'changes' => [], 'setup' => [], 'after_doctor' => [],
-      'known' => {}, 'timeout' => 1800
+      'known' => {}, 'parallel' => nil, 'timeout' => 1800
     }.freeze
     # What makes a copy. The rest is about running a suite in it.
     COPY = %w[repository sha directory changes after_doctor].freeze
@@ -49,11 +49,15 @@ module PublicSuites
 
     def command = (@entry['command'] || (rspec? ? 'bundle exec rspec' : 'bundle exec rake test')).split
 
+    # How it runs its suite in parallel itself, or nil.
+    def parallel(workers) = @entry['parallel'] && format(@entry['parallel'], workers: workers).split
+
     def rspec? = framework == 'rspec'
 
     # Copies made from something else are of no use.
     def fingerprint
-      Digest::SHA256.hexdigest(@copied.except('known', 'timeout', 'command', 'suite', 'setup', 'services').inspect)
+      about_runs = %w[known timeout command parallel suite setup services]
+      Digest::SHA256.hexdigest(@copied.except(*about_runs).inspect)
     end
   end
 end
