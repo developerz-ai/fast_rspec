@@ -9,6 +9,9 @@ module FastRspec
       # at the same moment would each see it there and try to delete it. No longer, as it may wait for them.
       HEAD_START = 1
 
+      # Seconds that a worker may take to start beyond twice what the last one took, while all others rest.
+      SLOW_START = 3
+
       private
 
       def resting = @slots.each_value.select(&:resting?)
@@ -40,11 +43,13 @@ module FastRspec
         end
       end
 
-      # What takes unusually long may wait, too: for a lock that a process keeps until it ends, say.
+      # What takes unusually long may wait, too: for a lock that a process keeps until it ends, say. A unit does by
+      # what the Lookout says, and a worker that starts if nobody else does anything.
       def stuck?
-        @slots.each_value.any? do |slot|
-          slot.state == :booting ? clock - slot.since > Lookout::AFTER.first : slot.said.to_i.positive?
-        end
+        working, booting = @slots.each_value.select(&:staying?).partition { |slot| slot.state == :working }
+        return working.any? { |slot| slot.said.positive? } if working.any?
+
+        booting.any? { |slot| clock - slot.since > SLOW_START + (2 * @boot) }
       end
     end
   end

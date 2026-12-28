@@ -70,6 +70,22 @@ class HiringTest < Minitest::Test
     shares(driver).each { |share| assert_equal share.sort, share }
   end
 
+  # A failure has sent everybody home, to be confirmed, but for one that still boots.
+  def test_a_worker_that_is_unfit_during_a_pause_does_not_end_the_run
+    skip unless FORK
+
+    with_attempts do |attempt|
+      driver = Driver.new((1..8).to_a) { |n| sleep(0.05) && n == 1 && attempt.call == 1 ? :failed : n }
+      driver.define_singleton_method(:fail_fast?) { true }
+      driver.define_singleton_method(:boot) do |id|
+        id == 1 ? sleep(0.6) && raise(FastRspec::Runner::Unfit.new('no', nil)) : super(id)
+      end
+      capture_io { run_pool(FastRspec::Runner::ForkPool.new(2), driver) }
+
+      assert_equal 8, driver.results.size
+    end
+  end
+
   # The first runs what failed last time, the last unit, and rests. Others can still take what is left.
   def test_a_worker_that_rests_is_not_replaced_while_others_run
     skip unless FORK

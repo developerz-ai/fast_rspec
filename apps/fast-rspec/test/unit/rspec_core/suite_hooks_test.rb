@@ -134,10 +134,15 @@ class RSpecCoreSuiteHooksTest < Minitest::Test
         c.after(:suite) { $lock.flock(File::LOCK_UN) }
       end
       6.times { |i| RSpec.describe("g\#{i}") { it('a') { sleep 0.05 } } }
+      RSpec.describe('long') { it('a') { sleep 0.3 } }
     RUBY
-    result = Timeout.timeout(30) { run_spec(spec, env: { 'FAST_RSPEC_WORKERS' => '2' }) }
+    with_specs('a_spec.rb' => spec) do |dir|
+      2.times do # the second time the long one goes ahead, and others are left when its worker rests
+        result = Timeout.timeout(30) { rspec(dir, 'a_spec.rb', env: { 'FAST_RSPEC_WORKERS' => '2' }) }
 
-    assert_includes result.out, "6 examples, 0 failures\n"
+        assert_includes result.out, "7 examples, 0 failures\n"
+      end
+    end
   end
 
   # Each leaves its part, and the first puts them together.
@@ -157,22 +162,23 @@ class RSpecCoreSuiteHooksTest < Minitest::Test
     assert_includes result.out, "4 examples, 0 failures\n"
   end
 
-  # Its own hooks run nevertheless, as those of a serial run do.
-  def test_a_worker_that_could_not_be_set_up_does_not_clean_up_while_others_run
+  # By the runtime log the first worker takes the long one, and has then come too far for the others.
+  def test_a_worker_that_rests_goes_on_in_a_new_process_where_the_other_could_not_be_set_up
     spec = <<~RUBY
-      require 'fileutils'
-      Dir.mkdir('shared')
       RSpec.configure do |c|
-        c.before(:suite) { raise 'port in use' if ENV['TEST_ENV_NUMBER'] == '2' }
-        c.after(:suite) { FileUtils.rm_rf('shared'); File.write('ends', "x\n", mode: 'a') }
+        c.before(:suite) { sleep(0.8) && raise('port in use') if ENV['TEST_ENV_NUMBER'] == '2' && File.exist?('again') }
+        c.after(:suite) {}
       end
-      6.times { |i| RSpec.describe("g\#{i}") { it('a') { sleep 0.1; expect(Dir.exist?('shared')).to be true } } }
+      8.times { |i| RSpec.describe("g\#{i}") { it('a') { sleep 0.05 } } }
+      RSpec.describe('long') { it('a') { sleep 0.4 } }
     RUBY
     with_specs('a_spec.rb' => spec) do |dir|
-      result = rspec(dir, 'a_spec.rb', env: { 'FAST_RSPEC_WORKERS' => '2' })
+      2.times do
+        result = rspec(dir, 'a_spec.rb', env: { 'FAST_RSPEC_WORKERS' => '2' })
 
-      assert_includes result.out, "6 examples, 0 failures\n"
-      assert_equal 2, File.readlines(File.join(dir, 'ends')).size
+        assert_includes result.out, "9 examples, 0 failures\n", result.err
+        File.write(File.join(dir, 'again'), '')
+      end
     end
   end
 

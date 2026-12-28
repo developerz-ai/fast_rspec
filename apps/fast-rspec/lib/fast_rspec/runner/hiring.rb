@@ -91,8 +91,9 @@ module FastRspec
       # The others do its share, those that are about to be started as well. After them there will be no more: where it
       # has failed once, it will again.
       def excuse(slot, reason, payload)
-        rest(slot)
-        @limit = @slots.each_value.count(&:staying?) + @coming
+        slot.state = :leaving
+        @limit = @slots.each_value.count { |other| !other.going? } + @coming
+        @limit = 1 if stopped? && @limit.zero? # if there is more to run after a pause, somebody else has to try
         slot.excused = @limit.positive? || @queue.empty?
         return @verdicts.excuse(slot.id, reason) if slot.excused
 
