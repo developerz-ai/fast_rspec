@@ -26,6 +26,17 @@ module Net
       dest << @body.dup
       @body = dest
     end
+    READ_BODY = instance_method(:read_body)
+
+    # As Net::HTTP does it, but that it asks for the rest at the end by `read_body`, which a test may have replaced.
+    def reading_body(socket, allowed)
+      @socket = socket
+      @body_exist = allowed && self.class.body_permitted?
+      yield
+      READ_BODY.bind_call(self)
+    ensure
+      @socket = nil
+    end
 
     private
 

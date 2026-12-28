@@ -31,6 +31,20 @@ class DatabaseYmlTest < Minitest::Test
     end
   end
 
+  # Active Record makes the directory when it connects, so each process of parallel_tests has one.
+  def test_the_number_is_that_of_a_directory
+    results = in_project do
+      load_active_record
+      FileUtils.mkdir_p('config')
+      File.write('config/database.yml',
+                 '{ test: { adapter: sqlite3, database: "db/test<%= ENV["TEST_ENV_NUMBER"] %>/primary.sqlite3" } }')
+      connect_by_database_yml
+      run_workers { User.create! && [ActiveRecord::Base.connection_db_config.database, User.count] }
+    end
+
+    assert_equal(['', 2, 3].map { |number| ["db/test#{number}/primary.sqlite3", 1] }, results.sort.map(&:last))
+  end
+
   def names = Array.new(WORKERS) { |id| "test#{separator}#{id}" }
 
   # Of each worker, without what they have in common: its database, the one that a program of its tests finds, and what

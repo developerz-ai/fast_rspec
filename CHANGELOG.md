@@ -24,6 +24,8 @@
 - MySQL 9: workers start where the test database has MyISAM tables.
 - database_cleaner: truncation and deletion work on PostgreSQL 16 and older where a sequence belongs to another role.
 - PostgreSQL: a test database with hundreds of tables no longer runs out of locks, which had its copies made anew in every run. A `statement_timeout` of the app's no longer ends the making of a copy, and an Active Record connection that the suite has made by hand no longer keeps it from beginning.
+- SQLite: a database file in a directory with the worker's number, as `db/test<%= ENV['TEST_ENV_NUMBER'] %>/primary.sqlite3`, no longer ends the run before its first test.
+- webmock: a test may replace a response's `read_body` for a request with a block. It was called once more afterwards, without one.
 - Two notices came without a reason: that workers share a database that only one test uses, and that a C extension has a connection open when it is redis-client's with hiredis.
 - Faker in a test that stubs `File.read`, `File.binread`, `JSON.parse` or `JSON.load_file`. The first call of Faker in a process read its words through them, so such a test failed by chance, depending on the order.
 - Rails 8.2: Active Storage's own hook for workers is no longer taken for the project's.

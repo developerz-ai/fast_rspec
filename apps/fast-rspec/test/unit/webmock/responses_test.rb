@@ -56,6 +56,22 @@ class WebMockResponsesTest < Minitest::Test
     end
   end
 
+  # As a double that gives the chunks which it is told to, and is not made to be called without a block.
+  def test_a_response_whose_read_body_the_test_has_replaced
+    read = []
+    with_webmock do
+      stub_request(:get, 'http://a.com/').to_return(body: 'xx')
+      Net::HTTP.start('a.com') do |http|
+        http.request_get('/') do |response|
+          response.define_singleton_method(:read_body) { |&block| block.call('x') }
+          response.read_body { |chunk| read << chunk }
+        end
+      end
+    end
+
+    assert_equal %w[x], read
+  end
+
   # WebMock takes a list for a body, though only curb makes something of it.
   def test_net_http_leaves_a_list_as_it_is
     with_webmock do
