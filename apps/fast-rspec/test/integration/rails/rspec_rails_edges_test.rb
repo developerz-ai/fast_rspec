@@ -88,10 +88,14 @@ class RspecRailsEdgesTest < Minitest::Test
     end
   end
 
-  # A job has an execution of its own, inside of that of the example.
+  # A job has an execution of its own, inside of that of the example. Rails 8.1 can nest them, and does so once its
+  # test case is loaded: in an app where nothing needs that, nobody has switched it on.
   def test_what_an_example_has_set_outlives_a_job_in_it
+    skip if rails_version < Gem::Version.new('8.1')
+
     current = <<~RUBY
       class Current < ActiveSupport::CurrentAttributes; attribute :user; end
+      ActiveSupport::ExecutionContext.nestable = false
       RSpec.describe 'Current' do
         it 'stays' do
           Current.user = 'Ada'

@@ -20,6 +20,7 @@ module PublicSuites
       upstream, ours = %w[upstream ours].map { |stack| Copy.new(@project, stack, @base).tap(&:prepare) }
       samples = Hash.new { |all, title| all[title] = [] }
       upstream.ready do
+        upstream.make_ready(@project.parallel_setup(@options[:workers]))
         ours.ready { rounds(upstream, ours) { |title, sample| samples[title] << sample } }
       end
       @out.puts "\n| #{[@project.name, *samples.map { |title, all| "#{title}: #{describe(all)}" }].join(' | ')} |\n\n"

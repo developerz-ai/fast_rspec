@@ -90,11 +90,14 @@ module PublicSuites
     # With its servers, for the time of the block.
     def ready
       start_servers
-      @project.setup.each { |command| sh('setup', 'bash', '-c', command, directory: suite) }
+      make_ready(@project.setup)
       yield
     ensure
       stop_servers
     end
+
+    # As in `setup`, for what only one of several ways to run the suite needs.
+    def make_ready(commands) = commands.each { |command| sh('setup', 'bash', '-c', command, directory: suite) }
 
     # Runs a command there. Returns whether it succeeded, the seconds it took and its exit status.
     def run(name, command, env = {}, directory: suite)

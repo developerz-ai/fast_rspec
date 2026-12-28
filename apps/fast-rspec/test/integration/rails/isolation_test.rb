@@ -67,7 +67,7 @@ class RailsIsolationTest < Minitest::Test
 
   # As some suites do when they are done, which other workers are not.
   def test_whoever_empties_the_storage_leaves_the_files_of_other_workers
-    with_storage_workers('', <<~RUBY) { nil }
+    with_storage_workers("FileUtils.mkdir_p('tmp/storage')", <<~RUBY) { nil }
       service.upload('own', StringIO.new('mine'))
       sleep 0.3
       FileUtils.rm_rf(Dir['tmp/storage/*'])
