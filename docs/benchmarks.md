@@ -105,9 +105,9 @@ It is a price for each group, not for each test. Later runs, measured once: abou
 
 ## Whole suites of popular projects
 
-2026-12-28, fast_rspec 1.2.0, Ruby 4.0.10, YJIT off, 8 cores, 8 workers, beside little else (load 2 to 6 before each project).
+2026-12-28, fast_rspec 1.2.0 (Mastodon: 1.2.1), Ruby 4.0.10, YJIT off, 8 cores, 8 workers, beside little else (load 2 to 6 before each project).
 Each project at the commit named, on its own test stack and on a copy that `fast_rspec doctor --fix` has changed, in turns.
-Medians of 3 rounds (Discourse (serializers): 4; RuboCop, fastlane: 2), after one that does not count: in that one
+Medians of 3 rounds (Discourse (serializers), Mastodon (models): 4; RuboCop, fastlane: 2), after one that does not count: in that one
 fast_rspec learns how long the tests take. `bin/try --time NAME` repeats it.
 What each project runs, and what it needed: `apps/fast-rspec/test/public/projects.yml`. That the results are the same:
 [compat.md](compat.md#public-projects-with-bintry).
@@ -127,6 +127,8 @@ What each project runs, and what it needed: `apps/fast-rspec/test/public/project
 |  | **fast_rspec** | 39.2 s (35.5 to 45.2) | 241 s |
 | [Discourse (serializers)](https://github.com/discourse/discourse) (`0251c03`), RSpec, 899 examples | its own: turbo_rspec | 167.2 s (161.5 to 187.2) | 638 s |
 |  | **fast_rspec** | 161.6 s (134.6 to 198.1) | 598 s |
+| [Mastodon (models)](https://github.com/mastodon/mastodon) (`aa68118`), RSpec, 1,919 examples | its own: flatware | 141.0 s (128.6 to 166.5) | 470 s |
+|  | **fast_rspec** | 188.2 s (127.3 to 239.6) | 836 s |
 | [Doorkeeper](https://github.com/doorkeeper-gem/doorkeeper) (`a500300`), RSpec, 2,734 examples | one process | 139.9 s (139.0 to 155.3) | 142 s |
 |  | **fast_rspec** | 30.0 s (28.9 to 32.6) | 156 s |
 | [graphql-ruby](https://github.com/rmosolgo/graphql-ruby) (`9cd4cac`), Minitest, 2,823 tests | one process | 123.6 s (113.3 to 124.2) | 143 s |
@@ -150,6 +152,11 @@ What each project runs, and what it needed: `apps/fast-rspec/test/public/project
   vary by more than that from one round to the next.
 - **Discourse** is measured with `spec/serializers`, its own runner against ours: about equal. `bin/try` compares the results of a
   larger part, which takes from a quarter to three quarters of an hour.
+- **Mastodon** is measured with `spec/models`, its own runner against ours, and flatware is ahead. That comes from one line in a
+  spec file, `ActiveRecord.verbose_query_logs = true` in `status/fetch_replies_concern_spec.rb`: from then on Rails looks up
+  which line of code each query comes from. It counts for every test of a process that has loaded the file. With `rspec` and
+  with ours that is all of them, as workers are forked after loading, and with flatware, whose workers load only their own
+  files, one worker's. Without the line both are about level: 177 s (85 to 192) against 144 s (122 to 190), four rounds.
 - **How sure this is:** the machine is a virtual server, and its cores are not equally fast all day. In two runs of one and the same
   command, that larger part of Discourse on its own runner, the second took 2.6 times the CPU of the first. So all ways take
   turns, the range stands beside the median, and a difference that is smaller than the range says nothing.
