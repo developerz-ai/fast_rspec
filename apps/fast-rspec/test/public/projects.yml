@@ -223,6 +223,9 @@ lobsters:
   setup:
     # Its suite leaves rows behind, on which loading the schema again fails
     - bin/rails db:drop db:schema:load db:migrate
+  parallel: bundle exec turbo_tests -n %<workers>d
+  parallel_setup:
+    - bin/rails parallel:load_schema[%<workers>d]
 activeadmin:
   repository: activeadmin/activeadmin
   sha: d2efb408a28ab4929a9356a836c2827b4fa2842a

@@ -148,7 +148,8 @@ module PublicSuites
         parser.on('--runs N', Integer, 'runs in parallel (3)')
         parser.on('--workers N', Integer, 'in each of them (one for each CPU)')
         parser.on('--seed N', Integer, 'for all runs (1)')
-        parser.on('--only KIND', %w[serial parallel], 'on ours only, against the last run on upstream')
+        parser.on('--only KIND', %w[serial parallel],
+                  'on ours only, against the last run on upstream. With --time, `parallel` leaves out one process')
         parser.on('--fresh', 'with new copies')
         parser.on('--time', 'how long they take, in turns, and nothing about results; on an idle machine')
       end

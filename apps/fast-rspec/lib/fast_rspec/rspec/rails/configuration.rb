@@ -129,8 +129,8 @@ module RSpec
         private
 
         def asks_for_executor?(root)
-          Dir[root.join('config/{application,environments/test,initializers/**/*}.rb').to_s].any? do |file|
-            File.binread(file).match?(/^[^#\n]*\bexecutor_around_test_case\b/)
+          Dir.glob('config/{application,environments/test,initializers/**/*}.rb', base: root).any? do |file|
+            File.binread(File.join(root, file)).match?(/^[^#\n]*\bexecutor_around_test_case\b/)
           end
         end
 

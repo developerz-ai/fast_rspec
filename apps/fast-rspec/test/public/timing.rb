@@ -44,8 +44,12 @@ module PublicSuites
       workers = @options[:workers]
       { 'one process' => [upstream, @project.command, {}],
         'its own runner' => [upstream, @project.parallel(workers), {}],
-        'fast_rspec' => [ours, @project.command, { 'FAST_RSPEC_WORKERS' => workers.to_s }] }.select { |_, way| way[1] }
+        'fast_rspec' => [ours, @project.command, { 'FAST_RSPEC_WORKERS' => workers.to_s }] }
+        .select { |title, way| way[1] && !left_out?(title) }
     end
+
+    # Some suites take hours in one process.
+    def left_out?(title) = title == 'one process' && @options[:only] == 'parallel'
 
     def measure(copy, command, env)
       FileUtils.rm_f(copy.log('timing'))
