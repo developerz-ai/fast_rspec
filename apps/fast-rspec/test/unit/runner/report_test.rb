@@ -131,7 +131,14 @@ class ReportTest < Minitest::Test
 
       assert_equal(['a_spec.rb[1:2]'], slowest.map { |slow| slow[:name] })
       assert_equal "fast_rspec './a_spec.rb[1:2]'", slowest.first[:run].delete_prefix('bundle exec ')
-      assert_match(/^  28 s  a_spec\.rb\[1:2\]$/, report(root)[1])
+      assert_match(/^  28 s of 28 s  a_spec\.rb\[1:2\]$/, report(root)[1])
+    end
+  end
+
+  # By how much, and how long it takes in all.
+  def test_a_group_whose_tests_take_longer_than_most
+    in_project("#{even}9.0 | 10 | - | ./a_spec.rb | 1\n") do |root|
+      assert_match(/^  8\.0 s of 9\.0 s  a_spec\.rb, 10 tests$/, report(root)[1])
     end
   end
 

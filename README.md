@@ -108,9 +108,9 @@ These and a dozen others, with every difference explained and every commit named
 | minitest 5.27, 6.1 | 446 · 427 | 0 · 1 |
 | factory_bot 6.7, faker 3.8, database_cleaner 2.1 | 785 · 2,178 · 87 | 0 · 1 · 0 |
 | vcr 6.4, webmock 6.0, webmock 3.34 | 1,991 · 6,723 · 5,647 | 7 · 1 · 38 |
-| simplecov 1.3, 0.22 | 2,610 · 357 | 730 · 33 |
+| simplecov 1.3, 0.22 | 3,134 · 357 | 924 · 33 |
 
-Each failure has [a written reason](docs/idea/parity-divergences.md). Of simplecov 1.3's 730, 627 are about parts that upstream marks private or uses only itself; all 372 examples that run a whole project pass.
+Each failure has [a written reason](docs/idea/parity-divergences.md). Of simplecov 1.3's 924, 786 are about parts that upstream marks private or uses only itself; all 372 examples that run a whole project pass.
 
 🤖 **An AI-maintained project, maintained by [developerz.ai](https://developerz.ai).** AI agents write the code, the tests and the docs, review the pull requests and keep up with the gems it replaces. A person decides where it goes. So nothing here asks for blind trust: the upstream projects' own test suites say what is right, and CI runs them on every change that touches their part.
 
@@ -170,7 +170,7 @@ The settings you are most likely to need; all others are in [`docs/usage.md`](do
 | 🎲 Fake data | faker 3 |
 | 📼 HTTP | vcr 6, webmock 3 to 6 |
 | 🧹 Database | database_cleaner 2 |
-| 📊 Coverage | simplecov 0.22 and 1 |
+| 📊 Coverage | simplecov 0.22 and 1, `simplecov uncovered` included |
 
 shoulda-matchers, shoulda-context, Capybara, Cuprite and Devise stay in your Gemfile, and are set up for you in Rails apps.
 

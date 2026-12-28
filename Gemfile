@@ -1,14 +1,4 @@
 # frozen_string_literal: true
 
-# Root workspace Gemfile. Stays in lock-step with apps/fast-rspec/Gemfile,
-# which holds the canonical lockfile.
-source 'https://rubygems.org'
-
-gemspec path: 'apps/fast-rspec'
-
-gem 'benchmark-ips', require: false
-gem 'rake', '~> 13.2'
-gem 'rubocop', '~> 1.75', require: false
-gem 'rubocop-minitest', require: false
-gem 'rubocop-performance', require: false
-gem 'rubocop-rake', require: false
+# For editors and tools that look for one here. The commands in bin/ and CI use the gem's own.
+eval_gemfile 'apps/fast-rspec/Gemfile'

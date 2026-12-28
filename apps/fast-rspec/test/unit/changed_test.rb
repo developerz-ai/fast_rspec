@@ -79,6 +79,8 @@ class ChangedTest < Minitest::Test
 
   def test_what_the_commands_do_is_compared_with_upstream
     assert_equal areas(demo: true, command_line: true), changed('apps/fast-rspec/exe/minitest')
+    assert_equal areas(demo: true, command_line: true, oracles: %w[simplecov-1]),
+                 changed('apps/fast-rspec/exe/simplecov')
     assert_equal areas(command_line: true), changed('apps/fast-rspec/test/integration/command_line/helper.rb')
   end
 

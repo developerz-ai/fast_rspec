@@ -12,6 +12,8 @@ module SimpleCov
     def external_at_exit? = external_at_exit ? true : false
 
     def start(profile = nil, &)
+      return initial_setup(profile, &) if FastRspec::Batteries::SimpleCov::ConfigFiles.only_reading?
+
       warn_about_start_in_config_file if FastRspec::Batteries::SimpleCov::ConfigFiles.loading?
       FastRspec::Batteries::SimpleCov::Measurement.configured!
       initial_setup(profile, &)

@@ -7,8 +7,9 @@ module FastRspec
     class FirstLines
       # Those that tests may load without a line that says so, as with `ruby -r`.
       NAMED_HELPERS = '{,*/,*/*/}test/{test_helper,helper,minitest_helper}.rb'
+      RAKE_FILES = %w[Rakefile lib/tasks/**/*.rake].freeze
       # What can start RSpec other than our command, which puts ours first.
-      RSPEC_FILES = %w[Rakefile lib/tasks/**/*.rake spec/**/*_spec.rb].freeze
+      RSPEC_FILES = [*RAKE_FILES, 'spec/**/*_spec.rb'].freeze
       # What can load a helper in spec/.
       SPEC_LOADERS = %w[.rspec{,-local} Rakefile lib/tasks/**/*.rake spec/**/*.rb].freeze
       RSPEC_AUTORUN = %r{^\s*require ['"]rspec/autorun['"]}
@@ -40,9 +41,17 @@ module FastRspec
         return [] unless @bundle.ahead.include?('minitest')
         return [] if @starts_over && minitest_files.any? { |file| @order.of(file).include?(:ours) }
 
-        files(%w[Rakefile lib/tasks/**/*.rake]).select do |file|
+        files(RAKE_FILES).select do |file|
           read(file).match?(MINITEST_TASK) && !read(file).include?('test_prelude')
         end
+      end
+
+      # The files with a task that starts upstream's `rspec`, which then starts over with ours. In a Rails app ours are
+      # loaded by then.
+      def rspec_tasks_that_start_twice
+        return [] unless @starts_over && !@project.rails? && @bundle.ahead.include?('rspec-core') && helper_loads_ours?
+
+        files(RAKE_FILES).select { |file| read(file).match?(RSPEC_TASK) && @order.of(file).first != :ours }
       end
 
       # Upstream's gem reads .simplecov when Bundler.require loads it. Ours loads with the first mention.

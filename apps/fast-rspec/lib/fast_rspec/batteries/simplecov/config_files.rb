@@ -36,6 +36,16 @@ module FastRspec
         # While the project's file runs.
         def loading? = @loading ? true : false
 
+        # Runs a file for what it sets: a `SimpleCov.start` in it measures nothing.
+        def read(path)
+          @only_reading = true
+          load path
+        ensure
+          @only_reading = false
+        end
+
+        def only_reading? = @only_reading ? true : false
+
         def project_file(dir)
           until dir == File.dirname(dir)
             path = File.join(dir, NAME)

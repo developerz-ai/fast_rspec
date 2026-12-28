@@ -50,6 +50,21 @@ class DoctorAdviceTest < Minitest::Test
     refute_includes examine({ 'spec/a_spec.rb' => '' }).last, 'run apart'
   end
 
+  # No message of a run says so.
+  def test_a_rake_task_that_starts_ruby_twice_is_named
+    task = "require 'rspec/core/rake_task'\nRSpec::Core::RakeTask.new\n"
+    ours = "require 'fast_rspec'\n"
+    specs = { 'spec/spec_helper.rb' => ours, 'spec/a_spec.rb' => "require 'spec_helper'\n" }
+    { { 'Rakefile' => task } => true, { 'Rakefile' => "#{ours}#{task}" } => false,
+      { 'Rakefile' => task, 'spec/spec_helper.rb' => '' } => false,
+      { 'Rakefile' => task, 'bin/rails' => '' } => false }.each do |files, named|
+      status, report = with_rspec_ahead(specs.merge(files))
+
+      assert_equal named, report.include?('the task in Rakefile starts Ruby twice'), report
+      assert_equal 0, status if named
+    end
+  end
+
   # Bundler's own advice, a binstub, does not help.
   def test_the_remark_about_two_commands_is_explained_where_it_comes
     bundle = { named: %w[fast_rspec rspec-its], needs: { 'rspec-its' => %w[rspec-core], 'rspec-core' => [] } }
@@ -57,5 +72,17 @@ class DoctorAdviceTest < Minitest::Test
             examine({ 'spec/a_spec.rb' => '' })].map { |_, report| report.include?('two `rspec` commands') }
 
     assert_equal [true, false, false], said
+  end
+
+  private
+
+  # In a bundle that has upstream's rspec-core for the sake of another gem.
+  def with_rspec_ahead(files)
+    Dir.mktmpdir do |gem|
+      FileUtils.mkdir_p("#{gem}/rspec/core")
+      %w[core core/rake_task].each { |feature| File.write("#{gem}/rspec/#{feature}.rb", '') }
+      examine(files, named: %w[fast_rspec rspec-its], load_path: [['rspec-core', gem]],
+                     needs: { 'rspec-its' => %w[rspec-core], 'rspec-core' => [], 'fast_rspec' => [] })
+    end
   end
 end

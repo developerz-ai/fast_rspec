@@ -115,6 +115,7 @@ while IFS= read -r -d '' path; do
     .github/workflows/*) code=true ;;
   esac
   case "$rel" in
+    exe/simplecov) demo=true oracles+=" simplecov-1" ;;
     exe/* | Rakefile | *.gemspec) demo=true ;;
     lib/fast_rspec/doctor*) add_unit_tests_about "$rel"; continue ;; # for commands of its own: no suite loads it
   esac

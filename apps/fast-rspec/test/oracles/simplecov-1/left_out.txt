@@ -1,7 +1,24 @@
-# Spec files of simplecov 1.x that are not run, and why. Everything else in spec/ is.
+# Spec files of simplecov 1.x that are not run, and why. Everything else in spec/ is, but for some groups in
+# spec/simple_cov/cli_spec.rb, which are named by how their descriptions begin.
 
-# The `simplecov` command line, which fast_rspec does not have.
-spec/simple_cov/cli_spec.rb
+# Commands of `simplecov` that fast_rspec does not have.
+SimpleCov::CLI badge subcommand
+SimpleCov::CLI completions subcommand
+SimpleCov::CLI dead-code subcommand
+SimpleCov::CLI history output
+SimpleCov::CLI history subcommand
+SimpleCov::CLI ratchet subcommand
+SimpleCov::CLI run subcommand
+SimpleCov::CLI serve subcommand
+SimpleCov::CLI status subcommand
+SimpleCov::CLI SimpleCov::CLI::Status::Facts
+SimpleCov::CLI tests subcommand
+
+# Private classes behind the other commands, described one method at a time. What they do shows in the groups about
+# the commands.
+SimpleCov::CLI CoverageFile.lookup
+SimpleCov::CLI SimpleCov::CLI::Show::Annotator
+SimpleCov::CLI patch output
 spec/simple_cov/cli/
 spec/simple_cov/coverage_json_spec.rb
 
