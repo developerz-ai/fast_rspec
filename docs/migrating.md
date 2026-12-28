@@ -221,7 +221,7 @@ FAST_RSPEC_CONFIRM=0 bundle exec rspec
 
 If that stays green, set it in CI, too. A CI job starts without the memory of the last runs, so there such tests clash every time.
 
-**A file that fails only in parallel runs, with `uninitialized constant` or `undefined method`,** may need something that an earlier file loads. It then fails alone as well, with upstream too: `rspec FILE` shows it. Add the `require` to that file.
+**A file that fails only in parallel runs, with `uninitialized constant` or `undefined method`,** may need something that an earlier file loads. It then fails alone as well, with upstream too: `rspec FILE` shows it. Add the `require` to that file. On TruffleRuby it can also be an `autoload` of your own: while one thread loads the file, the others see its module without the methods. Mention the constant in the helper, so that it is loaded before there are threads.
 
 ### rspec-rails before 8.1.1
 

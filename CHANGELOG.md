@@ -16,7 +16,7 @@
 - **With threads** (JRuby, TruffleRuby, `FAST_RSPEC_POOL=thread`): `exit` in a thread that a test has started no longer ends the run with "0 examples, 0 failures" and status 0. A test that ends all other threads no longer hangs the run, and an exception from a thread with `abort_on_exception` no longer costs the results of the others.
 - webmock: the body of a form, a multipart form, a file or a stream sent with http.rb is recorded. It was empty, so `with(body: ..)` did not match it and vcr's cassettes lacked it: record those anew.
 - On Ruby 3.3 a run no longer hangs where a limit on processes leaves no room for the workers.
-- A gem that stands above fast_rspec in the Gemfile and requires a part of RSpec, Minitest or a battery (rspec-its, factory_trace, …) no longer ends `rails server`, `console`, `db:*` and other rake tasks in `upstream rspec-core is running this suite`. What is loaded from upstream by then stays upstream's as a whole; a suite still runs on ours or is refused.
+- A gem that stands above fast_rspec in the Gemfile and requires a part of RSpec, Minitest or a battery (rspec-its, factory_trace, …) no longer ends `rails server`, `console`, `db:*` and other rake tasks in `upstream rspec-core is running this suite`. What is loaded from upstream by then stays upstream's, with the rest of that library if the bundle has it; a suite still runs on ours or is refused.
 - A program that a test starts finds its worker's database also where `database.yml` adds `TEST_ENV_NUMBER` to `DATABASE_URL`. It looked for `app_test_23`.
 - A database server without a connection for every worker no longer ends the run with a stack trace. Those that get one do the work, and the run says what to raise.
 - A project with a class of its own named `RedisClient`, and without the redis gem, runs. It ended with `undefined method 'register'`.
@@ -28,7 +28,6 @@
 - Rails 8.2: Active Storage's own hook for workers is no longer taken for the project's.
 - rspec-rails: `file_fixture` works in classes that include `RSpec::Rails::FileFixtureSupport`, such as factories, and after a change of directory. `ActiveStorage::FixtureSet` finds the same files.
 - rspec-rails loads in suites that keep Capybara out by marking its files as loaded.
-- On TruffleRuby tests no longer fail at first, and take a second run, because another thread sees a module of the project while its file is still loading. Rails apps have `config.eager_load` for that.
 - `fast_rspec --changed` works on Ruby 4.1 without `prism` in the Gemfile. A file saved while the tests ran no longer makes the next run a full one, and a SIGTERM at the end of a run no longer loses what it had learned.
 - ci-queue's `rspec-queue` works, and so do groups that get examples after they ran empty.
 - Minitest: a class with its own `def self.run(*args)` runs once, and `minitest FILE:9-5` no longer crashes.
@@ -51,6 +50,7 @@
 - `fast_rspec --changed` runs the tests nearest to the change first, and nothing for a Ruby file or Markdown that no test loads or reads. A new file in `test/` no longer runs all of `spec/`.
 - PostgreSQL: with hundreds of tables, workers are ready sooner in the second run and later ones.
 - The notice that workers share the keys of a Redis server (Dragonfly, users with few rights) names the setting that turns it off, `FAST_RSPEC_DISABLE=redis`.
+- A parallel run no longer loads `etc`. A spec that uses `Etc` needs its `require 'etc'`, as on upstream.
 - webmock: stubbed responses of several MB, JSON bodies of that size and suites with many stubs take less time.
 
 ## [1.1.0] - 2026-12-24

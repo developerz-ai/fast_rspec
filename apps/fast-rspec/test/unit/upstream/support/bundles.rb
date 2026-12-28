@@ -26,6 +26,7 @@ module UpstreamBundles
         class Runner
           def self.installed_at_exit? = @installed == true
           def self.autorun = @installed = true
+          def self.run(_arguments) = nil
           def run = nil
         end
       end

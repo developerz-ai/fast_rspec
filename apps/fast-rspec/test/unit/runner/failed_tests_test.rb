@@ -47,6 +47,16 @@ class FailedTestsTest < Minitest::Test
     end
   end
 
+  def test_an_error_whose_message_cannot_be_had_is_no_error_of_the_run
+    in_project do |log|
+      [ArgumentError, NotImplementedError, SystemStackError].each do |type|
+        abstract = Class.new(StandardError) { define_method(:message) { raise type } }.new
+
+        assert_nil FailedTests.save(:rspec, [{ error: abstract }], log)
+      end
+    end
+  end
+
   def test_messages_are_text_whatever_the_tests_have_raised
     in_project do |log|
       messages = ["\e[31mred\e[0m", "\xFF".b, 'ü'.encode('UTF-16LE'), "a\xFFb", 'x' * 9999].map do |text|

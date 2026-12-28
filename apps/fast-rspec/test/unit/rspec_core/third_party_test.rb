@@ -31,6 +31,15 @@ class RSpecCoreThirdPartyTest < Minitest::Test
     TEXT
   end
 
+  def test_the_number_of_errors_outside_of_examples_is_where_upstream_has_it
+    spec = <<~RUBY
+      at_exit { puts "outside: \#{RSpec.configuration.reporter.instance_variable_get(:@non_example_exception_count)}" }
+      RSpec.describe('g') { after(:context) { raise 'x' }; it('a') {} }
+    RUBY
+
+    assert_includes run_spec(spec).out, "\noutside: 1\n"
+  end
+
   # Word for word, leading space included, as tools filter what upstream prints.
   def test_a_formatter_from_before_rspec_3_is_told_so
     spec = <<~RUBY

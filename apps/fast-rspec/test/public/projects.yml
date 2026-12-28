@@ -33,6 +33,7 @@ graphql-ruby:
   command: bundle exec rake test:serial
   known:
     Dataloader: measures how long things take side by side
+    validate_timeout: gives up after some milliseconds, by the clock
 sequel:
   repository: jeremyevans/sequel
   sha: 51afb41d8b61056cba25046cbdc483e8c34b03c7

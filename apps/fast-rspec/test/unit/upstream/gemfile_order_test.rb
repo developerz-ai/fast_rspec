@@ -40,7 +40,15 @@ class UpstreamGemfileOrderTest < Minitest::Test
     end
   end
 
-  # As with flatware, which calls the runner itself.
+  def test_a_script_that_calls_upstreams_runner_itself_is_refused
+    with_libraries(%w[users_first fast_rspec users_rest]) do |run|
+      out = run.call('-e', "Bundler.require; RSpec::Core::Runner.run(['spec']); puts 'ran'")
+
+      assert_match(/upstream rspec-core is running this suite.* the first line of .*spec_helper\.rb/, out)
+      refute_match(/^ran/, out)
+    end
+  end
+
   def test_a_task_that_runs_specs_on_upstreams_framework_ends_with_the_remedy
     with_libraries(%w[users_first fast_rspec users_rest]) do |run|
       out = run.call('-e', "Bundler.require; RSpec.world.example_groups << 1; puts 'ran'")

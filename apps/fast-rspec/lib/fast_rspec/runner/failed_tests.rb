@@ -27,8 +27,9 @@ module FastRspec
           log.make_directory
           tests = failures.first(MOST).map { |failure| describe(**failure) }
           RuntimeLog.replace_file(path, JSON.generate(count: failures.size, tests: tests))
-        rescue StandardError => e # an error's `message` is code of the project, and the exit code has to stand
-          FastRspec.debug { "failed tests not saved: #{e.message}" }
+        # An error's `message` is code of the project, and the exit code has to stand.
+        rescue StandardError, ScriptError, SystemStackError => e
+          FastRspec.debug { "failed tests not saved: #{e.class}" }
         end
 
         # Nil if the last run had none, or there was none. Otherwise their number and the first of them.

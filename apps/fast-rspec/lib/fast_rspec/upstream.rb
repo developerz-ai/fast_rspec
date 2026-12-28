@@ -106,9 +106,10 @@ module FastRspec
 
       private
 
-      # For a file that is a suite after all: `autorun` is what it begins with.
+      # For a file that is a suite after all: `autorun` is what it begins with. A script may call RSpec's runner itself.
       def replace_late(framework, gem)
         late = Module.new { define_method(:autorun) { super().tap { Upstream.replace!(gem) } } }
+        late.define_method(:run) { |*| Upstream.replace!(gem) } if gem == 'rspec-core'
         framework.singleton_class.prepend(late)
       end
 

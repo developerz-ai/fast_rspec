@@ -40,6 +40,7 @@ module RSpec
         @pending_examples = []
         @duration = @start = @load_time = nil
         @non_example_errors = []
+        @non_example_exception_count = 0 # upstream's, for formatters that look it up here
         @setup_default = nil
         @setup = false
         @profiler = nil
@@ -142,6 +143,7 @@ module RSpec
       def non_example_error(formatted)
         @configuration.world.non_example_failure = true
         @non_example_errors << formatted
+        @non_example_exception_count += 1
         message formatted
       end
 
