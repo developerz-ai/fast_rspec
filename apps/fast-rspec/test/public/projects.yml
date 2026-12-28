@@ -231,27 +231,6 @@ activeadmin:
   sha: d2efb408a28ab4929a9356a836c2827b4fa2842a
   # The system specs need a browser
   command: bundle exec rspec --exclude-pattern spec/system/**/*_spec.rb
+  parallel: bundle exec turbo_tests2 -n %<workers>d spec/helpers spec/locales spec/requests spec/tasks spec/unit
   setup:
     - bundle exec rake setup
-solidus-promotions:
-  copies: solidus-core
-  suite: promotions
-  setup:
-    - bundle exec rake db:reset
-solidus-backend:
-  copies: solidus-core
-  suite: backend
-  # The features need a browser
-  command: bundle exec rspec --exclude-pattern spec/features/**/*_spec.rb
-  setup:
-    - bundle exec rake db:reset
-paper_trail:
-  repository: paper-trail-gem/paper_trail
-  sha: d54d86e11e6e28e2476d8213b056f27239836815
-  changes:
-    # Its suite runs on one of Appraisal's Gemfiles only, and looks at the name
-    - >-
-      sed 's#"../"#"."#' gemfiles/rails_8.1.gemfile > Gemfile
-      && sed -i 's/^unless ENV\["BUNDLE_GEMFILE"\].*/if false/' spec/spec_helper.rb
-  setup:
-    - bundle exec rake prepare

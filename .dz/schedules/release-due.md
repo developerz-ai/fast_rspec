@@ -4,7 +4,7 @@ Weekly checkup, Mondays 03:00 UTC, fired by `schedules: release-due`. It asks wh
 
 ## Judge
 
-Read the window's commits, their diffs and `## [Unreleased]`, then ask: does someone using the gem get something from a release now?
+Read the window's commits, their diffs and `docs/changelog/unreleased.md`, then ask: does someone using the gem get something from a release now?
 
 - Usually yes: a fix they can hit, a feature they can use, a dependency change that reaches what they install.
 - Usually no: a run of dev-dependency or CI bumps. With nothing for users, skip the week: no empty release.
@@ -29,16 +29,16 @@ Those paths are what the gemspec ships. Docs, tests, CI and benchmarks ship noth
 | empty | nothing |
 | `FastRspec::VERSION` already ahead of `$last` | nothing: a release is in flight |
 | oldest shipping commit under 24 h old | usually nothing: next week's checkup sees it |
-| a **breaking** change under `## [Unreleased]` | no release PR; file one owner issue if none says a major is pending |
+| a **breaking** change in `unreleased.md` | no release PR; file one owner issue if none says a major is pending |
 | otherwise | judge it above; when a release is needed, one PR, **release: `<next>`** |
 
-`<next>`: `### Added` under `## [Unreleased]` → minor; else patch.
+`<next>`: `## Added` in `unreleased.md` → minor; else patch.
 
 ## The release PR
 
 1. Re-check the window on fresh `main`.
-2. Empty `## [Unreleased]`? Add a `### Changed` line per shipping change.
-3. Bump `apps/fast-rspec/lib/fast_rspec/version.rb`; move `## [Unreleased]` under `## [<next>] - <today>`.
+2. Nothing in `unreleased.md`? Add a line under `## Changed` per shipping change.
+3. Bump `apps/fast-rspec/lib/fast_rspec/version.rb`; `git mv docs/changelog/unreleased.md docs/changelog/<next>.md` with the heading `# <next>, <today>`, a new `unreleased.md` with its opening text, a row in `CHANGELOG.md`.
 4. `bin/check full`. (Release is due when the version is not on RubyGems; the tag is created after publish.)
 5. One PR titled `release: <next>`, nothing else in it. Merging it is the release. Never tag or `gem push` by hand.
 

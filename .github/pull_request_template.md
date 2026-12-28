@@ -11,7 +11,7 @@
 - [ ] A test that fails without the change
 - [ ] `bin/check` passes, and so do the suites that `bin/changed` names for it (CI runs them too)
 - [ ] Drop-in: no user file needs editing; flags, output and exit codes are upstream's, or the difference is in `docs/idea/parity-divergences.md`
-- [ ] `CHANGELOG.md` `## [Unreleased]` for what users notice; `AGENTS.md`, `README.md`, `docs/` where commands or behaviour changed
+- [ ] `docs/changelog/unreleased.md` for what users notice; `AGENTS.md`, `README.md`, `docs/` where commands or behaviour changed
 
 ## Performance (only if this claims or risks speed)
 

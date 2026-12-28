@@ -23,7 +23,7 @@ $ARGUMENTS
    | `command_line=true` | `bin/check command-line` |
 
    Ask `compat-reviewer`, `fork-safety-auditor` or `perf-reviewer` about a change in their area. "Faster" needs the `benchmark` skill.
-6. **Open it.** `bin/check` green. CHANGELOG and docs in the same change. `git add <paths>`, a Conventional Commit, `gh pr create` with the template filled in. The check that counts is "CI OK"; the summary of a failed job has the command that repeats it.
+6. **Open it.** `bin/check` green. `docs/changelog/unreleased.md` and docs in the same change. `git add <paths>`, a Conventional Commit, `gh pr create` with the template filled in. The check that counts is "CI OK"; the summary of a failed job has the command that repeats it.
 
 **With a team** (path-disjoint work only, at most four at a time): each brief names the files its agent owns and those of the others, the evidence so far, and what is only a guess. You alone use git, and run `bin/check` once at the end; agents run their own files.
 

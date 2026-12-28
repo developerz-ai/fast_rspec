@@ -129,7 +129,9 @@ The same day, in the same way, with PostgreSQL and Redis in containers. They ran
 | doorkeeper | `a500300` | 2734 | 0 | none, also serially; three times in parallel |
 | lobsters | `af5497b` | 1090 | 1: the build of SQLite on this machine | none, also serially; four times in parallel |
 | devise (Minitest) | `05811fb` | 878 | 0 | none, also serially; three times in parallel |
+| activeadmin, without the system specs | `d2efb40` | 1892 | 0 | none, also serially; three times in parallel |
 | solidus, 3 | `1b847ce` | 853 | 0 | none |
+| solidus, its API | `1b847ce` | 753 | 0 | none, also serially; three times in parallel |
 
 1. The files about the adapter, transactions, fixtures, the schema, the connection pool and `insert_all`.
 2. Models, serializers, mailers, helpers, multisite and integrity: 88 files, without plugins.

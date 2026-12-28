@@ -21,7 +21,7 @@ shims. No run in 7 days → `gh workflow run canary.yml` and read it before step
 
 ## 3. Ship
 One PR per improvement, with evidence (canary log, bench table, failing test). User-visible →
-CHANGELOG `## [Unreleased]`. Never bump the version here. Nothing worth changing → do nothing.
+`docs/changelog/unreleased.md`. Never bump the version here. Nothing worth changing → do nothing.
 
 
 ## Rows
