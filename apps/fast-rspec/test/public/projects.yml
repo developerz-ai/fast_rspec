@@ -96,7 +96,7 @@ jekyll:
   framework: minitest
   changes:
     # Its Rakefile needs it, and Ruby 4.0 no longer brings it along.
-    - echo "gem 'rdoc'" >> Gemfile
+    - sed -i -e 's/^group :rdoc, :optional => true do/group :test do/' -e '/gem "psych", "~> 4.0"/d' Gemfile
 puma:
   repository: puma/puma
   sha: 64269dba53b3844e18198839f87bd2ed14cfbf31
@@ -111,6 +111,9 @@ sidekiq:
   services: [redis]
   env:
     REDIS_URL: redis://127.0.0.1:%{redis}/0
+  known:
+    'keeps #inspect output manageable': counts the characters of a text with the name of the directory in it
+    can display queues: expects a latency to a tenth of a second
 
 # Rails applications and engines
 mastodon:
@@ -193,9 +196,6 @@ rails-activerecord:
   framework: minitest
   suite: activerecord
   command: bundle exec rake test:sqlite3
-  after_doctor:
-    # On PostgreSQL it keeps a connection of its own for a lock, and a database that somebody is connected to cannot be cloned
-    - sed -i 's/^          @holder = adapter$/          adapter.disconnect!/' activerecord/test/support/database_slot.rb
 rails-activerecord-pg:
   copies: rails-activerecord
   framework: minitest
