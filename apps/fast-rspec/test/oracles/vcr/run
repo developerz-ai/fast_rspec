@@ -43,7 +43,7 @@ cd "$workspace"
 # can say where the suite hung.
 suite_status=0
 log="$workspace/oracle.log"
-bundle exec rspec "$@" 2>&1 | tee "$log" || suite_status=$?
+bundle exec rspec --require "$FAST_RSPEC_ROOT/test/oracles/vcr/excon_headers.rb" "$@" 2>&1 | tee "$log" || suite_status=$?
 
 # The totals line decides the counts. One shared helper owns the parsing
 # (test/oracles/support/totals.rb) so the unit suite can pin it: rspec's
