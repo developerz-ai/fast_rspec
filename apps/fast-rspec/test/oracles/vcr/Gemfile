@@ -6,10 +6,10 @@ gem 'fast_rspec', path: File.expand_path('../../..', __dir__)
 
 # spec/spec_helper.rb requires simplecov, pry and sinatra; the HTTP-library adapters
 # (spec/support/http_library_adapters.rb) exercise every client below. Version pins mirror
-# upstream's own Gemfile at this pin. The vcr and webmock gems are absent on purpose: their lib/
+# upstream's own Gemfile at this pin, except where noted. The vcr and webmock gems are absent on purpose: their lib/
 # must never be on the load path here, or a require path we lack would quietly test upstream's code.
 gem 'addressable' # reaches upstream's suite through webmock
-gem 'excon', '>= 0.62.0', '< 1.0.0'
+gem 'excon', '~> 1.5' # upstream's pin excludes the fix for GHSA-48rx-c7pg-q66r
 gem 'faraday-multipart'
 gem 'httpclient'
 gem 'pry'
